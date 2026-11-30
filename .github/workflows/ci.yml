@@ -82,7 +82,8 @@ jobs:
           ALLOW_DATA_SEED: "no"
           MAILER_CLOUD_ENABLED: "false"
           NIMBUS_SMS_ENABLED: "false"
-      - run: npm test
+      - name: Run backend tests
+        run: node --test --test-force-exit test/*.test.js
         env:
           NODE_ENV: development
           DB_HOST: 127.0.0.1
