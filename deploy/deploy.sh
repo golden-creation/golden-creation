@@ -76,6 +76,72 @@ read_secret() {
   printf '%s' "$value"
 }
 
+# payment-reminder-preflight:begin
+parse_dotenv_assignment_value() {
+  local raw="$1"
+  raw="${raw#"${raw%%[![:space:]]*}"}"
+  raw="${raw%"${raw##*[![:space:]]}"}"
+  if [ "${raw#\"}" != "$raw" ]; then
+    raw="${raw#\"}"
+    raw="${raw%%\"*}"
+    raw="${raw//\\n/$'\n'}"
+    raw="${raw//\\r/$'\r'}"
+    printf '%s' "$raw"
+    return
+  fi
+  if [ "${raw#\'}" != "$raw" ]; then
+    raw="${raw#\'}"
+    raw="${raw%%\'*}"
+    printf '%s' "$raw"
+    return
+  fi
+  raw="${raw%%#*}"
+  raw="${raw%"${raw##*[![:space:]]}"}"
+  printf '%s' "$raw"
+}
+
+require_payment_reminder_disabled() {
+  local file="$1" line trimmed value item first
+  local -a values=()
+  local reminder_error="Deployment blocked: PAYMENT_REMINDER_ENABLED must explicitly be false until payment reminder verification and deduplication are approved."
+  if [ ! -f "$file" ]; then
+    echo "$reminder_error" >&2
+    return 1
+  fi
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line%$'\r'}"
+    trimmed="${line#"${line%%[![:space:]]*}"}"
+    case "$trimmed" in
+      ""|\#*) continue ;;
+    esac
+    case "$trimmed" in
+      export[[:space:]]*)
+        trimmed="${trimmed#export}"
+        trimmed="${trimmed#"${trimmed%%[![:space:]]*}"}"
+        ;;
+    esac
+    case "$trimmed" in
+      PAYMENT_REMINDER_ENABLED=*|PAYMENT_REMINDER_ENABLED[[:space:]]*=*) ;;
+      *) continue ;;
+    esac
+    value="$(parse_dotenv_assignment_value "${trimmed#*=}")"
+    values+=("$value")
+  done < "$file"
+  if [ "${#values[@]}" -eq 0 ]; then
+    echo "$reminder_error" >&2
+    return 1
+  fi
+  first="${values[0]}"
+  for item in "${values[@]}"; do
+    if [ "$item" != "false" ] || [ "$item" != "$first" ]; then
+      echo "$reminder_error" >&2
+      return 1
+    fi
+  done
+  return 0
+}
+# payment-reminder-preflight:end
+
 resolve_current() {
   if [ -L "$CURRENT" ]; then
     readlink -f "$CURRENT"
@@ -157,6 +223,8 @@ preflight() {
     mode=$(file_mode "$ENV_FILE")
     test "$mode" = "600"
   fi
+  require_payment_reminder_disabled "$ENV_FILE"
+  echo "preflight_payment_reminder=ok"
   node --input-type=module -e '
 import fs from "node:fs";
 const env = Object.fromEntries(fs.readFileSync(process.argv[1], "utf8").split(/\n/).filter((line) => /^[A-Z0-9_]+=/.test(line)).map((line) => {

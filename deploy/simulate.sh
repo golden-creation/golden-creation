@@ -31,7 +31,7 @@ export GC_TEST_DB_HOST=127.0.0.1
 export GC_FAIL_HEALTH="${GC_FAIL_HEALTH:-0}"
 
 mkdir -p "$BIN" "$GC_ROOT/releases/previous/public/.well-known" "$GC_ROOT/shared" "$SOURCE/backend" "$SOURCE/frontend" "$SOURCE/saas-panel"
-printf 'NODE_ENV=production\nDB_NAME=goldencreation_db\nDB_USER=app_user\n' > "$GC_ROOT/shared/.env"
+printf 'NODE_ENV=production\nDB_NAME=goldencreation_db\nDB_USER=app_user\nPAYMENT_REMINDER_ENABLED=false\n' > "$GC_ROOT/shared/.env"
 printf 'DB_PASSWORD=simulate-only\n' > "$GC_ROOT/gc-ci.env"
 printf 'ok' > "$GC_ROOT/releases/previous/public/.well-known/assetlinks.json"
 printf '%s\n' "$GC_ROOT/releases/previous" > "$GC_ROOT/current.link"
@@ -169,12 +169,14 @@ EOF
 chmod +x "$BIN/pm2"
 
 bash "$SCRIPT" > "$ROOT/success.txt"
+grep -q "preflight_payment_reminder=ok" "$ROOT/dry-run.txt"
 grep -q "preflight_payment_columns=ok" "$ROOT/dry-run.txt"
 grep -q "preflight_audit=ok" "$ROOT/dry-run.txt"
 grep -q "preflight_audit_triggers=ok" "$ROOT/dry-run.txt"
 grep -q "preflight_audit_chain=ok" "$ROOT/dry-run.txt"
 grep -q "preflight_audit_outbox=ok" "$ROOT/dry-run.txt"
 grep -q "deployment_status=ok" "$ROOT/success.txt"
+grep -q "preflight_payment_reminder=ok" "$ROOT/success.txt"
 grep -q "preflight_payment_columns=ok" "$ROOT/success.txt"
 grep -q "preflight_audit=ok" "$ROOT/success.txt"
 grep -q "preflight_audit_triggers=ok" "$ROOT/success.txt"
