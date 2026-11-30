@@ -1,5 +1,5 @@
-import crypto from "node:crypto";
 import db from "../config/db.js";
+import { allocateCustomerOrderNumber } from "./order-number.service.js";
 import { categoryGstTotal, composeCheckoutTotal } from "./checkout-totals.js";
 import { validateDiscountCart } from "./discount.service.js";
 import {
@@ -734,28 +734,8 @@ function checkoutVariantTitle(value) {
   return title;
 }
 
-export function orderNumberPlaceholder() {
-  return `ALLOC-${crypto.randomUUID().replace(/-/g, "")}`;
-}
-
-export function sequentialOrderNumber(orderId) {
-  const id = Number(orderId);
-  if (!Number.isInteger(id) || id < 1) {
-    throw new Error("A saved order id is required before an order number can be assigned");
-  }
-  return String(id);
-}
-
-export async function assignSequentialOrderNumber(query, orderId) {
-  const orderNumber = sequentialOrderNumber(orderId);
-  const result = await query(
-    "UPDATE orders SET order_number = ? WHERE id = ? AND order_number LIKE 'ALLOC-%'",
-    [orderNumber, orderId]
-  );
-  if (!result?.affectedRows) {
-    throw new Error("The sequential order number could not be assigned");
-  }
-  return orderNumber;
+export async function allocateQuotedOrderNumber(connection) {
+  return allocateCustomerOrderNumber((sql, values = []) => connectionQuery(connection, sql, values));
 }
 
 export async function insertQuotedOrder(
@@ -784,7 +764,7 @@ export async function insertQuotedOrder(
       .filter(Boolean)
       .join(" ") ||
     "Guest Customer";
-  const orderNumberPlaceholderValue = orderNumberPlaceholder();
+  const orderNumber = await allocateQuotedOrderNumber(connection);
   const orderResult = await connectionQuery(
     connection,
     `INSERT INTO orders (
@@ -795,7 +775,7 @@ export async function insertQuotedOrder(
        quote_snapshot, delivery_method, partial_advance_percent, order_status, checkout_attempt_id
      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
-      orderNumberPlaceholderValue,
+      orderNumber,
       Number(payload.userId || customer.userId) || null,
       customerName,
       cleanString(customer.email) || null,
@@ -837,10 +817,6 @@ export async function insertQuotedOrder(
     ]
   );
   const orderId = Number(orderResult.insertId);
-  const orderNumber = await assignSequentialOrderNumber(
-    (sql, values) => connectionQuery(connection, sql, values),
-    orderId
-  );
 
   for (const item of quote.items) {
     await connectionQuery(

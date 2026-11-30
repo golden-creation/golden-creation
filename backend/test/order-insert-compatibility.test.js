@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import db from "../config/db.js";
-import { assignSequentialOrderNumber, orderNumberPlaceholder, sequentialOrderNumber, deductQuoteStock, insertQuotedOrder } from "../services/commerce.service.js";
+import { deductQuoteStock, insertQuotedOrder } from "../services/commerce.service.js";
 import { paymentAmountConsistent, razorpayAmountPaise } from "../services/checkout-totals.js";
 import { planOrderCancellation, runCancellationTransaction } from "../services/order-cancellation.js";
 
@@ -44,12 +44,47 @@ function quote() {
   };
 }
 
-test("checkout order numbers are the saved order id", () => {
-  assert.equal(sequentialOrderNumber(1), "1");
-  assert.equal(sequentialOrderNumber(42), "42");
-  assert.match(orderNumberPlaceholder(), /^ALLOC-[0-9a-f]{32}$/);
-  assert.ok(orderNumberPlaceholder().length <= 40);
-  assert.throws(() => sequentialOrderNumber(0));
+function orderQuery(sql, values, callback, { failItems = false } = {}) {
+  if (failItems && sql.includes("INSERT INTO order_items")) {
+    callback(new Error("order item insert failed"));
+    return;
+  }
+  if (sql.includes("SELECT next_value")) {
+    callback(null, [{ next_value: 90 }]);
+    return;
+  }
+  if (sql.includes("floor_value")) {
+    callback(null, [{ floor_value: 42 }]);
+    return;
+  }
+  if (sql.includes("SELECT id")) {
+    callback(null, []);
+    return;
+  }
+  callback(null, sql.includes("INSERT INTO orders") ? { insertId: 42 } : { affectedRows: 1 });
+}
+
+test("checkout order numbers are allocated before insert and are not placeholders", async () => {
+  const calls = [];
+  const connection = {
+    query(sql, values, callback) {
+      calls.push({ sql, values });
+      orderQuery(sql, values, callback);
+    },
+  };
+  const created = await insertQuotedOrder(connection, {
+    payload: { customer: { name: "Test" } },
+    quote: quote(),
+    paymentMethod: "Full Online",
+    paymentStatus: "Pending",
+    orderStatus: "Processing",
+    amountPaid: 0,
+    codDue: 0,
+  });
+  assert.equal(created.orderNumber, "90");
+  assert.match(created.orderNumber, /^[0-9]+$/);
+  assert.equal(calls.some((call) => String(call.values?.[0] || "").startsWith("ALLOC-")), false);
+  assert.ok(calls.findIndex((call) => call.sql.includes("INSERT INTO orders")) > calls.findIndex((call) => call.sql.includes("SELECT next_value")));
 });
 
 test("order items use the new order id and the catalog product name", async () => {
@@ -57,7 +92,7 @@ test("order items use the new order id and the catalog product name", async () =
   const connection = {
     query(sql, values, callback) {
       calls.push({ sql, values });
-      callback(null, sql.includes("INSERT INTO orders") ? { insertId: 42 } : { affectedRows: 1 });
+      orderQuery(sql, values, callback);
     },
   };
   const created = await insertQuotedOrder(connection, {
@@ -70,8 +105,8 @@ test("order items use the new order id and the catalog product name", async () =
     codDue: 0,
   });
   assert.equal(created.orderId, 42);
-  assert.equal(created.orderNumber, "42");
-  assert.match(calls[0].values[0], /^ALLOC-/);
+  assert.equal(created.orderNumber, "90");
+  assert.equal(calls.find((call) => call.sql.includes("INSERT INTO orders")).values[0], "90");
   const item = calls.find((call) => call.sql.includes("INSERT INTO order_items"));
   assert.equal(item.values[0], 42);
   assert.equal(item.values[9], "Fountain Pen");
@@ -121,13 +156,9 @@ test("a product name longer than varchar(255) is rejected instead of truncated",
 test("an order-item failure leaves rollback to the caller and does not commit", async () => {
   const state = { committed: false, rolledBack: false, orders: 0 };
   const connection = {
-    query(sql, _values, callback) {
-      if (sql.includes("INSERT INTO orders")) {
-        state.orders += 1;
-        callback(null, { insertId: 7 });
-        return;
-      }
-      callback(new Error("order item insert failed"));
+    query(sql, values, callback) {
+      if (sql.includes("INSERT INTO orders")) state.orders += 1;
+      orderQuery(sql, values, callback, { failItems: true });
     },
     rollback(callback) {
       state.rolledBack = true;

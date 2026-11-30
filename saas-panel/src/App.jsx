@@ -205,7 +205,9 @@ function App() {
               <Route path="/users" element={guarded("users", <StaffManagement />)} />
               <Route path="/roles" element={guarded("roles", <Navigate to="/staff" replace />)} />
               <Route path="/customers" element={guarded("customers", <CustomerManagement />)} />
-              <Route path="/free-pen-registrations" element={guarded("customers", <FreePenRegistrations />)} />
+              {import.meta.env.VITE_FREE_PEN_CAMPAIGN_ENABLED === "true" ? (
+                <Route path="/free-pen-registrations" element={guarded("customers", <FreePenRegistrations />)} />
+              ) : null}
               <Route path="/customers/:id" element={guarded("customers", <CustomerDetail />)} />
               <Route path="/categories" element={guarded("categories", <ManageCategories />)} />
               <Route path="/inventory" element={guarded("inventory", <InventoryManagement />)} />

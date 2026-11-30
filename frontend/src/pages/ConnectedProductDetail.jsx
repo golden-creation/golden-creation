@@ -10,7 +10,6 @@ import star from "../assets/star.png";
 import addIcon from "../assets/add.png";
 import minusIcon from "../assets/minus.png";
 import car from "../assets/car.png";
-import undo from "../assets/undo.png";
 import verify from "../assets/verify.png";
 import padlock from "../assets/padlock (1).png";
 import chevron from "../assets/chevron.png";

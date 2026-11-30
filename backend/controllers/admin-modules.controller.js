@@ -8,7 +8,15 @@ import { uploadBufferToSpaces } from "../services/media-storage.service.js";
 import { copyRemoteImageToSpaces } from "../services/remote-media.service.js";
 import { replaceProductVariants } from "../services/variant.service.js";
 import { sendOrderConfirmationSms } from "../services/sms.service.js";
-import { assignSequentialOrderNumber, orderNumberPlaceholder } from "../services/commerce.service.js";
+import {
+  beginTransaction,
+  commit,
+  connectionQuery,
+  getConnection,
+  rollback,
+} from "../services/commerce.service.js";
+import { allocateCustomerOrderNumber, withOrderTransaction } from "../services/order-number.service.js";
+import { isApprovedLocalMediaPath } from "../services/remote-image-policy.js";
 import { ensureProductSlug } from "../services/seo.service.js";
 import {
   releaseEligibleCommissions,
@@ -557,8 +565,17 @@ function inferExtensionFromContentType(contentType) {
 
 async function importRemoteImage(imageUrl, productSlug, results, rowNumber) {
   const url = cleanString(imageUrl);
-  if (!/^https?:\/\//i.test(url)) {
+  if (!url) return "";
+  if (url.startsWith("/")) {
+    if (!isApprovedLocalMediaPath(url)) {
+      results.errors.push(`Row ${rowNumber}: image path is not an approved local media path`);
+      return "";
+    }
     return url;
+  }
+  if (!/^https?:\/\//i.test(url)) {
+    results.errors.push(`Row ${rowNumber}: image URL is not allowed`);
+    return "";
   }
 
   try {
@@ -571,7 +588,7 @@ async function importRemoteImage(imageUrl, productSlug, results, rowNumber) {
     return importedUrl;
   } catch (error) {
     results.errors.push(`Row ${rowNumber}: image import failed (${error.message})`);
-    return url;
+    return "";
   }
 }
 
@@ -610,7 +627,9 @@ function splitImageList(value) {
 }
 
 function acceptableImageReference(url) {
-  return /^https?:\/\//i.test(url) || url.startsWith("/");
+  if (String(url || "").includes("@")) return false;
+  if (url.startsWith("/")) return isApprovedLocalMediaPath(url);
+  return /^https?:\/\//i.test(url);
 }
 
 async function syncProductImages(productId, images = []) {
@@ -2126,39 +2145,37 @@ export async function createAdminOrder(req, res) {
   const phone = cleanString(customer.phone) || null;
 
   try {
-    const placeholder = orderNumberPlaceholder();
-    const orderResult = await dbQuery(
-      `
-        INSERT INTO orders (
-          order_number, user_id, customer_name, customer_email, customer_phone,
-          street_address, city, state, zip_code, payment_method,
-          subtotal, shipping_fee, tax_amount, total_amount, order_status
-        )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `,
-      [
-        placeholder,
-        Number(customer.userId) || null,
-        customerName,
-        email,
-        phone,
-        cleanString(customer.streetAddress) || null,
-        cleanString(customer.city) || null,
-        cleanString(customer.state) || null,
-        cleanString(customer.zipCode) || null,
-        cleanString(customer.paymentMethod || req.body?.paymentMethod) || "Cash on Delivery",
-        subtotal,
-        shippingFee,
-        taxAmount,
-        totalAmount,
-        status,
-      ]
-    );
-    const orderNumber = await assignSequentialOrderNumber(dbQuery, orderResult.insertId);
-
-    await Promise.all(
-      normalizedItems.map((item) =>
-        dbQuery(
+    const placed = await withOrderTransaction(async (query) => {
+      const orderNumber = await allocateCustomerOrderNumber(query);
+      const orderResult = await query(
+        `
+          INSERT INTO orders (
+            order_number, user_id, customer_name, customer_email, customer_phone,
+            street_address, city, state, zip_code, payment_method,
+            subtotal, shipping_fee, tax_amount, total_amount, order_status
+          )
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `,
+        [
+          orderNumber,
+          Number(customer.userId) || null,
+          customerName,
+          email,
+          phone,
+          cleanString(customer.streetAddress) || null,
+          cleanString(customer.city) || null,
+          cleanString(customer.state) || null,
+          cleanString(customer.zipCode) || null,
+          cleanString(customer.paymentMethod || req.body?.paymentMethod) || "Cash on Delivery",
+          subtotal,
+          shippingFee,
+          taxAmount,
+          totalAmount,
+          status,
+        ]
+      );
+      for (const item of normalizedItems) {
+        await query(
           `
             INSERT INTO order_items (
               order_id,
@@ -2186,21 +2203,28 @@ export async function createAdminOrder(req, res) {
             item.price,
             item.lineTotal,
           ]
-        )
-      )
-    );
+        );
+      }
+      return { orderId: orderResult.insertId, orderNumber };
+    }, {
+      connect: getConnection,
+      begin: beginTransaction,
+      commit,
+      rollback,
+      query: connectionQuery,
+    });
 
-    await logActivity(req, "Created order", "Orders", orderNumber);
+    await logActivity(req, "Created order", "Orders", placed.orderNumber);
     queueOrderConfirmationSms({
       phone,
       customerName,
-      orderNumber,
+      orderNumber: placed.orderNumber,
       totalAmount,
     });
     res.status(201).json({
       order: {
-        id: orderResult.insertId,
-        order_number: orderNumber,
+        id: placed.orderId,
+        order_number: placed.orderNumber,
       },
     });
   } catch (error) {
