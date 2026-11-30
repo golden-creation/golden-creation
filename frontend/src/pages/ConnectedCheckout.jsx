@@ -214,6 +214,9 @@ function ConnectedCheckout() {
         if (!cancelled) {
           setQuote(null);
           setValidationMessage(error.message || "Unable to calculate delivery");
+          if (form.deliveryMethod === "Porter") {
+            setForm((previous) => ({ ...previous, deliveryMethod: "Standard" }));
+          }
         }
       } finally {
         if (!cancelled) setQuoteLoading(false);
@@ -227,6 +230,7 @@ function ConnectedCheckout() {
     cartItems,
     quoteCustomer,
     discountState.appliedDiscount?.code,
+    form.deliveryMethod,
     outOfStockItems.length,
     stockWarning,
   ]);

@@ -3,19 +3,15 @@ import { allocateCustomerOrderNumber } from "./order-number.service.js";
 import { categoryGstTotal, composeCheckoutTotal } from "./checkout-totals.js";
 import { validateDiscountCart } from "./discount.service.js";
 import {
-  APPROVED_DISTANCE_METERS,
   PORTER_DELIVERY_LABEL,
   PORTER_PICKUP,
-  acceptedRoadMeters,
   allocateDiscountedLines,
   assertCapturedQuote,
   buildPaymentPlan,
-  normalizeEligibilityMode,
   rupeesToPaise,
-  shouldMeasureRoadDistance,
+  standardDeliveryCharge,
 } from "./payment-policy.js";
 import { eligiblePinSet, pinIsEligible } from "./ncr-pins.js";
-import { measureRoadDistance } from "./road-distance.js";
 
 export function dbQuery(sql, values = [], connection = db) {
   return new Promise((resolve, reject) => {
@@ -530,15 +526,7 @@ async function resolvePaymentOptions(items, connection = db, context = {}) {
     Boolean(cleanString(process.env.RAZORPAY_KEY_SECRET)) &&
     Boolean(cleanString(process.env.RAZORPAY_WEBHOOK_SECRET));
   const lines = allocateDiscountedLines(items, context.productDiscountAmount || 0);
-  const distance = context.distance || (shouldMeasureRoadDistance(settings.eligibility_mode)
-    ? await measureRoadDistance({
-      street: context.street || "",
-      city: context.city || "",
-      state: context.state || "",
-      pin: context.pin || "",
-      address: context.address || "",
-    })
-    : { verified: false, meters: null, kilometers: null, reason: "" });
+  const distance = { verified: false, meters: null, kilometers: null, inactive: true, reason: "" };
   const plan = buildPaymentPlan({
     lines,
     shippingFee: context.shippingFee || 0,
@@ -567,30 +555,12 @@ export async function buildCheckoutQuote(payload, connection = db) {
   const street = customer.streetAddress || customer.address || "";
   const address = [street, customer.city, customer.state, pin].filter(Boolean).join(", ");
   const [paymentSettings] = await dbQuery("SELECT * FROM payment_settings WHERE id = 1", [], connection);
-  const eligibilityMode = normalizeEligibilityMode(paymentSettings?.eligibility_mode);
-  const distance = shouldMeasureRoadDistance(eligibilityMode)
-    ? await measureRoadDistance({
-      street,
-      city: customer.city || "",
-      state: customer.state || "",
-      pin,
-      address,
-    })
-    : { verified: false, meters: null, kilometers: null, reason: "" };
+  const pinEligible = pinIsEligible(pin, eligiblePinSet(paymentSettings?.eligible_pins));
+  const distance = { verified: false, meters: null, kilometers: null, inactive: true, reason: "" };
   if (deliveryMethod === "Porter") {
-    const porterMeters = acceptedRoadMeters(distance.meters);
-    const pinEligible = pinIsEligible(pin, eligiblePinSet(paymentSettings?.eligible_pins));
-    const porterAllowed = Boolean(Number(paymentSettings?.porter_enabled)) && (
-      eligibilityMode === "pin"
-        ? pinEligible
-        : distance.verified === true && porterMeters != null && porterMeters <= APPROVED_DISTANCE_METERS
-    );
+    const porterAllowed = Boolean(Number(paymentSettings?.porter_enabled)) && pinEligible;
     if (!porterAllowed) {
-      const error = new Error(eligibilityMode === "pin"
-        ? "Local Porter delivery is available only for an approved Delhi-NCR PIN code"
-        : porterMeters == null
-          ? "Local Porter delivery is unavailable until the road distance can be verified"
-          : "Local Porter delivery is not available beyond the road-distance limit");
+      const error = new Error("Local Porter delivery is available only for an approved Delhi-NCR PIN code");
       error.statusCode = 422;
       throw error;
     }
@@ -611,7 +581,8 @@ export async function buildCheckoutQuote(payload, connection = db) {
   let productDiscountAmount = 0;
   let discountCode = cleanString(payload.discountCode || payload.couponCode);
   let appliedDiscounts = [];
-  let shippingFee = shippingRule.charge;
+  const policyShippingBeforeDiscount = deliveryMethod === "Porter" ? 0 : standardDeliveryCharge(subtotal);
+  let shippingFee = policyShippingBeforeDiscount;
   const discountResult = await validateDiscountCart({
     code: discountCode,
     items,
@@ -632,10 +603,16 @@ export async function buildCheckoutQuote(payload, connection = db) {
     productDiscountAmount = toMoney(
       discountResult.totals?.productDiscountAmount ?? discountAmount
     );
-    shippingFee = toMoney(discountResult.totals?.shippingFee ?? shippingFee);
     appliedDiscounts = discountResult.appliedDiscounts || [];
     discountCode = appliedDiscounts[0]?.code || discountCode || "";
   }
+  const returnedShipping = discountResult.valid
+    ? toMoney(discountResult.totals?.shippingFee ?? policyShippingBeforeDiscount)
+    : policyShippingBeforeDiscount;
+  const shippingReduction = Math.max(0, toMoney(policyShippingBeforeDiscount - returnedShipping));
+  const merchandiseAfterDiscount = toMoney(Math.max(0, subtotal - productDiscountAmount));
+  const policyShipping = deliveryMethod === "Porter" ? 0 : standardDeliveryCharge(merchandiseAfterDiscount);
+  shippingFee = toMoney(Math.max(0, policyShipping - shippingReduction));
   let priced = composeCheckoutTotal({
     subtotal,
     productDiscountAmount,

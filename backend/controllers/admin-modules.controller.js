@@ -34,6 +34,7 @@ import {
   strictImportId,
 } from "../services/product-import.js";
 import { additionalTaxTotal, splitInvoiceTax } from "../services/invoice-tax-display.js";
+import { confirmedOrderPredicate } from "../services/payment-policy.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const INVOICE_LOGO_PATH = path.join(__dirname, "..", "assets", "golden-creation-official-logo.png");
@@ -1725,7 +1726,8 @@ export async function searchAdmin(req, res) {
         `
           SELECT id, order_number AS title, customer_name AS subtitle
           FROM orders
-          WHERE order_number LIKE ? OR customer_name LIKE ? OR customer_email LIKE ? OR customer_phone LIKE ?
+          WHERE (${confirmedOrderPredicate()})
+            AND (order_number LIKE ? OR customer_name LIKE ? OR customer_email LIKE ? OR customer_phone LIKE ?)
           ORDER BY created_at DESC
           LIMIT 6
         `,
@@ -1983,9 +1985,12 @@ export async function getAdminCustomerDetail(req, res) {
           created_at,
           payment_method
         FROM orders
-        WHERE user_id = ?
-          OR (? <> '' AND customer_email = ?)
-          OR (? <> '' AND customer_phone = ?)
+        WHERE (${confirmedOrderPredicate()})
+          AND (
+            user_id = ?
+            OR (? <> '' AND customer_email = ?)
+            OR (? <> '' AND customer_phone = ?)
+          )
         ORDER BY created_at DESC
       `,
       [id, customer.email || "", customer.email || "", customer.phone || "", customer.phone || ""]
@@ -2772,6 +2777,7 @@ export async function getAdminShipping(_req, res) {
     const orders = await dbQuery(`
       SELECT id, order_number, customer_name, city, state, shipping_fee, order_status, created_at
       FROM orders
+      WHERE ${confirmedOrderPredicate()}
       ORDER BY created_at DESC
       LIMIT 80
     `);
@@ -3980,6 +3986,7 @@ export async function getAdminPayments(_req, res) {
         COUNT(*) AS orders,
         COALESCE(SUM(total_amount), 0) AS revenue
       FROM orders
+      WHERE ${confirmedOrderPredicate()}
       GROUP BY COALESCE(payment_method, 'Unknown')
       ORDER BY revenue DESC
     `);
@@ -3995,7 +4002,8 @@ export async function getAdminPayments(_req, res) {
         order_status,
         created_at
       FROM orders
-      WHERE COALESCE(tax_amount, 0) > 0
+      WHERE ${confirmedOrderPredicate()}
+        AND COALESCE(tax_amount, 0) > 0
       ORDER BY created_at DESC
       LIMIT 200
     `);
@@ -4003,7 +4011,8 @@ export async function getAdminPayments(_req, res) {
       `
         SELECT COALESCE(SUM(tax_amount), 0) AS total_tax
         FROM orders
-        WHERE DATE(created_at) BETWEEN ? AND ?
+        WHERE ${confirmedOrderPredicate()}
+          AND DATE(created_at) BETWEEN ? AND ?
       `,
       [start, end]
     );
@@ -4094,7 +4103,8 @@ export async function getAdminReportsData(req, res) {
       `
         SELECT *
         FROM orders
-        WHERE DATE(created_at) BETWEEN ? AND ?
+        WHERE ${confirmedOrderPredicate()}
+          AND DATE(created_at) BETWEEN ? AND ?
         ORDER BY created_at DESC
       `,
       [range.start, range.end]
@@ -4105,10 +4115,13 @@ export async function getAdminReportsData(req, res) {
           DATE(created_at) AS date,
           COUNT(*) AS orders,
           COALESCE(SUM(total_amount), 0) AS revenue,
+          COALESCE(SUM(amount_paid), 0) AS amountReceived,
+          COALESCE(SUM(cod_due), 0) AS outstandingCod,
           COALESCE(SUM(tax_amount), 0) AS tax,
           GROUP_CONCAT(DISTINCT COALESCE(payment_method, 'Unknown') ORDER BY payment_method SEPARATOR ', ') AS paymentSplit
         FROM orders
-        WHERE DATE(created_at) BETWEEN ? AND ?
+        WHERE ${confirmedOrderPredicate()}
+          AND DATE(created_at) BETWEEN ? AND ?
         GROUP BY DATE(created_at)
         ORDER BY DATE(created_at)
       `,
@@ -4118,7 +4131,8 @@ export async function getAdminReportsData(req, res) {
       `
         SELECT COALESCE(payment_method, 'Unknown') AS label, COUNT(*) AS value, COALESCE(SUM(total_amount), 0) AS amount
         FROM orders
-        WHERE DATE(created_at) BETWEEN ? AND ?
+        WHERE ${confirmedOrderPredicate()}
+          AND DATE(created_at) BETWEEN ? AND ?
         GROUP BY COALESCE(payment_method, 'Unknown')
         ORDER BY amount DESC
       `,
@@ -4128,7 +4142,8 @@ export async function getAdminReportsData(req, res) {
       `
         SELECT COALESCE(order_status, 'Unknown') AS label, COUNT(*) AS value
         FROM orders
-        WHERE DATE(created_at) BETWEEN ? AND ?
+        WHERE ${confirmedOrderPredicate()}
+          AND DATE(created_at) BETWEEN ? AND ?
         GROUP BY COALESCE(order_status, 'Unknown')
         ORDER BY value DESC
       `,

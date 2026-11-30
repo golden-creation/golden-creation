@@ -246,7 +246,7 @@ const Dashboard = () => {
 
       change: `${
         summary.pendingOrders || 0
-      } pending`,
+      } awaiting dispatch`,
 
       up: false,
     },
@@ -290,9 +290,7 @@ const Dashboard = () => {
 
       icon: pendingIcon,
 
-      change: `${
-        summary.premiumProducts || 0
-      } premium products`,
+      change: `${formatCurrency(summary.amountReceived || 0)} received`,
 
       up: true,
     },

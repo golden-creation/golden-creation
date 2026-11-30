@@ -23,7 +23,10 @@ import {
   porterDispatchAllowed,
   resolvePartialCodAdvance,
   restrictPorterPayments,
+  confirmedOrderPredicate,
+  isConfirmedCustomerOrder,
   splitPartialAdvance,
+  standardDeliveryCharge,
   storedOrderAmounts,
 } from "../services/payment-policy.js";
 
@@ -47,10 +50,45 @@ function planFor(unitPrice, quantity = 1, meters = 10000, extra = {}) {
     lines: [{ productId: 1, name: "Item", unitPrice, quantity, lineTotal: Number((unitPrice * quantity).toFixed(2)) }],
     settings: policySettings,
     distance: { verified: true, meters },
+    pin: "122011",
     razorpayConfigured: true,
     ...extra,
   });
 }
+
+test("temporary standard delivery is Rs. 99 below Rs. 1000 and free from Rs. 1000", () => {
+  for (const [amount, charge] of [
+    [499, 99],
+    [999, 99],
+    [999.99, 99],
+    [1000, 0],
+    [1500, 0],
+    [2999, 0],
+    [3000, 0],
+    [3000.01, 0],
+    [3001, 0],
+    [5000, 0],
+    [10000, 0],
+  ]) {
+    assert.equal(standardDeliveryCharge(amount), charge);
+    const plan = planFor(amount);
+    const band = amount < 1000 ? "online-only" : amount <= 3000 ? "full-cod" : "partial-cod";
+    assert.equal(plan.cart.band, band);
+    assert.equal(plan.fullOnline.enabled, true);
+    assert.equal(plan.fullCod.enabled, band === "full-cod");
+    assert.equal(plan.partialCod.enabled, band === "partial-cod");
+  }
+});
+
+test("confirmed order views exclude incomplete payments and keep collected COD separate", () => {
+  assert.equal(isConfirmedCustomerOrder({ payment_status: "Paid" }), true);
+  assert.equal(isConfirmedCustomerOrder({ payment_status: "Partially Paid" }), true);
+  assert.equal(isConfirmedCustomerOrder({ payment_status: "COD Due" }), true);
+  assert.equal(isConfirmedCustomerOrder({ payment_status: "Refunded" }), true);
+  assert.equal(isConfirmedCustomerOrder({ payment_status: "Pending" }), false);
+  assert.equal(isConfirmedCustomerOrder({ payment_status: "Failed" }), false);
+  assert.match(confirmedOrderPredicate("o"), /o\.payment_status IN \('Paid', 'Partially Paid', 'COD Due', 'Refunded'\)/);
+});
 
 test("partial COD advance defaults to 20 percent and is calculated once", () => {
   assert.equal(DEFAULT_PARTIAL_ADVANCE_PERCENT, 20);
@@ -90,6 +128,7 @@ test("stored partial COD overrides cannot change the approved 20 percent advance
     lines: [{ unitPrice: 5000, quantity: 1, lineTotal: 5000 }],
     settings: { ...policySettings, default_partial_percent: 5, cod_min_amount: 0, cod_max_amount: 100000, partial_cod_above: 100, cod_max_distance_km: 100 },
     distance: { verified: true, meters: 10000 },
+    pin: "122011",
     razorpayConfigured: true,
   });
   assert.equal(result.partialCod.percentage, 20);
@@ -164,7 +203,8 @@ test("several low-priced products use one cart band when their total exceeds 300
       { productId: 3, name: "Large", unitPrice: 5000, quantity: 1 },
     ],
     settings: policySettings,
-    distance: { verified: true, meters: 39000 },
+    distance: { verified: false, meters: null },
+    pin: "122011",
     razorpayConfigured: true,
   });
   assert.equal(result.cart.merchandise, 7500);
@@ -196,7 +236,8 @@ test("a coupon can move the cart total across a payment threshold", () => {
   const after = buildPaymentPlan({
     lines,
     settings: policySettings,
-    distance: { verified: true, meters: 10000 },
+    distance: { verified: false },
+    pin: "122011",
     razorpayConfigured: true,
     shippingFee: 49.5,
     taxAmount: 12.34,
@@ -210,26 +251,25 @@ test("a coupon can move the cart total across a payment threshold", () => {
   assert.equal(razorpayAmountPaise(after.fullOnline.amountOnline), razorpayAmountPaise(2861.84));
 });
 
-test("COD and Porter use raw metres and ignore a rounded 40 km display", () => {
-  for (const meters of [39999, 40000]) {
+test("road distance stays inactive and an approved PIN decides COD and Porter", () => {
+  for (const meters of [1000, 40001]) {
     assert.equal(planFor(2000, 1, meters).fullCod.enabled, true);
     assert.equal(planFor(5000, 1, meters).partialCod.enabled, true);
     assert.equal(planFor(2000, 1, meters).porter.available, true);
+    assert.equal(planFor(2000, 1, meters).distance.inactive, true);
+    assert.equal(planFor(2000, 1, meters).eligibility.mode, "pin");
   }
-  const justOver = planFor(2000, 1, 40001);
-  assert.equal(justOver.distance.kilometers, 40);
-  assert.equal(justOver.fullCod.enabled, false);
-  assert.equal(planFor(5000, 1, 40001).partialCod.enabled, false);
-  assert.equal(justOver.porter.available, false);
-  assert.equal(planFor(2000, 1, 40000, {
-    settings: { ...policySettings, cod_max_distance_km: 100, porter_max_distance_km: 100, porter_collects_cod: 1 },
-  }).fullCod.enabled, true);
-  assert.equal(buildPaymentPlan({
+  const outside = buildPaymentPlan({
     lines: [{ unitPrice: 2000, quantity: 1, lineTotal: 2000 }],
     settings: policySettings,
-    distance: { verified: true, kilometers: 40 },
+    distance: { verified: true, meters: 1000 },
+    pin: "400001",
     razorpayConfigured: true,
-  }).fullCod.enabled, false);
+  });
+  assert.equal(outside.fullCod.enabled, false);
+  assert.equal(outside.porter.available, false);
+  assert.equal(outside.fullOnline.enabled, true);
+  assert.equal(String(outside.eligibility.message).includes("40"), false);
   assert.equal(planFor(2000, 1, 10000, { deliveryMethod: "Porter" }).fullCod.enabled, false);
   assert.equal(planFor(5000, 1, 10000, { deliveryMethod: "Porter" }).partialCod.enabled, false);
   assert.equal(planFor(2000, 1, 10000, { deliveryMethod: "Porter", settings: { ...policySettings, porter_collects_cod: 1 } }).fullOnline.enabled, true);
@@ -277,7 +317,8 @@ test("a legacy Android COD request is accepted only for a full-COD cart total", 
       { unitPrice: 2000, quantity: 1 },
     ],
     settings: policySettings,
-    distance: { verified: true, meters: 10000 },
+    distance: { verified: false },
+    pin: "110001",
     razorpayConfigured: true,
   });
   assert.equal(low.fullCod.enabled, false);
@@ -468,8 +509,8 @@ test("ambiguous addresses, locality matches, and slow response bodies fail close
   assert.equal(overLimit.verified, true);
   assert.equal(overLimit.meters, 40001);
   assert.equal(overLimit.withinLimit, false);
-  assert.equal(planFor(2000, 1, 40000).fullCod.enabled, true);
-  assert.equal(planFor(2000, 1, 40001).fullCod.enabled, false);
+  assert.equal(planFor(2000, 1, 40001).fullCod.enabled, true);
+  assert.equal(planFor(2000, 1, 40001, { pin: "400001" }).fullCod.enabled, false);
   clearRoadDistanceCache();
   const slowBody = await measureRoadDistance({
     address: preciseAddress,
@@ -594,7 +635,8 @@ test("shipping and extra tax do not change the cart band and still reconcile in 
     shippingFee: 200,
     taxAmount: 0,
     settings: policySettings,
-    distance: { verified: true, meters: 10000 },
+    distance: { verified: false },
+    pin: "201301",
     razorpayConfigured: true,
     quoteTotal: 1100,
   });
@@ -603,7 +645,8 @@ test("shipping and extra tax do not change the cart band and still reconcile in 
     shippingFee: 80,
     taxAmount: 20,
     settings: policySettings,
-    distance: { verified: true, meters: 10000 },
+    distance: { verified: false },
+    pin: "201301",
     razorpayConfigured: true,
     quoteTotal: 3000,
   });

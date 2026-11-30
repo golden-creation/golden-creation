@@ -136,18 +136,13 @@ function PaymentIntegrations() {
             </div>
             <div className="mt-4 grid gap-3 text-sm text-gray-600 sm:grid-cols-2">
               <p>Full Online stays available for every deliverable address.</p>
-              <p>The cart merchandise total after product discounts and coupons decides the option, before shipping and extra tax. Below ₹1,000: online only. ₹1,000 to ₹3,000: full COD or online. Above ₹3,000: 20% online and 80% COD, or full online.</p>
-              <label className="text-xs text-gray-500">Eligibility mode
-                <select value={paymentConfig.eligibility_mode === "road" ? "road" : "pin"} onChange={(event) => setPaymentConfig({ ...paymentConfig, eligibility_mode: event.target.value })} className="mt-1 w-full rounded border px-3 py-2 text-sm">
-                  <option value="pin">Delhi-NCR PIN Code</option>
-                  <option value="road">40 KM Road Distance</option>
-                </select>
-              </label>
+              <p>The cart merchandise total after product discounts and coupons decides the option, before shipping and extra tax. Below ₹1,000: online only and ₹99 standard delivery. ₹1,000 to ₹3,000: full COD or online, with free standard delivery. Above ₹3,000: 20% online and 80% COD, or full online, with free standard delivery. There is no extra prepaid discount.</p>
+              <p className="text-xs text-gray-500">Checkout always uses the approved Delhi-NCR PIN list below. The older 40 km road-distance check stays in the codebase and is not used for payment, Porter, or delivery eligibility.</p>
               <Field label="Stock hold minutes" type="number" value={paymentConfig.stock_hold_minutes} onChange={(value) => setPaymentConfig({ ...paymentConfig, stock_hold_minutes: value })} />
             </div>
             <div className="mt-4 rounded-lg border p-3">
               <h3 className="text-sm font-semibold">Eligible PIN codes</h3>
-              <p className="mt-1 text-xs text-gray-500">{paymentConfig.eligibility_mode === "road" ? "Road-distance mode checks a verified driving route of 40.000 km. 40,001 metres is outside the limit. The PIN list is kept for when Delhi-NCR PIN mode is selected again." : "Delhi-NCR PIN mode is active. Cash on Delivery and Porter use this exact post-office list. A city name or a PIN prefix is not enough. HeiGIT routing stays configured and is not called in this mode."}</p>
+              <p className="mt-1 text-xs text-gray-500">Cash on Delivery, partial COD, and Porter use this exact post-office list. A city name or a PIN prefix is not enough. Saving this page does not replace the list unless you edit it. Standard delivery is ₹99 below ₹1,000 merchandise and free from ₹1,000. Porter is not given the ₹99 charge.</p>
               <textarea value={paymentConfig.eligible_pins || ""} onChange={(event) => setPaymentConfig({ ...paymentConfig, eligible_pins: event.target.value })} rows={8} className="mt-3 w-full rounded border px-3 py-2 font-mono text-xs" placeholder="One 6-digit PIN code on each line" />
             </div>
             <div className="mt-4 rounded-lg border p-3">

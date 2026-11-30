@@ -4,6 +4,7 @@ import crypto from "crypto";
 import jwt from "jsonwebtoken";
 import { sendEmailOtp } from "../services/email.service.js";
 import { sendOtpSms } from "../services/sms.service.js";
+import { confirmedOrderPredicate } from "../services/payment-policy.js";
 
 import {
   getMockAdminProfile,
@@ -741,6 +742,7 @@ export async function getAdminDashboard(
     const orders = await dbQuery(`
         SELECT *
         FROM orders
+        WHERE ${confirmedOrderPredicate()}
       `).catch((error) => {
         if (!missingOrdersStoreError(error)) throw error;
         return null;
@@ -798,9 +800,15 @@ export async function getAdminDashboard(
     const totalRevenue = ordersAvailable
       ? orders.reduce((sum, order) => sum + Number(order.total_amount || 0), 0)
       : null;
+    const amountReceived = ordersAvailable
+      ? orders.reduce((sum, order) => sum + Number(order.amount_paid || 0), 0)
+      : null;
+    const outstandingCod = ordersAvailable
+      ? orders.reduce((sum, order) => sum + Number(order.cod_due || 0), 0)
+      : null;
 
     const pendingOrders = ordersAvailable
-      ? orders.filter((order) => order.order_status === "Pending").length
+      ? orders.filter((order) => ["Processing", "Pending"].includes(order.order_status)).length
       : null;
 
     const premiumProducts =
@@ -854,6 +862,8 @@ export async function getAdminDashboard(
         pendingOrders,
 
         totalRevenue,
+        amountReceived,
+        outstandingCod,
 
         catalogValue,
 
@@ -972,6 +982,8 @@ export async function getAdminOrders(
       LEFT JOIN products p
       ON oi.product_id = p.id
 
+      WHERE ${confirmedOrderPredicate("o")}
+
       GROUP BY
         o.id,
         o.order_number,
@@ -1059,6 +1071,8 @@ export async function getAdminOrders(
           order.amount,
         0
       );
+    const amountReceived = formattedOrders.reduce((sum, order) => sum + order.amountPaid, 0);
+    const outstandingCod = formattedOrders.reduce((sum, order) => sum + order.codDue, 0);
 
     const deliveredCount =
       formattedOrders.filter(
@@ -1081,6 +1095,8 @@ export async function getAdminOrders(
     res.json({
       metrics: {
         totalRevenue,
+        amountReceived,
+        outstandingCod,
 
         activeOrders:
           activeCount,

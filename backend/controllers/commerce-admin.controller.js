@@ -6,7 +6,7 @@ import {
   getConnection,
   rollback,
 } from "../services/commerce.service.js";
-import { PORTER_STATUSES, normalizeEligibilityMode, porterDispatchAllowed } from "../services/payment-policy.js";
+import { PORTER_STATUSES, confirmedOrderPredicate, normalizeEligibilityMode, porterDispatchAllowed } from "../services/payment-policy.js";
 import { sanitizeEligiblePinText } from "../services/ncr-pins.js";
 import { changedAuditFields, joinedAuditDb, sanitizeAuditValue, writeAuditEvent } from "../services/admin-audit.js";
 
@@ -100,8 +100,9 @@ export async function getCommerceShipping(req, res) {
       });
     }
     const orders = await dbQuery(`
-      SELECT id, order_number, customer_name, city, state, shipping_fee, order_status, created_at
+      SELECT id, order_number, customer_name, city, state, shipping_fee, order_status, created_at, payment_status
         FROM orders
+       WHERE ${confirmedOrderPredicate()}
        ORDER BY created_at DESC
        LIMIT 80
     `);

@@ -18,8 +18,8 @@ import {
   sendPaymentSuccessEmail,
 } from "../services/email.service.js";
 import { razorpayAmountPaise } from "../services/checkout-totals.js";
-import { buildPaymentPlan, normalizeEligibilityMode, shouldMeasureRoadDistance } from "../services/payment-policy.js";
-import { measureRoadDistance } from "../services/road-distance.js";
+import { sendIncompletePaymentReminders } from "../services/payment-reminder.service.js";
+import { buildPaymentPlan } from "../services/payment-policy.js";
 import { normalizeCartItems } from "../services/commerce.service.js";
 import { placeRazorpayCheckout } from "../services/checkout-transaction.js";
 import {
@@ -454,6 +454,7 @@ async function finalizePayment({
   eventType,
 }) {
   const connection = await getConnection();
+  let committed = false;
   try {
     await beginTransaction(connection);
     const rows = await connectionQuery(
@@ -468,7 +469,34 @@ async function finalizePayment({
       return order;
     }
     if (order.stock_restored_at || order.order_status === "Cancelled") {
-      throw new Error("Payment arrived after the stock hold expired");
+      const existing = await connectionQuery(
+        connection,
+        `SELECT id FROM payment_transactions
+          WHERE order_id = ? AND event_type = 'payment.reconciliation' AND provider_payment_id = ?
+          LIMIT 1`,
+        [order.id, providerPaymentId || ""]
+      );
+      if (!existing.length) {
+        await connectionQuery(
+          connection,
+          `INSERT INTO payment_transactions
+            (order_id, provider, provider_order_id, provider_payment_id, event_type, status, amount, payload_json)
+           VALUES (?, 'Razorpay', ?, ?, 'payment.reconciliation', 'Received', ?, ?)`,
+          [
+            order.id,
+            providerOrderId,
+            providerPaymentId,
+            amount,
+            JSON.stringify(payload || {}),
+          ]
+        );
+      }
+      await commit(connection);
+      committed = true;
+      const error = new Error("Payment arrived after the stock hold expired and was flagged for reconciliation");
+      error.statusCode = 409;
+      error.code = "PAYMENT_RECONCILIATION";
+      throw error;
     }
     const expected = toMoney(
       order.payment_method === "Partial COD"
@@ -508,6 +536,7 @@ async function finalizePayment({
     );
     await calculateOrderCommission(order.id, connection);
     await commit(connection);
+    committed = true;
     const updatedRows = await dbQuery("SELECT * FROM orders WHERE id = ?", [order.id]);
     await notifyOrder(updatedRows[0]);
     if (cleanString(updatedRows[0]?.customer_email)) {
@@ -517,7 +546,7 @@ async function finalizePayment({
     }
     return updatedRows[0];
   } catch (error) {
-    await rollback(connection);
+    if (!committed) await rollback(connection);
     throw error;
   } finally {
     connection.release();
@@ -608,13 +637,17 @@ export async function razorpayWebhook(req, res) {
 
     const payment = event.payload?.payment?.entity;
     if (["payment.captured", "order.paid"].includes(event.event) && payment) {
-      await finalizePayment({
-        providerOrderId: payment.order_id,
-        providerPaymentId: payment.id,
-        amount: Number(payment.amount || 0) / 100,
-        payload: event,
-        eventType: event.event,
-      });
+      try {
+        await finalizePayment({
+          providerOrderId: payment.order_id,
+          providerPaymentId: payment.id,
+          amount: Number(payment.amount || 0) / 100,
+          payload: event,
+          eventType: event.event,
+        });
+      } catch (error) {
+        if (error.code !== "PAYMENT_RECONCILIATION") throw error;
+      }
       await dbQuery(
         `UPDATE payment_webhook_events
             SET status = 'Processed', processed_at = NOW()
@@ -730,20 +763,7 @@ export async function previewPaymentEligibility(req, res) {
     }
     const [settings] = await dbQuery("SELECT * FROM payment_settings WHERE id = 1");
     const customer = req.body?.customer || {};
-    const address = [customer.streetAddress || customer.address, customer.city, customer.state, customer.zipCode || customer.pin]
-      .filter(Boolean)
-      .join(", ");
     const pin = customer.zipCode || customer.pin || "";
-    const mode = normalizeEligibilityMode(settings?.eligibility_mode);
-    const distance = shouldMeasureRoadDistance(mode) && address
-      ? await measureRoadDistance({
-        street: customer.streetAddress || customer.address || "",
-        city: customer.city || "",
-        state: customer.state || "",
-        pin,
-        address,
-      })
-      : { verified: false, meters: null, kilometers: null, reason: "" };
     const plan = buildPaymentPlan({
       lines: items.map((item) => ({
         productId: item.productId,
@@ -752,7 +772,6 @@ export async function previewPaymentEligibility(req, res) {
         lineTotal: item.lineTotal,
       })),
       settings: settings || {},
-      distance,
       pin,
       razorpayConfigured: Boolean(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET),
       deliveryMethod: req.body?.deliveryMethod === "Porter" ? "Porter" : "Standard",
@@ -781,6 +800,11 @@ export async function expirePendingPayments() {
   );
   for (const row of rows) {
     await cancelPendingOrder(Number(row.id), "Payment hold expired");
+  }
+  if (String(process.env.PAYMENT_REMINDER_ENABLED || "").toLowerCase() === "true") {
+    await sendIncompletePaymentReminders().catch((error) => {
+      console.error("Incomplete payment reminder failed:", error.message);
+    });
   }
   return rows.length;
 }
