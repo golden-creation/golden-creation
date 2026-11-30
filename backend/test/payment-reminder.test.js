@@ -1,11 +1,21 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import { fileURLToPath } from "node:url";
 import {
   INCOMPLETE_PAYMENT_MESSAGE,
   reminderChannels,
   reminderGraceMinutes,
   sendIncompletePaymentReminders,
 } from "../services/payment-reminder.service.js";
+
+test("mocked reminders do not open the shared database pool", () => {
+  const source = fs.readFileSync(fileURLToPath(new URL("../services/payment-reminder.service.js", import.meta.url)), "utf8");
+  assert.equal(source.includes('import db from "../config/db.js"'), false);
+  assert.match(source, /await import\("\.\.\/config\/db\.js"\)/);
+  const handles = process._getActiveHandles().map((handle) => handle?.constructor?.name);
+  assert.equal(handles.includes("Pool"), false);
+});
 
 test("incomplete payment reminders use a 15 minute grace period and one mocked send", async () => {
   assert.equal(reminderGraceMinutes({}), 15);

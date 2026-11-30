@@ -1,4 +1,3 @@
-import db from "../config/db.js";
 import { sendTransactionalEmail } from "./email.service.js";
 import { sendNimbusSms } from "./sms.service.js";
 
@@ -15,7 +14,8 @@ www.goldencreation.in
 Thank you,
 Golden Creation`;
 
-function query(sql, values = []) {
+async function query(sql, values = []) {
+  const { default: db } = await import("../config/db.js");
   return new Promise((resolve, reject) => {
     db.query(sql, values, (error, results) => {
       if (error) reject(error);

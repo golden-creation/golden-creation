@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import db from "../config/db.js";
 import { buildMenuTree, menuParentCreatesCycle } from "../services/menu.service.js";
+
+test.after(() => new Promise((resolve, reject) => {
+  db.end((error) => (error ? reject(error) : resolve()));
+}));
 
 test("menu tree nests children and sorts siblings", () => {
   const tree = buildMenuTree([

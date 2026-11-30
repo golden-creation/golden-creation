@@ -422,7 +422,51 @@ run_isolated() {
     WHATSAPP_PHONE_NUMBER_ID= \
     DELHIVERY_API_TOKEN= \
     DELHIVERY_TOKEN= \
+    GC_HANG_TESTS="${GC_HANG_TESTS:-}" \
     "$@"
+}
+
+child_pids() {
+  local pid="$1"
+  if ps -o pid= --ppid "$pid" >/dev/null 2>&1; then
+    ps -o pid= --ppid "$pid" 2>/dev/null
+    return
+  fi
+  ps | awk -v parent="$pid" 'NR > 1 && $2 == parent { print $1 }'
+}
+
+stop_process_tree() {
+  local pid="$1" signal="${2:-TERM}" child
+  for child in $(child_pids "$pid"); do
+    stop_process_tree "$child" "$signal"
+  done
+  kill "-$signal" "$pid" 2>/dev/null || true
+}
+
+run_bounded() {
+  local seconds="$1"
+  shift
+  local pid deadline status
+  set +e
+  "$@" &
+  pid=$!
+  deadline=$((SECONDS + seconds))
+  while kill -0 "$pid" 2>/dev/null; do
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      echo "STOP: isolated backend tests exceeded ${seconds}s" >&2
+      stop_process_tree "$pid" TERM
+      sleep 1
+      stop_process_tree "$pid" KILL
+      wait "$pid" >/dev/null 2>&1
+      set -e
+      return 124
+    fi
+    sleep 1
+  done
+  wait "$pid"
+  status=$?
+  set -e
+  return "$status"
 }
 
 stop_schema_process() {
@@ -757,7 +801,11 @@ fi
   cd "$CHECKOUT/backend"
   test "$(pwd -P)" = "$(cd "$CHECKOUT/backend" && pwd -P)"
   test "$(pwd -P)" != "$(cd "$RELEASE" && pwd -P)"
-  run_isolated npm test
+  echo "isolated_tests_begin timeout_s=${TEST_TIMEOUT_SECONDS:-600}"
+  if ! run_bounded "${TEST_TIMEOUT_SECONDS:-600}" run_isolated npm test; then
+    echo "isolated_tests=failed" >&2
+    exit 1
+  fi
 )
 echo "isolated_tests=ok"
 echo "isolated_test_cwd=$CHECKOUT/backend"

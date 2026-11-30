@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import db from "../config/db.js";
 import { mapWebsiteProductSeo } from "../controllers/expansion.controller.js";
+
+test.after(() => new Promise((resolve, reject) => {
+  db.end((error) => (error ? reject(error) : resolve()));
+}));
 
 const longText = `Premium "pens" & notebooks — size 0.5mm, ₹100, café`;
 

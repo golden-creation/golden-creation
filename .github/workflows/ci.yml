@@ -68,7 +68,7 @@ jobs:
           await connection.end();
           EOF
       - name: Apply and test the order-number counter migration
-        run: node --test --test-force-exit test/order-number-safety.test.js
+        run: node --test test/order-number-safety.test.js
         env:
           NODE_ENV: development
           DB_HOST: 127.0.0.1
@@ -83,7 +83,8 @@ jobs:
           MAILER_CLOUD_ENABLED: "false"
           NIMBUS_SMS_ENABLED: "false"
       - name: Run backend tests
-        run: node --test --test-force-exit test/*.test.js
+        timeout-minutes: 10
+        run: npm test
         env:
           NODE_ENV: development
           DB_HOST: 127.0.0.1
