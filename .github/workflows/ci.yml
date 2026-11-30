@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - stabilize/website
+      - integration/goldencreation-safe
 
 jobs:
   backend:
@@ -47,6 +48,40 @@ jobs:
       - name: Install the admin importer used by the spreadsheet test
         working-directory: saas-panel
         run: npm ci
+      - name: Create the restricted order-number sequence database
+        working-directory: backend
+        env:
+          CI_ROOT_PASSWORD: ci-only-password
+        run: |
+          node --input-type=module <<'EOF'
+          import mysql from "mysql2/promise";
+          const connection = await mysql.createConnection({
+            host: "127.0.0.1",
+            port: 3306,
+            user: "root",
+            password: process.env.CI_ROOT_PASSWORD,
+          });
+          await connection.query("CREATE DATABASE IF NOT EXISTS gc_ci_seq CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
+          await connection.query("CREATE USER IF NOT EXISTS 'gc_ci_seq'@'%' IDENTIFIED BY 'ci-seq-password'");
+          await connection.query("GRANT ALL PRIVILEGES ON gc_ci_seq.* TO 'gc_ci_seq'@'%'");
+          await connection.query("FLUSH PRIVILEGES");
+          await connection.end();
+          EOF
+      - name: Apply and test the order-number counter migration
+        run: node --test --test-force-exit test/order-number-safety.test.js
+        env:
+          NODE_ENV: development
+          DB_HOST: 127.0.0.1
+          DB_PORT: 3306
+          DB_USER: gc_ci_seq
+          DB_PASSWORD: ci-seq-password
+          DB_NAME: gc_ci_seq
+          ORDER_NUMBER_SEQUENCE_REQUIRED: "1"
+          FREE_PEN_CAMPAIGN_ENABLED: "false"
+          RUN_STARTUP_JOBS: "false"
+          ALLOW_DATA_SEED: "no"
+          MAILER_CLOUD_ENABLED: "false"
+          NIMBUS_SMS_ENABLED: "false"
       - run: npm test
         env:
           NODE_ENV: development
@@ -55,7 +90,9 @@ jobs:
           DB_USER: root
           DB_PASSWORD: ci-only-password
           DB_NAME: gc_ci
+          FREE_PEN_CAMPAIGN_ENABLED: "false"
           RUN_STARTUP_JOBS: "false"
+          ALLOW_DATA_SEED: "no"
           MAILER_CLOUD_ENABLED: "false"
           NIMBUS_SMS_ENABLED: "false"
           RAZORPAY_KEY_ID: ""
@@ -82,6 +119,7 @@ jobs:
           NODE_ENV: production
           VITE_API_BASE_URL: /api
           VITE_SITE_BASE_URL: ""
+          VITE_FREE_PEN_CAMPAIGN_ENABLED: "false"
           VITE_RECAPTCHA_SITE_KEY: 6LCiSiteKeyForFrontendBuildCheck00
       - name: Reject loopback API URLs and require the reCAPTCHA site key
         run: |
@@ -112,6 +150,7 @@ jobs:
           NODE_ENV: production
           VITE_API_BASE_URL: /api
           VITE_SITE_BASE_URL: ""
+          VITE_FREE_PEN_CAMPAIGN_ENABLED: "false"
       - name: Reject loopback API URLs in the admin bundle
         run: |
           if grep -R -E -n "https?://(localhost|127\.0\.0\.1):5000" dist --include='*.js' --include='*.html' --include='*.css'; then

@@ -49,7 +49,7 @@ function orderQuery(sql, values, callback, { failItems = false } = {}) {
     callback(new Error("order item insert failed"));
     return;
   }
-  if (sql.includes("SELECT next_value")) {
+  if (sql.includes("SELECT") && sql.includes("next_value")) {
     callback(null, [{ next_value: 90 }]);
     return;
   }

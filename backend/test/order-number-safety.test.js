@@ -19,7 +19,7 @@ function fakeAllocator(existing = []) {
       next = Number(values[0]);
       return { affectedRows: 1 };
     }
-    if (sql.includes("SELECT next_value")) return [{ next_value: next }];
+    if (sql.includes("SELECT") && sql.includes("next_value")) return [{ next_value: next }];
     if (sql.includes("floor_value")) {
       const numeric = [...taken].filter((value) => /^[0-9]+$/.test(value)).map(Number);
       return [{ floor_value: numeric.length ? Math.max(...numeric) : 0 }];
@@ -33,14 +33,80 @@ function fakeAllocator(existing = []) {
   };
 }
 
-test("production database is refused by the order number migration", async () => {
-  assert.equal(orderCounterMigrationAllowed({ DB_NAME: "goldencreation_db" }), false);
+const productionEnv = { DB_NAME: "goldencreation_db", NODE_ENV: "production" };
+
+test("production migration stays blocked while runtime allocation uses an existing counter", async () => {
+  assert.equal(orderCounterMigrationAllowed(productionEnv), false);
   await assert.rejects(
-    () => allocateCustomerOrderNumber(async () => {
+    () => ensureOrderNumberCounter(async () => {
       throw new Error("query should not run");
-    }, { DB_NAME: "goldencreation_db" }),
+    }, productionEnv),
     /not approved/
   );
+  const calls = [];
+  const number = await allocateCustomerOrderNumber(async (sql, values = []) => {
+    calls.push({ sql, values });
+    if (/CREATE|INSERT/i.test(sql)) throw new Error("production allocation must not create the counter");
+    if (sql.includes("SELECT") && sql.includes("next_value")) return [{ next_value: "9007199254740993" }];
+    if (sql.includes("floor_value")) return [{ floor_value: "9007199254740992" }];
+    if (sql.includes("SELECT id")) return [];
+    return { affectedRows: 1 };
+  });
+  assert.equal(number, "9007199254740993");
+  assert.equal(calls.some((call) => /CREATE|INSERT/i.test(call.sql)), false);
+});
+
+test("a missing counter table or row fails without creating one", async () => {
+  await assert.rejects(
+    () => allocateCustomerOrderNumber(async () => {
+      const error = new Error("Table 'order_number_counters' doesn't exist");
+      error.code = "ER_NO_SUCH_TABLE";
+      throw error;
+    }),
+    /not initialized/
+  );
+  let writes = 0;
+  await assert.rejects(
+    () => allocateCustomerOrderNumber(async (sql) => {
+      if (/^\s*(INSERT|CREATE|UPDATE)\b/i.test(sql)) writes += 1;
+      if (sql.includes("next_value")) return [];
+      return [];
+    }),
+    /not initialized/
+  );
+  assert.equal(writes, 0);
+});
+
+test("leading zeros keep their numeric value and overflow is rejected", async () => {
+  const number = await allocateCustomerOrderNumber(async (sql, values = []) => {
+    if (sql.includes("SELECT") && sql.includes("next_value")) return [{ next_value: "9" }];
+    if (sql.includes("floor_value")) return [{ floor_value: "0" }];
+    if (sql.includes("SELECT id")) return values[0] === "9" ? [{ id: 1 }] : [];
+    return { affectedRows: 1 };
+  });
+  assert.equal(number, "10");
+  await assert.rejects(
+    () => allocateCustomerOrderNumber(async (sql) => {
+      if (sql.includes("next_value")) return [{ next_value: "18446744073709551615" }];
+      if (sql.includes("floor_value")) return [{ floor_value: "0" }];
+      return [];
+    }),
+    /safe numeric range/
+  );
+});
+
+test("website, admin, and legacy orders allocate inside the transaction and never use ALLOC placeholders", () => {
+  const checkout = fs.readFileSync(path.join(root, "backend/services/commerce.service.js"), "utf8");
+  const legacy = fs.readFileSync(path.join(root, "backend/controllers/order.controller.js"), "utf8");
+  const admin = fs.readFileSync(path.join(root, "backend/controllers/admin-modules.controller.js"), "utf8");
+  assert.match(checkout, /allocateQuotedOrderNumber/);
+  assert.match(legacy, /allocateCustomerOrderNumber\(query\)/);
+  assert.match(admin, /allocateCustomerOrderNumber\(query\)/);
+  for (const source of [checkout, legacy, admin]) {
+    assert.equal(source.includes("ALLOC-"), false);
+    assert.equal(source.includes("orderCounterMigrationAllowed"), false);
+    assert.match(source, /withOrderTransaction|beginTransaction/);
+  }
 });
 
 test("allocation skips existing numeric order numbers above the current id", async () => {
@@ -64,8 +130,8 @@ test("order transaction rolls back at every critical stage and does not notify",
       },
       rollback: async () => events.push("rollback"),
       query: async (_connection, sql, values = []) => {
-        if (stage === "number" && sql.includes("SELECT next_value")) throw new Error("number failed");
-        if (sql.includes("SELECT next_value")) return [{ next_value: 8 }];
+        if (stage === "number" && sql.includes("SELECT") && sql.includes("next_value")) throw new Error("number failed");
+        if (sql.includes("SELECT") && sql.includes("next_value")) return [{ next_value: 8 }];
         if (sql.includes("floor_value")) return [{ floor_value: 1 }];
         if (sql.includes("SELECT id")) return [];
         if (sql.includes("INSERT INTO orders")) {
@@ -117,8 +183,17 @@ test("deploy and server startup do not apply the order number migration", () => 
   assert.equal(deploy.includes("ensure-free-pen-schema"), false);
 });
 
+function migrationStatements() {
+  return fs.readFileSync(path.join(root, "backend/scripts/order-number-counter.sql"), "utf8")
+    .split(/;\s*(?:\r?\n|$)/)
+    .map((statement) => statement.split(/\r?\n/).filter((line) => !line.trim().startsWith("--")).join("\n").trim())
+    .filter(Boolean);
+}
+
 test("synthetic collisions and concurrent allocation on the isolated database", async (t) => {
+  const required = process.env.ORDER_NUMBER_SEQUENCE_REQUIRED === "1";
   if (!String(process.env.DB_NAME || "").endsWith("_seq")) {
+    if (required) throw new Error("The isolated sequence database is required");
     t.skip("isolated sequence database is required");
     return;
   }
@@ -129,6 +204,8 @@ test("synthetic collisions and concurrent allocation on the isolated database", 
     password: process.env.DB_PASSWORD,
     database: process.env.DB_NAME,
     connectionLimit: 6,
+    supportBigNumbers: true,
+    bigNumberStrings: true,
   });
   const queryPool = (sql, values) => new Promise((resolve, reject) => {
     pool.query(sql, values, (error, rows) => (error ? reject(error) : resolve(rows)));
@@ -142,8 +219,13 @@ test("synthetic collisions and concurrent allocation on the isolated database", 
       PRIMARY KEY (id),
       UNIQUE KEY uq_orders_order_number (order_number)
     ) ENGINE=InnoDB`);
-    await queryPool("INSERT INTO orders (order_number) VALUES ('GC-100'), ('5000'), ('009')");
-    await ensureOrderNumberCounter((sql, values = []) => queryPool(sql, values), { DB_NAME: process.env.DB_NAME });
+    await queryPool("INSERT INTO orders (order_number) VALUES ('GC-100'), ('5000'), ('009'), ('9007199254740993')");
+    for (const statement of migrationStatements()) await queryPool(statement);
+    const seeded = await queryPool("SELECT CAST(next_value AS CHAR) AS next_value FROM order_number_counters");
+    assert.equal(seeded[0].next_value, "9007199254740994");
+    for (const statement of migrationStatements()) await queryPool(statement);
+    const repeated = await queryPool("SELECT CAST(next_value AS CHAR) AS next_value FROM order_number_counters");
+    assert.equal(repeated[0].next_value, "9007199254740994");
     const allocate = () => new Promise((resolve, reject) => {
       pool.getConnection((error, connection) => {
         if (error) return reject(error);
@@ -178,11 +260,24 @@ test("synthetic collisions and concurrent allocation on the isolated database", 
     assert.equal(new Set(numbers).size, numbers.length);
     for (const number of numbers) {
       assert.match(number, /^[0-9]+$/);
-      assert.ok(Number(number) > 5000);
+      assert.ok(BigInt(number) > 9007199254740993n);
+      assert.notEqual(number, "009");
+      assert.notEqual(number, "9");
     }
     const rows = await queryPool("SELECT order_number FROM orders");
-    assert.equal(rows.some((row) => row.order_number === "GC-100"), true);
-    assert.equal(rows.some((row) => row.order_number === "5000"), true);
+    for (const historical of ["GC-100", "5000", "009", "9007199254740993"]) {
+      assert.equal(rows.some((row) => row.order_number === historical), true, historical);
+    }
+    await queryPool("DROP TABLE order_number_counters");
+    await assert.rejects(() => allocate(), /not initialized|doesn't exist|does not exist/);
+    await queryPool(`CREATE TABLE order_number_counters (
+      counter_name VARCHAR(32) NOT NULL,
+      next_value BIGINT UNSIGNED NOT NULL,
+      PRIMARY KEY (counter_name)
+    ) ENGINE=InnoDB`);
+    await assert.rejects(() => allocate(), /not initialized/);
+    const remaining = await queryPool("SELECT COUNT(*) AS total FROM order_number_counters");
+    assert.equal(Number(remaining[0].total), 0);
   } finally {
     await queryPool("DROP TABLE IF EXISTS orders").catch(() => {});
     await queryPool("DROP TABLE IF EXISTS order_number_counters").catch(() => {});

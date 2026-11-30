@@ -5,6 +5,8 @@
 -- Existing order numbers are not rewritten. New numbers are allocated in the
 -- application transaction from this counter, raised to one past the larger of
 -- MAX(orders.id) and the largest existing numeric order_number.
+-- If that high-water mark is already the largest BIGINT UNSIGNED, adding one
+-- fails closed in strict SQL mode instead of wrapping.
 
 CREATE TABLE IF NOT EXISTS order_number_counters (
   counter_name VARCHAR(32) NOT NULL,
