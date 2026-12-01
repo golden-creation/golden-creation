@@ -33,7 +33,8 @@ function OrderSuccess() {
           {order && (
             <div className="mx-auto mt-7 max-w-xl rounded-2xl border border-[#E8DDBF] bg-[#93c57287] p-4 text-left">
               <div className="grid gap-4 text-sm sm:grid-cols-2">
-                <Info label="Order ID" value={order.id || order.orderNumber || "-"} />
+                <Info label="Order No" value={order.sequentialOrderNo || order.sequential_order_no || "-"} />
+                <Info label="Order ID" value={order.orderNumber || order.order_number || order.id || "-"} />
                 <Info label="Status" value={order.status || "Processing"} />
                 <Info label="Total" value={formatCurrency(order.total ?? order.totalAmount ?? 0)} />
                 <Info label="COD Due" value={formatCurrency(order.codDue || 0)} />

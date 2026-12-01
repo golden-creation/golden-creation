@@ -824,6 +824,13 @@ export async function insertQuotedOrder(
     );
   }
 
+  if (["Paid", "Partially Paid", "COD Due", "Refunded"].includes(paymentStatus)) {
+    const { assignSequentialOrderNo } = await import("./sequential-order.service.js");
+    await assignSequentialOrderNo(
+      (sql, values = []) => connectionQuery(connection, sql, values),
+      orderId
+    );
+  }
   return { orderId, orderNumber, customerName };
 }
 

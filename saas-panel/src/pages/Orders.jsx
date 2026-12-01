@@ -140,6 +140,8 @@ const Orders = () => {
       return orders.filter((order) => {
         const text = `
           ${order.orderId}
+          ${order.orderNumber || ""}
+          ${order.sequentialOrderNo || ""}
           ${order.customer}
           ${order.product}
           ${order.status}
@@ -301,9 +303,8 @@ const Orders = () => {
                       className="border-b"
                     >
                       <td className="py-4 font-medium">
-                        {
-                          order.orderId
-                        }
+                        <div>{order.sequentialOrderNo || "—"}</div>
+                        <div className="text-xs text-gray-500">{order.orderNumber || order.orderId}</div>
                       </td>
 
                       <td className="py-4">

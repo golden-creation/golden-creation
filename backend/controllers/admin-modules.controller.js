@@ -1724,14 +1724,21 @@ export async function searchAdmin(req, res) {
       ),
       dbQuery(
         `
-          SELECT id, order_number AS title, customer_name AS subtitle
+          SELECT id, order_number AS title, CAST(sequential_order_no AS CHAR) AS sequential_order_no, customer_name AS subtitle
           FROM orders
           WHERE (${confirmedOrderPredicate()})
-            AND (order_number LIKE ? OR customer_name LIKE ? OR customer_email LIKE ? OR customer_phone LIKE ?)
+            AND (
+              order_number LIKE ?
+              OR CAST(sequential_order_no AS CHAR) LIKE ?
+              OR LPAD(CAST(sequential_order_no AS CHAR), 2, '0') LIKE ?
+              OR customer_name LIKE ?
+              OR customer_email LIKE ?
+              OR customer_phone LIKE ?
+            )
           ORDER BY created_at DESC
           LIMIT 6
         `,
-        [like, like, like, like]
+        [like, like, like, like, like, like]
       ),
       dbQuery(
         `
@@ -4446,6 +4453,7 @@ export async function getAdminOrderDetail(req, res) {
         SELECT
           id,
           order_number,
+          CAST(sequential_order_no AS CHAR) AS sequential_order_no,
           user_id,
           customer_name,
           customer_email,

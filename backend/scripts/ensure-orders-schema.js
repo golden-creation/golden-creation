@@ -1,6 +1,10 @@
 import "dotenv/config";
 import mysql from "mysql2/promise";
 import { refuseProductionSchemaTarget } from "./setup-safety.js";
+import {
+  backfillSequentialOrderNumbers,
+  ensureSequentialOrderSchema,
+} from "../services/sequential-order.service.js";
 
 refuseProductionSchemaTarget();
 
@@ -109,6 +113,10 @@ try {
     );
   }
 
+  const query = (sql, values = []) => connection.query(sql, values).then(([rows]) => rows);
+  await ensureSequentialOrderSchema(query);
+  const assigned = await backfillSequentialOrderNumbers(query);
+  console.log(`Sequential order numbers assigned: ${assigned.length}`);
   console.log("Orders schema is ready.");
 } finally {
   await connection.end();

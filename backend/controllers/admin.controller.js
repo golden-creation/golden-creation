@@ -883,6 +883,22 @@ export async function getAdminDashboard(
         premiumProducts,
       },
 
+      recentConfirmedOrders: ordersAvailable
+        ? orders
+            .slice()
+            .sort((left, right) => new Date(right.created_at) - new Date(left.created_at))
+            .slice(0, 5)
+            .map((order) => ({
+              id: order.id,
+              orderNumber: order.order_number,
+              sequentialOrderNo: order.sequential_order_no
+                ? String(order.sequential_order_no).padStart(2, "0")
+                : "",
+              customer: order.customer_name || "Guest Customer",
+              total: Number(order.total_amount) || 0,
+            }))
+        : [],
+
       recentProducts:
         recentProducts.map(
           (
@@ -967,6 +983,7 @@ export async function getAdminOrders(
       SELECT 
         o.id,
         o.order_number,
+        CAST(o.sequential_order_no AS CHAR) AS sequential_order_no,
         o.total_amount,
         o.payment_method,
         o.payment_status,
@@ -1000,6 +1017,7 @@ export async function getAdminOrders(
       GROUP BY
         o.id,
         o.order_number,
+        o.sequential_order_no,
         o.total_amount,
         o.payment_method,
         o.payment_status,
@@ -1025,6 +1043,10 @@ export async function getAdminOrders(
           orderId:
             order.order_number ||
             `ORD-${order.id}`,
+          orderNumber: order.order_number || "",
+          sequentialOrderNo: order.sequential_order_no
+            ? String(order.sequential_order_no).padStart(2, "0")
+            : "",
 
           customer:
             order.customer_name ||

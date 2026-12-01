@@ -412,6 +412,7 @@ export async function downloadOrderInvoice(req, res) {
         SELECT
           o.id,
           o.order_number,
+          CAST(o.sequential_order_no AS CHAR) AS sequential_order_no,
           o.customer_name,
           o.customer_email,
           o.customer_phone,
@@ -578,6 +579,7 @@ export async function getCustomerOrders(req, res) {
         SELECT
           o.id,
           o.order_number,
+          CAST(o.sequential_order_no AS CHAR) AS sequential_order_no,
           o.customer_name,
           o.customer_email,
           o.customer_phone,
@@ -637,6 +639,10 @@ export async function getCustomerOrders(req, res) {
       if (!ordersById.has(row.id)) {
         ordersById.set(row.id, {
           id: row.order_number,
+          orderNumber: row.order_number,
+          sequentialOrderNo: row.sequential_order_no
+            ? String(row.sequential_order_no).padStart(2, "0")
+            : "",
           createdAt: row.created_at,
           status: row.order_status,
           trackingUrl: row.tracking_url || "",

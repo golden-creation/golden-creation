@@ -232,6 +232,10 @@ export async function createCodOrder(payload) {
 function codOrderResponse(order, payload, quote) {
   return {
     id: order.order_number,
+    orderNumber: order.order_number,
+    sequentialOrderNo: order.sequential_order_no
+      ? String(order.sequential_order_no).padStart(2, "0")
+      : "",
     databaseId: order.id,
     createdAt: order.created_at || new Date().toISOString(),
     status: order.order_status,
@@ -465,6 +469,11 @@ async function finalizePayment({
     const order = rows[0];
     if (!order) throw new Error("Application order not found");
     if (["Paid", "Partially Paid"].includes(order.payment_status)) {
+      const { assignSequentialOrderNo } = await import("../services/sequential-order.service.js");
+      await assignSequentialOrderNo(
+        (sql, values = []) => connectionQuery(connection, sql, values),
+        order.id
+      );
       await commit(connection);
       return order;
     }
@@ -535,6 +544,11 @@ async function finalizePayment({
       ]
     );
     await calculateOrderCommission(order.id, connection);
+    const { assignSequentialOrderNo } = await import("../services/sequential-order.service.js");
+    await assignSequentialOrderNo(
+      (sql, values = []) => connectionQuery(connection, sql, values),
+      order.id
+    );
     await commit(connection);
     committed = true;
     const updatedRows = await dbQuery("SELECT * FROM orders WHERE id = ?", [order.id]);

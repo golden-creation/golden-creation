@@ -1815,7 +1815,7 @@ export async function exportAdminXlsx(req, res) {
       return sendWorkbook(res, `${type}.xlsx`, "Products", [["ID", "id"], ["SKU", "sku"], ["Name", "name", 34], ["Category", "category_name"], ["Brand", "brand_name"], ["Stock", "stock_on_hand"], ["Reorder Level", "reorder_level"], ["Status", "status"]], rows);
     }
     const maps = {
-      orders: ["orders", "Orders", [["Order", "order_number"], ["Customer", "customer_name"], ["Email", "customer_email"], ["Phone", "customer_phone"], ["Amount", "total_amount"], ["Status", "order_status"], ["Tracking URL", "tracking_url", 36], ["Created", "created_at"]]],
+      orders: ["orders", "Orders", [["Sequential No", "sequential_order_no"], ["Order", "order_number"], ["Customer", "customer_name"], ["Email", "customer_email"], ["Phone", "customer_phone"], ["Amount", "total_amount"], ["Status", "order_status"], ["Tracking URL", "tracking_url", 36], ["Created", "created_at"]]],
       bills: ["manual_bills", "Bills", [["Bill", "bill_number"], ["Customer", "customer_name"], ["Email", "customer_email"], ["Amount", "total_amount"], ["Status", "status"], ["Created", "created_at"]]],
       customers: ["users", "Customers", [["ID", "id"], ["Name", "name"], ["Email", "email"], ["Phone", "phone"], ["Verified", "is_verified"], ["Created", "created_at"]]],
       "free-pen-registrations": ["free_pen_registrations", "Free Pen", [["Registration", "id"], ["Customer", "user_id"], ["Name", "full_name"], ["Email", "email_normalized"], ["Mobile", "phone_e164"], ["Email Verified", "email_verified"], ["Mobile Verified", "phone_verified"], ["Source", "source"], ["Reward", "reward_status"], ["Registered", "created_at"]]],
@@ -1832,6 +1832,11 @@ export async function exportAdminXlsx(req, res) {
     const [table, sheet, columns] = config;
     const ids = clean(req.query.ids).split(",").map(number).filter(Boolean);
     const rows = await dbQuery(`SELECT * FROM ${table}${ids.length ? " WHERE id IN (?)" : ""} ORDER BY id DESC`, ids.length ? [ids] : []);
+    if (type === "orders") {
+      rows.forEach((row) => {
+        row.sequential_order_no = row.sequential_order_no == null ? "" : String(row.sequential_order_no).padStart(2, "0");
+      });
+    }
     return sendWorkbook(res, `${type}.xlsx`, sheet, columns, rows);
   } catch (error) {
     respondError(res, error, "Failed to export workbook");

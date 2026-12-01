@@ -47,6 +47,8 @@ function ConnectedOrders() {
     const matchesSearch =
       !query ||
       order.id.toLowerCase().includes(query) ||
+      String(order.orderNumber || "").toLowerCase().includes(query) ||
+      String(order.sequentialOrderNo || "").toLowerCase().includes(query) ||
       order.items.some((item) => item.name.toLowerCase().includes(query));
 
     return matchesTab && matchesSearch;
@@ -181,8 +183,9 @@ function ConnectedOrders() {
                 <div className="mb-4 flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
                   <div className="flex flex-wrap gap-6 text-[11px] text-gray-500">
                     <div>
-                      <p>ORDER ID</p>
-                      <p className="font-medium text-black">{order.id}</p>
+                      <p>ORDER NO</p>
+                      <p className="font-medium text-black">{order.sequentialOrderNo || "—"}</p>
+                      <p className="text-[10px] text-gray-400">{order.orderNumber || order.id}</p>
                     </div>
                     <div>
                       <p>PLACED ON</p>

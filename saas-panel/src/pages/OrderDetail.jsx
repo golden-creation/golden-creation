@@ -131,7 +131,8 @@ function OrderDetail() {
       <div className="mb-6 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
         <div>
           <p className="text-xs text-gray-500">ORDER DETAIL</p>
-          <h1 className="text-2xl font-semibold">{order.order_number}</h1>
+          <h1 className="text-2xl font-semibold">{order.sequential_order_no ? String(order.sequential_order_no).padStart(2, "0") : order.order_number}</h1>
+          <p className="text-sm text-gray-500">Order number {order.order_number}</p>
           <p className="text-sm text-gray-500">
             {new Date(order.created_at).toLocaleString("en-IN")}
           </p>
