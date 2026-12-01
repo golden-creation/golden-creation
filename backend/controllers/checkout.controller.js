@@ -18,7 +18,7 @@ import {
   sendPaymentSuccessEmail,
 } from "../services/email.service.js";
 import { razorpayAmountPaise } from "../services/checkout-totals.js";
-import { planCapturedPayment } from "../services/payment-finalizer.js";
+import { applyCapturedPayment } from "../services/payment-finalizer.js";
 import { sendIncompletePaymentReminders } from "../services/payment-reminder.service.js";
 import { buildPaymentPlan } from "../services/payment-policy.js";
 import { normalizeCartItems } from "../services/commerce.service.js";
@@ -468,92 +468,32 @@ async function finalizePayment({
   let committed = false;
   try {
     await beginTransaction(connection);
-    const rows = await connectionQuery(
-      connection,
-      "SELECT * FROM orders WHERE razorpay_order_id = ? FOR UPDATE",
-      [providerOrderId]
-    );
-    const order = rows[0];
-    const plan = planCapturedPayment({ order, providerOrderId, providerPaymentId, amount, payload });
-    if (plan.action === "reject") throw new Error(plan.message);
-    if (plan.action === "already_paid") {
-      if (plan.allocateSequential) {
-        const { assignSequentialOrderNo } = await import("../services/sequential-order.service.js");
-        await assignSequentialOrderNo(
-          (sql, values = []) => connectionQuery(connection, sql, values),
-          order.id
-        );
-      }
-      await commit(connection);
-      return order;
-    }
-    if (plan.action === "flag_manual") {
-      const existing = await connectionQuery(
-        connection,
-        `SELECT id FROM payment_transactions
-          WHERE order_id = ? AND event_type = 'payment.reconciliation' AND provider_payment_id = ?
-          LIMIT 1`,
-        [order.id, providerPaymentId || ""]
-      );
-      if (!existing.length) {
-        await connectionQuery(
-          connection,
-          `INSERT INTO payment_transactions
-            (order_id, provider, provider_order_id, provider_payment_id, event_type, status, amount, payload_json)
-           VALUES (?, 'Razorpay', ?, ?, 'payment.reconciliation', 'Received', ?, ?)`,
-          [
-            order.id,
-            providerOrderId,
-            providerPaymentId,
-            amount,
-            JSON.stringify(payload || {}),
-          ]
-        );
-      }
+    const query = (sql, values = []) => connectionQuery(connection, sql, values);
+    const result = await applyCapturedPayment(query, {
+      providerOrderId,
+      providerPaymentId,
+      amount,
+      payload,
+      eventType,
+    });
+    if (result.flagged) {
       await commit(connection);
       committed = true;
-      const error = new Error(plan.message);
+      const error = new Error(result.plan.message);
       error.statusCode = 409;
       error.code = "PAYMENT_RECONCILIATION";
       throw error;
     }
-    await connectionQuery(
-      connection,
-      `UPDATE orders
-          SET payment_status = ?,
-              amount_paid = ?,
-              razorpay_payment_id = ?,
-              payment_completed_at = NOW(),
-              payment_expires_at = NULL
-              ${plan.preserveFulfilment ? "" : ", order_status = 'Processing'"}
-        WHERE id = ?`,
-      [plan.paymentStatus, plan.amount, providerPaymentId, order.id]
-    );
-    await connectionQuery(
-      connection,
-      `INSERT IGNORE INTO payment_transactions
-        (order_id, provider, provider_order_id, provider_payment_id, event_type, status, amount, payload_json)
-       VALUES (?, 'Razorpay', ?, ?, ?, 'Paid', ?, ?)`,
-      [
-        order.id,
-        providerOrderId,
-        providerPaymentId,
-        eventType,
-        plan.amount,
-        JSON.stringify(payload || {}),
-      ]
-    );
-    await calculateOrderCommission(order.id, connection);
-    const { assignSequentialOrderNo } = await import("../services/sequential-order.service.js");
-    await assignSequentialOrderNo(
-      (sql, values = []) => connectionQuery(connection, sql, values),
-      order.id
-    );
+    if (result.plan.action === "already_paid") {
+      await commit(connection);
+      return result.order;
+    }
+    await calculateOrderCommission(result.order.id, connection);
     await commit(connection);
     committed = true;
-    const updatedRows = await dbQuery("SELECT * FROM orders WHERE id = ?", [order.id]);
-    if (plan.notifyFulfilment) await notifyOrder(updatedRows[0]);
-    if (!plan.preserveFulfilment && cleanString(updatedRows[0]?.customer_email)) {
+    const updatedRows = await dbQuery("SELECT * FROM orders WHERE id = ?", [result.order.id]);
+    if (result.plan.notifyFulfilment) await notifyOrder(updatedRows[0]);
+    if (!result.plan.preserveFulfilment && cleanString(updatedRows[0]?.customer_email)) {
       void sendPaymentSuccessEmail(updatedRows[0]).catch((error) => {
         console.error(`Payment email failed for ${updatedRows[0].order_number}:`, error.message);
       });

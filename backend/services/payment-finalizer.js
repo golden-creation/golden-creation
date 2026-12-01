@@ -1,4 +1,5 @@
 import { razorpayAmountPaise } from "./checkout-totals.js";
+import { assignSequentialOrderNo } from "./sequential-order.service.js";
 
 const ADVANCED_FULFILMENT = new Set(["Shipped", "Dispatched", "In Transit", "Delivered"]);
 
@@ -84,4 +85,65 @@ export function planCapturedPayment({
     paymentStatus,
     amount: expected,
   };
+}
+
+export async function applyCapturedPayment(query, input) {
+  const rows = await query(
+    "SELECT * FROM orders WHERE razorpay_order_id = ? FOR UPDATE",
+    [input.providerOrderId]
+  );
+  const order = rows[0];
+  const plan = planCapturedPayment({
+    order,
+    providerOrderId: input.providerOrderId,
+    providerPaymentId: input.providerPaymentId,
+    amount: input.amount,
+    payload: input.payload,
+  });
+  if (plan.action === "reject") {
+    const error = new Error(plan.message);
+    error.code = "PAYMENT_REJECTED";
+    throw error;
+  }
+  if (plan.action === "already_paid") {
+    if (plan.allocateSequential) await assignSequentialOrderNo(query, order.id);
+    return { plan, order };
+  }
+  if (plan.action === "flag_manual") {
+    const existing = await query(
+      `SELECT id FROM payment_transactions
+        WHERE order_id = ? AND event_type = 'payment.reconciliation' AND provider_payment_id = ?
+        LIMIT 1`,
+      [order.id, input.providerPaymentId || ""]
+    );
+    if (!existing.length) {
+      await query(
+        `INSERT INTO payment_transactions
+          (order_id, provider, provider_order_id, provider_payment_id, event_type, status, amount, payload_json)
+         VALUES (?, 'Razorpay', ?, ?, 'payment.reconciliation', 'Received', ?, ?)`,
+        [order.id, input.providerOrderId, input.providerPaymentId, input.amount, JSON.stringify(input.payload || {})]
+      );
+    }
+    return { plan, order, flagged: true };
+  }
+  await query(
+    `UPDATE orders
+        SET payment_status = ?,
+            amount_paid = ?,
+            razorpay_payment_id = ?,
+            payment_completed_at = NOW(),
+            payment_expires_at = NULL
+            ${plan.preserveFulfilment ? "" : ", order_status = 'Processing'"}
+      WHERE id = ?`,
+    [plan.paymentStatus, plan.amount, input.providerPaymentId, order.id]
+  );
+  await query(
+    `INSERT IGNORE INTO payment_transactions
+      (order_id, provider, provider_order_id, provider_payment_id, event_type, status, amount, payload_json)
+     VALUES (?, 'Razorpay', ?, ?, ?, 'Paid', ?, ?)`,
+    [order.id, input.providerOrderId, input.providerPaymentId, input.eventType, plan.amount, JSON.stringify(input.payload || {})]
+  );
+  await assignSequentialOrderNo(query, order.id);
+  const updated = await query("SELECT * FROM orders WHERE id = ?", [order.id]);
+  return { plan, order: updated[0] };
 }
