@@ -174,6 +174,7 @@ function App() {
               <Route path="/orders/new" element={guarded("orders", <CreateOrder />)} />
               <Route path="/orders/:id" element={guarded("orders", <OrderDetail />)} />
               <Route path="/product" element={guarded("products", <ProductManagement />)} />
+              <Route path="/products" element={guarded("products", <ProductManagement />)} />
               <Route path="/brands" element={guarded("brands", <BrandManagement />)} />
               <Route path="/brands/new" element={guarded("brands", <BrandForm />)} />
               <Route path="/brands/:id" element={guarded("brands", <BrandForm />)} />

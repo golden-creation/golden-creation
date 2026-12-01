@@ -16,6 +16,7 @@ import toggleIcon from "../assets/toggle.png";
 import infoIcon from "../assets/information (2).png";
 import { apiRequest } from "../lib/api";
 import { createAdminTag, getAdminTags, uploadAdminMedia, deleteAdminMedia } from "../lib/adminApi";
+import { appendGalleryImages, uploadProductImageBatch } from "../lib/productImageBatch";
 import { useNavigate } from "react-router-dom";
 import RemoteLookup from "../components/RemoteLookup";
 import ProductVariantEditor, {
@@ -80,7 +81,7 @@ const AddProduct = () => {
 
   const showToast = (message) => {
     setToast(message);
-    setTimeout(() => setToast(""), 2500);
+    setTimeout(() => setToast(""), message.includes("\n") ? 6000 : 2500);
   };
 
   const updateField = (field, value) => {
@@ -88,17 +89,22 @@ const AddProduct = () => {
   };
 
   const uploadImageFiles = async (fileList) => {
-    const files = Array.from(fileList || []).filter((file) => /^image\//i.test(file.type));
+    const files = Array.from(fileList || []);
     if (!files.length) return;
     setUploading(true);
     try {
-      for (const file of files) {
-        const media = await uploadAdminMedia(file, "products");
-        setImages((current) => [...current, { ...media, altText: form.name }]);
+      const result = await uploadProductImageBatch(files, {
+        existing: images,
+        upload: (file) => uploadAdminMedia(file, "products"),
+        removeNewUpload: (key) => deleteAdminMedia(key),
+      });
+      if (result.uploaded.length) {
+        setImages((current) => appendGalleryImages(current, result.uploaded.map((media) => ({
+          ...media,
+          altText: form.name,
+        }))).images);
       }
-      showToast("Product media uploaded");
-    } catch (error) {
-      showToast(error.message || "Unable to upload product media");
+      showToast([result.summary, ...result.errors].join("\n"));
     } finally {
       setUploading(false);
     }
@@ -208,7 +214,7 @@ const AddProduct = () => {
         onConfirm={handleSave}
         onDiscard={() => setConfirmSave(false)}
       />
-      {toast && <div className="fixed top-5 right-5 bg-black text-white px-4 py-2 rounded-lg shadow-lg z-50 text-sm">{toast}</div>}
+      {toast && <div className="fixed top-5 right-5 bg-black text-white px-4 py-2 rounded-lg shadow-lg z-50 text-sm whitespace-pre-line">{toast}</div>}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
         <h1 className="text-xl md:text-2xl font-semibold">Add New Product</h1>
         <div className="flex flex-col sm:flex-row gap-3">
