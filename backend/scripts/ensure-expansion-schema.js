@@ -21,6 +21,24 @@ export async function ensureExpansionSchema({
   await addColumnIfMissing("admin_notifications", "dedupe_key", "dedupe_key VARCHAR(190) NULL");
 
   await db.query(`
+    CREATE TABLE IF NOT EXISTS staff_attendance (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      admin_id INT NOT NULL,
+      attendance_date DATE NOT NULL,
+      status VARCHAR(40) NOT NULL DEFAULT 'Present',
+      check_in TIME NULL,
+      check_out TIME NULL,
+      remarks TEXT NULL,
+      marked_by INT NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      UNIQUE KEY uniq_staff_attendance (admin_id, attendance_date),
+      INDEX idx_staff_attendance_date (attendance_date),
+      INDEX idx_staff_attendance_admin (admin_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
+  await db.query(`
     CREATE TABLE IF NOT EXISTS store_products (
       id INT AUTO_INCREMENT PRIMARY KEY,
       sku VARCHAR(80) NOT NULL UNIQUE,

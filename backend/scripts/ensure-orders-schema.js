@@ -57,6 +57,58 @@ try {
     )
   `);
 
+  await connection.query(`
+    CREATE TABLE IF NOT EXISTS checkout_attempts (
+      id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+      idempotency_key VARCHAR(80) NOT NULL,
+      payload_hash CHAR(64) NOT NULL,
+      status VARCHAR(30) NOT NULL,
+      order_id INT NULL,
+      order_number VARCHAR(40) NULL,
+      response_json LONGTEXT NULL,
+      error_message VARCHAR(500) NULL,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      PRIMARY KEY (id),
+      UNIQUE KEY uq_checkout_attempt_key (idempotency_key),
+      KEY idx_checkout_attempt_order (order_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
+  const [attemptColumn] = await connection.query(
+    `SELECT COLUMN_NAME
+       FROM information_schema.COLUMNS
+      WHERE TABLE_SCHEMA = DATABASE()
+        AND TABLE_NAME = 'orders'
+        AND COLUMN_NAME = 'checkout_attempt_id'`
+  );
+  if (!attemptColumn.length) {
+    const [snapshot] = await connection.query(
+      `SELECT COLUMN_NAME
+         FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE()
+          AND TABLE_NAME = 'orders'
+          AND COLUMN_NAME = 'quote_snapshot'`
+    );
+    const placement = snapshot.length ? " AFTER quote_snapshot" : "";
+    await connection.query(
+      `ALTER TABLE orders ADD COLUMN checkout_attempt_id BIGINT UNSIGNED NULL${placement}`
+    );
+  }
+  const [attemptIndex] = await connection.query(
+    `SELECT INDEX_NAME
+       FROM information_schema.STATISTICS
+      WHERE TABLE_SCHEMA = DATABASE()
+        AND TABLE_NAME = 'orders'
+        AND INDEX_NAME = 'uq_orders_checkout_attempt'
+      LIMIT 1`
+  );
+  if (!attemptIndex.length) {
+    await connection.query(
+      "ALTER TABLE orders ADD UNIQUE KEY uq_orders_checkout_attempt (checkout_attempt_id)"
+    );
+  }
+
   console.log("Orders schema is ready.");
 } finally {
   await connection.end();

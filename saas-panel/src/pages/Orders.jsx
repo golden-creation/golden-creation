@@ -25,6 +25,7 @@ const Orders = () => {
 
   const [search, setSearch] =
     useState("");
+  const [lifecycle, setLifecycle] = useState("confirmed");
 
   const [metrics, setMetrics] =
     useState({
@@ -43,7 +44,7 @@ const Orders = () => {
 
   useEffect(() => {
     fetchOrders();
-  }, []);
+  }, [lifecycle]);
 
   const fetchOrders = async () => {
     try {
@@ -51,7 +52,7 @@ const Orders = () => {
       setMessage("");
 
       const response =
-        await getAdminOrders();
+        await getAdminOrders(lifecycle);
 
       setOrders(response.orders || []);
 
@@ -156,6 +157,20 @@ const Orders = () => {
 
       <div className="mb-8 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
         <div>
+          <label className="text-sm font-medium text-slate-600">
+            Order view
+            <select
+              className="ml-2 rounded border border-slate-300 px-2 py-1"
+              value={lifecycle}
+              onChange={(event) => setLifecycle(event.target.value)}
+            >
+              <option value="confirmed">Confirmed</option>
+              <option value="pending">Pending</option>
+              <option value="cancelled">Cancelled</option>
+              <option value="failed">Failed</option>
+              <option value="all">All</option>
+            </select>
+          </label>
           <h1 className="text-3xl font-bold">
             Order Management
           </h1>

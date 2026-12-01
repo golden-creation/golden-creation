@@ -6,6 +6,19 @@ import { sendEmailOtp } from "../services/email.service.js";
 import { sendOtpSms } from "../services/sms.service.js";
 import { confirmedOrderPredicate } from "../services/payment-policy.js";
 
+function orderLifecycleWhere(value) {
+  const lifecycle = String(value || "confirmed").trim().toLowerCase();
+  if (lifecycle === "pending") {
+    return `NOT (${confirmedOrderPredicate("o")}) AND o.order_status NOT IN ('Cancelled', 'Failed', 'Payment Failed')`;
+  }
+  if (lifecycle === "cancelled") return "o.order_status = 'Cancelled'";
+  if (lifecycle === "failed") {
+    return "(o.order_status IN ('Failed', 'Payment Failed') OR o.payment_status = 'Failed')";
+  }
+  if (lifecycle === "all") return "1=1";
+  return confirmedOrderPredicate("o");
+}
+
 import {
   getMockAdminProfile,
   getMockBillingActivity,
@@ -946,7 +959,7 @@ export async function getAdminDashboard(
 /* ORDERS */
 
 export async function getAdminOrders(
-  _req,
+  req,
   res
 ) {
   try {
@@ -982,7 +995,7 @@ export async function getAdminOrders(
       LEFT JOIN products p
       ON oi.product_id = p.id
 
-      WHERE ${confirmedOrderPredicate("o")}
+      WHERE ${orderLifecycleWhere(req.query?.lifecycle)}
 
       GROUP BY
         o.id,

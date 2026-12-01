@@ -6,10 +6,11 @@ export async function getAdminDashboard() {
   );
 }
 
-export async function getAdminOrders() {
-  return apiRequest(
-    "/admin/orders"
-  );
+export async function getAdminOrders(lifecycle = "confirmed") {
+  const params = new URLSearchParams();
+  if (lifecycle && lifecycle !== "confirmed") params.set("lifecycle", lifecycle);
+  const query = params.toString();
+  return apiRequest(`/admin/orders${query ? `?${query}` : ""}`);
 }
 
 export async function getAdminStaff() {
