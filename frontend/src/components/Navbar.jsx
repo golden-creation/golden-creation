@@ -419,12 +419,16 @@ const Navbar = () => {
               </button>
             )}
 
-            <img
-              src={menuIcon}
+            <button
+              type="button"
+              className="inline-flex h-10 w-10 items-center justify-center rounded-lg lg:hidden"
+              aria-label={open ? "Close menu" : "Open menu"}
+              aria-expanded={open}
+              aria-controls="mobile-store-menu"
               onClick={() => setOpen(!open)}
-              className="h-7 w-7 cursor-pointer md:hidden"
-              alt="Menu"
-            />
+            >
+              <img src={menuIcon} alt="" className="h-7 w-7" />
+            </button>
           </div>
         </div>
 
@@ -461,7 +465,7 @@ const Navbar = () => {
         </div>
 
         {open && (
-          <div className="mx-auto mt-3 flex max-w-7xl flex-col gap-2 rounded-2xl border border-gray-100 bg-[#93c57287] p-3 md:hidden">
+          <div id="mobile-store-menu" className="mx-auto mt-3 flex max-w-7xl flex-col gap-2 rounded-2xl border border-gray-100 bg-[#93c57287] p-3 lg:hidden">
             {menuState === "loading" && <p className="px-3 py-2 text-sm">Loading menu…</p>}
             {menuState === "empty" && <p className="px-3 py-2 text-sm">No menu items are published.</p>}
             {menuState === "error" && <p className="px-3 py-2 text-sm">Menu could not be loaded.</p>}
@@ -497,7 +501,7 @@ const Navbar = () => {
 
       {/* SECONDARY MENU */}
 
-      <div className="relative z-[3000] hidden border-t border-[#d39a4a] bg-[#1B332F] px-2 shadow-sm md:block lg:px-4">
+      <div className="relative z-[3000] hidden border-t border-[#d39a4a] bg-[#1B332F] px-2 shadow-sm lg:block lg:px-4">
         <div className="flex w-full flex-wrap items-center gap-1 overflow-visible px-1 py-2">
           {menuState === "loading" && (
             <p className="px-3 py-2 text-sm text-[#F6E7C1]">Loading menu…</p>
@@ -534,6 +538,12 @@ function DesktopMenuItem({
   const hasChildren = Array.isArray(item.children) && item.children.length > 0;
   const isOpen = activeMenuId === item.id;
   const scrollableMenu = item.mega_menu || isBrandMenuItem(item) || item.children?.length > 12;
+  const menuPanelRef = useRef(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    menuPanelRef.current?.querySelector("[role='menuitem']")?.focus();
+  }, [isOpen]);
 
   return (
     <div
@@ -545,6 +555,7 @@ function DesktopMenuItem({
         if (event.key === "ArrowDown" && hasChildren) {
           event.preventDefault();
           onActivate(item.id);
+          menuPanelRef.current?.querySelector("[role='menuitem']")?.focus();
         }
       }}
     >
@@ -561,7 +572,7 @@ function DesktopMenuItem({
       </button>
 
       {hasChildren && isOpen && (
-        <div className={`z-[3001] rounded-xl bg-white p-4 text-[#242414] shadow-2xl ring-1 ring-black/5 ${item.mega_menu ? "fixed inset-x-4 top-28 grid max-h-[72vh] grid-cols-2 gap-4 overflow-y-auto overscroll-contain md:grid-cols-[1fr_210px] lg:inset-x-8" : scrollableMenu ? "absolute left-0 top-full max-h-[72vh] min-w-64 overflow-y-auto overscroll-contain" : "absolute left-0 top-full w-64"}`}>
+        <div ref={menuPanelRef} className={`z-[3001] rounded-xl bg-white p-4 text-[#242414] shadow-2xl ring-1 ring-black/5 ${item.mega_menu ? "fixed inset-x-4 top-28 grid max-h-[72vh] grid-cols-2 gap-4 overflow-y-auto overscroll-contain md:grid-cols-[1fr_210px] lg:inset-x-8" : scrollableMenu ? "absolute left-0 top-full max-h-[72vh] min-w-64 overflow-y-auto overscroll-contain" : "absolute left-0 top-full w-64"}`}>
           <div className={item.mega_menu ? "grid grid-cols-2 gap-2 lg:grid-cols-3 xl:grid-cols-4" : "space-y-1"} role="menu">
             {item.children.map((child) => (
               <MenuBranch key={child.id} item={child} onNavigate={onNavigate} />
