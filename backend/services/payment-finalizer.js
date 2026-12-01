@@ -59,6 +59,10 @@ export function planCapturedPayment({
 
   const preserveFulfilment = ADVANCED_FULFILMENT.has(order.order_status);
   if (["Paid", "Partially Paid"].includes(order.payment_status)) {
+    const recordedPaymentId = clean(order.razorpay_payment_id);
+    if (recordedPaymentId && recordedPaymentId !== paymentId) {
+      return { ...base, action: "reject", message: "Provider payment id does not match the recorded payment" };
+    }
     return {
       ...base,
       action: "already_paid",

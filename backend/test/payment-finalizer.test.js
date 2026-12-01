@@ -128,6 +128,26 @@ test("amount, currency, and provider identity mismatches are rejected", () => {
   }).action, "reject");
 });
 
+test("a different provider payment id cannot reuse an already paid order", () => {
+  for (const paymentStatus of ["Paid", "Partially Paid"]) {
+    const plan = planCapturedPayment({
+      order: order({
+        payment_status: paymentStatus,
+        razorpay_payment_id: "pay_recorded",
+        amount_paid: paymentStatus === "Paid" ? 100 : 20,
+        cod_due: paymentStatus === "Paid" ? 0 : 80,
+        sequential_order_no: 9,
+      }),
+      ...captured({ id: "pay_other" }),
+      providerPaymentId: "pay_other",
+    });
+    assert.equal(plan.action, "reject");
+    assert.equal(plan.message, "Provider payment id does not match the recorded payment");
+    assert.equal(plan.allocateSequential, false);
+    assert.equal(plan.deductStock, false);
+  }
+});
+
 test("an existing sequential number is preserved and stock is never part of the plan", () => {
   const plan = planCapturedPayment({
     order: order({ sequential_order_no: 7, order_status: "Delivered", total_amount: 2400 }),

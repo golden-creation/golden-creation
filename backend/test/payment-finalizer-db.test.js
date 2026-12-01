@@ -98,6 +98,10 @@ test("synthetic orders 33 and 42 record payment without reopening fulfilment or 
   assert.equal(delivered.plan.preserveFulfilment, true);
   const repeat = await withTransaction(pool, (query) => applyCapturedPayment(query, captured("order_33", "pay_33", 2400)));
   assert.equal(repeat.plan.action, "already_paid");
+  await assert.rejects(
+    () => withTransaction(pool, (query) => applyCapturedPayment(query, captured("order_33", "pay_other", 2400))),
+    (error) => error.code === "PAYMENT_REJECTED"
+  );
 
   const partial = await withTransaction(pool, (query) => applyCapturedPayment(query, captured("order_42", "pay_42", 139.5)));
   assert.equal(partial.plan.paymentStatus, "Partially Paid");
