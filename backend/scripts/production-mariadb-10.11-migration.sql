@@ -94,9 +94,11 @@ PREPARE sequential_index_stmt FROM @sequential_index_sql;
 EXECUTE sequential_index_stmt;
 DEALLOCATE PREPARE sequential_index_stmt;
 
--- Number confirmed payments that do not yet have a number, including orders
--- that were confirmed and later cancelled or refunded. Pending, failed, and
--- payment-failed orders stay unnumbered. Existing numbers are not changed.
+-- Number confirmed payments that do not yet have a number. A cancelled order
+-- is numbered only when payment history shows it was confirmed first:
+-- Refunded status, payment_completed_at, or a Paid, Refunded, or Captured
+-- payment_transactions row. Pending, failed, and payment-failed orders stay
+-- unnumbered. Existing numbers and a higher counter are not changed.
 SET @sequential_floor := (
   SELECT COALESCE(MAX(sequential_order_no), 0) FROM orders
 );
@@ -108,6 +110,17 @@ JOIN (
   WHERE sequential_order_no IS NULL
     AND payment_status IN ('Paid', 'Partially Paid', 'COD Due', 'Refunded')
     AND order_status NOT IN ('Failed', 'Payment Failed')
+    AND (
+      order_status <> 'Cancelled'
+      OR payment_status = 'Refunded'
+      OR payment_completed_at IS NOT NULL
+      OR EXISTS (
+        SELECT 1
+          FROM payment_transactions AS evidence
+         WHERE evidence.order_id = orders.id
+           AND evidence.status IN ('Paid', 'Refunded', 'Captured')
+      )
+    )
 ) AS ranked ON ranked.id = target.id
 SET target.sequential_order_no = ranked.assigned_no;
 

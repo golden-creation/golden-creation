@@ -34,6 +34,11 @@ import {
   calculateOrderCommission,
   captureOrderAttribution,
 } from "../services/referral-affiliate.service.js";
+import {
+  reconcileStoredWebhookEvents,
+  recoverWebhookEvent,
+  webhookEventDecision,
+} from "../services/payment-webhook-recovery.js";
 
 function cleanString(value) {
   return String(value || "").trim();
@@ -647,7 +652,35 @@ export async function razorpayWebhook(req, res) {
        VALUES ('Razorpay', ?, ?, ?)`,
       [eventId, cleanString(event.event), rawBody.toString("utf8")]
     );
-    if (!result.affectedRows) return res.json({ received: true, duplicate: true });
+    if (!result.affectedRows) {
+      const existing = await dbQuery(
+        `SELECT id, event_id, status, payload_json
+           FROM payment_webhook_events
+          WHERE provider = 'Razorpay' AND event_id = ?
+          LIMIT 1`,
+        [eventId]
+      );
+      const stored = existing[0];
+      if (!stored || webhookEventDecision(stored.status) === "duplicate") {
+        return res.json({ received: true, duplicate: true });
+      }
+      const outcome = await recoverWebhookEvent(stored, {
+        fetchPayment: (paymentId) => callRazorpay(`/payments/${encodeURIComponent(paymentId)}`),
+        finalize: finalizePayment,
+        mark: async (target, status, errorMessage) => {
+          await dbQuery(
+            `UPDATE payment_webhook_events
+                SET status = ?, error_message = ?, processed_at = NOW()
+              WHERE id = ? AND status IN ('Failed', 'Received')`,
+            [status, errorMessage, target.id]
+          );
+        },
+      });
+      if (outcome.outcome === "unverified" || outcome.outcome === "failed" || outcome.outcome === "invalid") {
+        return res.status(409).json({ received: true, reconciled: false, outcome: outcome.outcome });
+      }
+      return res.json({ received: true, reconciled: true, outcome: outcome.outcome });
+    }
 
     const payment = event.payload?.payment?.entity;
     if (["payment.captured", "order.paid"].includes(event.event) && payment) {
@@ -685,6 +718,23 @@ export async function razorpayWebhook(req, res) {
       [error.message, eventId]
     ).catch(() => {});
     res.status(500).json({ message: "Webhook processing failed" });
+  }
+}
+
+export async function reconcileAdminPaymentWebhooks(req, res) {
+  const role = String(req.admin?.role || "").trim().toLowerCase();
+  if (role !== "super admin") {
+    return res.status(403).json({ message: "Only a Super Admin can reconcile payments" });
+  }
+  try {
+    const results = await reconcileStoredWebhookEvents({
+      query: dbQuery,
+      fetchPayment: (paymentId) => callRazorpay(`/payments/${encodeURIComponent(paymentId)}`),
+      finalize: finalizePayment,
+    });
+    res.json({ results });
+  } catch (error) {
+    res.status(500).json({ message: error.message || "Payment reconciliation failed" });
   }
 }
 
