@@ -147,6 +147,7 @@ jobs:
           cache-dependency-path: saas-panel/package-lock.json
       - run: npm ci
       - run: npm run lint
+      - run: node --test src/lib/productImageBatch.test.js
       - run: npm run build
         env:
           NODE_ENV: production
