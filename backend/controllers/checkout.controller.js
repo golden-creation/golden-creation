@@ -18,6 +18,7 @@ import {
   sendPaymentSuccessEmail,
 } from "../services/email.service.js";
 import { razorpayAmountPaise } from "../services/checkout-totals.js";
+import { planCapturedPayment } from "../services/payment-finalizer.js";
 import { sendIncompletePaymentReminders } from "../services/payment-reminder.service.js";
 import { buildPaymentPlan } from "../services/payment-policy.js";
 import { normalizeCartItems } from "../services/commerce.service.js";
@@ -473,17 +474,20 @@ async function finalizePayment({
       [providerOrderId]
     );
     const order = rows[0];
-    if (!order) throw new Error("Application order not found");
-    if (["Paid", "Partially Paid"].includes(order.payment_status)) {
-      const { assignSequentialOrderNo } = await import("../services/sequential-order.service.js");
-      await assignSequentialOrderNo(
-        (sql, values = []) => connectionQuery(connection, sql, values),
-        order.id
-      );
+    const plan = planCapturedPayment({ order, providerOrderId, providerPaymentId, amount, payload });
+    if (plan.action === "reject") throw new Error(plan.message);
+    if (plan.action === "already_paid") {
+      if (plan.allocateSequential) {
+        const { assignSequentialOrderNo } = await import("../services/sequential-order.service.js");
+        await assignSequentialOrderNo(
+          (sql, values = []) => connectionQuery(connection, sql, values),
+          order.id
+        );
+      }
       await commit(connection);
       return order;
     }
-    if (order.stock_restored_at || order.order_status === "Cancelled") {
+    if (plan.action === "flag_manual") {
       const existing = await connectionQuery(
         connection,
         `SELECT id FROM payment_transactions
@@ -508,21 +512,11 @@ async function finalizePayment({
       }
       await commit(connection);
       committed = true;
-      const error = new Error("Payment arrived after the stock hold expired and was flagged for reconciliation");
+      const error = new Error(plan.message);
       error.statusCode = 409;
       error.code = "PAYMENT_RECONCILIATION";
       throw error;
     }
-    const expected = toMoney(
-      order.payment_method === "Partial COD"
-        ? Number(order.total_amount) - Number(order.cod_due)
-        : order.total_amount
-    );
-    if (amount !== null && razorpayAmountPaise(amount) !== razorpayAmountPaise(expected)) {
-      throw new Error("Payment amount does not match the order");
-    }
-    const paymentStatus =
-      Number(order.cod_due || 0) > 0 ? "Partially Paid" : "Paid";
     await connectionQuery(
       connection,
       `UPDATE orders
@@ -530,10 +524,10 @@ async function finalizePayment({
               amount_paid = ?,
               razorpay_payment_id = ?,
               payment_completed_at = NOW(),
-              payment_expires_at = NULL,
-              order_status = 'Processing'
+              payment_expires_at = NULL
+              ${plan.preserveFulfilment ? "" : ", order_status = 'Processing'"}
         WHERE id = ?`,
-      [paymentStatus, expected, providerPaymentId, order.id]
+      [plan.paymentStatus, plan.amount, providerPaymentId, order.id]
     );
     await connectionQuery(
       connection,
@@ -545,7 +539,7 @@ async function finalizePayment({
         providerOrderId,
         providerPaymentId,
         eventType,
-        expected,
+        plan.amount,
         JSON.stringify(payload || {}),
       ]
     );
@@ -558,8 +552,8 @@ async function finalizePayment({
     await commit(connection);
     committed = true;
     const updatedRows = await dbQuery("SELECT * FROM orders WHERE id = ?", [order.id]);
-    await notifyOrder(updatedRows[0]);
-    if (cleanString(updatedRows[0]?.customer_email)) {
+    if (plan.notifyFulfilment) await notifyOrder(updatedRows[0]);
+    if (!plan.preserveFulfilment && cleanString(updatedRows[0]?.customer_email)) {
       void sendPaymentSuccessEmail(updatedRows[0]).catch((error) => {
         console.error(`Payment email failed for ${updatedRows[0].order_number}:`, error.message);
       });
