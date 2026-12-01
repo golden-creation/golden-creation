@@ -497,8 +497,8 @@ const Navbar = () => {
 
       {/* SECONDARY MENU */}
 
-      <div className="relative z-[1001] hidden border-t border-[#d39a4a] bg-[#1B332F] px-2 shadow-sm md:block lg:px-4">
-        <div className="flex w-full flex-nowrap items-center gap-1 overflow-x-auto px-1 py-2">
+      <div className="relative z-[3000] hidden border-t border-[#d39a4a] bg-[#1B332F] px-2 shadow-sm md:block lg:px-4">
+        <div className="flex w-full flex-wrap items-center gap-1 overflow-visible px-1 py-2">
           {menuState === "loading" && (
             <p className="px-3 py-2 text-sm text-[#F6E7C1]">Loading menu…</p>
           )}
@@ -540,6 +540,13 @@ function DesktopMenuItem({
       className="relative max-w-[11rem] shrink-0"
       onMouseEnter={() => hasChildren && onActivate(item.id)}
       onMouseLeave={() => hasChildren && onActivate(null)}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") onActivate(null);
+        if (event.key === "ArrowDown" && hasChildren) {
+          event.preventDefault();
+          onActivate(item.id);
+        }
+      }}
     >
       <button
         type="button"
@@ -554,18 +561,10 @@ function DesktopMenuItem({
       </button>
 
       {hasChildren && isOpen && (
-        <div className={`absolute top-full z-[1002] rounded-xl bg-white p-4 text-[#242414] shadow-2xl ring-1 ring-black/5 ${item.mega_menu ? "right-0 grid max-h-[72vh] w-[80vw] max-w-[1100px] grid-cols-[1fr_210px] gap-4 overflow-y-auto overscroll-contain" : scrollableMenu ? "left-0 max-h-[72vh] w-64 overflow-y-auto overscroll-contain" : "left-0 w-56"}`}>
-          <div className={item.mega_menu ? "grid grid-cols-2 gap-2 lg:grid-cols-3 xl:grid-cols-4" : "space-y-1"}>
+        <div className={`z-[3001] rounded-xl bg-white p-4 text-[#242414] shadow-2xl ring-1 ring-black/5 ${item.mega_menu ? "fixed inset-x-4 top-28 grid max-h-[72vh] grid-cols-2 gap-4 overflow-y-auto overscroll-contain md:grid-cols-[1fr_210px] lg:inset-x-8" : scrollableMenu ? "absolute left-0 top-full max-h-[72vh] min-w-64 overflow-y-auto overscroll-contain" : "absolute left-0 top-full w-64"}`}>
+          <div className={item.mega_menu ? "grid grid-cols-2 gap-2 lg:grid-cols-3 xl:grid-cols-4" : "space-y-1"} role="menu">
             {item.children.map((child) => (
-              <button
-                key={child.id}
-                type="button"
-                onClick={() => onNavigate(child)}
-                className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium hover:bg-[#93c57287]"
-              >
-                {child.icon && <img src={child.icon} alt="" className="h-5 w-5 rounded object-contain" />}
-                <span className="min-w-0 truncate">{child.title}</span>
-              </button>
+              <MenuBranch key={child.id} item={child} onNavigate={onNavigate} />
             ))}
           </div>
           {item.mega_menu && (
@@ -582,6 +581,30 @@ function DesktopMenuItem({
               </button>
             </div>
           )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function MenuBranch({ item, onNavigate }) {
+  const nested = Array.isArray(item.children) && item.children.length > 0;
+  return (
+    <div className="min-w-0" role="none">
+      <button
+        type="button"
+        role="menuitem"
+        onClick={() => onNavigate(item)}
+        className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium hover:bg-[#93c57287] focus:bg-[#93c57287]"
+      >
+        {item.icon && <img src={item.icon} alt="" className="h-5 w-5 rounded object-contain" />}
+        <span className="min-w-0 truncate">{item.title}</span>
+      </button>
+      {nested && (
+        <div className="ml-3 border-l border-[#E7DDC8] pl-2">
+          {item.children.map((child) => (
+            <MenuBranch key={child.id} item={child} onNavigate={onNavigate} />
+          ))}
         </div>
       )}
     </div>

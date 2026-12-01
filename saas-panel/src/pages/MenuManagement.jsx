@@ -26,6 +26,21 @@ const emptyForm = {
   visibility: "Visible",
 };
 
+function descendantMenuIds(menus, id) {
+  const blocked = new Set([Number(id)]);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    menus.forEach((menu) => {
+      if (blocked.has(Number(menu.parent_id)) && !blocked.has(Number(menu.id))) {
+        blocked.add(Number(menu.id));
+        changed = true;
+      }
+    });
+  }
+  return blocked;
+}
+
 function MenuManagement() {
   const [menus, setMenus] = useState([]);
   const [tree, setTree] = useState([]);
@@ -61,7 +76,8 @@ function MenuManagement() {
   }, []);
 
   const flatMenus = useMemo(() => flattenTree(tree), [tree]);
-  const parentOptions = menus.filter((menu) => Number(menu.id) !== Number(form.id));
+  const blockedParents = new Set(descendantMenuIds(menus, form.id));
+  const parentOptions = menus.filter((menu) => !blockedParents.has(Number(menu.id)));
   const referenceKey = form.type === "category" ? "categories" : `${form.type}s`;
   const referenceOptions = references[referenceKey] || [];
 
@@ -159,6 +175,23 @@ function MenuManagement() {
     } catch (error) {
       showToast(error.message || "Unable to save menu");
     }
+  };
+
+  const toggleVisibility = async (menu) => {
+    await updateAdminMenu(menu.id, {
+      title: menu.title,
+      type: menu.type,
+      referenceId: menu.reference_id,
+      url: menu.url,
+      icon: menu.icon,
+      image: menu.image,
+      parentId: menu.parent_id,
+      megaMenu: Boolean(menu.mega_menu),
+      sortOrder: menu.sort_order,
+      visibility: menu.visibility === "Visible" ? "Hidden" : "Visible",
+    });
+    showToast(menu.visibility === "Visible" ? "Menu item hidden" : "Menu item enabled");
+    await loadMenus();
   };
 
   const removeMenu = async (menu) => {
@@ -289,6 +322,7 @@ function MenuManagement() {
                   <div className="flex flex-wrap items-center gap-2">
                     {item.mega_menu && <span className="rounded-full bg-[#FFF4DC] px-2 py-1 text-xs text-[#7A4D18]">Mega</span>}
                     <span className={`rounded-full px-2 py-1 text-xs ${item.visibility === "Visible" ? "bg-green-100 text-green-700" : "bg-gray-100 text-gray-500"}`}>{item.visibility}</span>
+                    <button onClick={() => toggleVisibility(item)} className="rounded border px-3 py-1 text-xs">{item.visibility === "Visible" ? "Disable" : "Enable"}</button>
                     <button onClick={() => editMenu(item)} className="rounded border px-3 py-1 text-xs">Edit</button>
                     <button onClick={() => cloneMenu(item)} className="rounded border px-3 py-1 text-xs">Duplicate</button>
                     <button onClick={() => removeMenu(item)} className="rounded border border-red-200 px-3 py-1 text-xs text-red-600">Delete</button>

@@ -93,7 +93,7 @@ export function menuParentCreatesCycle(rows = [], menuId, parentId) {
   return false;
 }
 
-export function buildMenuTree(rows = []) {
+export function buildMenuTree(rows = [], { promoteOrphans = true } = {}) {
   const byId = new Map();
   const roots = [];
 
@@ -102,7 +102,7 @@ export function buildMenuTree(rows = []) {
   for (const item of byId.values()) {
     if (item.parent_id && byId.has(item.parent_id)) {
       byId.get(item.parent_id).children.push(item);
-    } else {
+    } else if (!item.parent_id || promoteOrphans) {
       roots.push(item);
     }
   }
@@ -113,6 +113,49 @@ export function buildMenuTree(rows = []) {
       .map((item) => ({ ...item, children: sortTree(item.children || []) }));
 
   return sortTree(roots);
+}
+
+export function mergeCategoryChildren(tree = [], categories = []) {
+  const active = categories.filter((category) => {
+    const status = String(category.status || "Active").trim().toLowerCase();
+    return status === "active" && !category.deleted_at;
+  });
+  const byParent = new Map();
+  for (const category of active) {
+    const parentId = Number(category.parent_id) || 0;
+    const list = byParent.get(parentId) || [];
+    list.push(category);
+    byParent.set(parentId, list);
+  }
+
+  const generated = (parentCategoryId) =>
+    (byParent.get(Number(parentCategoryId)) || [])
+      .sort((left, right) => String(left.name || left.title).localeCompare(String(right.name || right.title)))
+      .map((category) => ({
+        id: `category-${category.id}`,
+        title: category.name || category.title,
+        type: "category",
+        reference_id: Number(category.id),
+        url: `/writing-essentials?category=${category.id}`,
+        children: generated(category.id),
+      }));
+
+  const walk = (items) =>
+    items.map((item) => {
+      const manual = walk(item.children || []);
+      if (item.type !== "category" || !item.reference_id) {
+        return { ...item, children: manual };
+      }
+      const seen = new Set(
+        manual.flatMap((child) => [child.reference_id ? `id:${child.reference_id}` : "", child.url || ""].filter(Boolean))
+      );
+      const extra = generated(item.reference_id).filter(
+        (child) => !seen.has(`id:${child.reference_id}`) && !seen.has(child.url)
+      );
+      return { ...item, children: [...manual, ...extra] };
+    });
+
+  return walk(tree);
 }
 
 export async function getMenuRows({ admin = false } = {}) {

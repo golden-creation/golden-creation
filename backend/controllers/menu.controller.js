@@ -5,6 +5,7 @@ import {
 } from "../services/menu-fallback.js";
 import {
   buildMenuTree,
+  mergeCategoryChildren,
   menuParentCreatesCycle,
   cleanString,
   dbQuery,
@@ -60,8 +61,17 @@ async function logMenuActivity(req, action, detail) {
 export async function getNavbarMenus(_req, res) {
   try {
     const rows = await getMenuRows();
+    const categories = await dbQuery(
+      `SELECT id, parent_id, name, status
+         FROM categories
+        WHERE COALESCE(status, 'Active') = 'Active'`
+    );
+    const menus = mergeCategoryChildren(
+      removeBrandPenItems(buildMenuTree(rows, { promoteOrphans: false })),
+      categories
+    );
     res.set("Cache-Control", "no-store");
-    res.json({ menus: removeBrandPenItems(buildMenuTree(rows)), cached: false });
+    res.json({ menus, cached: false });
   } catch (error) {
     if (canUseDevelopmentMenuFallback() && isDatabaseUnavailable(error)) {
       console.log("Navbar is using the local development menu because MySQL is unavailable.");
