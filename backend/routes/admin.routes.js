@@ -254,7 +254,7 @@ import {
   updateAdminReferralSettings,
   updateAdminWithdrawal,
 } from "../controllers/referral-affiliate.controller.js";
-import { markCodCollected, reconcileAdminPaymentWebhooks } from "../controllers/checkout.controller.js";
+import { markCodCollected, reconcileAdminCapturedPayments, reconcileAdminPaymentWebhooks } from "../controllers/checkout.controller.js";
 import {
   decideRemovalRequest,
   getRemovalRequests,
@@ -1205,6 +1205,11 @@ router.get(
 router.post(
   "/payments/reconcile-webhooks",
   reconcileAdminPaymentWebhooks
+);
+
+router.post(
+  "/payments/reconcile-captured",
+  reconcileAdminCapturedPayments
 );
 
 router.get(

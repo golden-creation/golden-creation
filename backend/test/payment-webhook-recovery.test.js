@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   capturedPaymentIsVerified,
+  reconcileCapturedProviderPayments,
   reconcileStoredWebhookEvents,
   recoverWebhookEvent,
   webhookEventDecision,
@@ -111,4 +112,17 @@ test("reconciliation selects only failed and received events and repeats safely"
   assert.deepEqual(first.map((item) => item.outcome), ["processed"]);
   assert.deepEqual(second, []);
   assert.equal(state.find((row) => row.id === 1).status, "Processed");
+});
+
+test("a provider payment missed during downtime is applied only when Razorpay says it is captured", async () => {
+  const finalized = [];
+  const results = await reconcileCapturedProviderPayments(["pay_1", "pay_1", "pay_2", ""], {
+    fetchPayment: async (paymentId) => {
+      if (paymentId === "pay_2") return { id: "pay_2", order_id: "order_2", amount: 10000, status: "authorized" };
+      return { id: "pay_1", order_id: "order_1", amount: 10000, status: "captured" };
+    },
+    finalize: async (payment) => finalized.push(payment.providerPaymentId),
+  });
+  assert.deepEqual(finalized, ["pay_1"]);
+  assert.deepEqual(results.map((item) => item.outcome), ["processed", "unverified"]);
 });

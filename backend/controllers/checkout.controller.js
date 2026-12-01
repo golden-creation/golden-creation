@@ -35,6 +35,7 @@ import {
   captureOrderAttribution,
 } from "../services/referral-affiliate.service.js";
 import {
+  reconcileCapturedProviderPayments,
   reconcileStoredWebhookEvents,
   recoverWebhookEvent,
   webhookEventDecision,
@@ -729,6 +730,26 @@ export async function reconcileAdminPaymentWebhooks(req, res) {
   try {
     const results = await reconcileStoredWebhookEvents({
       query: dbQuery,
+      fetchPayment: (paymentId) => callRazorpay(`/payments/${encodeURIComponent(paymentId)}`),
+      finalize: finalizePayment,
+    });
+    res.json({ results });
+  } catch (error) {
+    res.status(500).json({ message: error.message || "Payment reconciliation failed" });
+  }
+}
+
+export async function reconcileAdminCapturedPayments(req, res) {
+  const role = String(req.admin?.role || "").trim().toLowerCase();
+  if (role !== "super admin") {
+    return res.status(403).json({ message: "Only a Super Admin can reconcile payments" });
+  }
+  const paymentIds = Array.isArray(req.body?.paymentIds) ? req.body.paymentIds : [];
+  if (!paymentIds.length || paymentIds.length > 100) {
+    return res.status(400).json({ message: "Provide between 1 and 100 Razorpay payment ids" });
+  }
+  try {
+    const results = await reconcileCapturedProviderPayments(paymentIds, {
       fetchPayment: (paymentId) => callRazorpay(`/payments/${encodeURIComponent(paymentId)}`),
       finalize: finalizePayment,
     });

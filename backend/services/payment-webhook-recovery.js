@@ -85,3 +85,37 @@ export async function reconcileStoredWebhookEvents({ query, fetchPayment, finali
   }
   return results;
 }
+
+export async function reconcileCapturedProviderPayments(paymentIds, { fetchPayment, finalize }) {
+  const results = [];
+  for (const paymentId of [...new Set(paymentIds.map((value) => String(value || "").trim()).filter(Boolean))]) {
+    let livePayment;
+    try {
+      livePayment = await fetchPayment(paymentId);
+    } catch (error) {
+      results.push({ paymentId, outcome: "unverified", message: error.message || "Razorpay payment lookup failed" });
+      continue;
+    }
+    if (livePayment?.status !== "captured" || !livePayment.order_id || !livePayment.id) {
+      results.push({ paymentId, outcome: "unverified" });
+      continue;
+    }
+    try {
+      await finalize({
+        providerOrderId: livePayment.order_id,
+        providerPaymentId: livePayment.id,
+        amount: Number(livePayment.amount || 0) / 100,
+        payload: livePayment,
+        eventType: "payment.reconciliation",
+      });
+      results.push({ paymentId, outcome: "processed" });
+    } catch (error) {
+      results.push({
+        paymentId,
+        outcome: error.code === "PAYMENT_RECONCILIATION" ? "flagged" : "failed",
+        message: error.message,
+      });
+    }
+  }
+  return results;
+}
