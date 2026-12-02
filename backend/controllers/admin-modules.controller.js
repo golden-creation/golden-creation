@@ -30,6 +30,7 @@ import {
   resolveImportBrand,
   resolveImportCategory,
   resolveImportProduct,
+  negativeStockMessage,
   stockColumnsFromRows,
   strictImportId,
 } from "../services/product-import.js";
@@ -1324,6 +1325,10 @@ export async function importAdminProducts(req, res) {
       if (repeatedSku) problems.push(`duplicate SKU ${repeatedSku} inside this product`);
       if (seenSku) problems.push(`duplicate SKU ${seenSku} in this import`);
       if (serialKey && seenSerials.has(serialKey)) problems.push(`duplicate serial number ${serial} in this import`);
+      for (const { row } of group.rows) {
+        const negativeStock = negativeStockMessage(row);
+        if (negativeStock) problems.push(negativeStock);
+      }
       if (productResult.error) problems.push(productResult.error);
       if (categoryResult.error) problems.push(categoryResult.error);
       if (brandResult.error) problems.push(brandResult.error);

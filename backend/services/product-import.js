@@ -35,6 +35,15 @@ export function hasImportValue(row, keys) {
   return keys.some((key) => importValue(row, [key], "") !== "");
 }
 
+export function negativeStockMessage(row) {
+  const columns = ["Busy Stock", "Warehouse Stock", "Shop Stock", "Stock"];
+  for (const column of columns) {
+    const value = importValue(row, [column], "");
+    if (value !== "" && Number(value) < 0) return `${column} cannot be negative`;
+  }
+  return "";
+}
+
 export function strictImportId(value) {
   const text = cleanString(value);
   return /^\d+$/.test(text) ? Number(text) : 0;
@@ -212,6 +221,9 @@ export async function resolveImportProduct(query, { productId = 0, sku = "", var
   const serials = uniqueSkus(serial, []);
   let serialProductId = 0;
 
+  const prdSerial = serials.find((value) => /^PRD-\d+$/i.test(value));
+  const prdId = prdSerial ? Number(prdSerial.slice(4)) : 0;
+
   if (serials.length) {
     const productSerials = await queryRows(
       query,
@@ -230,8 +242,13 @@ export async function resolveImportProduct(query, { productId = 0, sku = "", var
     if (ids.length > 1) {
       return { error: `serial number matches more than one product (${ids.join(", ")})` };
     }
-    if (!ids.length) return { error: `serial number ${cleanString(serial)} was not found` };
-    serialProductId = ids[0];
+    if (prdId && ids.length && !ids.includes(prdId)) {
+      return { error: `serial number ${cleanString(serial)} is PRD-${prdId}, which is not the same product as barcode match ${ids.join(", ")}` };
+    }
+    if (!ids.length && !prdId) return { error: `serial number ${cleanString(serial)} was not found` };
+    serialProductId = ids[0] || prdId;
+  } else if (prdId) {
+    serialProductId = prdId;
   }
 
   if (productId && serialProductId && productId !== serialProductId) {

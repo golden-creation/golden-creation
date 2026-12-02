@@ -59,7 +59,7 @@ function parseCsv(text) {
 
   row.push(value);
   if (row.some((cell) => cell !== "")) rows.push(row);
-  return rowsFromMatrix(rows);
+  return rowsFromMatrix(assertWorkbookShape(rows));
 }
 
 function xmlDocument(xml, fileName) {
@@ -162,7 +162,7 @@ async function parseNamespacedXlsx(buffer) {
     return cells;
   });
 
-  return rowsFromMatrix(matrix);
+  return rowsFromMatrix(assertWorkbookShape(matrix));
 }
 
 async function parseExcelJsXlsx(buffer) {
@@ -172,6 +172,13 @@ async function parseExcelJsXlsx(buffer) {
   const worksheet = workbook.worksheets[0];
 
   if (!worksheet) throw new Error("No worksheet found in XLSX file");
+  if (workbook.worksheets.length > 5) throw new Error("Spreadsheet has more than 5 worksheets.");
+  if (worksheet.rowCount > MAX_SPREADSHEET_ROWS + 1) {
+    throw new Error(`Spreadsheet has more than ${MAX_SPREADSHEET_ROWS} data rows.`);
+  }
+  if (worksheet.columnCount > MAX_SPREADSHEET_COLUMNS) {
+    throw new Error(`Spreadsheet has more than ${MAX_SPREADSHEET_COLUMNS} columns.`);
+  }
 
   const headers = worksheet.getRow(1).values.slice(1).map(normalizeCell);
   const rows = [];
@@ -189,6 +196,19 @@ async function parseExcelJsXlsx(buffer) {
 
 export const SPREADSHEET_ACCEPT = ".xls,.xlsx,.csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv";
 export const MAX_SPREADSHEET_BYTES = 8 * 1024 * 1024;
+export const MAX_SPREADSHEET_ROWS = 5000;
+export const MAX_SPREADSHEET_COLUMNS = 80;
+
+function assertWorkbookShape(matrix) {
+  if (matrix.length > MAX_SPREADSHEET_ROWS + 1) {
+    throw new Error(`Spreadsheet has more than ${MAX_SPREADSHEET_ROWS} data rows.`);
+  }
+  const widest = matrix.reduce((max, row) => Math.max(max, Array.isArray(row) ? row.length : 0), 0);
+  if (widest > MAX_SPREADSHEET_COLUMNS) {
+    throw new Error(`Spreadsheet has more than ${MAX_SPREADSHEET_COLUMNS} columns.`);
+  }
+  return matrix;
+}
 
 function signature(buffer) {
   return Array.from(new Uint8Array(buffer.slice(0, 8)));
@@ -204,11 +224,20 @@ function isOle(bytes) {
 
 async function parseXls(buffer) {
   const { read, utils } = await import("xlsx");
-  const workbook = read(buffer, { type: "array", bookVBA: false, cellDates: false });
+  const workbook = read(buffer, {
+    type: "array",
+    bookVBA: false,
+    cellDates: false,
+    sheetRows: MAX_SPREADSHEET_ROWS + 1,
+    dense: true,
+  });
+  if ((workbook.SheetNames || []).length > 5) {
+    throw new Error("Spreadsheet has more than 5 worksheets.");
+  }
   const sheetName = workbook.SheetNames[0];
   const sheet = sheetName ? workbook.Sheets[sheetName] : null;
   if (!sheet) throw new Error("No worksheet found in XLS file");
-  return rowsFromMatrix(utils.sheet_to_json(sheet, { header: 1, raw: false, defval: "" }));
+  return rowsFromMatrix(assertWorkbookShape(utils.sheet_to_json(sheet, { header: 1, raw: false, defval: "" })));
 }
 
 function assertRequiredHeaders(rows, requiredAny) {

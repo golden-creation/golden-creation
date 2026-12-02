@@ -1,5 +1,84 @@
 # Changelog
 
+## [Fixed locally] Step 335 release-candidate checks
+
+Not pushed or deployed.
+
+Backend `minimatch` was only a development dependency of `nodemon` 3.1.14. `npm audit --omit=dev` was already clean. No patched `minimatch` 10.x exists. The backend override is now `minimatch` 11.0.10, which is outside the advisory range. `nodemon --version` still prints 3.1.14. Backend `npm audit` and `npm audit --omit=dev` both report 0 vulnerabilities. Frontend and admin audits also report 0.
+
+Product import now rejects a negative Busy, Warehouse, Shop, or Stock value before any write. Inventory browser preview of `-3` showed `Busy Stock cannot be negative`, and stock stayed 0. Blank inventory preview followed by reload left stock at 4. Confirming explicit zero set it to 0. A duplicate SKU file was rejected. The inventory brand list contained 212 options, including Brand 210.
+
+Add Product saved `Brand 210 Pen` with brand id 211, which is Brand 210. The existing product kept inactive brand id 212. Shop Stock browser confirmation did not show a result message in the captured page text. Shop import unit tests still pass, including update-only behavior. Edit Product, repeated confirmation, and a stale preview were not completed in the browser.
+
+The updated storefront bundle was opened on port 5183 against the isolated API. Homepage, brands, cart, and checkout returned HTTP 200. Mobile homepage was captured. Back and forward returned to the homepage. No payment or order was created. Customer login and a populated catalog were not available in the empty isolated storefront.
+
+MariaDB 10.11.14 backend suite: 216 tests, 214 passed, 0 failed, 2 skipped. Product and shop import tests: 15 passed. The isolated databases were dropped.
+
+## [Fixed locally] Step 334 storefront router and browser import
+
+Not pushed or deployed. Production remains `a3c14c44b753a0af71af83f580dc4774c7ee3d8b`.
+
+Storefront `react-router-dom` and `react-router` are now 7.18.7, matching the admin package. ESLint’s `cross-spawn` is overridden to 7.1.2. `npm ci` in `frontend` completed and `npm audit` reports 0 vulnerabilities. Admin audit reports 0. Backend audit still reports 2 moderate `minimatch` findings through `nodemon`; the suggested fix needs `npm audit fix --force` and was not run.
+
+Playwright on isolated MariaDB `gc_ui` (212 brands, then dropped):
+
+- Product sample workbook downloaded, 7,787 bytes. Inventory sample downloaded.
+- CSV preview of a new product left the product count unchanged. Reloading without Confirm left it unchanged.
+- Confirm created `NEW-334` at price/stock 2 with brand Parker (id 1).
+- XLSX update matched `PEN-1` and `PRD-1`, renamed it to Renamed Pen, and left brand id 212.
+- XLS explicit zero set `stock_quantity` to 0.
+- Conflicting `NEW-334` plus `PRD-1` was rejected. Error report CSV: `Row 2, serial number PRD-1 belongs to product 1, not product 2`. Product count stayed 2.
+- Product Management brand filter listed 212 options, including Brand 210. Add Product search selected Brand 210. That selection was not saved.
+- Screenshots are in `C:\Users\nainc\AppData\Local\Temp\gc-step334`.
+
+Not completed in the browser: Shop Stock confirm, duplicate-row file, repeated confirmation, a database change between preview and confirm, Edit Product save, Inventory brand search, and a storefront pass of the new router bundle. Port 5173 was already in use, so the new storefront dev server was not started. Frontend tests 13 passed. Frontend lint has the existing Profile warning. Frontend production build succeeded.
+
+## [Tested] Step 333 MariaDB and admin brand browser pass
+
+No production data was changed. BATCH and Bell were not activated. Nothing was pushed or deployed.
+
+MariaDB 10.11.14 ran on 127.0.0.1:3312. Backend suite: 216 tests, 214 passed, 0 failed, 2 skipped. The MariaDB migration replay ran inside that suite. Sequential allocation: 8 passed. Payment finalizer: 1 passed. Product and shop import tests from the previous step remain 15 passed. The test databases were dropped and the server was shut down.
+
+Frontend tests 13 passed. Frontend lint 0 errors, 1 existing warning. Frontend production build succeeded. Frontend `npm audit` still reports `react-router` / `react-router-dom` 7.18.3: one high and one moderate finding, fixed in 7.18.5 or newer. Admin audit reports 0 vulnerabilities. Admin lint 0 errors, 26 existing warnings.
+
+Isolated admin database `gc_ui` had 211 brands (210 active `Brand 001` through `Brand 210`, plus inactive `Inactive Brand`). Brand Management rendered total 211, 12 per page, Next enabled, search found `Brand 210`, and the Inactive filter showed `Inactive Brand`. The authenticated brand lookup returned 210 active brands across two pages of 200 and did not include the inactive brand. Excel file upload, cancel, and confirm were not driven in the browser. Add Product, Edit Product, and Inventory filter screens were not opened. The isolated admin process was stopped with the database.
+
+## [Verified] Step 332 production brand audit
+
+Read-only. No production rows, checkout, PM2, or server configuration were changed. Nothing was pushed or deployed.
+
+Host `srv1675756.hstgr.cloud`. Release `/opt/goldencreation/releases/20261201T164415Z`. Deploy log commit `a3c14c44b753a0af71af83f580dc4774c7ee3d8b`. PM2 `goldencreation-api` is online, pid 609619. API health is `{"status":"ok"}`. An empty checkout quote returns HTTP 400 from the application.
+
+Production `goldencreation_db` has 112 brand rows: 106 active, 3 inactive, 3 soft-deleted. The only duplicate name is Parker. Public API `limit=2000` returns 106 brands, 3M through Zoook, and does not include BATCH or Bell. That matches the website list verified in step 329.
+
+BATCH and Bell exist in production with the same ids as local. Production status is Inactive, `deleted_at` is null, and both have 0 products. Local status for both is Active. The public query includes only `status = 'Active'` and `deleted_at IS NULL`, so they are absent because they are inactive, not because the ids differ or the rows are missing.
+
+Also hidden, and left unchanged: inactive COMPUTER ITEMS id 7979; soft-deleted Classmate id 4, Golden Creation id 1, and Parker id 16.
+
+## [Fixed locally] Step 330 security dependencies
+
+Not pushed or deployed. Production remains `a3c14c44b753a0af71af83f580dc4774c7ee3d8b`.
+
+Before: admin audit reported `cross-spawn` 7.0.6, `react-router` / `react-router-dom` 7.18.3, and npm `xlsx` 0.18.5. The npm registry still ends at `xlsx` 0.18.5. GitHub advisories GHSA-4r6h-8v6p-xvw6 (CVE-2023-30533, fixed in SheetJS 0.19.3) and GHSA-5pgg-2g8v-p4x9 (CVE-2024-22363, fixed in SheetJS 0.20.2) both say no patched npm release exists.
+
+After: `react-router-dom` and `react-router` are 7.18.7. ESLint uses `cross-spawn` 7.1.2 through the package override. `.xls` parsing uses SheetJS Community Edition 0.20.3 from `https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz`. The downloaded tarball SHA-256 is `8DC73FC3B00203E72D176E85B50938627C7B086E607C682E8D3C22C02BB99FE8`. Its `package.json` says version 0.20.3 and license Apache-2.0. `bookVBA` stays false. Workbooks over 8 MB, 5,000 data rows, 80 columns, or 5 worksheets are rejected. `npm audit` in `saas-panel` now reports 0 vulnerabilities. `npm audit fix --force` was not used.
+
+`PRD-{id}` is the serial shown in Product Management. It is the product id, not the barcode. Import now matches `PRD-12` to product 12 and still matches a non-PRD serial through `products.barcode` and `product_variants.barcode`. A PRD serial that disagrees with a barcode match is rejected.
+
+Local brands, read-only: BATCH is id 7981, Active, not deleted, 0 products. Bell is id 1620, Active, not deleted, 0 products. The public production API search for both names returns total 0, so they are not in the live public list. Production SSH returned `Permission denied (publickey)`, so production brand ids, status, and `deleted_at` were not read. No production brand was changed.
+
+Tests after the change: product and shop import 15 passed. Frontend 13 passed. Admin production build succeeded. Backend suite on throwaway MySQL 8.0.46 port 3311: 216 tests, 213 passed, 0 failed, 3 skipped. Sequence database 8 passed. Payment database 1 passed. Those databases were dropped. MariaDB 10.11 was not tested because the portable server is not on this machine. Admin browser import and brand-selector passes were not run.
+
+## [Tested] Step 329 regression and security pass
+
+Local checkpoint `3e2ed0f` plus one lint-only move: `loadEveryBrandLookup` now lives in `saas-panel/src/lib/brandLookup.js` so admin lint no longer fails the component-export rule. No dependency was changed. Nothing was pushed, merged, or deployed. Production remains `a3c14c44b753a0af71af83f580dc4774c7ee3d8b`.
+
+Security, not changed: admin `npm audit` still reports 4 findings. `cross-spawn` 7.0.6 is an ESLint development dependency (critical Windows batch injection, fixed in 7.1.0 or newer). `react-router` 7.18.3 through `react-router-dom` has two high findings and one moderate XSS finding, fixed in 7.18.5 or newer. `xlsx` 0.18.5 is a direct dependency with prototype pollution and ReDoS, and the npm registry has no patched release (`fixAvailable: false`). Do not run `npm audit fix --force`. Recommended later choice: vendor SheetJS 0.20.2 or newer with `bookVBA: false`, or stop accepting binary `.xls` and keep ExcelJS `.xlsx` plus CSV.
+
+Tests: frontend 13 passed. Frontend lint has the existing Profile hook warning and exit 0. Frontend and admin production builds succeeded. Admin lint exit 0 with 26 existing hook warnings. Backend suite on throwaway MySQL 8.0.46 port 3310, database `gc_ci`: 216 tests, 213 passed, 0 failed, 3 skipped. Sequential allocation on `gc_ci_seq`: 8 passed. Synthetic payment orders on empty `gc_pay_itest`: 1 passed. Those databases were dropped and the server was shut down. MariaDB 10.11 was not tested because the portable server binary is no longer on this machine.
+
+Public site https://goldencreation.in/brands rendered 106 brands from 3M through Zoook on desktop, and the 390px menu Shop by Brand list also contained 106 names ending at Zoook. Local `goldencreation_local` has 112 brand rows. Names absent from that public page: active BATCH and Bell; inactive COMPUTER ITEMS; deleted Classmate and Golden Creation. The remaining local row is a previously recorded deleted Parker entry, which was not activated. Admin Brand Management and product selectors were not opened in a browser. Excel preview and confirm were not clicked in a browser; the import unit tests cover preview, confirmation, SKU, barcode-as-serial, conflicts, category and brand mapping, blank versus zero stock, and failed rows. There is no separate serial-number column.
+
 ## [Required] Regression protection applies to every task
 
 Always-applied rule: `.cursor/rules/regression-protection.mdc`.

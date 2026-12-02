@@ -5,6 +5,7 @@ import test from "node:test";
 import {
   brandSourceFromRow,
   duplicateSkuInGroup,
+  negativeStockMessage,
   resolveImportBrand,
   resolveImportCategory,
   resolveImportProduct,
@@ -182,6 +183,13 @@ test("products match by id, sku, or variant sku and do not update by name", asyn
 
   const missingSerial = await resolveImportProduct(query, { serial: "SN-MISSING" });
   assert.match(missingSerial.error, /was not found/);
+
+  const byDisplayedSerial = await resolveImportProduct(query, { serial: "PRD-12" });
+  assert.equal(byDisplayedSerial.product.id, 12);
+  assert.equal(byDisplayedSerial.matchedBy, "serial");
+
+  const displayedConflict = await resolveImportProduct(query, { serial: "PRD-12", sku: "PEN-1" });
+  assert.match(displayedConflict.error, /not product/);
 });
 
 test("blank stock columns stay untouched and duplicate SKUs are detected", () => {
@@ -196,6 +204,8 @@ test("blank stock columns stay untouched and duplicate SKUs are detected", () =>
     shop: true,
   });
   assert.equal(duplicateSkuInGroup(["PEN-1", "pen-1"]), "pen-1");
+  assert.equal(negativeStockMessage({ "Busy Stock": "-1" }), "Busy Stock cannot be negative");
+  assert.equal(negativeStockMessage({ "Busy Stock": "0" }), "");
   assert.equal(duplicateSkuInGroup(["PEN-1", "PEN-2"]), "");
 });
 
