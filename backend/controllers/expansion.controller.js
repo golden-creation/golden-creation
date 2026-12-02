@@ -8,6 +8,8 @@ import { readStockDetail, parseStockQuantity, stockWritePlan, auditHistoryAvaila
 import { inventoryStatusSql, physicalStockFilter } from "../services/inventory-status.js";
 import { planLowStockStateWrite } from "../services/low-stock-state.js";
 import { applyShopImportPlan, planShopImport, SHOP_EXPORT_COLUMNS } from "../services/shop-import.js";
+import { connectionQuery } from "../services/commerce.service.js";
+import { expectedPreviewRow, lockProductImportState, signImportPreview, writeGuardedImportRow } from "../services/import-preview-guard.js";
 import { cancelStoredOrder } from "../services/order-cancellation-store.js";
 import { statusTransitionAllowed } from "../services/order-cancellation.js";
 
@@ -1170,7 +1172,7 @@ async function shopImportCatalog(rows) {
       params.push(...skus);
     }
     products.push(...await dbQuery(
-      `SELECT p.id, p.sku, COALESCE(shop.stock_on_hand, 0) AS shop_stock
+      `SELECT p.id, p.sku, p.price, COALESCE(shop.stock_on_hand, 0) AS shop_stock
        FROM products p
        LEFT JOIN product_stock_counts shop ON shop.product_id = p.id AND shop.bucket = 'shop'
        WHERE p.deleted_at IS NULL AND (${clauses.join(" OR ")})`,
@@ -1192,39 +1194,85 @@ export async function importStoreProducts(req, res) {
   if (!rows.length) return res.status(400).json({ message: "Spreadsheet rows are required" });
   try {
     const plan = planShopImport(rows, await shopImportCatalog(rows));
-    const applied = await applyShopImportPlan(plan, {
-      dryRun,
-      write: async (kind, item) => {
-        if (kind === "product") {
+    const previewRows = plan.rows.filter((item) => item.action === "update").map((item) => ({
+      row: item.row,
+      sku: item.sku,
+      productId: item.productId,
+      price: Object.prototype.hasOwnProperty.call(item.fields, "price") ? item.observedPrice : null,
+      stock: null,
+      shopStock: item.shopStock !== undefined ? item.currentShopStock : null,
+      nextPrice: Object.prototype.hasOwnProperty.call(item.fields, "price") ? item.fields.price : null,
+      nextStock: null,
+      nextShopStock: item.shopStock !== undefined ? item.shopStock : null,
+    }));
+    if (dryRun) {
+      res.json({
+        message: "Shop import preview ready",
+        dryRun: true,
+        created: 0,
+        updated: plan.updated,
+        skipped: plan.skipped,
+        saved: 0,
+        writes: 0,
+        errors: plan.errors,
+        previewToken: signImportPreview(previewRows),
+      });
+      return;
+    }
+    const errors = [...plan.errors];
+    let writes = 0;
+    let updated = 0;
+    for (const item of plan.rows) {
+      if (item.action !== "update") continue;
+      const watchedPrice = Object.prototype.hasOwnProperty.call(item.fields, "price");
+      const watchedStock = item.shopStock !== undefined;
+      const decision = expectedPreviewRow(req.body?.previewToken, {
+        row: item.row,
+        productId: item.productId,
+        sku: item.sku,
+        nextPrice: watchedPrice ? item.fields.price : null,
+        nextShopStock: watchedStock ? item.shopStock : null,
+      });
+      if (decision.error) {
+        errors.push({ row: item.row, message: decision.error });
+        continue;
+      }
+      const guarded = await writeGuardedImportRow({
+        expected: decision.expected,
+        actualQuery: (connection) => lockProductImportState(connection, { productId: item.productId, sku: item.sku }),
+        write: async (connection) => {
           const columns = Object.keys(item.fields).filter((column) => SHOP_PRODUCT_FIELDS.has(column));
-          if (!columns.length) return;
-          await dbQuery(
-            `UPDATE products SET ${columns.map((column) => `${column}=?`).join(", ")} WHERE id=? AND deleted_at IS NULL`,
-            [...columns.map((column) => item.fields[column]), item.productId]
-          );
-          return;
-        }
-        await setProductStock(
-          req,
-          item.productId,
-          "shop",
-          item.shopStock !== undefined ? item.shopStock : item.currentShopStock,
-          item.reorderLevel !== undefined ? item.reorderLevel : null,
-          "set",
-          "Shop spreadsheet import"
-        );
-      },
-    });
-    if (!dryRun && applied.writes) await logActivity(req, "Imported Shop products", "Shop", `${plan.updated} rows`);
+          if (columns.length) {
+            await connectionQuery(connection, `UPDATE products SET ${columns.map((column) => `${column}=?`).join(", ")} WHERE id=? AND deleted_at IS NULL`, [...columns.map((column) => item.fields[column]), item.productId]);
+          }
+          if (watchedStock || item.reorderLevel !== undefined) {
+            await connectionQuery(
+              connection,
+              `INSERT INTO product_stock_counts (product_id, bucket, stock_on_hand, reserved_stock, reorder_level)
+               VALUES (?, 'shop', ?, 0, ?)
+               ON DUPLICATE KEY UPDATE stock_on_hand = VALUES(stock_on_hand), reorder_level = COALESCE(VALUES(reorder_level), reorder_level)`,
+              [item.productId, watchedStock ? item.shopStock : item.currentShopStock, item.reorderLevel !== undefined ? item.reorderLevel : null]
+            );
+          }
+        },
+      });
+      if (!guarded.ok) {
+        errors.push({ row: item.row, message: guarded.message });
+        continue;
+      }
+      writes += 1;
+      updated += 1;
+    }
+    if (writes) await logActivity(req, "Imported Shop products", "Shop", `${updated} rows`);
     res.json({
-      message: dryRun ? "Shop import preview ready" : "Shop spreadsheet imported into unified inventory",
-      dryRun,
+      message: errors.length ? "Shop spreadsheet import needs a fresh preview for conflicting rows" : "Shop spreadsheet imported into unified inventory",
+      dryRun: false,
       created: 0,
-      updated: plan.updated,
+      updated,
       skipped: plan.skipped,
-      saved: dryRun ? 0 : plan.updated,
-      writes: applied.writes,
-      errors: plan.errors,
+      saved: updated,
+      writes,
+      errors,
     });
   } catch (error) {
     respondError(res, error, "Failed to import Shop spreadsheet");

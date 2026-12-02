@@ -1483,10 +1483,10 @@ export async function approveOperationalMovement(catalog, id, status) {
   });
 }
 
-export async function importStoreProducts(products, { dryRun = false } = {}) {
+export async function importStoreProducts(products, { dryRun = false, previewToken = "" } = {}) {
   return apiRequest("/admin/catalogs/store/import", {
     method: "POST",
-    body: JSON.stringify({ products, dryRun }),
+    body: JSON.stringify({ products, dryRun, previewToken }),
   });
 }
 

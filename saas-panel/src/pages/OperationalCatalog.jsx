@@ -32,6 +32,7 @@ export default function OperationalCatalog({ catalog }) {
   const [movement, setMovement] = useState(movementInitial);
   const [movementProduct, setMovementProduct] = useState(null);
   const [pendingImport, setPendingImport] = useState(null);
+  const [previewToken, setPreviewToken] = useState("");
   const importLock = useRef(false);
   const [importErrors, setImportErrors] = useState([]);
 
@@ -79,6 +80,7 @@ export default function OperationalCatalog({ catalog }) {
       setImportErrors(totals.errors);
       totals.totalRows = rows.length;
       setPendingImport(rows);
+      setPreviewToken(response.previewToken || "");
       setMessage(importResultMessage(totals, { preview: true }));
     } catch (error) {
       setImportErrors([]);
@@ -101,7 +103,7 @@ export default function OperationalCatalog({ catalog }) {
     importLock.current = true;
     const rows = pendingImport;
     try {
-      const response = await importStoreProducts(rows, { dryRun: false });
+      const response = await importStoreProducts(rows, { dryRun: false, previewToken });
       setPendingImport(null);
       await load();
       setMessage(importResultMessage({ created: response.created || 0, updated: response.updated || 0, skipped: response.skipped || 0, errors: response.errors || [], totalRows: rows.length }, { preview: false }));

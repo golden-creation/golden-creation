@@ -111,6 +111,7 @@ const ProductManagement = () => {
   const [importPreview, setImportPreview] = useState(false);
   const [importReport, setImportReport] = useState(null);
   const [pendingImport, setPendingImport] = useState(null);
+  const [previewTokens, setPreviewTokens] = useState([]);
   const importLock = useRef(false);
   const [mediaMigration, setMediaMigration] = useState(null);
   const [mediaMigrationRunning, setMediaMigrationRunning] = useState(false);
@@ -490,9 +491,11 @@ const ProductManagement = () => {
       const batches = groupedImportBatches(rows);
       let importedRows = 0;
 
+      const previewTokens = [];
       for (const [index, batch] of batches.entries()) {
         setImportProgress(`${importPreview ? "Checking" : "Importing"} batch ${index + 1} of ${batches.length}: ${importedRows} of ${rows.length} rows completed...`);
         const response = await importAdminProducts(batch, { dryRun: true });
+        previewTokens.push(response.results?.previewToken || "");
         mergeImportResults(totals, response.results || {});
         importedRows += batch.length;
       }
@@ -502,6 +505,7 @@ const ProductManagement = () => {
       setImportReport(totals);
       showToast(message);
       setPendingImport(rows);
+      setPreviewTokens(previewTokens);
       setImportPreview(true);
     } catch (error) {
       showToast(error.message || "Unable to import Excel file");
@@ -519,8 +523,8 @@ const ProductManagement = () => {
       setImportRunning(true);
       const totals = { created: 0, updated: 0, skipped: 0, errors: [] };
       const batches = groupedImportBatches(pendingImport);
-      for (const batch of batches) {
-        const response = await importAdminProducts(batch, { dryRun: false });
+      for (const [index, batch] of batches.entries()) {
+        const response = await importAdminProducts(batch, { dryRun: false, previewToken: previewTokens[index] });
         mergeImportResults(totals, response.results || {});
       }
       totals.totalRows = pendingImport.length;

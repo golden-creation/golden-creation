@@ -85,6 +85,7 @@ export default function InventoryManagement() {
   const [importProgress, setImportProgress] = useState("");
   const [importPreview, setImportPreview] = useState(false);
   const [pendingImport, setPendingImport] = useState(null);
+  const [previewTokens, setPreviewTokens] = useState([]);
   const importLock = useRef(false);
   const [importReport, setImportReport] = useState(null);
 
@@ -225,9 +226,11 @@ export default function InventoryManagement() {
       const batches = groupedImportBatches(rows);
       let importedRows = 0;
 
+      const previewTokens = [];
       for (const [index, batch] of batches.entries()) {
         setImportProgress(`${importPreview ? "Checking" : "Importing"} batch ${index + 1} of ${batches.length}: ${importedRows} of ${rows.length} rows completed...`);
         const response = await importAdminProducts(batch, { dryRun: true });
+        previewTokens.push(response.results?.previewToken || "");
         mergeImportResults(totals, response.results || {});
         importedRows += batch.length;
       }
@@ -235,6 +238,7 @@ export default function InventoryManagement() {
       totals.totalRows = rows.length;
       setImportReport(totals);
       setPendingImport(rows);
+      setPreviewTokens(previewTokens);
       setImportPreview(true);
       setMessage(importResultMessage(totals, { preview: true }));
     } catch (error) {
@@ -269,7 +273,7 @@ export default function InventoryManagement() {
                 setImportRunning(true);
                 try {
                   const totals = { created: 0, updated: 0, skipped: 0, errors: [] };
-                  for (const batch of groupedImportBatches(pendingImport)) mergeImportResults(totals, (await importAdminProducts(batch, { dryRun: false })).results || {});
+                  for (const [index, batch] of groupedImportBatches(pendingImport).entries()) mergeImportResults(totals, (await importAdminProducts(batch, { dryRun: false, previewToken: previewTokens[index] })).results || {});
                   totals.totalRows = pendingImport.length;
                   setImportReport(totals);
                   setPendingImport(null);

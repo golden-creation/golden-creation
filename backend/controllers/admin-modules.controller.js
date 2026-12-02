@@ -34,6 +34,7 @@ import {
   stockColumnsFromRows,
   strictImportId,
 } from "../services/product-import.js";
+import { expectedPreviewRow, lockProductImportState, signImportPreview, writeGuardedImportRow } from "../services/import-preview-guard.js";
 import { additionalTaxTotal, splitInvoiceTax } from "../services/invoice-tax-display.js";
 import { confirmedOrderPredicate } from "../services/payment-policy.js";
 
@@ -1266,7 +1267,9 @@ export async function importAdminProducts(req, res) {
     imagesUploaded: 0,
     errors: [],
     preview: [],
+    previewToken: "",
   };
+  const previewBaselines = [];
 
   try {
     const productGroups = new Map();
@@ -1408,6 +1411,101 @@ export async function importAdminProducts(req, res) {
       const hasShopStockData = stockColumns.shop;
       const hasStatusData = hasImportValue(firstRow, ["Status", "Published"]);
       const hasReorderData = hasImportValue(firstRow, ["Reorder Level", "reorder_level", "ReorderLevel"]);
+      const nextStock = hasStockData
+        ? group.rows.reduce((total, { row }) => total + importNumber(row, ["Busy Stock", "busy_stock", "busyStock", "Website Stock", "website_stock", "websiteStock", "Variant Inventory Qty", "variant_stock", "stock_quantity", "stock", "Stock"], 0), 0)
+        : null;
+      const nextShopStock = hasShopStockData
+        ? firstImportNumberInRows(group.rows, ["Shop Stock", "Store Stock", "shop_stock", "store_stock", "shopStock", "storeStock"], 0)
+        : null;
+      let observedPrice = null;
+      let observedStock = null;
+      let observedShop = null;
+      if (existingProduct && (hasPriceData || hasStockData)) {
+        const current = await dbQuery("SELECT price, stock_quantity FROM products WHERE id = ? LIMIT 1", [existingProduct.id]);
+        observedPrice = Number(current[0]?.price || 0);
+        observedStock = Number(current[0]?.stock_quantity || 0);
+      }
+      if (existingProduct && hasShopStockData) {
+        const current = await dbQuery("SELECT stock_on_hand FROM product_stock_counts WHERE product_id = ? AND bucket = 'shop' LIMIT 1", [existingProduct.id]);
+        observedShop = current[0] ? Number(current[0].stock_on_hand) : 0;
+      }
+      const baseline = {
+        row: firstRowNumber,
+        sku: firstSku || existingProduct?.sku || "",
+        productId: existingProduct?.id || null,
+        create: !existingProduct,
+        price: hasPriceData ? observedPrice : null,
+        stock: hasStockData ? observedStock : null,
+        shopStock: hasShopStockData ? observedShop : null,
+        nextPrice: hasPriceData ? resolvedPrice : null,
+        nextStock,
+        nextShopStock,
+      };
+      previewBaselines.push(baseline);
+      let guardedProductId = null;
+      let guardedPrice = false;
+      let guardedStock = false;
+      let guardedShop = false;
+      if (!dryRun) {
+        try {
+          const decision = expectedPreviewRow(req.body?.previewToken, {
+            row: baseline.row,
+            productId: baseline.productId,
+            sku: baseline.sku,
+            nextPrice: baseline.nextPrice,
+            nextStock: baseline.nextStock,
+            nextShopStock: baseline.nextShopStock,
+          });
+          if (decision.error) {
+            results.skipped += 1;
+            results.errors.push({ row: firstRowNumber, message: decision.error });
+            continue;
+          }
+          const guarded = await writeGuardedImportRow({
+            expected: decision.expected,
+            actualQuery: (connection) => lockProductImportState(connection, { productId: baseline.productId, sku: baseline.sku, create: baseline.create }),
+            write: async (connection) => {
+              if (!baseline.create) {
+                if (hasPriceData) await connectionQuery(connection, "UPDATE products SET price = ? WHERE id = ?", [resolvedPrice, existingProduct.id]);
+                if (hasStockData) await connectionQuery(connection, "UPDATE products SET stock_quantity = ? WHERE id = ?", [nextStock, existingProduct.id]);
+                if (hasShopStockData) {
+                  await connectionQuery(
+                    connection,
+                    `INSERT INTO product_stock_counts (product_id, bucket, stock_on_hand, reserved_stock, reorder_level)
+                     VALUES (?, 'shop', ?, 0, 0)
+                     ON DUPLICATE KEY UPDATE stock_on_hand = VALUES(stock_on_hand)`,
+                    [existingProduct.id, nextShopStock]
+                  );
+                }
+                return {};
+              }
+              const inserted = await connectionQuery(
+                connection,
+                `INSERT INTO products (sku, name, description, price, category_id, brand_id, stock_quantity, status)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+                [firstSku || handle || null, resolvedName, description || null, resolvedPrice, categoryId, brandId, nextStock || 0, normalizeProductStatus(importValue(firstRow, ["Status", "Published"], "Active"))]
+              );
+              return { productId: inserted.insertId };
+            },
+          });
+          if (!guarded.ok) {
+            results.skipped += 1;
+            results.errors.push({ row: firstRowNumber, message: guarded.message });
+            continue;
+          }
+          guardedPrice = hasPriceData && !baseline.create;
+          guardedStock = hasStockData && !baseline.create;
+          guardedShop = hasShopStockData && !baseline.create;
+          guardedProductId = guarded.result?.productId || null;
+        } catch (error) {
+          if (error.statusCode === 409) {
+            results.skipped += 1;
+            results.errors.push({ row: firstRowNumber, message: error.message });
+            continue;
+          }
+          throw error;
+        }
+      }
 
       if (dryRun) {
         if (existingProduct) results.updated += 1;
@@ -1528,10 +1626,10 @@ export async function importAdminProducts(req, res) {
         const updateFields = {
           ...(firstSku ? { sku: firstSku } : {}),
           ...(name ? { name } : {}),
-          ...(hasPriceData ? { price: resolvedPrice } : {}),
+          ...(hasPriceData && !guardedPrice ? { price: resolvedPrice } : {}),
           ...(categorySource ? { category_id: categoryId } : {}),
           ...(brandName ? { brand_id: brandId } : {}),
-          ...(hasStockData ? { stock_quantity: stockQuantity } : {}),
+          ...(hasStockData && !guardedStock ? { stock_quantity: stockQuantity } : {}),
           ...(hasReorderData ? { reorder_level: reorderLevel } : {}),
           ...(hasStatusData ? { status } : {}),
           ...(hasBarcodeData ? { barcode: productBarcode || null } : {}),
@@ -1546,6 +1644,9 @@ export async function importAdminProducts(req, res) {
         if (productChanged) {
           results.updated += 1;
         }
+      } else if (guardedProductId) {
+        productId = guardedProductId;
+        results.created += 1;
       } else {
         const insertResult = await dbQuery(
           `
@@ -1619,7 +1720,7 @@ export async function importAdminProducts(req, res) {
             hasReorderData ? reorderLevel : null
           )) || physicalStockChanged;
       }
-      if (productId && hasShopStockData) {
+      if (productId && hasShopStockData && !guardedShop) {
         physicalStockChanged =
           (await setPhysicalStockFromImport(
             req,
@@ -1685,6 +1786,7 @@ export async function importAdminProducts(req, res) {
     if (!dryRun && applied) {
       await logActivity(req, "Imported products", "Products", `${results.created} created, ${results.updated} updated, ${results.imagesUploaded} images uploaded`);
     }
+    if (dryRun) results.previewToken = signImportPreview(previewBaselines);
     const failed = applied === 0 && (results.skipped > 0 || results.errors.length > 0);
     res.json({
       message: dryRun

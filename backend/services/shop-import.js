@@ -151,6 +151,8 @@ export function planShopImport(rows, catalog = {}) {
       row: rowNumber,
       action: errors.length ? "error" : actionable ? "update" : "skip",
       productId: product?.id || null,
+      sku: product?.sku || sku || "",
+      observedPrice: product ? Number(product.price || 0) : null,
       currentShopStock: product ? Number(product.shop_stock || 0) : null,
       fields: errors.length ? {} : fields,
       shopStock: errors.length || !stock.present ? undefined : stock.value,

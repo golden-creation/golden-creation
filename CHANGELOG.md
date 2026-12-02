@@ -1,5 +1,23 @@
 # Changelog
 
+## [Fixed locally] Step 339 stale Excel confirmation
+
+Not pushed or deployed. Production remains `a3c14c44b753a0af71af83f580dc4774c7ee3d8b`.
+
+Confirming an old Excel preview no longer overwrites a newer price or stock. Preview signs the database price, website stock, and shop stock on the server. Confirmation locks those rows, compares them with the signed preview, and rejects a stale row with the row number, SKU, and the changed value. The administrator is told to generate a fresh preview. A client cannot submit its own snapshot: a tampered token is rejected. Unrelated fields, including description and an inactive brand, stay as they are. Blank stock is not a watched write. Explicit zero still writes when the preview is current. The first confirmation applies; a repeated confirmation of the old preview is rejected.
+
+Isolated MariaDB 10.11.14: import preview guard 7 passed, including the locked price 10 and stock 5 preview against a newer price 20 and stock 9. Product and shop import tests 16 passed. The Step 338 deployment wrapper was not executed.
+
+## [Preflight] Step 338 production deployment preparation
+
+Not deployed. Production services were not restarted. Checkout was not disabled. No production database statement was run.
+
+The candidate remains `2c21b2e2ec41be6b245f577f71b8d92d4ecfb104`. GitHub CI run 46910766086 passed. The diff against `a3c14c44b753a0af71af83f580dc4774c7ee3d8b` changes application code, lockfiles, admin assets, and docs. It does not change a migration file. No production schema migration is required.
+
+Isolated MariaDB 10.11.14: payment finalizer database test 1 passed. Sequential allocation 8 passed. The order-number migration applied twice and passed. Shop import tests 10 passed, including the stale-SKU rejection. A same-SKU confirm still writes the file price and stock over newer catalog values and does not create a second product. Node 20.20.2 ran `nodemon` 3.1.14 with the `minimatch` 11.0.10 override.
+
+Production SSH to `187.127.169.81` returned `Permission denied (publickey)`. Live release, PM2, disk, checkout, and database counts were not read in this step. `deploy/candidate-2c21b2e.sh` is prepared and exits before deployment unless `STEP338_EXECUTE=yes`.
+
 ## [Fixed locally] Step 336 targeted acceptance
 
 Not pushed or deployed. Production remains `a3c14c44b753a0af71af83f580dc4774c7ee3d8b`.
