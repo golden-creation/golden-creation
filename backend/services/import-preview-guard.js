@@ -20,6 +20,9 @@ export function importConflict(expected, actual) {
   if (!expected.create && !actual.productId) {
     return `Row ${expected.row} SKU ${sku}: this product changed after the preview. ${fresh}`;
   }
+  if (expected.revision && actual.revision && String(expected.revision) !== String(actual.revision)) {
+    return `Row ${expected.row} SKU ${sku}: this product was saved again after the preview. ${fresh}`;
+  }
   if (expected.price !== null && Number(actual.price) !== Number(expected.price)) {
     return `Row ${expected.row} SKU ${sku}: price changed from ${expected.price} to ${actual.price} after the preview. ${fresh}`;
   }
@@ -32,15 +35,18 @@ export function importConflict(expected, actual) {
   return "";
 }
 
-export function signImportPreview(rows) {
+export function signImportPreview(rows, context = {}) {
   const payload = {
     v: 1,
     exp: Date.now() + 30 * 60 * 1000,
+    adminId: Number(context.adminId) || null,
+    importType: context.importType || "",
     rows: rows.map((row) => ({
       row: row.row,
       sku: row.sku || "",
       productId: row.productId || null,
       create: Boolean(row.create),
+      revision: row.revision || null,
       price: numberOrNull(row.price),
       stock: numberOrNull(row.stock),
       shopStock: numberOrNull(row.shopStock),
@@ -78,8 +84,11 @@ export function readImportPreview(token) {
   return payload;
 }
 
-export function expectedPreviewRow(token, { row, productId, sku, nextPrice = null, nextStock = null, nextShopStock = null }) {
+export function expectedPreviewRow(token, { row, productId, sku, adminId, importType, nextPrice = null, nextStock = null, nextShopStock = null }) {
   const preview = readImportPreview(token);
+  if (!preview.adminId || Number(preview.adminId) !== Number(adminId) || preview.importType !== importType) {
+    return { error: `Row ${row} SKU ${sku || "unknown"}: this preview belongs to a different import. Generate a fresh preview.` };
+  }
   const match = preview.rows.find((item) => item.row === row && (item.productId || null) === (productId || null) && item.sku === (sku || ""));
   if (!match) {
     return { error: `Row ${row} SKU ${sku || "unknown"}: this preview does not include the row. Generate a fresh preview.` };
@@ -117,15 +126,16 @@ export async function writeGuardedImportRow({ expected, actualQuery, write }) {
 export async function lockProductImportState(connection, { productId, sku, create }) {
   if (create) {
     await connectionQuery(connection, "SELECT GET_LOCK(?, 5) AS locked", [`gc-import-sku-${String(sku || "").toLowerCase()}`]);
-    const rows = await connectionQuery(connection, "SELECT id, price, stock_quantity FROM products WHERE sku = ? AND deleted_at IS NULL LIMIT 1 FOR UPDATE", [sku]);
-    return { productId: rows[0]?.id || null, price: rows[0]?.price ?? null, stock: rows[0]?.stock_quantity ?? null, shopStock: null };
+    const rows = await connectionQuery(connection, "SELECT id, price, stock_quantity, updated_at FROM products WHERE sku = ? AND deleted_at IS NULL LIMIT 1 FOR UPDATE", [sku]);
+    return { productId: rows[0]?.id || null, price: rows[0]?.price ?? null, stock: rows[0]?.stock_quantity ?? null, shopStock: null, revision: rows[0]?.updated_at ? String(rows[0].updated_at) : null };
   }
-  const rows = await connectionQuery(connection, "SELECT id, price, stock_quantity FROM products WHERE id = ? AND deleted_at IS NULL LIMIT 1 FOR UPDATE", [productId]);
+  const rows = await connectionQuery(connection, "SELECT id, price, stock_quantity, updated_at FROM products WHERE id = ? AND deleted_at IS NULL LIMIT 1 FOR UPDATE", [productId]);
   const shop = await connectionQuery(connection, "SELECT stock_on_hand FROM product_stock_counts WHERE product_id = ? AND bucket = 'shop' LIMIT 1 FOR UPDATE", [productId]);
   return {
     productId: rows[0]?.id || null,
     price: rows[0]?.price ?? null,
     stock: rows[0]?.stock_quantity ?? null,
     shopStock: shop[0] ? Number(shop[0].stock_on_hand) : 0,
+    revision: rows[0]?.updated_at ? String(rows[0].updated_at) : null,
   };
 }

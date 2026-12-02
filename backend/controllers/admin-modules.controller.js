@@ -1420,10 +1420,12 @@ export async function importAdminProducts(req, res) {
       let observedPrice = null;
       let observedStock = null;
       let observedShop = null;
-      if (existingProduct && (hasPriceData || hasStockData)) {
-        const current = await dbQuery("SELECT price, stock_quantity FROM products WHERE id = ? LIMIT 1", [existingProduct.id]);
+      let observedRevision = null;
+      if (existingProduct) {
+        const current = await dbQuery("SELECT price, stock_quantity, updated_at FROM products WHERE id = ? LIMIT 1", [existingProduct.id]);
         observedPrice = Number(current[0]?.price || 0);
         observedStock = Number(current[0]?.stock_quantity || 0);
+        observedRevision = current[0]?.updated_at ? String(current[0].updated_at) : null;
       }
       if (existingProduct && hasShopStockData) {
         const current = await dbQuery("SELECT stock_on_hand FROM product_stock_counts WHERE product_id = ? AND bucket = 'shop' LIMIT 1", [existingProduct.id]);
@@ -1434,6 +1436,7 @@ export async function importAdminProducts(req, res) {
         sku: firstSku || existingProduct?.sku || "",
         productId: existingProduct?.id || null,
         create: !existingProduct,
+        revision: observedRevision,
         price: hasPriceData ? observedPrice : null,
         stock: hasStockData ? observedStock : null,
         shopStock: hasShopStockData ? observedShop : null,
@@ -1452,6 +1455,8 @@ export async function importAdminProducts(req, res) {
             row: baseline.row,
             productId: baseline.productId,
             sku: baseline.sku,
+            adminId: req.admin?.id,
+            importType: "catalog",
             nextPrice: baseline.nextPrice,
             nextStock: baseline.nextStock,
             nextShopStock: baseline.nextShopStock,
@@ -1477,6 +1482,7 @@ export async function importAdminProducts(req, res) {
                     [existingProduct.id, nextShopStock]
                   );
                 }
+                await connectionQuery(connection, "UPDATE products SET updated_at = CURRENT_TIMESTAMP WHERE id = ?", [existingProduct.id]);
                 return {};
               }
               const inserted = await connectionQuery(
@@ -1786,7 +1792,7 @@ export async function importAdminProducts(req, res) {
     if (!dryRun && applied) {
       await logActivity(req, "Imported products", "Products", `${results.created} created, ${results.updated} updated, ${results.imagesUploaded} images uploaded`);
     }
-    if (dryRun) results.previewToken = signImportPreview(previewBaselines);
+    if (dryRun) results.previewToken = signImportPreview(previewBaselines, { adminId: req.admin?.id, importType: "catalog" });
     const failed = applied === 0 && (results.skipped > 0 || results.errors.length > 0);
     res.json({
       message: dryRun

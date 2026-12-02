@@ -1,5 +1,15 @@
 # Changelog
 
+## [Verified locally] Step 340 import preview binding
+
+Not pushed or deployed. Production remains `a3c14c44b753a0af71af83f580dc4774c7ee3d8b`.
+
+The signed preview now includes the administrator id, the import type (`catalog` or `shop`), and the product revision. A shop token cannot confirm a product import, and another administrator cannot reuse the token. Tokens expire after 30 minutes. A tampered token is rejected. The signing secret is not returned to the browser. Confirmation locks the product row, rolls back when the revision, price, or stock differs, and advances `updated_at` after a successful write so a second confirmation of the same preview is rejected even when price and stock stay the same. Creating the same SKU takes a database lock. Product and shop imports are the only import endpoints.
+
+Isolated MariaDB 10.11.14 backend suite: 226 tests, 223 passed, 0 failed, 3 skipped. The MariaDB migration replay passed. Isolated MySQL 8.0 backend suite: 226 tests, 222 passed, 0 failed, 4 skipped. The extra MySQL skip is the MariaDB client replay. Import guard tests, including the locked price and stock check, passed when run directly. Frontend tests 9 passed. Frontend lint has the existing Profile warning and the production build succeeded. Admin image tests 7 passed. Admin lint has 0 errors and 26 existing warnings. Admin production build succeeded. Frontend, admin, and backend audits, including backend production dependencies, report 0 vulnerabilities.
+
+Playwright browser workflows were not repeated in this step. Production SSH returned `Permission denied (publickey)`. `deploy/candidate-2c21b2e.sh` is marked superseded and was not executed.
+
 ## [Fixed locally] Step 339 stale Excel confirmation
 
 Not pushed or deployed. Production remains `a3c14c44b753a0af71af83f580dc4774c7ee3d8b`.

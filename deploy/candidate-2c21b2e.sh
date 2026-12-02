@@ -1,6 +1,7 @@
 #!/bin/bash
-# Step 338 deployment wrapper. Prepared only. Do not run until the owner approves.
-# Pinned candidate. This file does not contain the previous production SHA as its target.
+# Superseded by Step 340. Do not execute.
+# This wrapper is pinned to 2c21b2e2ec41be6b245f577f71b8d92d4ecfb104, which is no longer the candidate.
+# It exits before deployment.
 set -euo pipefail
 set +x
 

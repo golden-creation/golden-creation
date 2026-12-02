@@ -27,8 +27,19 @@ test("a SKU created after preview is rejected and a changed SKU is rejected", ()
   assert.match(importConflict(price, { productId: null, price: null, stock: null }), /product changed after the preview/);
 });
 
+test("a repeated save is rejected when the product revision changes", () => {
+  assert.match(importConflict({ ...price, revision: "2026-12-02 10:00:00" }, { productId: 11, price: 10, stock: 5, shopStock: null, revision: "2026-12-02 10:05:00" }), /saved again after the preview/);
+});
+
+test("a preview is bound to the administrator and import type", () => {
+  const token = signImportPreview([price], { adminId: 7, importType: "shop" });
+  const payload = readImportPreview(token);
+  assert.equal(payload.adminId, 7);
+  assert.equal(payload.importType, "shop");
+  assert.equal(payload.rows.length, 1);
+});
 test("a tampered preview token is rejected", () => {
-  const token = signImportPreview([price]);
+  const token = signImportPreview([price], { adminId: 7, importType: "catalog" });
   assert.equal(readImportPreview(token).rows[0].sku, "PEN-1");
   assert.throws(() => readImportPreview(`${token}x`), /fresh preview/);
 });
@@ -42,7 +53,7 @@ test("locked confirmation does not overwrite newer stock or price", { skip: proc
     database: process.env.DB_NAME,
   });
   await connection.query("DROP TABLE IF EXISTS product_stock_counts, products");
-  await connection.query("CREATE TABLE products (id INT PRIMARY KEY AUTO_INCREMENT, sku VARCHAR(80), name VARCHAR(120), price DECIMAL(12,2), stock_quantity DECIMAL(12,3), description VARCHAR(255), brand_id INT NULL, deleted_at DATETIME NULL)");
+  await connection.query("CREATE TABLE products (id INT PRIMARY KEY AUTO_INCREMENT, sku VARCHAR(80), name VARCHAR(120), price DECIMAL(12,2), stock_quantity DECIMAL(12,3), description VARCHAR(255), brand_id INT NULL, deleted_at DATETIME NULL, updated_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP)");
   await connection.query("CREATE TABLE product_stock_counts (product_id INT, bucket VARCHAR(20), stock_on_hand DECIMAL(12,3), reserved_stock DECIMAL(12,3), reorder_level DECIMAL(12,3), PRIMARY KEY (product_id, bucket))");
   const [created] = await connection.query("INSERT INTO products (sku, name, price, stock_quantity, description, brand_id) VALUES ('PEN-1', 'Pen', 10, 5, 'old', 212)");
   const productId = created.insertId;

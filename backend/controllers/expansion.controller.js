@@ -1172,7 +1172,7 @@ async function shopImportCatalog(rows) {
       params.push(...skus);
     }
     products.push(...await dbQuery(
-      `SELECT p.id, p.sku, p.price, COALESCE(shop.stock_on_hand, 0) AS shop_stock
+      `SELECT p.id, p.sku, p.price, p.updated_at, COALESCE(shop.stock_on_hand, 0) AS shop_stock
        FROM products p
        LEFT JOIN product_stock_counts shop ON shop.product_id = p.id AND shop.bucket = 'shop'
        WHERE p.deleted_at IS NULL AND (${clauses.join(" OR ")})`,
@@ -1201,6 +1201,7 @@ export async function importStoreProducts(req, res) {
       price: Object.prototype.hasOwnProperty.call(item.fields, "price") ? item.observedPrice : null,
       stock: null,
       shopStock: item.shopStock !== undefined ? item.currentShopStock : null,
+      revision: item.revision || null,
       nextPrice: Object.prototype.hasOwnProperty.call(item.fields, "price") ? item.fields.price : null,
       nextStock: null,
       nextShopStock: item.shopStock !== undefined ? item.shopStock : null,
@@ -1215,7 +1216,7 @@ export async function importStoreProducts(req, res) {
         saved: 0,
         writes: 0,
         errors: plan.errors,
-        previewToken: signImportPreview(previewRows),
+        previewToken: signImportPreview(previewRows, { adminId: req.admin?.id, importType: "shop" }),
       });
       return;
     }
@@ -1230,6 +1231,8 @@ export async function importStoreProducts(req, res) {
         row: item.row,
         productId: item.productId,
         sku: item.sku,
+        adminId: req.admin?.id,
+        importType: "shop",
         nextPrice: watchedPrice ? item.fields.price : null,
         nextShopStock: watchedStock ? item.shopStock : null,
       });
@@ -1254,6 +1257,7 @@ export async function importStoreProducts(req, res) {
               [item.productId, watchedStock ? item.shopStock : item.currentShopStock, item.reorderLevel !== undefined ? item.reorderLevel : null]
             );
           }
+          await connectionQuery(connection, "UPDATE products SET updated_at = CURRENT_TIMESTAMP WHERE id = ?", [item.productId]);
         },
       });
       if (!guarded.ok) {
