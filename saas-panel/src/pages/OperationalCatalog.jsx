@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import RemoteLookup from "../components/RemoteLookup";
 import {
   approveOperationalMovement,
@@ -32,6 +32,7 @@ export default function OperationalCatalog({ catalog }) {
   const [movement, setMovement] = useState(movementInitial);
   const [movementProduct, setMovementProduct] = useState(null);
   const [pendingImport, setPendingImport] = useState(null);
+  const importLock = useRef(false);
   const [importErrors, setImportErrors] = useState([]);
 
   const load = async () => {
@@ -95,10 +96,25 @@ export default function OperationalCatalog({ catalog }) {
     link.click();
     URL.revokeObjectURL(url);
   };
+  const confirmSpreadsheet = async () => {
+    if (importLock.current || !pendingImport) return;
+    importLock.current = true;
+    const rows = pendingImport;
+    try {
+      const response = await importStoreProducts(rows, { dryRun: false });
+      setPendingImport(null);
+      await load();
+      setMessage(importResultMessage({ created: response.created || 0, updated: response.updated || 0, skipped: response.skipped || 0, errors: response.errors || [], totalRows: rows.length }, { preview: false }));
+    } catch (error) {
+      setMessage(error.message || "Unable to import spreadsheet.");
+    } finally {
+      importLock.current = false;
+    }
+  };
 
   return (
     <main className="min-h-screen bg-[#F8F6F2] p-4 md:p-6">
-      <div className="flex flex-wrap items-end justify-between gap-3"><div><h1 className="text-2xl font-semibold">{label} Products</h1><p className="text-sm text-gray-500">Unified website inventory with {label.toLowerCase()} stock workflow and approval history.</p></div><div className="flex flex-wrap gap-2">{catalog === "store" && <button type="button" onClick={() => downloadSampleWorkbook("golden-creation-shop-stock-sample.xlsx", SHOP_SAMPLE_HEADERS, [["", "SAMPLE-PEN", "Sample Pen", "Pens", "Parker", "SN-100", "", "5", "Active"], ["", "SAMPLE-PEN-2", "Sample Pencil", "Pens", "Parker", "SN-101", "0", "5", "Active"]])} className="rounded bg-white px-3 py-2 text-sm shadow">Download Sample Excel</button>}{catalog === "store" && <label className="cursor-pointer whitespace-nowrap rounded bg-white px-3 py-2 text-sm shadow">Import Excel<input type="file" accept={SPREADSHEET_ACCEPT} className="hidden" onChange={importSpreadsheet} /></label>}{catalog === "store" && pendingImport && <button type="button" onClick={async () => { const response = await importStoreProducts(pendingImport, { dryRun: false }); setPendingImport(null); setMessage(importResultMessage({ created: response.created || 0, updated: response.updated || 0, skipped: response.skipped || 0, errors: response.errors || [], totalRows: pendingImport.length }, { preview: false })); await load(); }} className="rounded bg-black px-3 py-2 text-sm text-white">Confirm import</button>}<button onClick={() => downloadAdminXlsx(`${catalog}-products`, selected.length ? { ids: selected.join(",") } : {})} className="rounded bg-black px-3 py-2 text-sm text-white">Export XLSX</button></div></div>
+      <div className="flex flex-wrap items-end justify-between gap-3"><div><h1 className="text-2xl font-semibold">{label} Products</h1><p className="text-sm text-gray-500">Unified website inventory with {label.toLowerCase()} stock workflow and approval history.</p></div><div className="flex flex-wrap gap-2">{catalog === "store" && <button type="button" onClick={() => downloadSampleWorkbook("golden-creation-shop-stock-sample.xlsx", SHOP_SAMPLE_HEADERS, [["", "SAMPLE-PEN", "Sample Pen", "Pens", "Parker", "SN-100", "", "5", "Active"], ["", "SAMPLE-PEN-2", "Sample Pencil", "Pens", "Parker", "SN-101", "0", "5", "Active"]])} className="rounded bg-white px-3 py-2 text-sm shadow">Download Sample Excel</button>}{catalog === "store" && <label className="cursor-pointer whitespace-nowrap rounded bg-white px-3 py-2 text-sm shadow">Import Excel<input type="file" accept={SPREADSHEET_ACCEPT} className="hidden" onChange={importSpreadsheet} /></label>}{catalog === "store" && pendingImport && <button type="button" onClick={confirmSpreadsheet} className="rounded bg-black px-3 py-2 text-sm text-white">Confirm import</button>}<button onClick={() => downloadAdminXlsx(`${catalog}-products`, selected.length ? { ids: selected.join(",") } : {})} className="rounded bg-black px-3 py-2 text-sm text-white">Export XLSX</button></div></div>
       {message && <p className="mt-4 rounded border border-amber-200 bg-amber-50 p-3 text-sm">{message}</p>}
       {catalog === "store" && importErrors.length > 0 && <div className="mt-3 rounded border border-red-200 bg-red-50 p-3 text-sm"><div className="mb-2 flex items-center justify-between"><span>{importErrors.length} row error(s)</span><button type="button" onClick={downloadImportErrors} className="rounded bg-white px-2 py-1 text-xs shadow">Download errors</button></div><ul className="max-h-40 space-y-1 overflow-auto">{importErrors.slice(0, 20).map((error) => <li key={`${error.row}-${error.message}`}>Row {error.row}: {error.message}</li>)}</ul></div>}
       <div className="mt-5 flex gap-2">{["products", "stock", "requests"].map((item) => <button key={item} onClick={() => setTab(item)} className={`rounded px-4 py-2 text-sm capitalize ${tab === item ? "bg-[#A68B5B] text-white" : "bg-white"}`}>{item}</button>)}</div>

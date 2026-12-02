@@ -1,5 +1,21 @@
 # Changelog
 
+## [Fixed locally] Step 336 targeted acceptance
+
+Not pushed or deployed. Production remains `a3c14c44b753a0af71af83f580dc4774c7ee3d8b`.
+
+Shop Stock on isolated MariaDB `gc_ui`: the sample workbook downloaded with the nine shop headers. A blank stock row previewed and confirmed with `writes: 0`, and shop `stock_on_hand` stayed 7. Explicit zero confirmed with `writes: 1` and the same row became 0. Unknown SKU `NO-SUCH-SKU` was rejected, the product count stayed 1, and the error file was `Row,Reason` / `Unknown SKU NO-SUCH-SKU`. The Step 335 result was missing because confirm called `load()`, and `load()` cleared the message. Confirm now sets the message after the reload. The browser showed `Import failed` for the blank and unknown files and `Import complete` for zero.
+
+Edit Product saved an unrelated description while inactive brand id 212 stayed. Selecting Brand 210 and saving stored brand id 211. The page was reloaded after each save.
+
+Shop confirm replans the submitted rows. A regression test changes the SKU after preview and checks that the old product is not written. A browser double-click sent one confirm request.
+
+Isolated customer `fixture@goldencreation.test` logged in with the development OTP. Order history showed sequential number 16 and `GC-FIXTURE-1` before and after refresh. `other@goldencreation.test` received an empty order list.
+
+`minimatch` 11.0.10 declares `node` `20 || >=22`, which matches production and CI Node 20. This machine only has Node 22.19.0, so `npm ci` and nodemon were not rerun on Node 20. The override stays.
+
+Shop import tests: 10 passed. The isolated database and temporary dev servers are local only.
+
 ## [Fixed locally] Step 335 release-candidate checks
 
 Not pushed or deployed.

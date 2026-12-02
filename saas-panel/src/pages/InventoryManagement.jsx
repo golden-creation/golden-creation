@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   downloadAdminXlsx,
   getAdminLookup,
@@ -85,6 +85,7 @@ export default function InventoryManagement() {
   const [importProgress, setImportProgress] = useState("");
   const [importPreview, setImportPreview] = useState(false);
   const [pendingImport, setPendingImport] = useState(null);
+  const importLock = useRef(false);
   const [importReport, setImportReport] = useState(null);
 
   const loadLookups = async () => {
@@ -263,6 +264,8 @@ export default function InventoryManagement() {
                 <input type="file" accept={SPREADSHEET_ACCEPT} className="hidden" disabled={importRunning} onChange={handleImportFile} />
               </label>
               {pendingImport && <button type="button" disabled={importRunning} onClick={async () => {
+                if (importLock.current) return;
+                importLock.current = true;
                 setImportRunning(true);
                 try {
                   const totals = { created: 0, updated: 0, skipped: 0, errors: [] };
@@ -276,6 +279,7 @@ export default function InventoryManagement() {
                 } catch (error) {
                   setMessage(error.message || "Unable to import Excel file");
                 } finally {
+                  importLock.current = false;
                   setImportRunning(false);
                 }
               }} className="rounded bg-black px-4 py-2 text-sm text-white">Confirm import</button>}

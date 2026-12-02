@@ -111,6 +111,7 @@ const ProductManagement = () => {
   const [importPreview, setImportPreview] = useState(false);
   const [importReport, setImportReport] = useState(null);
   const [pendingImport, setPendingImport] = useState(null);
+  const importLock = useRef(false);
   const [mediaMigration, setMediaMigration] = useState(null);
   const [mediaMigrationRunning, setMediaMigrationRunning] = useState(false);
 
@@ -512,7 +513,8 @@ const ProductManagement = () => {
   };
 
   const confirmImport = async () => {
-    if (!pendingImport?.length) return;
+    if (importLock.current || !pendingImport?.length) return;
+    importLock.current = true;
     try {
       setImportRunning(true);
       const totals = { created: 0, updated: 0, skipped: 0, errors: [] };
@@ -530,6 +532,7 @@ const ProductManagement = () => {
     } catch (error) {
       showToast(error.message || "Unable to import Excel file");
     } finally {
+      importLock.current = false;
       setImportRunning(false);
     }
   };
