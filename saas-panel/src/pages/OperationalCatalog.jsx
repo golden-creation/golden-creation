@@ -106,6 +106,7 @@ export default function OperationalCatalog({ catalog }) {
       const response = await importStoreProducts(rows, { dryRun: false, previewToken });
       setPendingImport(null);
       await load();
+      setImportErrors(response.errors || []);
       setMessage(importResultMessage({ created: response.created || 0, updated: response.updated || 0, skipped: response.skipped || 0, errors: response.errors || [], totalRows: rows.length }, { preview: false }));
     } catch (error) {
       setMessage(error.message || "Unable to import spreadsheet.");

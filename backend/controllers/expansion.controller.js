@@ -1252,12 +1252,12 @@ export async function importStoreProducts(req, res) {
             await connectionQuery(
               connection,
               `INSERT INTO product_stock_counts (product_id, bucket, stock_on_hand, reserved_stock, reorder_level)
-               VALUES (?, 'shop', ?, 0, ?)
-               ON DUPLICATE KEY UPDATE stock_on_hand = VALUES(stock_on_hand), reorder_level = COALESCE(VALUES(reorder_level), reorder_level)`,
-              [item.productId, watchedStock ? item.shopStock : item.currentShopStock, item.reorderLevel !== undefined ? item.reorderLevel : null]
+               VALUES (?, 'shop', ?, 0, COALESCE(?, 0))
+               ON DUPLICATE KEY UPDATE stock_on_hand = VALUES(stock_on_hand), reorder_level = COALESCE(?, reorder_level)`,
+              [item.productId, watchedStock ? item.shopStock : item.currentShopStock, item.reorderLevel !== undefined ? item.reorderLevel : null, item.reorderLevel !== undefined ? item.reorderLevel : null]
             );
           }
-          await connectionQuery(connection, "UPDATE products SET updated_at = CURRENT_TIMESTAMP WHERE id = ?", [item.productId]);
+          await connectionQuery(connection, "UPDATE products SET updated_at = DATE_ADD(GREATEST(COALESCE(updated_at, CURRENT_TIMESTAMP), CURRENT_TIMESTAMP), INTERVAL 1 SECOND) WHERE id = ?", [item.productId]);
         },
       });
       if (!guarded.ok) {

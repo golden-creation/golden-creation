@@ -1482,7 +1482,7 @@ export async function importAdminProducts(req, res) {
                     [existingProduct.id, nextShopStock]
                   );
                 }
-                await connectionQuery(connection, "UPDATE products SET updated_at = CURRENT_TIMESTAMP WHERE id = ?", [existingProduct.id]);
+                await connectionQuery(connection, "UPDATE products SET updated_at = DATE_ADD(GREATEST(COALESCE(updated_at, CURRENT_TIMESTAMP), CURRENT_TIMESTAMP), INTERVAL 1 SECOND) WHERE id = ?", [existingProduct.id]);
                 return {};
               }
               const inserted = await connectionQuery(

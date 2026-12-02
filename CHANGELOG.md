@@ -1,5 +1,17 @@
 # Changelog
 
+## [Verified locally] Step 341 browser acceptance
+
+Not pushed or deployed. Production remains `a3c14c44b753a0af71af83f580dc4774c7ee3d8b`.
+
+Playwright on isolated MariaDB `gc_ui` opened the admin and exercised Product Management, Inventory, and Shop Stock. Each screen uploaded an Excel file, showed a preview, then rejected that preview after another session changed the product. The page showed the row, SKU, and a request to generate a fresh preview. The newer price or stock stayed in the database. Each failed-row file was `Row,Reason` and contained that message. A new preview then confirmed. Confirming that same preview again, including a file whose price and stock already matched the database, was rejected and did not change the saved values. An invalid token and an expired token both showed "This preview is stale. Generate a fresh preview."
+
+An isolated product at stock 10 was previewed, then an isolated COD order deducted 2 units through the existing stock deduction. Confirming the old preview was rejected. Stock stayed 8, the order stayed Processing with the same id and total, and no second product or order was created. No payment provider was used.
+
+Two defects found by that browser run were fixed. Shop confirmation now keeps the failed rows after reload, so the conflict text and the error download remain on the page. A shop stock write no longer inserts a null reorder level, which strict SQL rejected even when the stock row already existed. A successful import moves `updated_at` forward by one second, so a second confirmation of the same preview is rejected even when it arrives in the same second and does not change price or stock.
+
+Import preview guard tests: 8 passed, 0 failed, 1 skipped. The skip is the locked database test, which runs only when its database flag is set. The full MySQL, MariaDB, frontend, admin, and audit suites were not repeated.
+
 ## [Verified locally] Step 340 import preview binding
 
 Not pushed or deployed. Production remains `a3c14c44b753a0af71af83f580dc4774c7ee3d8b`.
