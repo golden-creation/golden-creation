@@ -1,5 +1,13 @@
 # Changelog
 
+## [Pushed] Step 342 GitHub CI
+
+Pushed to `integration/goldencreation-safe` and not deployed. Production remains `a3c14c44b753a0af71af83f580dc4774c7ee3d8b`.
+
+The pushed commit is `5229158c1ca1ca88c508dffdda088ed039009e2b`. GitHub Actions run [46920353347](https://github.com/golden-creation/golden-creation/actions/runs/46920353347) succeeded on that SHA. Node 20 `npm ci` reported 0 vulnerabilities in every job. Backend MySQL 8.0: sequence 8 passed, suite 226 tests, 222 passed, 0 failed, 4 skipped. Backend MariaDB 10.11: sequence 8 passed, suite 226 tests, 222 passed, 0 failed, 4 skipped. The fourth CI skip on both engines is the MariaDB client replay, which CI does not configure. Frontend: 9 passed, lint, and production build. Admin: 7 passed, lint, and production build.
+
+Local isolated MariaDB 10.11.14: suite 226 tests, 223 passed, 0 failed, 3 skipped, and the migration applied twice. Local isolated MySQL 8.0: suite 226 tests, 222 passed, 0 failed, 4 skipped. The locked import guard test passed 9, with 0 skipped, on database `gc_import_342`. Sequential allocation passed 8. The payment finalizer passed 1 on synthetic orders. Node 20.20.2 started nodemon 3.1.14. Frontend, admin, and backend audits, including backend production dependencies, reported 0 vulnerabilities. The superseded deployment wrapper was not executed.
+
 ## [Verified locally] Step 341 browser acceptance
 
 Not pushed or deployed. Production remains `a3c14c44b753a0af71af83f580dc4774c7ee3d8b`.
