@@ -207,8 +207,36 @@ function placeholders(values) {
   return values.map(() => "?").join(", ");
 }
 
-export async function resolveImportProduct(query, { productId = 0, sku = "", variantSkus = [], name = "" } = {}) {
+export async function resolveImportProduct(query, { productId = 0, sku = "", variantSkus = [], serial = "", name = "" } = {}) {
   const skus = uniqueSkus(sku, variantSkus);
+  const serials = uniqueSkus(serial, []);
+  let serialProductId = 0;
+
+  if (serials.length) {
+    const productSerials = await queryRows(
+      query,
+      `SELECT id, barcode FROM products WHERE barcode IN (${placeholders(serials)}) ORDER BY id`,
+      serials
+    );
+    const variantSerials = await queryVariantRows(
+      query,
+      `SELECT product_id, barcode FROM product_variants WHERE barcode IN (${placeholders(serials)}) ORDER BY id`,
+      serials
+    );
+    const ids = [...new Set([
+      ...productSerials.map((row) => Number(row.id)),
+      ...variantSerials.map((row) => Number(row.product_id)),
+    ])];
+    if (ids.length > 1) {
+      return { error: `serial number matches more than one product (${ids.join(", ")})` };
+    }
+    if (!ids.length) return { error: `serial number ${cleanString(serial)} was not found` };
+    serialProductId = ids[0];
+  }
+
+  if (productId && serialProductId && productId !== serialProductId) {
+    return { error: `serial number ${cleanString(serial)} belongs to product ${serialProductId}, not product ${productId}` };
+  }
 
   if (productId) {
     const rows = await queryRows(
@@ -258,6 +286,10 @@ export async function resolveImportProduct(query, { productId = 0, sku = "", var
       return { error: `SKU matches more than one product (${ids.join(", ")})` };
     }
 
+    if (serialProductId && ids.length === 1 && ids[0] !== serialProductId) {
+      return { error: `serial number ${cleanString(serial)} belongs to product ${serialProductId}, not product ${ids[0]}` };
+    }
+
     if (productRows.length === 1) {
       return { product: productRows[0], matchedBy: "sku" };
     }
@@ -271,6 +303,16 @@ export async function resolveImportProduct(query, { productId = 0, sku = "", var
       if (!rows[0]) return { error: `variant SKU matches missing product ${ids[0]}` };
       return { product: rows[0], matchedBy: "variant_sku" };
     }
+  }
+
+  if (serialProductId) {
+    const rows = await queryRows(
+      query,
+      `SELECT ${PRODUCT_MATCH_COLUMNS} FROM products WHERE id = ? LIMIT 1`,
+      [serialProductId]
+    );
+    if (!rows[0]) return { error: `serial number matches missing product ${serialProductId}` };
+    return { product: rows[0], matchedBy: "serial" };
   }
 
   if (cleanString(name)) {

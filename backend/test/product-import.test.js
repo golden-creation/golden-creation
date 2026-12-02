@@ -29,7 +29,7 @@ const brands = [
 ];
 
 const products = [
-  { id: 10, sku: "PEN-1", name: "Existing Pen", price: 45, category_id: 2, brand_id: 8, image: "keep.jpg", description: "keep" },
+  { id: 10, sku: "PEN-1", name: "Existing Pen", price: 45, category_id: 2, brand_id: 8, image: "keep.jpg", description: "keep", barcode: "SN-10" },
   { id: 11, sku: "PEN-2", name: "Existing Pen", price: 50, category_id: 2, brand_id: 8, image: "", description: "" },
   { id: 12, sku: "DIARY-1", name: "Diary", price: 100, category_id: 1, brand_id: 8, image: "", description: "" },
 ];
@@ -57,6 +57,13 @@ function catalogQuery(extraBrands = brands) {
     }
     if (sql.includes("FROM brands")) {
       return extraBrands.filter((brand) => !brand.deleted_at && sameName(brand.name, params[0]));
+    }
+    if (sql.includes("barcode IN") && sql.includes("FROM products")) {
+      const serials = params.map((value) => String(value).toLowerCase());
+      return products.filter((product) => serials.includes(String(product.barcode || "").toLowerCase()));
+    }
+    if (sql.includes("barcode IN") && sql.includes("FROM product_variants")) {
+      return [];
     }
     if (sql.includes("FROM products WHERE id = ?")) {
       return products.filter((product) => product.id === params[0]).slice(0, 1);
@@ -165,6 +172,16 @@ test("products match by id, sku, or variant sku and do not update by name", asyn
 
   const conflicting = await resolveImportProduct(query, { productId: 12, variantSkus: ["PEN-1-BLUE"] });
   assert.match(conflicting.error, /already belongs to product 10/);
+
+  const bySerial = await resolveImportProduct(query, { serial: "sn-10" });
+  assert.equal(bySerial.product.id, 10);
+  assert.equal(bySerial.matchedBy, "serial");
+
+  const serialConflict = await resolveImportProduct(query, { productId: 12, serial: "SN-10" });
+  assert.match(serialConflict.error, /belongs to product 10/);
+
+  const missingSerial = await resolveImportProduct(query, { serial: "SN-MISSING" });
+  assert.match(missingSerial.error, /was not found/);
 });
 
 test("blank stock columns stay untouched and duplicate SKUs are detected", () => {
@@ -182,7 +199,7 @@ test("blank stock columns stay untouched and duplicate SKUs are detected", () =>
   assert.equal(duplicateSkuInGroup(["PEN-1", "PEN-2"]), "");
 });
 
-test("xlsx and csv rows are read, and binary xls is rejected", async () => {
+test("xlsx, xls, and csv rows are read, and a corrupt workbook is rejected", async () => {
   const workbook = new ExcelJS.Workbook();
   const sheet = workbook.addWorksheet("Products");
   sheet.addRow(PRODUCT_IMPORT_HEADERS);
@@ -199,9 +216,19 @@ test("xlsx and csv rows are read, and binary xls is rejected", async () => {
   ));
   assert.equal(csvRows[0]["Variant SKU"], "NEW-1");
 
+  const { createRequire } = await import("node:module");
+  const { fileURLToPath } = await import("node:url");
+  const requireFromPanel = createRequire(fileURLToPath(new URL("../../saas-panel/package.json", import.meta.url)));
+  const XLSX = requireFromPanel("xlsx");
+  const book = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([["Title", "Variant SKU"], ["Serial Pen", "SER-1"]]), "Products");
+  const xlsBuffer = XLSX.write(book, { type: "buffer", bookType: "xls" });
+  const xlsRows = await readSpreadsheetRows(new File([xlsBuffer], "products.xls"));
+  assert.equal(xlsRows[0].Title, "Serial Pen");
+
   await assert.rejects(
-    () => readSpreadsheetRows(new File(["not-a-workbook"], "products.xls")),
-    /Binary \.xls files are not supported/
+    () => readSpreadsheetRows(new File(["<html><body>not a workbook</body></html>"], "products.xls")),
+    /not a valid Excel/
   );
 
   const message = importResultMessage({ created: 0, updated: 0, skipped: 2, errors: [{ row: 2, message: "category was not found" }] });

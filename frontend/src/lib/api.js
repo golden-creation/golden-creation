@@ -1,4 +1,4 @@
-import { appendUniqueBrands, hasAnotherBrandPage } from "./brandCatalog.js";
+import { appendUniqueBrands, compareBrandNames, hasAnotherBrandPage } from "./brandCatalog.js";
 import { resolveProductionApiBase, resolveProductionSiteBase } from "./apiOrigin.js";
 import { publicRecaptchaSiteKey } from "./publicFrontendConfig.js";
 import { resolveRecaptchaSiteKey } from "./recaptchaSiteKey.js";
@@ -865,7 +865,7 @@ export async function getBrands(options = {}) {
   let page = Number(pagination?.page || params.get("page") || 1);
 
   if (!explicitPage) {
-    while (hasAnotherBrandPage(pagination, brands.length) && page < 20) {
+    while (hasAnotherBrandPage(pagination, brands.length) && page < 100) {
       page += 1;
       params.set("page", String(page));
 
@@ -881,7 +881,7 @@ export async function getBrands(options = {}) {
     }
   }
 
-  return brands;
+  return brands.sort((left, right) => compareBrandNames(left.name, right.name));
 }
 
 export async function getFeaturedBrands(limit = 8) {

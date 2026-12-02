@@ -32,6 +32,8 @@ import {
   importErrorReportCsv,
   importResultMessage,
   mergeImportResults,
+  PRODUCT_REQUIRED_HEADERS,
+  SPREADSHEET_ACCEPT,
   readSpreadsheetRows,
 } from "../lib/spreadsheetImport";
 import { formatQuantity } from "../lib/formatQuantity";
@@ -108,6 +110,7 @@ const ProductManagement = () => {
   const [importRunning, setImportRunning] = useState(false);
   const [importPreview, setImportPreview] = useState(false);
   const [importReport, setImportReport] = useState(null);
+  const [pendingImport, setPendingImport] = useState(null);
   const [mediaMigration, setMediaMigration] = useState(null);
   const [mediaMigrationRunning, setMediaMigrationRunning] = useState(false);
 
@@ -139,7 +142,7 @@ const ProductManagement = () => {
             limit: pageSize,
           }),
           apiRequest("/categories"),
-          getAdminLookup("brands", { limit: 200 }),
+          getAdminLookup("brands", { limit: 2000 }),
         ]);
 
       setProducts(productData.products || []);
@@ -475,7 +478,7 @@ const ProductManagement = () => {
     try {
       setImportRunning(true);
       setImportProgress("Reading spreadsheet...");
-      const rows = await readSpreadsheetRows(file);
+      const rows = await readSpreadsheetRows(file, { requiredAny: PRODUCT_REQUIRED_HEADERS });
 
       if (!rows.length) {
         showToast("No rows found in Excel file");
@@ -488,21 +491,46 @@ const ProductManagement = () => {
 
       for (const [index, batch] of batches.entries()) {
         setImportProgress(`${importPreview ? "Checking" : "Importing"} batch ${index + 1} of ${batches.length}: ${importedRows} of ${rows.length} rows completed...`);
-        const response = await importAdminProducts(batch, { dryRun: importPreview });
+        const response = await importAdminProducts(batch, { dryRun: true });
         mergeImportResults(totals, response.results || {});
         importedRows += batch.length;
       }
 
-      const message = importResultMessage(totals, { preview: importPreview });
+      totals.totalRows = rows.length;
+      const message = importResultMessage(totals, { preview: true });
       setImportReport(totals);
       showToast(message);
-      if (!importPreview) await loadProducts();
+      setPendingImport(rows);
+      setImportPreview(true);
     } catch (error) {
       showToast(error.message || "Unable to import Excel file");
     } finally {
       setImportRunning(false);
       setImportProgress("");
       event.target.value = "";
+    }
+  };
+
+  const confirmImport = async () => {
+    if (!pendingImport?.length) return;
+    try {
+      setImportRunning(true);
+      const totals = { created: 0, updated: 0, skipped: 0, errors: [] };
+      const batches = groupedImportBatches(pendingImport);
+      for (const batch of batches) {
+        const response = await importAdminProducts(batch, { dryRun: false });
+        mergeImportResults(totals, response.results || {});
+      }
+      totals.totalRows = pendingImport.length;
+      setImportReport(totals);
+      setImportPreview(false);
+      setPendingImport(null);
+      showToast(importResultMessage(totals, { preview: false }));
+      await loadProducts();
+    } catch (error) {
+      showToast(error.message || "Unable to import Excel file");
+    } finally {
+      setImportRunning(false);
     }
   };
 
@@ -531,6 +559,7 @@ const ProductManagement = () => {
       {importReport && (
         <div className="mb-4 rounded-lg border border-[#D6BE8C] bg-white px-4 py-3 text-sm">
           <p className="font-medium">{importResultMessage(importReport, { preview: importPreview })}</p>
+          <p className="mt-1 text-gray-600">Rows {importReport.totalRows || 0}. New {importReport.created || 0}. Updates {importReport.updated || 0}. Invalid {importReport.errors?.length || 0}. Duplicates {(importReport.errors || []).filter((error) => /duplicate/i.test(error.message)).length}.</p>
           {importReport.errors?.length > 0 && (
             <>
               <ul className="mt-2 max-h-40 list-disc space-y-1 overflow-auto pl-5 text-red-700">
@@ -709,25 +738,26 @@ const ProductManagement = () => {
           >
             Sample Excel
           </button>
-          <label className="flex items-center gap-2 rounded-full bg-white px-4 py-2 text-sm shadow">
-            <input
-              type="checkbox"
-              checked={importPreview}
-              onChange={(event) => setImportPreview(event.target.checked)}
-            />
-            Preview only
-          </label>
           <button
             onClick={() => importInputRef.current?.click()}
             disabled={importRunning}
             className="px-4 py-2 rounded-full bg-[#A68B5BFF] text-white shadow text-sm"
           >
-            {importRunning ? "Importing..." : importPreview ? "Preview Excel" : "Import Excel"}
+            {importRunning ? "Reading..." : "Import Excel"}
           </button>
+          {pendingImport && (
+            <button
+              onClick={confirmImport}
+              disabled={importRunning}
+              className="px-4 py-2 rounded-full bg-black text-white shadow text-sm"
+            >
+              Confirm import
+            </button>
+          )}
           <input
             ref={importInputRef}
             type="file"
-            accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv"
+            accept={SPREADSHEET_ACCEPT}
             hidden
             onChange={handleImportFile}
           />

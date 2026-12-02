@@ -54,6 +54,32 @@ test("menu brands stay alphabetical when pages arrive out of order", () => {
   );
 });
 
+test("more than 200 brands stay in the menu and numeric names sort before letters", () => {
+  const brands = Array.from({ length: 210 }, (_, index) => ({
+    id: index + 1,
+    name: `Brand ${index + 1}`,
+    slug: `brand-${index + 1}`,
+    status: "Active",
+  }));
+  brands.push(
+    { id: 901, name: "10", slug: "10", status: "Active" },
+    { id: 902, name: "3M", slug: "3m", status: "Active" },
+    { id: 903, name: "3M", slug: "3m-copy", status: "Active" }
+  );
+  const first = brands.slice(0, 100);
+  const second = brands.slice(100, 200);
+  const third = brands.slice(200);
+  assert.equal(hasAnotherBrandPage({ total: brands.length, page: 1, limit: 100 }, first.length), true);
+  const merged = appendUniqueBrands(appendUniqueBrands(first, second).brands, third);
+  assert.equal(merged.brands.length, brands.length);
+  const menu = brandsForMenu(merged.brands);
+  assert.equal(menu.length, brands.length);
+  assert.equal(menu.some((item) => item.name === "Brand 210"), true);
+  const names = menu.map((item) => item.name);
+  assert.ok(names.indexOf("3M") < names.indexOf("10"));
+  assert.equal(names.filter((name) => name === "3M").length, 2);
+});
+
 test("a brand without a slug still links to its collection filter", () => {
   const [item] = brandMenuChildren([{ id: 4, name: "Camlin", status: "Active" }]);
   assert.equal(item.url, "/writing-essentials?brands=Camlin");

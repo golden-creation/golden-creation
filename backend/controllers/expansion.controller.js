@@ -49,9 +49,9 @@ function parseJson(value, fallback = null) {
   }
 }
 
-function pagination(query = {}) {
+function pagination(query = {}, maximum = 100) {
   const page = Math.max(1, number(query.page, 1));
-  const limit = Math.min(100, Math.max(1, number(query.limit, 20)));
+  const limit = Math.min(maximum, Math.max(1, number(query.limit, 20)));
   return { page, limit, offset: (page - 1) * limit };
 }
 
@@ -894,7 +894,7 @@ export async function getLookups(req, res) {
   const type = clean(req.params.type).toLowerCase();
   const q = clean(req.query.q);
   const like = `%${q}%`;
-  const { page, limit, offset } = pagination(req.query);
+  const { page, limit, offset } = pagination(req.query, type === "brands" ? 2000 : 100);
   try {
     let rows = [];
     let total = 0;

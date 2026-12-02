@@ -12,6 +12,9 @@ import {
   importErrorReportCsv,
   importResultMessage,
   mergeImportResults,
+  PRODUCT_REQUIRED_HEADERS,
+  SPREADSHEET_ACCEPT,
+  downloadSampleWorkbook,
   readSpreadsheetRows,
 } from "../lib/spreadsheetImport";
 import { formatQuantity, quantityFieldValue } from "../lib/formatQuantity";
@@ -81,13 +84,14 @@ export default function InventoryManagement() {
   const [importRunning, setImportRunning] = useState(false);
   const [importProgress, setImportProgress] = useState("");
   const [importPreview, setImportPreview] = useState(false);
+  const [pendingImport, setPendingImport] = useState(null);
   const [importReport, setImportReport] = useState(null);
 
   const loadLookups = async () => {
     try {
       const [categories, brands] = await Promise.all([
         getAdminLookup("categories", { limit: 200 }),
-        getAdminLookup("brands", { limit: 200 }),
+        getAdminLookup("brands", { limit: 2000 }),
       ]);
       setLookups({
         categories: categories.results || [],
@@ -209,7 +213,7 @@ export default function InventoryManagement() {
     try {
       setImportRunning(true);
       setImportProgress("Reading spreadsheet...");
-      const rows = await readSpreadsheetRows(file);
+      const rows = await readSpreadsheetRows(file, { requiredAny: PRODUCT_REQUIRED_HEADERS });
 
       if (!rows.length) {
         setMessage("No rows found in Excel file");
@@ -222,14 +226,16 @@ export default function InventoryManagement() {
 
       for (const [index, batch] of batches.entries()) {
         setImportProgress(`${importPreview ? "Checking" : "Importing"} batch ${index + 1} of ${batches.length}: ${importedRows} of ${rows.length} rows completed...`);
-        const response = await importAdminProducts(batch, { dryRun: importPreview });
+        const response = await importAdminProducts(batch, { dryRun: true });
         mergeImportResults(totals, response.results || {});
         importedRows += batch.length;
       }
 
+      totals.totalRows = rows.length;
       setImportReport(totals);
-      setMessage(importResultMessage(totals, { preview: importPreview }));
-      if (!importPreview) await load();
+      setPendingImport(rows);
+      setImportPreview(true);
+      setMessage(importResultMessage(totals, { preview: true }));
     } catch (error) {
       setMessage(error.message || "Unable to import Excel file");
     } finally {
@@ -251,14 +257,28 @@ export default function InventoryManagement() {
         <div className="flex flex-wrap gap-2">
           {catalog === "website" && (
             <>
-              <label className="flex items-center gap-2 rounded bg-white px-4 py-2 text-sm shadow">
-                <input type="checkbox" checked={importPreview} onChange={(event) => setImportPreview(event.target.checked)} />
-                Preview only
-              </label>
+              <button type="button" onClick={() => downloadSampleWorkbook("golden-creation-inventory-import-sample.xlsx", ["ID", "Title", "Variant SKU", "Serial Number", "Brand", "Product Category", "Variant Price", "Busy Stock", "Warehouse Stock", "Shop Stock"], [["", "Sample Pen", "SAMPLE-PEN", "SN-100", "Parker", "Office Stationery > Pens", "125", "10", "", "0"]])} className="rounded bg-white px-4 py-2 text-sm shadow">Download Sample Excel</button>
               <label className={`cursor-pointer rounded bg-[#A68B5B] px-4 py-2 text-sm text-white ${importRunning ? "pointer-events-none opacity-60" : ""}`}>
-                {importRunning ? "Importing..." : importPreview ? "Preview Excel" : "Import Excel"}
-                <input type="file" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" className="hidden" disabled={importRunning} onChange={handleImportFile} />
+                {importRunning ? "Reading..." : "Import Excel"}
+                <input type="file" accept={SPREADSHEET_ACCEPT} className="hidden" disabled={importRunning} onChange={handleImportFile} />
               </label>
+              {pendingImport && <button type="button" disabled={importRunning} onClick={async () => {
+                setImportRunning(true);
+                try {
+                  const totals = { created: 0, updated: 0, skipped: 0, errors: [] };
+                  for (const batch of groupedImportBatches(pendingImport)) mergeImportResults(totals, (await importAdminProducts(batch, { dryRun: false })).results || {});
+                  totals.totalRows = pendingImport.length;
+                  setImportReport(totals);
+                  setPendingImport(null);
+                  setImportPreview(false);
+                  setMessage(importResultMessage(totals, { preview: false }));
+                  await load();
+                } catch (error) {
+                  setMessage(error.message || "Unable to import Excel file");
+                } finally {
+                  setImportRunning(false);
+                }
+              }} className="rounded bg-black px-4 py-2 text-sm text-white">Confirm import</button>}
             </>
           )}
           <button

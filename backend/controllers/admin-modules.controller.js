@@ -1270,6 +1270,7 @@ export async function importAdminProducts(req, res) {
   try {
     const productGroups = new Map();
     const seenSkus = new Set();
+    const seenSerials = new Set();
 
     for (const [index, row] of rows.entries()) {
       const rowNumber = index + 2;
@@ -1297,12 +1298,14 @@ export async function importAdminProducts(req, res) {
       const name = importValue(firstRow, ["Title", "Name", "name", "product_name", "ProductName"]);
       const firstSku = importValue(firstRow, ["Variant SKU", "sku", "SKU"]);
       const variantSkus = group.rows.map(({ row }) => importValue(row, ["Variant SKU", "variant_sku", "sku", "SKU"]));
+      const serial = importValue(firstRow, ["Serial Number", "Product Serial", "Serial", "serial_number", "Barcode"]);
       const hasPriceData = hasImportValue(firstRow, ["Variant Price", "price", "Price"]);
       const price = importNumber(firstRow, ["Variant Price", "price", "Price"], 0);
       const productResult = await resolveImportProduct(dbQuery, {
         productId: productIdFromSheet,
         sku: firstSku,
         variantSkus,
+        serial,
         name,
       });
       const categoryResult = await resolveImportCategory(dbQuery, firstRow);
@@ -1317,8 +1320,10 @@ export async function importAdminProducts(req, res) {
         .map((sku) => cleanString(sku).toLowerCase())
         .find((sku) => sku && seenSkus.has(sku));
 
+      const serialKey = cleanString(serial).toLowerCase();
       if (repeatedSku) problems.push(`duplicate SKU ${repeatedSku} inside this product`);
       if (seenSku) problems.push(`duplicate SKU ${seenSku} in this import`);
+      if (serialKey && seenSerials.has(serialKey)) problems.push(`duplicate serial number ${serial} in this import`);
       if (productResult.error) problems.push(productResult.error);
       if (categoryResult.error) problems.push(categoryResult.error);
       if (brandResult.error) problems.push(brandResult.error);
@@ -1339,6 +1344,7 @@ export async function importAdminProducts(req, res) {
         const key = cleanString(sku).toLowerCase();
         if (key) seenSkus.add(key);
       });
+      if (serialKey) seenSerials.add(serialKey);
 
       const category = categoryResult.blank ? null : categoryResult;
       const categorySource = Boolean(category);

@@ -130,7 +130,7 @@ function BrandManagement() {
             className="rounded-lg border px-3 py-2 text-sm md:col-span-2"
           />
           <select value={filters.status} onChange={(event) => updateFilter("status", event.target.value)} className="rounded-lg border px-3 py-2 text-sm">
-            <option value="">All Status</option>
+            <option value="">All</option>
             <option>Active</option>
             <option>Inactive</option>
           </select>
