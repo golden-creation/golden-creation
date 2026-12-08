@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import test from "node:test";
 import mysql from "mysql2/promise";
 import { connectionQuery } from "../services/commerce.service.js";
-import { importConflict, readImportPreview, signImportPreview, writeGuardedImportRow, lockProductImportState } from "../services/import-preview-guard.js";
+import { expectedPreviewRow, importConflict, readImportPreview, signImportPreview, writeGuardedImportRow, lockProductImportState } from "../services/import-preview-guard.js";
+import { assertDestructiveTarget } from "./destructive-target.js";
 
 const price = { row: 2, sku: "PEN-1", productId: 11, create: false, price: 10, stock: 5, shopStock: null };
 
@@ -38,6 +40,19 @@ test("a preview is bound to the administrator and import type", () => {
   assert.equal(payload.importType, "shop");
   assert.equal(payload.rows.length, 1);
 });
+test("an expired preview token is rejected", () => {
+  const payload = { v: 1, exp: Date.now() - 1000, adminId: 7, importType: "catalog", rows: [price] };
+  const body = Buffer.from(JSON.stringify(payload)).toString("base64url");
+  const signature = crypto.createHmac("sha256", process.env.IMPORT_PREVIEW_SECRET || process.env.JWT_SECRET || "local_dev_secret_change_before_deploy").update(body).digest("base64url");
+  assert.throws(() => readImportPreview(`${body}.${signature}`), /fresh preview/);
+});
+
+test("a catalog confirmation rejects a shop preview", () => {
+  const token = signImportPreview([price], { adminId: 7, importType: "shop" });
+  const decision = expectedPreviewRow(token, { row: 2, productId: 11, sku: "PEN-1", adminId: 7, importType: "catalog", nextPrice: null, nextStock: null, nextShopStock: null });
+  assert.match(decision.error, /different import/);
+});
+
 test("a tampered preview token is rejected", () => {
   const token = signImportPreview([price], { adminId: 7, importType: "catalog" });
   assert.equal(readImportPreview(token).rows[0].sku, "PEN-1");
@@ -51,6 +66,11 @@ test("locked confirmation does not overwrite newer stock or price", { skip: proc
     user: process.env.DB_USER,
     password: process.env.DB_PASSWORD,
     database: process.env.DB_NAME,
+  });
+  const [identity] = await connection.query("SELECT VERSION() AS version, DATABASE() AS databaseName, @@port AS port, @@datadir AS datadir, CURRENT_USER() AS user");
+  assertDestructiveTarget({
+    purpose: "import",
+    identity: { version: identity[0].version, database: identity[0].databaseName, port: identity[0].port, datadir: identity[0].datadir, host: process.env.DB_HOST, user: identity[0].user },
   });
   await connection.query("DROP TABLE IF EXISTS product_stock_counts, products");
   await connection.query("CREATE TABLE products (id INT PRIMARY KEY AUTO_INCREMENT, sku VARCHAR(80), name VARCHAR(120), price DECIMAL(12,2), stock_quantity DECIMAL(12,3), description VARCHAR(255), brand_id INT NULL, deleted_at DATETIME NULL, updated_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP)");

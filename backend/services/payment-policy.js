@@ -137,6 +137,16 @@ export function standardDeliveryCharge(merchandiseRupees) {
     : 0;
 }
 
+export function checkoutShippingDecision({ deliveryMethod, subtotal, merchandiseAfterDiscount, delhiveryCheckoutEnabled = false } = {}) {
+  if (deliveryMethod === "Porter") return { before: 0, fee: 0, shippingQuoteRequired: false };
+  if (delhiveryCheckoutEnabled) return { before: 0, fee: 0, shippingQuoteRequired: true };
+  return {
+    before: standardDeliveryCharge(subtotal),
+    fee: standardDeliveryCharge(merchandiseAfterDiscount),
+    shippingQuoteRequired: false,
+  };
+}
+
 export const CONFIRMED_PAYMENT_STATUSES = ["Paid", "Partially Paid", "COD Due", "Refunded"];
 
 export function confirmedOrderPredicate(alias = "") {

@@ -531,6 +531,11 @@ const PRODUCT_IMPORT_EXPORT_COLUMNS = [
   ["Reorder Level", "reorder_level", 16],
   ["Status", "status", 14],
   ["ID", "id", 14],
+  ["Product Weight (g)", "product_weight_g", 18],
+  ["Product Length (cm)", "product_length_cm", 18],
+  ["Product Width (cm)", "product_width_cm", 18],
+  ["Product Height (cm)", "product_height_cm", 18],
+  ["Measurement Remarks", "measurement_remarks", 28],
 ];
 
 const WEBSITE_PRODUCT_SEO_EXPORT_COLUMNS = [
@@ -575,6 +580,21 @@ function websiteProductSeoFields(product = {}) {
     og_image: product.og_image ?? "",
     schema_override: schema == null ? "" : typeof schema === "string" ? schema : JSON.stringify(schema),
   };
+}
+
+function productWeightGrams(weight, unit) {
+  const value = Number(weight);
+  if (!Number.isFinite(value) || value <= 0) return "";
+  const normalized = String(unit || "").trim().toLowerCase();
+  if (normalized === "g" || normalized === "gram" || normalized === "grams") return value;
+  if (normalized === "kg" || normalized === "kilogram" || normalized === "kilograms") return value * 1000;
+  return "";
+}
+
+function productCentimetres(dimensions, key) {
+  const parsed = parseJson(dimensions, {});
+  if (String(parsed.unit || "").trim().toLowerCase() !== "cm") return "";
+  return dimensionValue(parsed, key);
 }
 
 function dimensionValue(dimensions, key) {
@@ -791,6 +811,11 @@ export async function websiteProductExportRows(products) {
         reorder_level: number(product.reorder_level || 0),
         status: product.status || "Active",
         id: product.id,
+        product_weight_g: productWeightGrams(variant.weight ?? product.weight, variant.weight_unit || product.weight_unit),
+        product_length_cm: productCentimetres(dimensions, "length"),
+        product_width_cm: productCentimetres(dimensions, "width"),
+        product_height_cm: productCentimetres(dimensions, "height"),
+        measurement_remarks: "",
         ...websiteProductSeoFields(product),
         ...galleryFields,
       });

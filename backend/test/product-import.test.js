@@ -10,9 +10,11 @@ import {
   resolveImportCategory,
   resolveImportProduct,
   stockColumnsFromRows,
+  summarizeStockColumn,
 } from "../services/product-import.js";
 import {
   PRODUCT_IMPORT_HEADERS,
+  importErrorReportCsv,
   importResultMessage,
   readSpreadsheetRows,
 } from "../../saas-panel/src/lib/spreadsheetImport.js";
@@ -206,6 +208,16 @@ test("blank stock columns stay untouched and duplicate SKUs are detected", () =>
   assert.equal(duplicateSkuInGroup(["PEN-1", "pen-1"]), "pen-1");
   assert.equal(negativeStockMessage({ "Busy Stock": "-1" }), "Busy Stock cannot be negative");
   assert.equal(negativeStockMessage({ "Busy Stock": "0" }), "");
+  assert.equal(negativeStockMessage({ "Busy Stock": "   " }), "");
+  assert.match(negativeStockMessage({ "Busy Stock": "abc" }), /not a valid quantity/);
+  const blankExisting = summarizeStockColumn([{ "Busy Stock": "   ", "Warehouse Stock": "", "Shop Stock": "" }], ["Busy Stock"], "Busy Stock");
+  assert.equal(blankExisting.blank, true);
+  assert.equal(blankExisting.value, null);
+  const explicitZero = summarizeStockColumn([{ "Busy Stock": "0" }], ["Busy Stock"], "Busy Stock");
+  assert.equal(explicitZero.value, 0);
+  const missing = summarizeStockColumn([{ Title: "Pen" }], ["Busy Stock"], "Busy Stock");
+  assert.equal(missing.present, false);
+  assert.equal(missing.value, null);
   assert.equal(duplicateSkuInGroup(["PEN-1", "PEN-2"]), "");
 });
 
@@ -240,6 +252,21 @@ test("xlsx, xls, and csv rows are read, and a corrupt workbook is rejected", asy
     () => readSpreadsheetRows(new File(["<html><body>not a workbook</body></html>"], "products.xls")),
     /not a valid Excel/
   );
+
+  const formulaCsv = importErrorReportCsv([
+    { row: 2, message: "=1+1" },
+    { row: 3, message: "+1" },
+    { row: 4, message: "-1" },
+    { row: 5, message: "@cmd" },
+    { row: 6, message: "\t=1" },
+    { row: 7, message: "\r=1" },
+    { row: 8, message: " =1" },
+    { row: 9, message: "category \"=1+1\" was not found" },
+  ]);
+  for (const line of formulaCsv.split("\n").slice(1, 8)) {
+    assert.match(line, /,"'/);
+  }
+  assert.match(formulaCsv, /category ""=1\+1"" was not found/);
 
   const message = importResultMessage({ created: 0, updated: 0, skipped: 2, errors: [{ row: 2, message: "category was not found" }] });
   assert.match(message, /Import failed/);

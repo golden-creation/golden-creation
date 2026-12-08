@@ -14,6 +14,7 @@ function readEnvFile() {
   for (const line of fs.readFileSync(file, "utf8").split(/\r?\n/)) {
     const match = line.match(/^([A-Z0-9_]+)=(.*)$/);
     if (!match || process.env[match[1]] !== undefined) continue;
+    if (process.env.DB_PORT === "3308" && match[1] === "DB_PASSWORD") continue;
     process.env[match[1]] = match[2].replace(/^["']|["']$/g, "");
   }
 }
@@ -62,7 +63,7 @@ test("payment policy columns migrate a fresh schema and an existing schema", asy
     host: process.env.DB_HOST || "127.0.0.1",
     port: Number(process.env.DB_PORT) || 3306,
     user: process.env.DB_USER,
-    password: process.env.DB_PASSWORD || "",
+    password: process.env.DB_PASSWORD || undefined,
     database,
   });
   const tables = [

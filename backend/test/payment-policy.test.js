@@ -56,21 +56,9 @@ function planFor(unitPrice, quantity = 1, meters = 10000, extra = {}) {
   });
 }
 
-test("temporary standard delivery is Rs. 99 below Rs. 1000 and free from Rs. 1000", () => {
-  for (const [amount, charge] of [
-    [499, 99],
-    [999, 99],
-    [999.99, 99],
-    [1000, 0],
-    [1500, 0],
-    [2999, 0],
-    [3000, 0],
-    [3000.01, 0],
-    [3001, 0],
-    [5000, 0],
-    [10000, 0],
-  ]) {
-    assert.equal(standardDeliveryCharge(amount), charge);
+test("payment bands stay in place while flat shipping is no longer returned", () => {
+  for (const amount of [499, 999, 999.99, 1000, 1500, 2999, 3000, 3000.01, 3001, 5000, 10000]) {
+    assert.equal(standardDeliveryCharge(amount), amount < 1000 ? 99 : 0);
     const plan = planFor(amount);
     const band = amount < 1000 ? "online-only" : amount <= 3000 ? "full-cod" : "partial-cod";
     assert.equal(plan.cart.band, band);

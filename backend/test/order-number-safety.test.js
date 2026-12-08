@@ -5,6 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { allocateCustomerOrderNumber, ensureOrderNumberCounter, orderCounterMigrationAllowed, withOrderTransaction } from "../services/order-number.service.js";
+import { assertDestructiveTarget } from "./destructive-target.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -211,6 +212,11 @@ test("synthetic collisions and concurrent allocation on the isolated database", 
     pool.query(sql, values, (error, rows) => (error ? reject(error) : resolve(rows)));
   });
   try {
+    const identity = await queryPool("SELECT VERSION() AS version, DATABASE() AS databaseName, @@port AS port, @@datadir AS datadir, CURRENT_USER() AS user");
+    assertDestructiveTarget({
+      purpose: "sequence",
+      identity: { version: identity[0].version, database: identity[0].databaseName, port: identity[0].port, datadir: identity[0].datadir, host: process.env.DB_HOST, user: identity[0].user },
+    });
     await queryPool("DROP TABLE IF EXISTS orders");
     await queryPool("DROP TABLE IF EXISTS order_number_counters");
     await queryPool(`CREATE TABLE orders (

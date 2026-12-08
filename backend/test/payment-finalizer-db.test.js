@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import mysql from "mysql2/promise";
 import test from "node:test";
 import { applyCapturedPayment } from "../services/payment-finalizer.js";
+import { assertDestructiveTarget } from "./destructive-target.js";
 
 const enabled = process.env.GC_PAY_DB_TEST === "1";
 
@@ -87,6 +88,18 @@ test("synthetic orders 33 and 42 record payment without reopening fulfilment or 
     user: process.env.DB_USER,
     password: process.env.DB_PASSWORD || "",
     database: process.env.DB_NAME,
+  });
+  const [identity] = await pool.query("SELECT VERSION() AS version, DATABASE() AS databaseName, @@port AS port, @@datadir AS datadir, CURRENT_USER() AS user");
+  assertDestructiveTarget({
+    purpose: "payment",
+    identity: {
+      version: identity[0].version,
+      database: identity[0].databaseName,
+      port: identity[0].port,
+      datadir: identity[0].datadir,
+      host: process.env.DB_HOST,
+      user: identity[0].user,
+    },
   });
   await schema(pool);
   const queryable = async (sql, values = []) => {

@@ -30,8 +30,8 @@ import {
   resolveImportBrand,
   resolveImportCategory,
   resolveImportProduct,
-  negativeStockMessage,
-  stockColumnsFromRows,
+  summarizeStockColumn,
+  planShippingUpdate,
   strictImportId,
 } from "../services/product-import.js";
 import { expectedPreviewRow, lockProductImportState, signImportPreview, writeGuardedImportRow } from "../services/import-preview-guard.js";
@@ -569,9 +569,13 @@ function inferExtensionFromContentType(contentType) {
 async function importRemoteImage(imageUrl, productSlug, results, rowNumber) {
   const url = cleanString(imageUrl);
   if (!url) return "";
-  if (url.startsWith("/")) {
+    if (url.startsWith("/")) {
     if (!isApprovedLocalMediaPath(url)) {
       results.errors.push(`Row ${rowNumber}: image path is not an approved local media path`);
+      return "";
+    }
+    if (!/\.(png|jpe?g|webp|gif)$/i.test(url)) {
+      results.errors.push(`Row ${rowNumber}: image file must be PNG, JPG, WEBP, or GIF`);
       return "";
     }
     return url;
@@ -1328,11 +1332,14 @@ export async function importAdminProducts(req, res) {
       if (repeatedSku) problems.push(`duplicate SKU ${repeatedSku} inside this product`);
       if (seenSku) problems.push(`duplicate SKU ${seenSku} in this import`);
       if (serialKey && seenSerials.has(serialKey)) problems.push(`duplicate serial number ${serial} in this import`);
-      for (const { row } of group.rows) {
-        const negativeStock = negativeStockMessage(row);
-        if (negativeStock) problems.push(negativeStock);
-      }
+      const busyStock = summarizeStockColumn(group.rows.map(({ row }) => row), ["Busy Stock", "busy_stock", "busyStock", "Website Stock", "website_stock", "websiteStock", "Variant Inventory Qty", "variant_stock", "stock_quantity", "stock", "Stock"], "Busy Stock");
+      const warehouseStock = summarizeStockColumn(group.rows.map(({ row }) => row), ["Warehouse Stock", "warehouse_stock", "warehouseStock"], "Warehouse Stock");
+      const shopStockColumn = summarizeStockColumn(group.rows.map(({ row }) => row), ["Shop Stock", "Store Stock", "shop_stock", "store_stock", "shopStock", "storeStock"], "Shop Stock");
+      if (busyStock.error) problems.push(busyStock.error);
+      if (warehouseStock.error) problems.push(warehouseStock.error);
+      if (shopStockColumn.error) problems.push(shopStockColumn.error);
       if (productResult.error) problems.push(productResult.error);
+      for (const { row } of group.rows) problems.push(...planShippingUpdate(row, existingProduct).problems);
       if (categoryResult.error) problems.push(categoryResult.error);
       if (brandResult.error) problems.push(brandResult.error);
       if (!existingProduct && !productResult.error) {
@@ -1362,9 +1369,10 @@ export async function importAdminProducts(req, res) {
       const brandId = brandResult.id || existingProduct?.brand_id || null;
       const variants = [];
       const imageSources = [];
-      const productDimensions = buildDimensions(firstRow);
-      const productWeight = importNumber(firstRow, ["Variant Grams", "weight", "Weight"], 0) || null;
-      const productWeightUnit = importValue(firstRow, ["Variant Weight Unit", "weight_unit", "Weight Unit"], productWeight ? "g" : "");
+      const shippingPlan = planShippingUpdate(firstRow, existingProduct);
+      const productDimensions = shippingPlan.dimensions;
+      const productWeight = shippingPlan.hasWeight ? shippingPlan.weight : null;
+      const productWeightUnit = shippingPlan.hasUnit ? shippingPlan.weightUnit : "";
       const productBarcode = importValue(firstRow, ["Variant Barcode", "barcode", "Barcode"]);
       const productSpecifications = buildImportSpecifications(firstRow, category?.path || []);
       const hasImageData = hasImportValueInRows(group.rows, [
@@ -1376,24 +1384,27 @@ export async function importAdminProducts(req, res) {
         "gallery_images",
       ]);
       const hasDescriptionData = hasImportValue(firstRow, ["Body (HTML)", "description", "Description"]);
-      const hasWeightData = hasImportValue(firstRow, ["Variant Grams", "weight", "Weight"]);
+      const hasWeightData = hasImportValue(firstRow, ["Variant Grams", "weight", "Weight", "Product Weight (g)"]);
       const hasWeightUnitData = hasImportValue(firstRow, ["Variant Weight Unit", "weight_unit", "Weight Unit"]);
       const hasBarcodeData = hasImportValue(firstRow, ["Variant Barcode", "barcode", "Barcode"]);
       const hasDimensionData = hasImportValue(firstRow, [
         "LENGTH (product.metafields.custom.length)",
         "Length",
         "Product Length",
+        "Product Length (cm)",
         "length",
         "WIDTH (product.metafields.custom.width)",
         "Breadth",
         "Width",
         "Product Breadth",
         "Product Width",
+        "Product Width (cm)",
         "breadth",
         "width",
         "HEIGHT (product.metafields.custom.height)",
         "Height",
         "Product Height",
+        "Product Height (cm)",
         "height",
       ]);
       const hasSpecificationData = hasImportValue(firstRow, [
@@ -1405,18 +1416,13 @@ export async function importAdminProducts(req, res) {
         "Color (product.metafields.shopify.color-pattern)",
         "Pen type (product.metafields.shopify.pen-type)",
       ]);
-      const stockColumns = stockColumnsFromRows(group.rows.map(({ row }) => row));
-      const hasStockData = stockColumns.busy;
-      const hasWarehouseStockData = stockColumns.warehouse;
-      const hasShopStockData = stockColumns.shop;
+      const hasStockData = busyStock.value !== null;
+      const hasWarehouseStockData = warehouseStock.value !== null;
+      const hasShopStockData = shopStockColumn.value !== null;
       const hasStatusData = hasImportValue(firstRow, ["Status", "Published"]);
       const hasReorderData = hasImportValue(firstRow, ["Reorder Level", "reorder_level", "ReorderLevel"]);
-      const nextStock = hasStockData
-        ? group.rows.reduce((total, { row }) => total + importNumber(row, ["Busy Stock", "busy_stock", "busyStock", "Website Stock", "website_stock", "websiteStock", "Variant Inventory Qty", "variant_stock", "stock_quantity", "stock", "Stock"], 0), 0)
-        : null;
-      const nextShopStock = hasShopStockData
-        ? firstImportNumberInRows(group.rows, ["Shop Stock", "Store Stock", "shop_stock", "store_stock", "shopStock", "storeStock"], 0)
-        : null;
+      const nextStock = hasStockData ? busyStock.value : null;
+      const nextShopStock = hasShopStockData ? shopStockColumn.value : null;
       let observedPrice = null;
       let observedStock = null;
       let observedShop = null;
@@ -1489,7 +1495,7 @@ export async function importAdminProducts(req, res) {
                 connection,
                 `INSERT INTO products (sku, name, description, price, category_id, brand_id, stock_quantity, status)
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-                [firstSku || handle || null, resolvedName, description || null, resolvedPrice, categoryId, brandId, nextStock || 0, normalizeProductStatus(importValue(firstRow, ["Status", "Published"], "Active"))]
+                [firstSku || handle || null, resolvedName, description || null, resolvedPrice, categoryId, brandId, hasStockData ? nextStock : 0, normalizeProductStatus(importValue(firstRow, ["Status", "Published"], "Active"))]
               );
               return { productId: inserted.insertId };
             },
@@ -1513,9 +1519,12 @@ export async function importAdminProducts(req, res) {
         }
       }
 
+      const importRowChanges = hasPriceData || hasStockData || hasWarehouseStockData || hasShopStockData || Boolean(name) || categorySource || Boolean(brandName) || hasStatusData || hasReorderData || hasDescriptionData || hasImageData || hasBarcodeData || hasWeightData || hasWeightUnitData || hasDimensionData || hasSpecificationData;
       if (dryRun) {
-        if (existingProduct) results.updated += 1;
-        else results.created += 1;
+        if (existingProduct) {
+          if (importRowChanges) results.updated += 1;
+          else results.skipped += 1;
+        } else results.created += 1;
         results.preview.push({
           row: firstRowNumber,
           action: existingProduct ? "update" : "create",
@@ -1590,9 +1599,10 @@ export async function importAdminProducts(req, res) {
           `${slugify(handle || resolvedName).toUpperCase()}-${String(variants.length + 1).padStart(2, "0")}`;
         const variantPrice = importNumber(row, ["Variant Price", "variant_price", "price", "Price"], resolvedPrice);
         const variantOptions = variantOptionsFromRow(row);
-        const variantDimensions = buildDimensions(row) || productDimensions;
-        const variantWeight = importNumber(row, ["Variant Grams", "weight", "Weight"], 0) || null;
-        const variantWeightUnit = importValue(row, ["Variant Weight Unit", "weight_unit", "Weight Unit"], variantWeight ? "g" : "");
+        const variantPlan = planShippingUpdate(row, {});
+        const variantDimensions = variantPlan.dimensions || productDimensions;
+        const variantWeight = variantPlan.hasWeight ? variantPlan.weight : null;
+        const variantWeightUnit = variantPlan.hasUnit ? variantPlan.weightUnit : "";
 
         variants.push({
           sku: variantSku,
@@ -1613,7 +1623,7 @@ export async function importAdminProducts(req, res) {
         });
       }
 
-      const image = imageSources[0]?.url || "";
+      const image = variants.find((variant) => variant.image)?.image || "";
       const stockQuantity = variants.reduce((total, variant) => total + Number(variant.stock || 0), 0);
       const reorderLevel = importNumber(firstRow, ["Reorder Level", "reorder_level", "ReorderLevel"], 0);
       const status = normalizeProductStatus(importValue(firstRow, ["Status", "Published"], "Active"));
@@ -1639,9 +1649,9 @@ export async function importAdminProducts(req, res) {
           ...(hasReorderData ? { reorder_level: reorderLevel } : {}),
           ...(hasStatusData ? { status } : {}),
           ...(hasBarcodeData ? { barcode: productBarcode || null } : {}),
-          ...(hasWeightData ? { weight: productWeight } : {}),
-          ...(hasWeightUnitData ? { weight_unit: productWeightUnit || null } : {}),
-          ...(hasDimensionData ? { dimensions: productDimensions ? JSON.stringify(productDimensions) : null } : {}),
+          ...(shippingPlan.hasWeight ? { weight: shippingPlan.weight } : {}),
+          ...(shippingPlan.hasUnit ? { weight_unit: shippingPlan.weightUnit } : {}),
+          ...(shippingPlan.hasDimensions ? { dimensions: JSON.stringify(shippingPlan.dimensions) } : {}),
           ...(hasSpecificationData ? { specifications: productSpecifications ? JSON.stringify(productSpecifications) : null } : {}),
         };
         if (hasDescriptionData) updateFields.description = description || null;
@@ -1687,6 +1697,10 @@ export async function importAdminProducts(req, res) {
         results.created += 1;
       }
 
+      if (productId && !productWasExisting && image) {
+        await updateProductChangedFields(productId, { image });
+      }
+
       if (productId && imageSources.length) {
         await mergeImportedProductImages(productId, imageSources);
       }
@@ -1722,7 +1736,7 @@ export async function importAdminProducts(req, res) {
             req,
             productId,
             "warehouse",
-            firstImportNumberInRows(group.rows, ["Warehouse Stock", "warehouse_stock", "warehouseStock"], 0),
+            warehouseStock.value,
             hasReorderData ? reorderLevel : null
           )) || physicalStockChanged;
       }
@@ -1732,12 +1746,41 @@ export async function importAdminProducts(req, res) {
             req,
             productId,
             "shop",
-            firstImportNumberInRows(group.rows, ["Shop Stock", "Store Stock", "shop_stock", "store_stock", "shopStock", "storeStock"], 0),
+            shopStockColumn.value,
             hasReorderData ? reorderLevel : null
           )) || physicalStockChanged;
       }
-      if (productWasExisting && physicalStockChanged && !productChanged) {
+      if (productWasExisting && !productChanged && (physicalStockChanged || guardedPrice || guardedStock || guardedShop)) {
         results.updated += 1;
+      }
+
+      if (productWasExisting && productId) {
+        for (const { row } of group.rows) {
+          const variantSku = importValue(row, ["Variant SKU", "variant_sku", "sku", "SKU"]);
+          if (!variantSku) continue;
+          const variantPlan = planShippingUpdate(row, {});
+          if (!variantPlan.hasWeight && !variantPlan.hasUnit && !variantPlan.hasDimensions) continue;
+          const matched = await dbQuery(
+            "SELECT id, dimensions FROM product_variants WHERE product_id = ? AND sku = ? LIMIT 1",
+            [productId, variantSku]
+          );
+          if (!matched[0]) continue;
+          const merged = planShippingUpdate(row, matched[0]);
+          if (merged.problems.length || (!merged.hasWeight && !merged.hasUnit && !merged.hasDimensions)) continue;
+          await dbQuery(
+            `UPDATE product_variants
+                SET weight = IF(? = 1, ?, weight),
+                    weight_unit = IF(? = 1, ?, weight_unit),
+                    dimensions = IF(? = 1, ?, dimensions)
+              WHERE id = ? AND product_id = ?`,
+            [
+              merged.hasWeight ? 1 : 0, merged.weight,
+              merged.hasUnit ? 1 : 0, merged.weightUnit,
+              merged.hasDimensions ? 1 : 0, merged.hasDimensions ? JSON.stringify(merged.dimensions) : null,
+              matched[0].id, productId,
+            ]
+          );
+        }
       }
 
       if (productId && tagNames.length) {
@@ -4592,6 +4635,12 @@ export async function getAdminOrderDetail(req, res) {
           porter_status,
           subtotal,
           shipping_fee,
+          shipping_mode,
+          estimated_courier_charge,
+          shipping_contribution,
+          shipping_coupon_discount,
+          shipping_threshold,
+          shipping_cap,
           tax_amount,
           total_amount,
           order_status,

@@ -18,7 +18,7 @@ const pool = mysql.createPool({
 
 let poolClosed = false;
 
-pool.getConnection((error, connection) => {
+if (!process.env.NODE_TEST_CONTEXT) pool.getConnection((error, connection) => {
   if (poolClosed || (error && /Pool is closed/i.test(String(error.message)))) {
     if (connection) connection.destroy();
     return;

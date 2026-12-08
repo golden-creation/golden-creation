@@ -234,6 +234,25 @@ export function updateCommerceShippingRule(req, res) {
   return saveShippingRule(req, res, id);
 }
 
+export async function updateShippingContribution(req, res) {
+  const enabled = req.body?.enabled;
+  const minimum = Number(req.body?.minimumOrderValue);
+  const maximum = Number(req.body?.maximumContribution);
+  const surface = req.body?.surfaceEnabled;
+  const express = req.body?.expressEnabled;
+  if (typeof enabled !== "boolean" || typeof surface !== "boolean" || typeof express !== "boolean" || !Number.isFinite(minimum) || !Number.isFinite(maximum) || minimum < 0 || maximum < 0) {
+    return res.status(422).json({ message: "Shipping contribution settings are invalid." });
+  }
+  await dbQuery(
+    `UPDATE payment_settings
+        SET shipping_contribution_enabled = ?, shipping_contribution_minimum = ?, shipping_contribution_maximum = ?, shipping_surface_enabled = ?, shipping_express_enabled = ?
+      WHERE id = 1`,
+    [enabled ? 1 : 0, minimum.toFixed(2), maximum.toFixed(2), surface ? 1 : 0, express ? 1 : 0]
+  );
+  const [settings] = await dbQuery("SELECT shipping_contribution_enabled AS enabled, shipping_contribution_minimum AS minimumOrderValue, shipping_contribution_maximum AS maximumContribution, shipping_surface_enabled AS surfaceEnabled, shipping_express_enabled AS expressEnabled FROM payment_settings WHERE id = 1");
+  res.json({ settings, booksShipment: false });
+}
+
 export async function getPaymentSettings(_req, res) {
   try {
     const [settings] = await dbQuery("SELECT * FROM payment_settings WHERE id=1");

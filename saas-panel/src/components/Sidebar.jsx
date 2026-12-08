@@ -49,6 +49,7 @@ function Sidebar({ admin }) {
           ? [{ name: "Free Pen Registrations", icon: usersIcon, path: "/free-pen-registrations", permission: "customers" }]
           : []),
         { name: "Shipping", icon: supplierIcon, path: "/shipping", permission: "shipping" },
+        { name: "Delhivery", icon: supplierIcon, path: "/delhivery", permission: "shipping" },
         { name: "Payment Management", icon: reportIcon, path: "/payments", permission: "payments" },
         { name: "Discount Management", icon: reportIcon, path: "/discounts", permission: "discounts" },
         { name: "Referral & Affiliate", icon: usersIcon, path: "/referrals", permission: "referral_affiliate" },

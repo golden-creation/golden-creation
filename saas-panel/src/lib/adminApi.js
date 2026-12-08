@@ -43,6 +43,17 @@ export async function getAdminOrderDetail(
   );
 }
 
+export async function getOrderPacking(id) {
+  return apiRequest(`/admin/orders/${id}/packing`);
+}
+
+export async function saveOrderPacking(id, payload) {
+  return apiRequest(`/admin/orders/${id}/packing`, {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
+}
+
 export async function createAdminOrder(
   order
 ) {
@@ -1093,6 +1104,113 @@ export async function getAdminShipping() {
   );
 }
 
+export async function getDelhiveryTracking(id) {
+  return apiRequest(`/admin/delhivery/shipments/${id}/tracking`);
+}
+
+export async function bookDelhiveryShipment(orderNumber, mode) {
+  return apiRequest("/admin/delhivery/bookings", { method: "POST", body: JSON.stringify({ orderNumber, mode, serviceability: { source: "local-mock", ok: true, prepaid: true, cod: true, embargo: false, temporaryRestriction: false, checkedAt: new Date().toISOString() }, mock: { local: true } }) });
+}
+
+export async function cancelDelhiveryShipment(id) {
+  return apiRequest(`/admin/delhivery/shipments/${id}/cancel`, { method: "POST", body: JSON.stringify({ mock: { success: true } }) });
+}
+
+export async function listDelhiveryReconciliation() {
+  return apiRequest("/admin/delhivery/reconciliation");
+}
+
+export async function reviewDelhiveryReconciliation(id) {
+  return apiRequest(`/admin/delhivery/reconciliation/${id}/review`, { method: "POST", body: JSON.stringify({}) });
+}
+
+export async function updateCourierExpense(id, payload) {
+  return apiRequest(`/admin/delhivery/expenses/${id}`, { method: "PUT", body: JSON.stringify(payload) });
+}
+
+export async function previewDelhiveryBooking(orderNumber, parcel = {}) {
+  const params = new URLSearchParams({ orderNumber, ...parcel });
+  return apiRequest(`/admin/delhivery/preview?${params.toString()}`);
+}
+
+export async function listDelhiveryShipments(filters = {}) {
+  const params = new URLSearchParams(filters);
+  return apiRequest(`/admin/delhivery/shipments?${params.toString()}`);
+}
+
+export async function previewDelhiveryLabels(ids, printSize = "A4") {
+  return apiRequest("/admin/delhivery/labels/preview", { method: "POST", body: JSON.stringify({ ids, printSize }) });
+}
+
+export async function previewDelhiveryPickup(payload) {
+  return apiRequest("/admin/delhivery/pickups/preview", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function previewDelhiveryPolicy(payload) {
+  return apiRequest("/admin/delhivery/policy/preview", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function reportDelhiveryExpenses(rows) {
+  return apiRequest("/admin/delhivery/policy/expenses", { method: "POST", body: JSON.stringify({ rows }) });
+}
+
+export async function listCourierExpenses(filter = {}) {
+  const query = new URLSearchParams(filter);
+  return apiRequest(`/admin/delhivery/expenses?${query}`);
+}
+
+export async function saveCourierExpense(payload) {
+  return apiRequest("/admin/delhivery/expenses", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function previewDelhiveryLifecycle(payload) {
+  return apiRequest("/admin/delhivery/lifecycle/preview", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function previewDelhiveryAccounts(payload) {
+  return apiRequest("/admin/delhivery/accounts/preview", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function previewDelhiveryReturns(payload) {
+  return apiRequest("/admin/delhivery/returns/preview", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function previewDelhiveryTracking(events) {
+  return apiRequest("/admin/delhivery/tracking/preview", { method: "POST", body: JSON.stringify({ events }) });
+}
+
+export async function previewDelhiveryManifest(ids) {
+  return apiRequest("/admin/delhivery/manifests/preview", { method: "POST", body: JSON.stringify({ ids }) });
+}
+
+export async function saveDelhiveryManifest(ids, { testOnly = false, reference = "" } = {}) {
+  return apiRequest("/admin/delhivery/manifests", { method: "POST", body: JSON.stringify({ ids, testOnly, reference }) });
+}
+
+export async function listDelhiveryManifests() {
+  return apiRequest("/admin/delhivery/manifests");
+}
+
+export async function getDelhiveryStatus() {
+  return apiRequest("/admin/delhivery/status");
+}
+
+export async function checkDelhiveryPins(pin) {
+  return apiRequest("/admin/delhivery/serviceability", { method: "POST", body: JSON.stringify({ pin }) });
+}
+
+export async function calculateDelhiveryWeight(payload) {
+  return apiRequest("/admin/delhivery/weight", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function quoteDelhiveryAdminShipping(payload) {
+  return apiRequest("/admin/delhivery/quote", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function getDelhiveryAudit(params) {
+  return apiRequest(`/admin/delhivery/audit?${new URLSearchParams(params)}`);
+}
+
 export async function createShippingRule(
   rule
 ) {
@@ -1141,6 +1259,10 @@ export async function getAdminPayments() {
 
 export async function getPaymentSettings() {
   return apiRequest("/admin/payment-settings");
+}
+
+export async function saveShippingContribution(settings) {
+  return apiRequest("/admin/payment-settings/shipping-contribution", { method: "PUT", body: JSON.stringify(settings) });
 }
 
 export async function updatePaymentSettings(settings) {

@@ -1,0 +1,134 @@
+import { delhiveryRequest, readDelhiveryConfig } from "./delhivery-client.js";
+
+export const TRACKING_PATH = "/api/v1/packages/json/";
+export const MAX_WAYBILLS_PER_REQUEST = 50;
+const DOCUMENTED_TYPES = new Set(["UD", "DL", "RT", "RTO", "PP"]);
+const FORWARD_TERMINAL = new Set(["DL"]);
+
+function clean(value) {
+  return String(value ?? "").trim();
+}
+
+export function normalizeStatusType(value) {
+  const type = clean(value).toUpperCase();
+  return DOCUMENTED_TYPES.has(type) ? type : "unknown";
+}
+
+export function parseTrackingResponse(body) {
+  const rows = Array.isArray(body?.ShipmentData) ? body.ShipmentData : null;
+  if (!rows) throw Object.assign(new Error("Delhivery returned an invalid tracking response."), { code: "TRACKING_INVALID" });
+  return rows.map((row) => {
+    const shipment = row?.Shipment || {};
+    const scans = Array.isArray(shipment.Scans) ? shipment.Scans : [];
+    const events = scans.map((scan) => {
+      const detail = scan?.ScanDetail || {};
+      return {
+        awb: clean(shipment.AWB),
+        rawStatus: clean(detail.Scan),
+        statusType: normalizeStatusType(detail.ScanType),
+        scannedAt: clean(detail.ScanDateTime || detail.StatusDateTime),
+        location: clean(detail.ScannedLocation),
+      };
+    }).filter((event) => event.awb && event.scannedAt);
+    return {
+      awb: clean(shipment.AWB),
+      rawStatus: clean(shipment.Status?.Status),
+      statusType: normalizeStatusType(shipment.Status?.StatusType),
+      expectedDeliveryDate: clean(shipment.ExpectedDeliveryDate),
+      returnedDate: clean(shipment.ReturnedDate),
+      events,
+    };
+  });
+}
+
+export function applyTrackingEvents(existing = [], incoming = []) {
+  const seen = new Set(existing.map((event) => `${event.awb}|${event.scannedAt}|${event.rawStatus}|${event.location}`));
+  const merged = [...existing];
+  for (const event of incoming) {
+    const key = `${event.awb}|${event.scannedAt}|${event.rawStatus}|${event.location}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(event);
+  }
+  merged.sort((left, right) => left.scannedAt.localeCompare(right.scannedAt));
+  let current = { statusType: "unknown", rawStatus: "", scannedAt: "" };
+  for (const event of merged) {
+    if (event.statusType === "unknown") continue;
+    if (!current.scannedAt || event.scannedAt >= current.scannedAt) current = event;
+  }
+  const returnLane = current.statusType === "RT" || current.statusType === "RTO";
+  const returnCompleted = returnLane && Boolean(current.returnedDate);
+  return {
+    events: merged,
+    current,
+    delivered: current.statusType === "DL",
+    returnLane,
+    returnCompleted,
+    returned: returnCompleted,
+  };
+}
+
+export function shouldPoll(statusType, returnedDate = "") {
+  const type = clean(statusType).toUpperCase();
+  if (FORWARD_TERMINAL.has(type)) return false;
+  if ((type === "RT" || type === "RTO") && clean(returnedDate)) return false;
+  return true;
+}
+
+export async function acquireTrackingLock(query, owner, now = Date.now(), ttlMs = 120000) {
+  const expires = new Date(now + ttlMs).toISOString().slice(0, 19).replace("T", " ");
+  const current = new Date(now).toISOString().slice(0, 19).replace("T", " ");
+  await query(
+    `INSERT INTO delhivery_scheduler_lock (lock_name, owner_id, expires_at)
+     VALUES ('delhivery-tracking', ?, ?)
+     ON DUPLICATE KEY UPDATE
+       owner_id = IF(expires_at <= ?, VALUES(owner_id), owner_id),
+       expires_at = IF(expires_at <= ?, VALUES(expires_at), expires_at)`,
+    [owner, expires, current, current]
+  );
+  const rows = await query("SELECT owner_id AS ownerId, expires_at AS expiresAt FROM delhivery_scheduler_lock WHERE lock_name = 'delhivery-tracking'");
+  return rows[0]?.ownerId === owner;
+}
+
+export async function trackWaybills(waybills, options = {}) {
+  const values = [...new Set((Array.isArray(waybills) ? waybills : []).map(clean).filter(Boolean))];
+  if (values.length < 1 || values.length > MAX_WAYBILLS_PER_REQUEST) {
+    throw Object.assign(new Error("Track between 1 and 50 confirmed AWBs."), { code: "TRACKING_LIMIT" });
+  }
+  const response = await delhiveryRequest({
+    env: options.env,
+    path: TRACKING_PATH,
+    method: "GET",
+    query: { waybill: values.join(",") },
+    fetchImpl: options.fetchImpl,
+  });
+  return parseTrackingResponse(response.body);
+}
+
+export async function runTrackingCycle({ env = process.env, now = Date.now(), fetchImpl, query, due = [] } = {}) {
+  const config = readDelhiveryConfig(env);
+  const enabled = ["1", "true", "yes", "on"].includes(clean(env.DELHIVERY_TRACKING_ENABLED).toLowerCase());
+  if (!enabled || !config.enabled || clean(env.NODE_ENV).toLowerCase() === "test" && env.DELHIVERY_TRACKING_TEST !== "1") {
+    return { ran: false, reason: "disabled" };
+  }
+  if (typeof query !== "function") return { ran: false, reason: "lock-required" };
+  const owner = clean(env.DELHIVERY_TRACKING_OWNER) || String(process.pid);
+  const acquired = await acquireTrackingLock(query, owner, now);
+  if (!acquired) return { ran: false, reason: "overlap" };
+  try {
+    const batch = due.filter((item) => shouldPoll(item.statusType, item.returnedDate)).slice(0, Number(env.DELHIVERY_TRACKING_BATCH) || MAX_WAYBILLS_PER_REQUEST);
+    if (!batch.length) return { ran: true, tracked: 0, changesOrder: false };
+    const rows = await trackWaybills(batch.map((item) => item.awb || item), { env, fetchImpl });
+    return { ran: true, tracked: rows.length, changesOrder: false };
+  } finally {
+    await releaseTrackingLock(query, owner);
+  }
+}
+
+export async function releaseTrackingLock(query, owner) {
+  const result = await query(
+    "UPDATE delhivery_scheduler_lock SET expires_at = '1970-01-01 00:00:00' WHERE lock_name = 'delhivery-tracking' AND owner_id = ?",
+    [owner]
+  );
+  return Number(result?.affectedRows || 0) === 1;
+}

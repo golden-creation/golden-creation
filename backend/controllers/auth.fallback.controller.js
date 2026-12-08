@@ -107,18 +107,14 @@ async function loginResponse(req, user, message) {
   };
 }
 
-function boolEnv(name, fallback = false) {
-  const value = cleanString(process.env[name]).toLowerCase();
-  if (!value) return fallback;
+export function shouldExposeDevOtp(env = process.env) {
+  const value = String(env.EXPOSE_DEV_OTP ?? "").trim().toLowerCase();
+  if (!value) return false;
   return ["1", "true", "yes", "on"].includes(value);
 }
 
-function shouldExposeDevOtp() {
-  return boolEnv("EXPOSE_DEV_OTP", process.env.NODE_ENV !== "production");
-}
-
 function otpResponse(payload, otp) {
-  if (!shouldExposeDevOtp()) return payload;
+  if (!shouldExposeDevOtp(process.env)) return payload;
   return {
     ...payload,
     otp,

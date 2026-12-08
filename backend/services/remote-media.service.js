@@ -79,8 +79,8 @@ export async function copyRemoteImageToSpaces(
 ) {
   const sourceUrl = cleanString(url);
   if (!/^https?:\/\//i.test(sourceUrl)) return sourceUrl;
-  if (storageKeyFromUrl(sourceUrl)) return sourceUrl;
   await assertSafeRemoteImageUrl(sourceUrl);
+  if (storageKeyFromUrl(sourceUrl)) return sourceUrl;
   const sourceHash = crypto.createHash("sha256").update(sourceUrl).digest("hex");
   const existing = await query(
     "SELECT * FROM remote_media_imports WHERE source_hash=? LIMIT 1",

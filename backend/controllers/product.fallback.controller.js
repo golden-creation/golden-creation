@@ -16,10 +16,11 @@ import {
 
 async function syncProductImageList(productId, primaryImage, images) {
   if (!Array.isArray(images)) return;
-  const unique = [
-    primaryImage,
-    ...images,
-  ]
+  const listed = [...images];
+  if (primaryImage && !listed.some((value) => String(value?.url || value?.image_url || value?.image || value || "").trim() === String(primaryImage).trim())) {
+    listed.unshift(primaryImage);
+  }
+  const unique = listed
     .map((value, index) => {
       if (typeof value === "string") {
         return { url: value.trim(), sortOrder: index + 1 };

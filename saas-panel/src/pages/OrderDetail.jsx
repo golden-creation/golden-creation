@@ -2,7 +2,9 @@ import React, { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
   getAdminOrderDetail,
+  getOrderPacking,
   markOrderCodCollected,
+  saveOrderPacking,
   savePorterBooking,
   updateAdminShipment,
 } from "../lib/adminApi";
@@ -22,6 +24,7 @@ function OrderDetail() {
   const [porterStatus, setPorterStatus] = useState("Not booked");
   const [dispatchPrompt, setDispatchPrompt] = useState(false);
   const [cancelPrompt, setCancelPrompt] = useState(null);
+  const [packing, setPacking] = useState({ packedWeightGrams: "", lengthCm: "", widthCm: "", heightCm: "" });
 
   useEffect(() => {
     let cancelled = false;
@@ -37,6 +40,19 @@ function OrderDetail() {
           setTracking({ trackingUrl: payload.order?.tracking_url || "", logisticsProvider: payload.order?.logistics_provider || "" });
           setPorterReference(payload.order?.porter_booking_reference || "");
           setPorterStatus(payload.order?.porter_status || "Not booked");
+          try {
+            const packed = await getOrderPacking(id);
+            if (!cancelled && packed.packing) {
+              setPacking({
+                packedWeightGrams: packed.packing.packedWeightGrams,
+                lengthCm: packed.packing.lengthCm,
+                widthCm: packed.packing.widthCm,
+                heightCm: packed.packing.heightCm,
+              });
+            }
+          } catch {
+            // Packing storage is unavailable until the shipment table exists.
+          }
         }
       } catch (error) {
         if (!cancelled) {
@@ -256,7 +272,15 @@ function OrderDetail() {
             <h2 className="text-lg font-semibold">Payment Summary</h2>
             <div className="mt-4 space-y-2 text-sm">
               <Row label="Subtotal" value={order.subtotal} />
-              <Row label="Shipping" value={order.shipping_fee} />
+              <Detail label="State" value={order.state || "Unavailable"} />
+              <Detail label="PIN" value={order.zip_code || "Unavailable"} />
+              <Detail label="Shipping mode" value={order.shipping_mode ?? "Unavailable"} />
+              <Row label="Estimated courier charge" value={order.estimated_courier_charge ?? "Unavailable"} />
+              <Row label="Golden Creation contribution" value={order.shipping_contribution ?? "Unavailable"} />
+              <Row label="Shipping coupon" value={order.shipping_coupon_discount ?? "Unavailable"} />
+              <Row label="Customer shipping collected" value={order.shipping_fee ?? "Unavailable"} />
+              <Row label="Contribution threshold" value={order.shipping_threshold ?? "Unavailable"} />
+              <Row label="Contribution cap" value={order.shipping_cap ?? "Unavailable"} />
               <Row
                 label={Number(order.tax_amount || 0) > 0 ? "Additional GST" : "GST"}
                 value={Number(order.tax_amount || 0) > 0 ? order.tax_amount : "Inclusive in product prices"}
@@ -271,6 +295,31 @@ function OrderDetail() {
               <Detail label="Delivery" value={order.delivery_method === "Porter" ? "Local Delivery via Porter — At Buyer's Cost" : "Standard"} />
               {order.partial_advance_percent ? <Detail label="Advance locked at order" value={`${order.partial_advance_percent}%`} /> : null}
               {Number(order.cod_due || 0) > 0 && <button onClick={collectCod} className="mt-3 w-full rounded bg-[#A68B5B] px-3 py-2 text-sm text-white">Mark COD collected</button>}
+            </div>
+          </section>
+
+          <section className="rounded-xl bg-white p-5 shadow">
+            <h2 className="text-lg font-semibold">Shipment Packing Details</h2>
+            <p className="mt-1 text-xs text-gray-500">Packed carton measurements. These do not change the product master and do not book a shipment.</p>
+            <div className="mt-4 grid gap-3">
+              <input value={packing.packedWeightGrams} onChange={(event) => setPacking({ ...packing, packedWeightGrams: event.target.value })} placeholder="Actual packed weight (grams)" className="rounded border px-3 py-2 text-sm" />
+              <input value={packing.lengthCm} onChange={(event) => setPacking({ ...packing, lengthCm: event.target.value })} placeholder="Parcel length (cm)" className="rounded border px-3 py-2 text-sm" />
+              <input value={packing.widthCm} onChange={(event) => setPacking({ ...packing, widthCm: event.target.value })} placeholder="Parcel width (cm)" className="rounded border px-3 py-2 text-sm" />
+              <input value={packing.heightCm} onChange={(event) => setPacking({ ...packing, heightCm: event.target.value })} placeholder="Parcel height (cm)" className="rounded border px-3 py-2 text-sm" />
+              <button type="button" onClick={async () => {
+                try {
+                  const saved = await saveOrderPacking(id, packing);
+                  setPacking({
+                    packedWeightGrams: saved.packing.packedWeightGrams,
+                    lengthCm: saved.packing.lengthCm,
+                    widthCm: saved.packing.widthCm,
+                    heightCm: saved.packing.heightCm,
+                  });
+                  setMessage("Packing details saved. No shipment or AWB was created.");
+                } catch (error) {
+                  setMessage(error.message || "Unable to save packing details");
+                }
+              }} className="rounded bg-[#A68B5B] px-3 py-2 text-sm text-white">Save packing details</button>
             </div>
           </section>
         </aside>
@@ -323,7 +372,7 @@ function Row({ label, value, strong = false }) {
   return (
     <div className={`flex justify-between ${strong ? "font-semibold" : ""}`}>
       <span>{label}</span>
-      <span>Rs. {Number(value || 0).toLocaleString("en-IN")}</span>
+      <span>{value == null || value === "" || Number.isNaN(Number(value)) ? (value ?? "Unavailable") : `Rs. ${Number(value).toLocaleString("en-IN")}`}</span>
     </div>
   );
 }

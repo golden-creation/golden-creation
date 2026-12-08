@@ -1,5 +1,731 @@
 # Changelog
 
+## [Corrected locally] Legacy checkout and CI sequence guard
+
+Local only on 08 December 2026. Not committed, pushed, or deployed. No production request was sent.
+
+With Delhivery checkout disabled, standard delivery again uses the live release rule: ₹99 below ₹1,000 and no standard delivery charge at ₹1,000 or above. Enabling Delhivery checkout still requires a verified courier quote. The CI sequence database `gc_ci_seq` is accepted only on the CI data directory. Catalog and local isolated databases stay refused. Checkout shipping stays disabled.
+
+## [Verified locally] Isolated MariaDB regression
+
+Local only on 08 December 2026. Not committed, pushed, or deployed. Port 3306 was not used.
+
+MariaDB 10.11.14 on `127.0.0.1:3312` ran the audit, payment-policy, import, sequence, payment-finalizer, schema, and MariaDB migration tests. The full backend suite was 335 tests: 332 passed, 0 failed, 3 skipped. Those three already passed in separate guarded runs. `gc_restore_drill` still has 5,623 products. Checkout shipping stays disabled.
+
+## [Corrected locally] Shipping regression expectations and OTP default
+
+Local only on 08 December 2026. Not committed, pushed, or deployed. No production request was sent.
+
+Shipping tests now expect the ₹1,000 / ₹99 contribution rule. A missing courier quote stays blocked. A pickup preview still returns `pickedUp: false` and does not request pickup. OTP is not returned when `EXPOSE_DEV_OTP` is missing. Checkout shipping stays disabled.
+
+## [Configured locally] Production volumetric divisors
+
+Local only on 08 December 2026. Not committed, pushed, or deployed. No shipment was created.
+
+The Delhivery One dashboard confirmed divisor 5000 for Surface and Express. Those values are stored in the existing production divisor settings. A 40 × 30 × 20 cm parcel at 500 g has a volumetric weight of 4800 g, which is the chargeable weight. Billing slabs are not confirmed. The ₹1,000 threshold and ₹99 contribution cap are unchanged. Checkout shipping stays disabled.
+
+## [Corrected locally] Shipment invoice value
+
+Local only on 08 December 2026. Not committed, pushed, or deployed. No production request was sent.
+
+The Delhivery create payload now sends the stored merchandise `subtotal` as documented `total_amount`. COD stays in `cod_amount`. Shipping is not copied into either field. Missing recipient, invoice, weight, or dimension fields fail before a provider request. Dimensions are still refused while the volumetric divisor is unset. Checkout shipping stays disabled.
+
+## [Corrected locally] Registered pickup and origin PIN
+
+Local only on 08 December 2026. Not committed, pushed, or deployed. No production API request was sent.
+
+`DELHIVERY_PICKUP_LOCATION` is the registered facility name, including its spelling and trailing comma. `DELHIVERY_ORIGIN_PIN` is 122011 and is the only origin used for courier quotes. A caller-supplied origin PIN is ignored. Customer PINs and the NCR allowlist, including 122003, were not replaced. Booking and pickup requests use the configured facility name. A missing origin PIN or pickup name blocks shipment eligibility. Dimensions cannot be quoted while the production volumetric divisors stay unset. Checkout shipping stays disabled. The contribution rule and stored order snapshots were not changed.
+
+## [Corrected locally] Mock label dispatch warning
+
+Local only on 07 December 2026. Development closure. Not committed, pushed, or deployed. Delhivery was not called. The mock label now shows "TEST ONLY — NOT FOR COURIER DISPATCH" as well as "MOCK AWB. This is not a Delhivery label." The corrected PDF was opened and read on screen. Checkout authentication and database settings were not changed. Checkout shipping stays disabled.
+
+## [Verified locally] Dispatch rejection message
+
+Local only on 07 December 2026. Not committed, pushed, or deployed. A mock AWB sent to the dispatch manifest now returns "A mock AWB cannot enter a dispatch manifest." A delivered mock shipment stayed delivered when cancellation was attempted. Temporary rows were removed.
+
+## [Connected locally] Admin shipment controls
+
+Local only on 07 December 2026. Not committed, pushed, or deployed. Delhivery was not called.
+
+The admin booking button now sends a local mock serviceability result through the existing validator and stores a server-generated MOCK AWB. The test label downloads from the existing PDF endpoint. Cancel, reconciliation review, and expense edit use the existing APIs. Mock AWBs can be saved only on the separate test manifest, which is refused in production. Dispatch manifests still reject mock AWBs. Temporary rows were removed. Checkout OTP was not changed.
+
+## [Applied locally] Same-day parcel expense identity
+
+Local only on 07 December 2026. Not committed, pushed, or deployed. Delhivery was not called.
+
+Backup `D:\gc-handover-backups\goldencreation_local-pre-parcel-expense-20261207.sql`, 13,686,429 bytes, SHA-256 `b69910624b02364880382b43bceaddab0d9c627053f09c040bb69bb8f3e35503`. The order-level expense unique key was replaced with `charge_identity`. Existing rows, if any, would keep `record:<id>` and no invented AWB. Two same-date parcels persisted at ₹100 and ₹80. The duplicate parcel was rejected. Excel showed actual ₹180, difference ₹30, customer shipping ₹51, and net ₹129. Temporary rows were removed.
+
+## [Fixed locally] Admin compile and parcel expenses
+
+Local only on 07 December 2026. Not committed, pushed, or deployed. Delhivery was not called.
+
+The admin expense download function header and the missing documents state were restored. The admin production build completed. Two genuine parcel expenses now total separately, while the same parcel identity is counted once. Customer shipping and the order estimate stay once per order. Temporary rows were removed. Checkout shipping stays disabled.
+
+## [Applied locally] Order shipping snapshot
+
+Local only on 07 December 2026. Not committed, pushed, or deployed. Delhivery was not called.
+
+Nullable shipping snapshot columns were added to `orders` after backup `D:\gc-handover-backups\goldencreation_local-pre-order-snapshot-20261207.sql` (13,626,720 bytes, SHA-256 `5449ec33b75c44e85166a0548d417875477a27c2a97686c572fe2155b09bd882`). Products stayed 5,623. Temporary orders and expenses were deleted. A settings change did not alter the stored contribution. Checkout shipping stays disabled.
+
+## [Applied locally] Shipping contribution settings
+
+Local only on 07 December 2026. Not committed, pushed, or deployed. Delhivery was not called.
+
+Five shipping contribution columns were added to `payment_settings` after backup `D:\gc-handover-backups\goldencreation_local-pre-shipping-settings-20261207.sql` (13,617,016 bytes, SHA-256 `31dcf7551cdc0e6c78eaf710cc9d4ed930c1799589343e850736db7f289c3b27`). Products stayed 5,623. A temporary ₹50 cap persisted across a backend restart and was restored to ₹99. Standard checkout stays blocked until a server-side courier charge exists. Order snapshot columns were not added.
+
+## [Changed locally] Shipping contribution policy
+
+Local only on 07 December 2026. Not committed, pushed, or deployed. Checkout shipping stays disabled and Delhivery was not called.
+
+The flat ₹99 charge and unconditional free shipping no longer come from `standardDeliveryCharge`. Customer shipping is the courier charge minus a Golden Creation contribution of up to ₹99 from ₹1,000 merchandise. The thresholds live in one settings object. Saving them in the database needs approval. A delivered mock shipment cannot move to RTO.
+
+## [Applied locally] Tracking event storage
+
+Local only on 07 December 2026. Not committed, pushed, or deployed. Delhivery was not called.
+
+`delhivery-tracking-migration.sql` was applied to `goldencreation_local` after backup `D:\gc-handover-backups\goldencreation_local-pre-tracking-20261207.sql` (13,557,790 bytes, SHA-256 `ff6bb08a760d543e60efdb170e86d36ece6e790a151ec6b8d55f8f19804372d2`). Products stayed 5,623 and orders stayed 0. Mock tracking events were saved, reloaded, and deleted. Checkout shipping stays disabled.
+
+## [Added locally] Mock cancellation and reconciliation
+
+Local only on 07 December 2026. Not committed, pushed, or deployed. Delhivery was not called. Tracking storage was not created.
+
+Mock cancellation updates only the shipment. Orders stayed Processing. Failed and ambiguous cancellation do not mark the shipment cancelled. Reconciliation review records an attempt and does not retry booking. Mock AWBs are blocked from dispatch manifests. `delhivery_tracking_events` is still absent, so tracking persistence returned 503.
+
+## [Added locally] Mock shipment booking
+
+Local only on 07 December 2026. Not committed, pushed, or deployed. Delhivery was not called and no migration was added.
+
+Admin booking now reserves a shipment and attempt before a mock result is applied. AWB `MOCK-PREPAID`, `MOCK-COD`, and `MOCK-PART` were stored only after a successful mock response, then the temporary rows were deleted. Pickup location `Golden Creation` was set in local `.env` and is not treated as provider-approved. Checkout shipping stays disabled.
+
+## [Applied locally] Internal dispatch manifests
+
+Local only on 07 December 2026. Not committed, pushed, or deployed. Production was not accessed and Delhivery was not called.
+
+The existing manifest migration added `delhivery_manifests`, `delhivery_manifest_entries`, and `delhivery_manifest_events` on `goldencreation_local` after backup `D:\gc-handover-backups\goldencreation_local-pre-manifest-20261207.sql` (13,470,033 bytes, SHA-256 `5012cc4cf4ffec8255ddb309643af837b8749515b98cff8c7b19c2bbe3b7d73c`). Products stayed 5,623. Three temporary mock booked shipments were saved into one internal A4 manifest, downloaded, reprinted, and deleted. Orders, shipments, and manifests are 0 again. Checkout shipping stays disabled.
+
+## [Applied locally] Step 372.3 courier expense table
+
+Local only on 07 December 2026. Not committed, pushed, or deployed. Production was not accessed.
+
+`delhivery_courier_expenses` was created on `goldencreation_local` after a checksummed backup. Products stayed 5,623, variants 193, and orders 0. A temporary verified expense was saved, edited, filtered, exported, and deleted. Included GST was not added again. Customer shipping rules were not changed. Checkout shipping stays disabled.
+
+## [Added locally] Step 372.3 courier expense entry
+
+Local only on 07 December 2026. Not committed, pushed, or deployed. The new expense table was not created on the catalog.
+
+Admin finance users can enter a verified courier expense, filter by state and mode, and export the state report to Excel. Customer shipping remains ₹99 below ₹1,000, ₹0 from ₹1,000, and ₹0 for Porter. Checkout shipping stays disabled. Migration file: `backend/scripts/delhivery-courier-expense-migration.sql`.
+
+## [Applied locally] Step 372.2 local shipment tables
+
+Local only on 07 December 2026. Not committed, pushed, or deployed. Production was not accessed.
+
+`goldencreation_local` on port 3306 was backed up, then `delhivery-shipment-migration.sql` was applied. Products stayed 5,623, variants 193, orders 0, and payment transactions 0. One temporary packing row was saved, edited, reloaded, and deleted. No AWB was created. Checkout shipping stays disabled.
+
+## [Reviewed locally] Step 372.2 packing mode safety
+
+Local only on 07 December 2026. Not committed, pushed, or deployed. The catalog migration was not applied.
+
+`delhivery_shipments.shipping_mode` cannot be left empty. A packing row still stores `surface` only to satisfy that column. Booking, quotes, labels, manifests, and the shipment list ignore `packing_saved` rows. A booking payload now requires an explicit Surface or Express mode. `goldencreation_local` has no Delhivery shipment tables. Applying the migration stays NO-GO until a catalog backup is approved.
+
+## [Added locally] Step 372.2 admin order packing
+
+Local only on 07 December 2026. Not committed, pushed, or deployed. The catalog database was not changed.
+
+Admin order detail can save packed weight in grams and parcel length, width, and height. The values use the existing `delhivery_shipments` columns. The row status is `packing_saved`, with no AWB and no booking attempt. Positive numbers are required. A second save updates the same order row. The existing migration was applied on isolated MySQL port 3308, database `gc_import_359`, and the test rows were removed. Checkout shipping stays disabled. Product measurements were not changed.
+
+## [Verified locally] Step 372.2 Phase 1 measurement columns
+
+Local only on 07 December 2026. Not committed, pushed, or deployed. The catalog was not updated.
+
+`Product Weight (g)`, `Product Length (cm)`, `Product Width (cm)`, and `Product Height (cm)` now map to the existing `weight`, `weight_unit`, and `dimensions` fields. Grams and centimetres are implied by those headers. There is no measurement-remarks column, so that text is not stored. A 20-product test workbook planned updates only. Invalid zero, negative, and text values were rejected. The catalog checksum was unchanged. Reports: `backend/reports/step-372-2-phase1/`.
+
+## [Prepared locally] Step 372.1 Cursor account handover
+
+Local only on 06 December 2026. Not committed, pushed, or deployed. No application behaviour or database was changed.
+
+Handover documents are `docs/CURSOR_PROJECT_HANDOVER.md`, `docs/PROJECT_CURRENT_STATUS.md`, `docs/PROJECT_PENDING_TASKS.md`, and `docs/PROJECT_RESUME_INSTRUCTIONS.md`. The always-apply rule is `.cursor/rules/project-continuity.mdc`. A backup of the working tree, excluding `node_modules`, is `D:\gc-handover-backups\golden-creation-20261206-123045`. HEAD remains `e49a6c356f3472c69a7795b14d28b36d992f6392` on `integration/goldencreation-safe`. The next step is staff measurement of 154 products and 2 variants. Staging Delhivery and MCP startup stay blocked.
+
+## [Prepared locally] Step 370.5.3-A staff measurement handover
+
+Local only on 06 December 2026. Not committed, pushed, or deployed. No measurement was invented and no workbook was imported.
+
+The verified reconciliation workbook is unchanged. A staff copy is on the Desktop as `Golden_Creation_154_Products_Measurements.xlsx`. Blank product-measurement cells are yellow, packed-carton cells are green, and the two Montex variant rows are purple. Identifier and existing-value columns are locked. The Summary sheet counts completed and pending product measurements. Reports: `backend/reports/step-370-5-3/`.
+
+## [Reviewed locally] Step 370.5.3 shipping workbook reconciliation
+
+Local only on 06 December 2026. Not committed, pushed, or deployed. No product row was updated and no workbook was imported.
+
+The 154-row shipping correction workbook still matches the active catalog on MySQL port 3306, database `goldencreation_local`. Counts stayed 5,623 products, 3,890 active, 3,736 complete, and 154 incomplete. None of those 154 had been corrected, and no new active product was incomplete. Two variant overrides remain incomplete. A new workbook was written for staff measurement. Import stays blocked. Reports: `backend/reports/step-370-5-3/`.
+
+## [Recorded] Step 370.4.1.3-C.3 Delhivery MCP hold
+
+Local only on 06 December 2026. Not committed, pushed, or deployed. The MCP server was not started and no application source was changed.
+
+Delhivery One MCP is on hold as an optional future integration. The user configuration, startup guard, verified wheel, and dependency lock remain in place. Cursor Allowlist confirmation and a read-only tool filter are still required before any start. Staging booking stays blocked on the empty staging token. The next safe task is a read-only check of the 154-product shipping workbook. Reports: `backend/reports/step-370-4-1-3-c-3/`.
+
+## [Reviewed locally] Step 370.4.1.3-C.2 Delhivery MCP clearance
+
+Local only on 06 December 2026. Not committed, pushed, or deployed. The MCP server was not started and no package was installed.
+
+`uv` locked `d1-mcp-mint` 1.0.7 and its dependencies, including `certifi` 2026.11.20, `httpx` 0.29.0, `mcp` 1.30.0, and `pydantic` 2.14.4. OSV returned no advisory for those versions. Cursor 3.33.23 still defaults to Auto-review, and that mode was not verified off. No local filter blocks live-account write tools. Startup remains NO-GO. Reports: `backend/reports/step-370-4-1-3-c-2/`.
+
+## [Reviewed locally] Step 370.4.1.3-C Delhivery MCP integrity
+
+Local only on 06 December 2026. Not committed, pushed, or deployed. The MCP server was not started and `GC_D1_MCP_START` was not set.
+
+The saved user MCP file still contains `REPLACE_BEFORE_USE` for all six fields. The pinned wheel and source archive match the expected SHA-256 values. The package proxies the live account gateway and does not define a staging mode or a local tool block list. Cursor Auto-review could not be verified as disabled. Startup is NO-GO. Reports: `backend/reports/step-370-4-1-3-c/`.
+
+## [Prepared locally] Step 370.4.1.3-B Delhivery One MCP configuration
+
+Local only on 06 December 2026. Not committed, pushed, or deployed. The MCP package was not downloaded or started. No credential was entered.
+
+User-level `mcp.json` now points at the installed `uvx` and pins `d1-mcp-mint@1.0.7`, with placeholder values only. A start guard refuses to launch the package until a separate approval flag is set. The file is outside the Git repository and is limited to the current user, Administrators, and SYSTEM. Cursor cannot disable the exception write tool from this file. No project MCP file was created.
+
+## [Reviewed locally] Step 370.4.1.3-A Delhivery One MCP readiness
+
+Local only on 06 December 2026. Not committed, pushed, or deployed. No package was installed and no MCP file was changed. No Delhivery request was sent.
+
+`uv` and `uvx` 0.13.6 are already installed from WinGet. No Delhivery MCP server is configured. PyPI lists `d1-mcp-mint` 1.0.7. The documented server uses the connected Delhivery One account, not the Express staging token, and it includes a write tool for delivery exceptions. A project `.cursor/mcp.json` would not be Git-ignored. Reports: `backend/reports/step-370-4-1-3-a/`.
+
+## [Verified locally] Step 370.7.6 browser gallery and storefront
+
+Local only on 06 December 2026. Not committed, pushed, or deployed. No application source, dependency, or `.env` file was changed.
+
+The admin editor dropped 10 images, then 20, appended them to an existing six-image gallery, kept two copies of the same file, and left a failed mid-batch file out. Later reordered the gallery. Save stored 40 images, alt text `Browser alt 37076`, price 800, and website stock 25.123456. Reopen and reload showed the same gallery. The storefront page decoded the images at 1366 and 390 pixels, and a thumbnail changed the selected image. A separate stock confirmation moved website stock from 25.123456 to 30.123456. Header checks still do not decode compressed image data. Reports: `backend/reports/step-370-7-6/`.
+
+## [Verified locally] Step 370.7.5 product image content checks
+
+Local only on 06 December 2026. Not committed, pushed, or deployed. No dependency or `.env` file was changed.
+
+Product folders on the shared media upload now reject empty files, files over 5 MB, and content that is not a JPEG, PNG, WebP, or GIF with a matching type and extension. Documents in other folders still upload. A signed-in admin dropped one JPEG and then five JPEGs onto the product editor, and a renamed text file was rejected. Ten-image and twenty-image browser batches, reorder, storefront rendering, and the inventory confirmation screenshot were not completed. Each full suite was 320 tests, 316 passed, 0 failed, 4 skipped. Reports: `backend/reports/step-370-7-5/`.
+
+## [Verified locally] Step 370.7.4 loopback gallery storage
+
+Local only on 05 December 2026. Not committed, pushed, or deployed. No application source, dependency, or `.env` file was changed.
+
+A test-only S3 server on `127.0.0.1:5390` checked SigV4 and stored objects outside the application. The isolated admin upload stored JPEG, PNG, WebP, and GIF bytes that matched on read. A bad signature was rejected. A synthetic gallery save kept price 800, stock 25.123456, and the original images. A stock confirmation updated one product from 25.123456 to 30.123456 and rejected the same preview afterward. The media route still accepts non-image bytes. The admin drag-and-drop screen was not driven. Synthetic rows and objects were removed. Reports: `backend/reports/step-370-7-4/`.
+
+## [Reviewed locally] Step 370.7.3 gallery upload test preparation
+
+Local only on 05 December 2026. Not committed, pushed, or deployed. No application source, dependency, storage software, database, or `.env` file was changed.
+
+The admin gallery batch can be tested with an injected upload function. That does not prove stored bytes. The server uploads with the AWS SDK `PutObject` and `public-read`, and no approved loopback S3 service is installed. MinIO and SeaweedFS were not downloaded. Actual drag-and-drop remains NO-GO until the owner approves a storage method. A separate plan records the still-pending successful stock confirmation. Reports: `backend/reports/step-370-7-3/`.
+
+## [Verified locally] Step 370.7.2 synthetic payment lifecycle
+
+Local only on 05 December 2026. Not committed, pushed, or deployed. No application source or `.env` file was changed. No live Razorpay or Delhivery call was made.
+
+An isolated server on MariaDB port 3312 answered Razorpay HTTP inside the test process only. Signature checks stayed on. Prepaid totals of 899, 1500, and 5000, a 1000/4000 partial COD order, and a Porter order with shipping 0 were stored from backend quotes. Invalid signatures, failed payments, changed amounts, duplicate confirmation, and a repeated webhook did not create a second order or deduct stock again. Website stock moved by 1.000000 and one cancellation restored it once. A delivered order stayed blocked. Reports: `backend/reports/step-370-7-2/`.
+
+## [Verified locally] Step 370.7.1 website stock initializer
+
+Local only on 05 December 2026. Not committed, pushed, or deployed. No production schema change was run.
+
+`ensure-admin-modules-schema.js` now adds a missing `products.stock_quantity` as `DECIMAL(20,6) NOT NULL DEFAULT 0`. Warehouse, shop, variant, and order quantities stay integers. A fresh column on MySQL 3308 and MariaDB 3312 stored 0.25, 1.5, 7.9, 10.75, and 25.123456 exactly. 7.900000 minus 2 plus 2 stayed 7.900000. Each full suite was 318 tests, 314 passed, 0 failed, 4 skipped. An existing integer column is not altered by this initializer. Reports: `backend/reports/step-370-7-1/`.
+
+## [Accepted locally] Step 370.6.2 dependency risk acceptance
+
+Local only on 05 December 2026. Not committed, pushed, or deployed. No package or application source was changed.
+
+Option C is recorded for GHSA-c6wh-w8c3-cv3g. ExcelJS stays 4.4.0 and glob stays 7.2.3. The six backend and six admin audit rows are one advisory counted through the dependency chain. The storefront audit has no finding. The advisory is not marked fixed. The review date is 4 January 2027. Production deployment remains NO-GO. Reports: `backend/reports/step-370-6-2/`.
+
+## [Reviewed locally] Step 370.6.1 dependency security audit
+
+Local only on 05 December 2026. Not committed, pushed, or deployed. No package, lockfile, or application source was changed.
+
+`npm audit` found 6 moderate findings in the backend and 6 in the admin panel, all through ExcelJS 4.4.0 and `glob` 7.2.3, advisory GHSA-c6wh-w8c3-cv3g. The storefront audit was clean. There were no critical or high findings. The latest ExcelJS release is still 4.4.0. The npm fix target 0.3.0 is a downgrade and was not applied. Reports: `backend/reports/step-370-6-1/`.
+
+## [Verified locally] Step 370.5.2 shipping-only import validation
+
+Local only on 05 December 2026. Not committed, pushed, or deployed. The populated catalog was not modified and the 154-product workbook was not imported.
+
+The 5,623 count includes one deleted row, product 3839 SKU `G-CRTN-TEST`. The non-deleted count remains 5,622. Shipping corrections now reject zero, negative, text, and unsupported units instead of storing null. Blank cells keep the existing measurement. A matched variant SKU updates only that variant. Synthetic checks passed on isolated MySQL 3308 and MariaDB 3312. Each full suite was 317 tests, 313 passed, 0 failed, 4 skipped. Reports: `backend/reports/step-370-5-2/`.
+
+## [Reviewed locally] Step 370.5.1 shipping data readiness
+
+Local only on 05 December 2026. Not committed, pushed, or deployed. The populated catalog was read only. No application source, database row, or import was changed.
+
+`goldencreation_local` on port 3306 has 5,623 products, 112 brands, and 42 categories. Active products are 3,890. Of those, 3,736 have complete shipping data and 154 do not. Two variant overrides are incomplete. The correction workbook is `backend/reports/step-370-5-1/Golden_Creation_Shipping_Data_Correction.xlsx`. No weights or dimensions were invented. A shipping-only import was not run.
+
+## [Verified locally] Step 370.4.1.2 mode-specific weight and quote mapping
+
+Local only on 05 December 2026. Not committed, pushed, or deployed. No `.env` file or database was changed. No Delhivery request was sent.
+
+Surface and Express now use separate staging and production volumetric divisors. The old single divisor is ignored. A 30 x 20 x 10 cm parcel at 500 g is chargeable at 1500 g with divisor 4000 and 1200 g with divisor 5000. Staging quotes with a positive total and a zero breakdown are non-commercial and cannot set a customer charge or book a shipment. A production total of 129 can still be valid. COD, CCOD, RTO, and DTO stay separate. Missing tax is not stored as zero.
+
+MySQL and MariaDB each ran 313 tests: 309 passed, 0 failed, 4 skipped. Dedicated payment, import, sequence, and replay suites passed. Admin lint had 0 errors and 26 warnings. Storefront lint had 0 errors and 1 warning. Both production builds completed. Reports: `backend/reports/step-370-4-1-2/`.
+
+## [Reviewed] Step 370.4.1.1 Delhivery portal response audit
+
+Local only on 05 December 2026. Not committed, pushed, or deployed. No application source, database, or `.env` file was changed. No Delhivery request was sent.
+
+Owner-provided staging PINs 122003 and 560087 are serviceable for prepaid, COD, and pickup. `repl` was not treated as reverse pickup. Six quotes from 122011 to 560087 at 500 g each returned total 129 with every charge component at 0. Surface used divisor 4000 and zone C2. Express used divisor 5000 and zone C. The application has one divisor per environment, so those modes are not calculated separately. The 129 totals are staging observations and are not customer rates. Reports: `backend/reports/step-370-4-1-1/`. NO-GO for Step 370.4.2.
+
+## [Stopped] Step 370.4.1 Delhivery staging read-only verification
+
+Local only on 05 December 2026. Not committed, pushed, or deployed. No application source or `.env` file was changed.
+
+`DELHIVERY_STAGING_API_TOKEN` is empty. No staging or production request was sent. PIN serviceability and shipping quotes were not run. Pickup location, KYC, bank, wallet, rates, and the volumetric divisor remain unverified. Reports: `backend/reports/step-370-4-1/`. NO-GO for Step 370.4.2.
+
+## [Recorded] RN-06 showroom full cash payment discount
+
+Recorded on 05 December 2026. Not implemented, committed, pushed, or deployed. No application source or database was changed.
+
+Owner-approved rule: only a 100 percent cash payment for an in-person showroom sale qualifies for an additional 3 percent discount. It does not apply to website orders, online advances, full COD, partial COD, Porter, showroom UPI, showroom card, or mixed or partial cash. Status: OWNER APPROVED BUSINESS RULE — IMPLEMENTATION PENDING. Calculation and accounting details need a separate approval. Register and proposal: `backend/reports/rn-06-showroom-cash-discount/`. Delhivery remains the first priority. RN-05, BUSY-BTC, and Warehouse Transfer stay on hold.
+
+## [Verified locally] Step 370.3.3.11.3 full regression
+
+Local only on 05 December 2026. Not committed, pushed, or deployed. No application source was changed.
+
+MySQL 8.0.46 on port 3308 and MariaDB 10.11.14 on port 3312 each ran 311 backend tests: 307 passed, 0 failed, 4 skipped. The skips are the dedicated import, sequence, and payment tests, plus the MariaDB-only replay. Those dedicated runs passed on both engines: payment 1, import 11, sequence 8. The MariaDB replay passed 2. Delhivery SQL was applied twice on both isolated `gc_ci` databases and left 46 unique indexes on each. Admin tests 7 passed, lint 0 errors and 26 warnings, build completed. Storefront tests 13 passed, lint 0 errors and 1 warning, build completed. Signed-in admin orders had no horizontal overflow at six widths. Checkout showed the signed-in customer and the ₹1,500 cart, and payment controls were not opened. Reports: `backend/reports/step-370-3-3-11-3/`.
+
+## [Verified locally] Step 370.3.3.11.2.1 checkout referral schema and HTTP COD
+
+Local only on 05 December 2026. Not committed, pushed, or deployed. No application source was changed.
+
+`ensure-referral-affiliate-schema.js` created `order_referrals` on `gc_ci`. A second run did not change counters. `POST /api/orders` then returned 201 for order 7: COD due 1500.00, sequential number 4, stock 7.900000 to 5.900000. Cancellation returned stock to 7.900000. A second cancel returned 409. Excel preview and confirm stored 0.25, 0.5, 1.5, 2.25, 7.9, and 10.75 exactly. Partial, prepaid, and Porter HTTP orders were not sent because that path calls Razorpay. Browser checkout was not opened. Reports: `backend/reports/step-370-3-3-11-2-1/`.
+
+## [Verified locally] Step 370.3.3.11.2 isolated schema correction
+
+Local only on 05 December 2026. Not committed, pushed, or deployed. No application source was changed.
+
+On `gc_ci` only, `ensure-commerce-media-schema.js` and `ensure-orders-schema.js` added the payment columns, `payment_transactions`, `sequential_order_counters`, and `checkout_attempts`. A second run assigned no sequential numbers. `products.stock_quantity` is now `decimal(20,6)` and kept 0.25, 1.5, 7.9, and 10.75. Warehouse and order quantities stayed integers. `7.9 - 2` stored 5.9.
+
+Authorized order, payment, shipping, and report APIs returned 200. A service-created COD order is number 1 with COD due 1500. A synthetic capture marked a 5000 order Partially Paid, 1000 paid and 4000 due, sequential number 2. A Porter order is Paid with shipping 0 and is blocked from Delhivery booking. Delivered cancellation returned 409.
+
+HTTP checkout still returns 400 because `order_referrals` is missing. Browser payment screens were not captured. Reports: `backend/reports/step-370-3-3-11-2/`. After shutdown, port 3306 still had 5,622 products, 112 brands, and 42 categories. Port 3312 was stopped. The pre-change dump remains in the isolated backup folder.
+
+## [Reviewed locally] Step 370.3.3.11.1 schema reconciliation plan
+
+Local only on 05 December 2026. Not committed, pushed, or deployed. No application source or database schema was changed.
+
+`gc_ci` is missing payment columns and `payment_transactions`, `sequential_order_counters`, and `checkout_attempts` because `ensure-commerce-media-schema.js` and `ensure-orders-schema.js` were not run. The populated catalog on port 3306 already has those order columns. Its website stock is `decimal(20,6)`; the repository initializer still declares `INT`. Delhivery tables are present on `gc_ci` and absent on the populated catalog. Port 3308 was not listening. The correction is proposed and not executed. Reports: `backend/reports/step-370-3-3-11-1/`. After shutdown, port 3306 still had 5,622 products, 112 brands, and 42 categories. Port 3312 was stopped.
+
+## [Verified locally] Step 370.3.3.10 checkout and shipping policy
+
+Local only on 05 December 2026. Not committed, pushed, or deployed. No application source was changed.
+
+`payment-policy-migration.sql` was applied on isolated `gc_ci`. Quote snapshot and delivery method columns are present. `payment_status`, `amount_paid`, `cod_due`, and `sequential_order_no` are still missing, and no approved migration adds them. Authorized order, payment, shipping, and report APIs still return 500.
+
+Payment, checkout total, Delhivery policy, and cancellation tests passed: 50 tests. Merchandise below ₹1,000 is online only with ₹99 shipping. ₹1,000 to ₹3,000 can be full COD on an approved PIN. Above ₹3,000 the advance is 20%. An outside PIN stays online only. Porter does not add a Delhivery charge. Express preview charges were ₹118.50 and ₹19.50, and a lower Express cost did not become a negative surcharge. A delivered cancellation plan returns 409. Delhivery checkout stayed disabled. No payment or provider call was made.
+
+Reports: `backend/reports/step-370-3-3-10/`. After shutdown, port 3306 still had 5,622 products, 112 brands, and 42 categories. Port 3312 was stopped.
+
+## [Verified locally] Step 370.3.3.9 admin security and Delhivery access
+
+Local only on 05 December 2026. Not committed, pushed, or deployed.
+
+On isolated `gc_ci`, missing, invalid, and expired admin tokens were rejected. A customer token and a disabled administrator were rejected. Staff without a module received 403. Shipping staff could open Delhivery previews while the integration stayed disabled. A caller-supplied provider URL was rejected. Status responses did not include the API token. A bad Razorpay webhook signature returned 400. Super admin reconciliation is still the only role allowed to reconcile captured payments.
+
+An invalid PIN had returned an HTML stack trace. `serviceability` now returns HTTP 400 JSON. `delhivery-admin.test.js` passed. The signed-in product staff menu hid Delhivery and a direct `/delhivery` URL returned to products. Shipping staff opened the Delhivery page. Logout returned to the login page.
+
+Files: `backend/controllers/delhivery-admin.controller.js`, `backend/test/delhivery-admin.test.js`. Reports: `backend/reports/step-370-3-3-9/`. After shutdown, port 3306 still had 5,622 products, 112 brands, and 42 categories. Port 3312 was stopped.
+
+## [Verified locally] Step 370.3.3.8.1 preview tokens and fractional stock
+
+Local only on 05 December 2026. Not committed, pushed, or deployed.
+
+Signed product previews confirmed a real `CSV-NEW` row. A tampered token, a changed price, another administrator, a shop preview token, and a second confirm were rejected without a further write. Expired tokens are rejected by `readImportPreview`. Barcode serial `BC-CSV-NEW` updated product 21. An unknown serial and a SKU that conflicted with that barcode were rejected. Two products can share a barcode, and the import then reports more than one match.
+
+Browser confirms updated brand to Parker, status to Inactive, price to 65, and stock to 9, each with `1 updated`. A file over 8 MB showed `Spreadsheet is larger than 8 MB.`
+
+Excel values 0.25, 0.5, 1.5, 2.25, and 10.75 were parsed exactly and stored as 0, 1, 2, 2, and 11 because `gc_ci.products.stock_quantity` is `int(11)`. The populated catalog column is `decimal(20,6)`, and 12 products there have a fractional quantity. No column was changed. Error CSV reasons that start with a formula character now get a leading apostrophe.
+
+Files: `saas-panel/src/lib/spreadsheetImport.js`, `backend/test/product-import.test.js`, `backend/test/import-preview-guard.test.js`. Reports: `backend/reports/step-370-3-3-8-1/`. After shutdown, port 3306 still had 5,622 products, 112 brands, and 42 categories. Port 3312 was stopped.
+
+## [Verified locally] Step 370.3.3.8 remaining product import checks
+
+Local only on 05 December 2026. Not committed, pushed, or deployed. No application source was changed. MinIO and SeaweedFS were not installed.
+
+On isolated `gc_ci`, CSV and XLS new products with blank or missing stock were created at stock 0. HTML and corrupt workbooks were rejected. A 5,001-row file hit the 5,000-row limit. Unknown brand, unknown category, and a duplicate SKU were not created. Whitespace stock left `BROWSER-KEEP` at 25. `GAL-KEEP` stayed at price 800, MRP 1000, 20 percent, website 25, warehouse 40, and shop 15 after category, description, and SEO updates. A mixed confirm reported 0 created, 1 updated, 1 skipped, and 1 error, and the error CSV quoted the `=1+1` category text. Export and reimport kept one `CSV-NEW`.
+
+`FRAC-1` sent stock 1.5 and `stock_quantity` int stored 2. Tampered and other-administrator preview calls were rejected for an empty product list before the token was checked. Reports: `backend/reports/step-370-3-3-8/`. After shutdown, port 3306 still had 5,622 products, 112 brands, and 42 categories. Port 3312 was stopped.
+
+## [Reviewed locally] Step 370.3.3.7.3 SeaweedFS storage option
+
+Local only on 05 December 2026. Not committed, pushed, or deployed. No software was downloaded and no application source was changed.
+
+SeaweedFS 4.56 Windows zip is published at `https://github.com/seaweedfs/seaweedfs/releases/download/4.56/windows_amd64.zip` and returned HTTP 200. The publisher supplied MD5 `f66d3e7c0f50ff9104080dc55620dc21` and did not publish a SHA256. The license at that tag is Apache 2.0. Drag-and-drop storage stays an open release blocker. Reports: `backend/reports/step-370-3-3-7-3/`.
+
+## [Stopped locally] Step 370.3.3.7.2 MinIO setup
+
+Local only on 05 December 2026. Not committed, pushed, or deployed. No application source was changed.
+
+The approved download `https://dl.min.io/server/minio/release/windows-amd64/minio.exe` returned HTTP 410. The matching SHA256 URL also returned HTTP 410. The binary was not downloaded, MinIO was not started, and the gallery upload tests were not run. Port 3306 still had 5,622 products, 112 brands, and 42 categories. Reports: `backend/reports/step-370-3-3-7-2/`.
+
+## [Verified locally] Step 370.3.3.7.1 isolated media and offer protection
+
+Local only on 05 December 2026. Not committed, pushed, or deployed. No application source was changed.
+
+No MinIO, Docker, or LocalStack binary is installed, so drag-and-drop files were not stored. Production Spaces was not used. The supported price model is `products.price` plus `specifications.__product_offer`. `GAL-KEEP` stayed at selling price 800, MRP 1000, and 20 percent after an image-only import. Website stock stayed 25, warehouse 40, and shop 15.
+
+Gallery, remote-image, media-storage, product-import, and admin image-batch tests passed. Admin lint reported 0 errors and 26 warnings. Full MySQL and MariaDB suites remain pending for Step 370.3.3.11. Reports: `backend/reports/step-370-3-3-7-1/`. After shutdown, port 3306 still had 5,622 products, 112 brands, and 42 categories. Port 3312 was stopped.
+
+## [Verified locally] Step 370.3.3.7 gallery import and drag-and-drop
+
+Local only on 05 December 2026. Not committed, pushed, or deployed.
+
+Signed-in gallery imports on admin port 5301 created `GAL-5` with 5 images, `GAL-10` with 10, and `GAL-20` with 20. Alt text and titles stayed with the matching images. The separator remains ` | `. An image-only import left `GAL-KEEP` at price 800, website stock 25, warehouse 40, and shop 15, and a blank gallery cell did not delete images. Duplicate URLs did not add rows. A loopback URL and a `.txt` path were rejected after the fix. Reorder of `GAL-10` saved `g03` first and kept alt text `Gallery Ten alt 3`.
+
+Three defects were fixed. A gallery-only import no longer replaces the primary image. A new product now stores its primary image. Remote URL safety runs before the owned-storage shortcut, local imports accept PNG, JPG, WEBP, and GIF, and a reorder save no longer keeps a bare primary string ahead of the image metadata. Drag-and-drop upload of two files did not store them because isolated mode has no Spaces bucket. Reports: `backend/reports/step-370-3-3-7/`.
+
+Targeted tests passed: gallery guards, remote image policy, product import, and admin image batch. Admin production build passed. Full MySQL and MariaDB suites were not repeated and should be repeated before final release clearance. After shutdown, port 3306 still had 5,622 products, 112 brands, and 42 categories. Port 3312 was stopped.
+
+## [Verified locally] Step 370.3.3.6.1 outstanding inventory and shop browser tests
+
+Local only on 05 December 2026. Not committed, pushed, or deployed. No application source was changed, so the full backend suites were not repeated.
+
+The same isolated admin on port 5301, backend on port 5300, and MariaDB `gc_ci` on port 3312 were used. `PRD-12` matched `BROWSER-KEEP` and website stock moved from 25 to 30. A stale inventory preview was rejected and left the later stock of 40. A second inventory confirmation was not available after the first write, and stock stayed 30. The inventory error file downloaded with row 3 and the negative-stock reason. Website Excel confirmation did not add a stock audit row. Shop stock moved from 15 to 20 with the banner `0 created, 1 updated, 0 skipped`. Non-numeric shop stock was rejected. A stale shop preview left shop stock at 18. A second shop confirmation was not available, and shop stock stayed 20. Website stock stayed 25 and warehouse stock stayed 40. No new shop product was created.
+
+The earlier missing inventory error button was the test sequence: the control is shown only while the current result still has errors. Reports: `backend/reports/step-370-3-3-6-1/`. After shutdown, port 3306 still had 5,622 products, 112 brands, and 42 categories. Port 3312 was stopped. Ports 5193 and 5173 were not changed.
+
+## [Verified locally] Step 370.3.3.6 inventory and shop browser imports
+
+Local only on 05 December 2026. Not committed, pushed, or deployed. Ports 5193 and 5173 were left running.
+
+The signed-in admin on port 5301 used backend port 5300 and MariaDB `gc_ci` on port 3312. Inventory blank stock left website stock at 25. Explicit zero set it to 0. A negative row was rejected. An XLS file without a stock column left stock at 25. Shop blank stock left shop stock at 15. Shop explicit zero set shop stock to 0 and left website stock at 25 and warehouse stock at 40. Unknown and duplicate shop SKUs were written to `shop-failed-rows.csv` and did not change stock.
+
+Stale preview, repeated confirmation, inventory error-file download, and stock audit history were not run. Reports: `backend/reports/step-370-3-3-6/`. Catalog on port 3306 stayed 5,622 products, 112 brands, and 42 categories.
+
+## [Verified locally] Step 370.3.3.5 isolated browser import
+
+Local only on 05 December 2026. Not committed, pushed, or deployed. The admin already on port 5193 was not used.
+
+A new backend listened on `127.0.0.1:5300` with `DB_PORT=3312` and database `gc_ci`. Admin ran on 5301 and the storefront on 5302, both proxied to that backend. MariaDB reported 10.11.14. A synthetic super admin signed in. Unauthenticated `/products` returned to login.
+
+Product import on that admin created two products, updated one, skipped one, and reported one error. Existing `BROWSER-KEEP` stayed at stock 25. New blank stock was stored as 0. Explicit 0 was stored as 0. Text stock was not created. Catalog on port 3306 stayed 5,622 products, 112 brands, and 42 categories.
+
+Inventory, shop, gallery, checkout, and the other viewport widths were not opened. Reports: `backend/reports/step-370-3-3-5/`.
+
+## [Verified locally] Step 370.3.3.4 destructive test isolation
+
+Local only on 05 December 2026. Not committed, pushed, or deployed.
+
+The full suite inherited `GC_PAY_DB_TEST=1` and `payment-finalizer-db.test.js` tried to drop `orders` on `gc_ci`. The foreign key stopped the drop. `orders`, `products`, and `product_reviews` were still present afterward.
+
+Drops now require the matching flag, host `127.0.0.1`, port 3308 or 3312, an approved datadir, and `gc_pay_359`, `gc_import_359`, or `gc_359_seq`. `gc_ci` and `goldencreation_local` are refused. Full suites run in a child process that does not receive those flags.
+
+Clean MySQL and MariaDB suites: 306 tests, 302 passed, 0 failed, 4 skipped. Dedicated payment, import, sequence, audit, payment-policy, and MariaDB replay tests passed. Admin and storefront lint, tests, and builds passed. Catalog on port 3306 stayed 5,622 products, 112 brands, 42 categories.
+
+The admin login page on the already running port 5193 was opened and not used, because that server was not proven to be isolated `gc_ci`. Import, gallery, checkout, and responsive browser checks were not run.
+
+Files: `backend/test/destructive-target.js`, `backend/test/destructive-target.test.js`, `backend/test/payment-finalizer-db.test.js`, `backend/test/import-preview-guard.test.js`, `backend/test/order-number-safety.test.js`, `.cursor/rules/regression-protection.mdc`. Reports: `backend/reports/step-370-3-3-4/`.
+
+## [Fixed locally] Step 370.3.3.3 approved stock policy and import count
+
+Local only on 05 December 2026. Not committed, pushed, or deployed. Owner approved Option A: a new product with blank, whitespace, or missing stock is created at stock 0. An existing product keeps its stock. Explicit 0 is valid. Negative and non-numeric stock are rejected.
+
+The explicit-zero update reported `updated: 0` because the guarded stock write was not included in the result count. A successful guarded stock, price, or shop-stock write is now counted once. MariaDB and MySQL both returned `updated: 1` and stored stock 0.
+
+The MySQL audit and payment-policy tests failed because an empty `DB_PASSWORD` is not passed on Windows, so they loaded the catalog password from `.env` and sent it to port 3308. Those tests no longer load that password when `DB_PORT` is 3308. Both tests passed afterward. `.env` and the MySQL root password were not changed.
+
+The full suites were stopped after a leftover payment-test flag tried to drop tables on `gc_ci`. They have no final pass count. Browser checks were not run. Catalog on port 3306 stayed 5,622 products, 112 brands, 42 categories.
+
+Files: `backend/controllers/admin-modules.controller.js`, `backend/test/admin-audit.test.js`, `backend/test/payment-policy-migration.test.js`, `.cursor/rules/regression-protection.mdc`. Reports: `backend/reports/step-370-3-3-3/`.
+
+## [Verified locally] Step 370.3.3.2 import database verification
+
+Local only on 05 December 2026. Not committed, pushed, or deployed. The catalog on port 3306 stayed at 5,622 products, 112 brands, and 42 categories.
+
+Production revision `5229158c1ca1ca88c508dffdda088ed039009e2b` was fetched read-only. It still inserts `nextStock || 0`, so the blank-stock defect is in that source. The VPS was not accessed.
+
+Isolated MySQL 8 on port 3308 and MariaDB 10.11.14 on port 3312 both kept stock 25 for blank, whitespace, and missing stock cells. Explicit 0 became 0. Negative, non-numeric, duplicate, stale, and tampered rows did not change stock. A new product with a present blank stock cell was not created. A new product with no stock column was created at stock 0. Shop blank stock did not write. Shop explicit 0 changed shop stock only.
+
+MariaDB suite: 299 passed, 0 failed, 4 skipped of 303. MySQL suite: 297 passed, 2 failed, 4 skipped. The two MySQL failures were `root@localhost` access denied in audit and payment-policy migration tests. Dedicated import, sequence, payment, and MariaDB migration replay passed. Admin and storefront lint, tests, and builds passed. Signed-in browser checks were not run.
+
+Reports: `backend/reports/step-370-3-3-2/`.
+
+## [Fixed locally] Step 370.3.3.1 blank stock import
+
+Local only on 05 December 2026. Not committed, pushed, or deployed.
+
+`importAdminProducts` stored a blank stock cell as 0 because `importNumber` used 0 as its fallback and the new-product insert used `nextStock || 0`. Preview and confirmation shared that path. A present blank stock cell on a new product is now an error and is not written. An existing product keeps its stock when the cell is blank, whitespace, or the column is missing. Explicit 0 is still written. Negative and non-numeric stock are rejected.
+
+Files: `backend/services/product-import.js`, `backend/controllers/admin-modules.controller.js`, `backend/test/product-import.test.js`.
+
+Tests: product, shop, and preview-guard tests, 24 passed, 0 failed, 1 skipped. Full backend, MySQL, MariaDB, and browser passes were not run. Reports: `backend/reports/step-370-3-3-1/`.
+
+## [Verified] Step 370.3.3 isolated browser import checks
+
+Local only on 05 December 2026. The signed-in checks used isolated MariaDB `gc_ci` on port 3312. The populated catalog was not written. Delhivery stayed disabled. Nothing was committed, pushed, or deployed.
+
+A staff account without product permission was returned to the dashboard. Product import rejected a duplicate SKU and a stale preview after the product price changed. Explicit zero stock stayed 0. A blank stock row was still saved as stock 0. Mobile checkout did not mention Delhivery. Screenshots are in `backend/reports/step-370-3-3/`.
+
+## [Verified] Step 370.3.2 MariaDB Delhivery migration and regression
+
+Local only on 05 December 2026. Delhivery stayed disabled. No migration SQL or product code was changed. Nothing was committed, pushed, or deployed.
+
+Seven Delhivery migration files were applied twice on isolated MariaDB 10.11.14, port 3312, database `gc_ci`. Both passes matched. 26 Delhivery tables remained. Real two-connection checks rejected duplicate active bookings, AWBs, manifest entries, open pickups, settlement references, notification events, quote keys, and reverse-item quantities. An expired scheduler owner could not release the current lock. A cancelled booking could be replaced.
+
+Three backend suites each passed 300 of 303 tests, with 0 failures and 3 skips. The previously skipped MariaDB migration replay passed. Dedicated import 9, sequence 8, and payment 1 passed. Admin and storefront lint, tests, and production builds passed.
+
+MariaDB was shut down. Port 3312 is closed. MySQL remained on `127.0.0.1:3306`, process 9392. Catalog counts stayed 5,622 products, 112 brands, and 42 categories.
+
+Step 370.3.3 can run the isolated Excel browser checks. Live Delhivery API testing remains NO-GO. Reports are in `backend/reports/step-370-3-2/`.
+
+## [Added] Step 370.3.1 portable MariaDB 10.11 test environment
+
+Owner approval: 05 December 2026. Local only. Nothing was committed, pushed, or deployed. Delhivery stays disabled.
+
+The official ZIP `mariadb-10.11.14-winx64.zip` was downloaded from `https://archive.mariadb.org/mariadb-10.11.14/winx64-packages/`. Its SHA256 matched `838b7d91b871a30c2e42e5ceff9c6859ddd061b57328fb7cb51154af9bd8ddf4`. Size 91,221,022 bytes. The MSI was not used.
+
+A fresh server was initialized at `D:\gc-test-environments\mariadb-10.11.14-step370`. It listened only on `127.0.0.1:3312` as MariaDB 10.11.14 and was not installed as a service. Smoke tests passed, including decimal precision, rollback, duplicate-key rejection, and a denied cross-database query. The server was then shut down. Port 3312 is closed.
+
+Existing MySQL stayed on `127.0.0.1:3306`, process 9392. `goldencreation_local` stayed at 5622 products, 112 brands, and 42 categories. No `.env` file was changed. Passwords are outside the repository.
+
+Step 370.3.2 can use this environment. Live Delhivery API testing remains NO-GO. Reports are in `backend/reports/step-370-3-1/`.
+
+## [Verified] Step 370.3 MariaDB environment check
+
+Local check on 05 December 2026. Delhivery stays disabled. No database was started and no package was upgraded.
+
+The old isolated MariaDB 10.11.14 data directories remain in the local temp folder, but the server binary is gone. No MariaDB service or Docker install was found. Port 3306 was left untouched. Migration replay, the MariaDB suite, concurrency checks, and Excel browser tests were not run.
+
+Recommendation: NO-GO until the owner approves extracting official MariaDB 10.11.14 and running it on `127.0.0.1:3312` with empty test databases. The setup plan is in `backend/reports/step-370-3/mariadb-environment-report.md`.
+
+## [Verified] Step 370.2 remaining blocker clearance
+
+Local verification on 05 December 2026. Delhivery stays disabled. No product row was changed. No dependency was upgraded. Nothing was committed, pushed, or deployed.
+
+Read-only audit of `goldencreation_local`: 5622 products, 3890 active, 1732 inactive, 154 active products not ready for a reliable courier calculation, 1461 issue rows. Reports are in `backend/reports/step-370-2/`.
+
+The six moderate findings come from ExcelJS 4.4.0 through old `glob` (GHSA-c6wh-w8c3-cv3g). No upgrade was applied. The four skipped suite tests are the isolated import, payment, and sequence cases, plus MariaDB. The first three passed in their dedicated runs. MariaDB 10.11 is still not installed.
+
+The brand page showed 3M and Zoook on desktop and mobile. Checkout did not show Delhivery. Excel import clicks were not run against the populated catalog.
+
+Backend suite: 303 tests, 299 passed, 0 failed, 4 skipped. Dedicated import 9, sequence 8, and payment 1 passed. Recommendation remains NO-GO for live API testing.
+
+## [Verified] Step 370.1 regression and Delhivery readiness audit
+
+Local verification on 05 December 2026. Nothing was committed, pushed, deployed, or enabled. No live Delhivery request was made.
+
+`.cursor/rules/project-changelog.mdc` was not in Git history. It was recreated with the approved changelog duties. The regression-protection rule is still present and always applied.
+
+The Step 369 pool timeout came from a connection opened when `backend/config/db.js` was imported. The test runner closed the pool while that connection could still be connecting. The startup connection is now skipped during tests. Three consecutive backend suites then passed: 303 tests, 299 passed, 0 failed, 4 skipped. Dedicated import 9, sequence 8, and payment 1 passed. Admin and storefront lint, tests, and production builds passed. MariaDB 10.11 is not installed and is not marked passed. The isolated catalog has no products, so the weight audit does not represent the live catalog.
+
+Recommendation: NO-GO for controlled live API testing. Reports are in `backend/reports/step-370-1/`.
+
+## [Added] Step 369 approved Delhivery shipping policy foundation
+
+Approved on 05 December 2026. Local only. Nothing was committed, pushed, or deployed. Delhivery and checkout integration stay disabled. No live courier request was made.
+
+Existing checkout still uses `standardDeliveryCharge`: ₹99 below ₹1,000 and ₹0 from ₹1,000. Payment bands, the 20% merchandise advance, NCR PIN checks, Porter, GST, and coupons stay in `payment-policy.js` and `commerce.service.js`. Those files were not changed. Shipping and tax already follow that engine: full COD includes them in the COD balance, and Partial COD includes them in the online amount. An Express surcharge is treated as shipping and does not change the 20% merchandise split. Express stays unavailable when a quote cannot separate COD handling.
+
+The new preview calculates the customer Express charge as the existing standard charge plus the positive difference between verified Express and Surface courier costs. A lower Express cost produces a ₹0 surcharge. A missing quote does not invent a price. Customer checkout is unchanged while `DELHIVERY_CHECKOUT_ENABLED` is false. The flag was added to `.env.example` only.
+
+Samples and screenshots are in `backend/reports/step-369/`. The quote table replayed twice on isolated MySQL 8. A duplicate quote key returned `ER_DUP_ENTRY`. MariaDB 10.11 is not installed. The first full suite hit a pool shutdown timeout. The rerun passed: 303 tests, 299 passed, 0 failed, 4 skipped. Dedicated import 9, sequence 8, and payment 1 passed. Admin lint has 0 errors and 26 existing warnings. Storefront lint has 0 errors and 1 existing warning. Admin image test 7 and storefront tests 13 passed. Both production builds passed.
+
+## [Added] Step 368 Delhivery order lifecycle and notification foundation
+
+Local only. Nothing was committed, pushed, or deployed. No live Delhivery request was made. No email, SMS, or WhatsApp message was sent. Automatic order synchronization stays off.
+
+Existing behaviour remains in place. Checkout still deducts available stock when the order is placed. Admin dispatch in `admin-modules.controller.js` and `expansion.controller.js` is the only later stock deduction, and it records `physical_stock_deducted_at` once. Payment confirmation stays in `payment-finalizer.js`. Cancellation stays in `order-cancellation.js`. Sequential numbers stay in `sequential-order.service.js`. Customer email and SMS stay in `email.service.js` and `sms.service.js`. WhatsApp is still the existing staff link helper. No Nimbus endpoint was added.
+
+The new preview can propose Dispatched, In Transit, or Delivered from a known shipment event. Booking, AWB allocation, labels, manifests, and pickup requests do not deduct stock or mark an order dispatched. One delivered parcel does not complete a multi-parcel order. Unknown, stale, cancelled, and Porter events do not change the order. RTO and reverse pickup do not restore stock, refund a payment, change commission, or change the order number. Partial COD keeps the stored `codDue`.
+
+Notification previews cover the ten requested events and use only `https://track.delhivery.com` links. The outbox table rejects a repeated event reference. The notification worker is disabled.
+
+Samples and screenshots are in `backend/reports/step-368/`. The outbox migration replayed twice on isolated MySQL 8. A duplicate event returned `ER_DUP_ENTRY`. MariaDB 10.11 is not installed. Backend suite on `gc_ci`: 298 tests, 294 passed, 0 failed, 4 skipped. Dedicated import 9, sequence 8, and payment 1 passed. Admin lint has 0 errors and 26 existing warnings. Storefront lint has 0 errors and 1 existing warning. Admin image test 7 and storefront tests 13 passed. Both production builds passed.
+
+## [Added] Step 367 Delhivery COD settlement and courier accounts foundation
+
+Local only. Nothing was committed, pushed, or deployed. No live Delhivery request, bank transfer, wallet recharge, refund, or settlement was made. Existing Sales Register, Purchase Register, Razorpay, and Busy records were not modified.
+
+The scheduler release already requires the current owner. A test now confirms an expired owner cannot release another process's lock. RTO tracking still ends only when the documented `ReturnedDate` is present.
+
+The Express API used here has no documented COD remittance, invoice, or wallet endpoint. Settlement work is a local synthetic import preview, and the sample states that the provider file format is still unverified.
+
+Partial COD uses the stored `codDue`. The Razorpay advance is not added to the courier receivable. Parcel allocations cannot exceed that balance. A provider report is not treated as a verified bank receipt, and orders are not marked paid. GST is stored once. When an RTO total already includes forward shipping, that forward charge is not added again. Wallet recharge stays outside courier expense. Customer shipping charges are unchanged.
+
+Financial preview and CSV export require the existing `reports` permission. Shipping access alone is rejected. Samples and screenshots are in `backend/reports/step-367/`.
+
+Account tables replayed twice on isolated MySQL 8. A duplicate settlement reference returned `ER_DUP_ENTRY`. MariaDB 10.11 is not installed. Backend suite on `gc_ci`: 291 tests, 287 passed, 0 failed, 4 skipped. Dedicated import 9, sequence 8, and payment 1 passed. Admin lint has 0 errors and 26 existing warnings. Storefront lint has 0 errors and 1 existing warning. Admin image test 7 and storefront tests 13 passed. Both production builds passed.
+
+## [Added] Step 366 Delhivery NDR, RTO and reverse pickup foundation
+
+Local only. Nothing was committed, pushed, or deployed. No live Delhivery request was made. No NDR action, RTO request, or reverse shipment was submitted. Stock, refunds, payments, orders, and commissions were not changed.
+
+The tracking review found two defects and both were corrected before the new work. Any `RT` or `RTO` status was treated as a completed return and tracking stopped. A return now stays in transit until the documented `ReturnedDate` is present. An unknown status still cannot mark a shipment delivered or returned. The scheduler lock lived in one process. It now uses `delhivery_scheduler_lock`, so another process cannot run while the lock is unexpired, and an expired lock can be recovered after a crash.
+
+Documented NDR actions are only `DEFER_DLV`, `EDIT_DETAILS`, and `RE-ATTEMPT` on `POST /api/p/update`. The official API does not include an RTO action, so an RTO request is not sent. A timeout requires reconciliation and is not retried. No customer notification is sent.
+
+RTO in transit and RTO delivered to origin are separate. Neither restores stock or issues a refund. Reverse pickup requires admin approval, a delivered non-Porter order, a pickup address, and a quantity that does not exceed the remaining delivered quantity. It does not book a shipment. When a provider RTO total already includes the forward charge, that forward charge is not added again. The customer is not charged.
+
+References: [NDR package action](https://delhivery-express-api-doc.readme.io/reference/asynchronous-ndr-package-action-api) and [reverse pickup](https://help.delhivery.com/docs/reverse-ordersdto).
+
+Return migrations replayed twice on isolated MySQL 8. A second open NDR action returned `ER_DUP_ENTRY`. MariaDB 10.11 is not installed. Backend suite on `gc_ci`: 284 tests, 280 passed, 0 failed, 4 skipped. Dedicated import 9, sequence 8, and payment 1 passed. Admin lint has 0 errors and 26 existing warnings. Admin image test 7 passed. Storefront lint has 0 errors and 1 existing warning. Storefront tests 13 passed. Admin and storefront production builds passed. Samples and screenshots are in `backend/reports/step-366/`.
+
+## [Added] Step 365 Delhivery pickup scheduling and tracking foundation
+
+Local only. Nothing was committed, pushed, or deployed. No live Delhivery request was made. No pickup was created and no order, payment, stock, or commission was changed. Automatic tracking stays disabled and is not started by the server.
+
+The documented pickup request is `POST /fm/request/new/` with `pickup_location`, `pickup_date`, `pickup_time`, and `expected_package_count`. It returns `pickup_id`. Individual AWBs and the internal manifest reference are stored locally and are not sent, because the documented request does not accept them. A timeout or ambiguous response requires reconciliation and is not retried. One open request per pickup location is enforced by a generated unique key. A requested pickup is not a completed pickup.
+
+Tracking is `GET /api/v1/packages/json/?waybill=` for up to 50 AWBs. Documented status types `UD`, `DL`, `RT`, `RTO`, and `PP` are kept separate from the raw provider text. Any other type stays unknown and is not treated as delivered. Duplicate scans are ignored. An older scan does not replace a newer one. Delivered and return statuses are not polled again. The scheduler does not run unless tracking and the integration are both enabled, and it does not run during automated tests unless a test asks for it. Overlapping runs are skipped.
+
+References: [pickup request](https://delhivery-express-api-doc.readme.io/reference/pickup-request-creation-api) and [shipment tracking](https://one.delhivery.com/developer-portal/document/b2c/detail/order-tracking).
+
+Pickup and tracking migrations replayed twice on isolated MySQL 8. A second open pickup for the same location returned `ER_DUP_ENTRY`. MariaDB 10.11 is not installed. New tests passed. Backend suite on `gc_ci`: 280 tests, 276 passed, 0 failed, 4 skipped. Dedicated import 9, sequence 8, and payment 1 passed. Samples and screenshots are in `backend/reports/step-365/`. Admin lint has 0 errors and 26 existing warnings. Admin image test 7 passed. Storefront lint has 0 errors and 1 existing warning. Storefront tests 13 passed. Admin and storefront production builds passed.
+
+## [Added] Step 364 Delhivery labels and internal handover manifests
+
+Local only. Nothing was committed, pushed, or deployed. No live Delhivery request was made. No AWB was allocated and no shipment was marked dispatched. Checkout, payments, stock, and commissions were not changed.
+
+The booking review found one defect and it was fixed before this work: bulk waybill allocation is a GET that creates waybill numbers, so it no longer uses the ordinary read retry. A failed allocation is attempted once.
+
+Official packing-slip documentation is `GET /api/p/packing_slip?wbns=waybill` and returns JSON, not a PDF. The official FAQ says the client renders that JSON. A4 and 4 by 6 inch sizes are documented as print layouts, not as extra API fields, so those sizes are local print choices. The preview does not invent a provider barcode. It is marked TEST ONLY and does not call Delhivery while the integration is disabled. Responses larger than 1 MB are rejected, and the token is not placed in the label URL.
+
+There is no documented provider endpoint for a multi-order handover manifest. Shipment creation remains the existing CMU request. The new manifest is an internal Golden Creation handover document. `delhivery_manifests`, `delhivery_manifest_entries`, and `delhivery_manifest_events` are additive. An active entry is unique per shipment, so the same shipment cannot sit on two active manifests. A cancelled entry releases it. Mixed pickup locations and mixed Surface/Express modes are rejected. Generating a preview does not update the shipment, order, payment, or stock.
+
+Both shipment and manifest migrations replayed twice on isolated MySQL 8. A second active manifest entry returned `ER_DUP_ENTRY`. MariaDB 10.11 is not installed. Label tests passed. Backend suite on `gc_ci`: 276 tests, 272 passed, 0 failed, 4 skipped. Dedicated import 9, sequence 8, and payment 1 passed. Screenshots and samples are in `backend/reports/step-364/`. Admin lint has 0 errors and 26 existing warnings. Admin image test 7 passed. Storefront lint has 0 errors and 1 existing warning. Storefront tests 13 passed. Admin and storefront production builds passed.
+
+## [Fixed] Step 364 booking review stopped before labels
+
+Local only. Nothing was committed, pushed, or deployed. Label and manifest work was not started.
+
+The bulk waybill request is a GET that allocates waybill numbers. It was sent through the ordinary read client, which retries a failed GET. A lost response could therefore allocate another set of waybills. Waybill allocation now sets `retry: false`, so a 503 is attempted once. The booking tests passed, including that check. Duplicate active bookings, unresolved attempts, AWB and booking-reference uniqueness, cancelled rebooking, Partial COD advance, Porter rejection, fresh serviceability, and the read-only preview were already enforced and were not defects.
+
+## [Added] Step 363 Delhivery shipment booking foundation
+
+Local only. Nothing was committed, pushed, or deployed. No live Delhivery request was made. No AWB, shipment, label, manifest, or pickup was created. Checkout, customer shipping fees, Razorpay, COD, Partial COD, NCR policy, Porter, stock, and order status were not changed.
+
+The Shipping Management error `Unknown column 'priority'` comes from `getCommerceShipping` in `backend/controllers/commerce-admin.controller.js`, which selects `shipping_rules.priority`. The column is added by the existing `ensureCommerceMediaSchema` migration. The isolated `gc_ci` database had only the admin-module schema, so the column was absent. This is not an application defect. The approved commerce schema was applied to `gc_ci` only. The same query then runs, and the rules list is empty on that database. Production and `goldencreation_local` were not changed.
+
+Shipment storage is additive: `delhivery_shipments` and `delhivery_booking_attempts`. A generated key allows only one active booking per order parcel. Cancelled rows do not block rebooking, and different parcels on the same order are allowed. The migration was replayed twice on MySQL 8. MariaDB 10.11 is not installed here.
+
+Eligibility reads the stored payment method, stored `cod_due`, and the existing NCR allowlist. It does not recalculate a COD percentage, mark an order paid, or book Porter orders. The booking client builds the documented CMU payload (`POST /api/cmu/create.json`, `format=json`) and bulk waybill read (`GET /waybill/api/bulk/json/`). The documented token query parameter is not sent. A timeout or malformed response becomes reconciliation and is not retried. The admin preview is read-only and booking stays disabled.
+
+Official references: [order creation](https://delhivery-express-api-doc.readme.io/reference/order-creation-api), [bulk waybill](https://delhivery-express-api-doc.readme.io/reference/bulk-waybill), and [Delhivery developer portal shipment creation](https://one.delhivery.com/developer-portal/document/b2c/detail/order-creation).
+
+Booking tests: 7 passed. Backend suite on `gc_ci`: 272 tests, 268 passed, 0 failed, 4 skipped. Dedicated import 9, sequence 8, and payment 1 passed. Admin lint 0 errors and 26 existing warnings. Admin image test 7 passed. Storefront lint 0 errors and 1 existing warning. Storefront tests 13 passed. Admin and storefront production builds passed. Signed-in screenshots are in `backend/reports/step-363/`. Shipping Management no longer reports the missing `priority` column on `gc_ci`. The preview shows booking disabled, COD amount 0 for the synthetic prepaid order, and unavailable serviceability because the integration is disabled. No request went to `delhivery.com`.
+
+## [Verified] Step 362.1 signed-in Delhivery admin review
+
+Local only. Nothing was committed, pushed, or deployed. No live Delhivery request was made. No AWB, shipment, label, manifest, or pickup was created. Production settings and `.env` were not changed. No migration was added. Customer shipping policy was not changed.
+
+Signed-in Playwright checks used throwaway admins on isolated MySQL `gc_ci`. Passwords were not printed. Desktop widths 1920, 1366, and 1024 and mobile widths 768, 390, and 360 were checked. Delhivery sits after Shipping. Shipping Management and Porter opened. The signed-in page showed integration disabled, token not configured, and credential editing unavailable. An invalid PIN, missing weight, missing dimensions, and a missing volumetric divisor showed warnings. The disabled quote stayed "Not an estimate". COD amount-dependent charges stayed unverified. DTO stayed a Deliver to Origin estimate, not a booked reverse pickup. Audit search, filter, and page 2 worked. CSV kept Product ID, `PRD-{id}`, SKU, and barcode separate, and prefixed formula-like cells that begin with whitespace, a tab, or a carriage return. Future shipment actions stayed pending. No horizontal overflow was measured. No request went to `delhivery.com`.
+
+Two Step 362 defects were fixed. The audit query used `db.promise()`, which this project's database wrapper does not provide, so the page returned 500. It now uses the existing callback query. Malformed dimension JSON is treated as missing dimensions instead of failing the audit. The weight route now rejects a caller-supplied provider URL, matching serviceability and quote.
+
+Permission checks: unauthenticated 401; admin without shipping permission 403 on all five routes; Super Admin, Technical Developer, and shipping admin 200 on status. Direct URL injection returned 400. A separate admin received 429 after the 30-request limit. Status JSON did not contain a token. Mock responses stay distinct from live estimates because the integration is disabled and no provider response is returned.
+
+Screenshots are in `backend/reports/step-362-1/`. Backend suite on `gc_ci`: 265 tests, 261 passed, 0 failed, 4 skipped. Dedicated import run 25 passed, sequence 8 passed, payment 1 passed. MariaDB 10.11 replay remains pending. Admin lint 0 errors and 26 existing warnings. Admin image test 7 passed. Storefront lint 0 errors and 1 existing warning. Storefront tests 13 passed. Admin and storefront production builds passed.
+
+## [Added] Step 362 admin Delhivery tools
+
+Local only. Nothing was committed, pushed, or deployed. Shipping Management and Porter were not replaced. Checkout, customer shipping fees, and product records were not changed. No live Delhivery request was made.
+
+The admin page is `/delhivery`, next to Shipping, and it uses the existing `shipping` permission. Routes are `/admin/delhivery/status`, `/serviceability`, `/weight`, `/quote`, and `/audit`. Privileged admins and shipping-permission admins can use them. Other admins receive 403. Tokens are not returned and cannot be edited in the browser. Disabled integration makes no provider request. DTO is labelled as a Deliver to Origin return estimate, not a booked reverse pickup. COD amount-dependent charges are marked unverified. Future booking, labels, manifests, pickup, tracking, NDR, and settlement stay pending.
+
+The product audit now keeps Product ID, `PRD-{id}`, SKU, and barcode separate. Barcode is no longer used as the serial. CSV cells that start with `=`, `+`, `-`, or `@` are prefixed so a spreadsheet does not treat them as formulas. The regenerated local CSV still has 1,461 issue rows. Those rows overlap: 1,404 missing dimensions, 172 missing weights, 113 missing units, one invalid length, one invalid breadth, and two variant weight rows can share the same product.
+
+Admin lint of the new page passed. The full admin lint still reports the previous hook warnings and no new error. Admin production build passed. Storefront lint passed with the existing Profile warning, storefront tests 13 passed, and the storefront production build passed. Admin image test 7 passed. Backend suite on `gc_ci`: 265 tests, 261 passed, 0 failed, 4 skipped. Dedicated import 9, sequence 8, and payment 1 passed. MariaDB 10.11 replay remains pending. The local admin panel redirected `/delhivery` to the login page. No admin password was used. A screenshot was not saved because the browser window was hidden. Desktop and mobile checks of the signed-in page were not completed.
+
+## [Added] Step 361 Delhivery shipping cost quotes
+
+Local only. Nothing was committed, pushed, or deployed. The quote service is not connected to checkout or `shipping_rules`. No shipment, AWB, label, or pickup was created. No live Delhivery request was made. No product or order row was changed.
+
+The official Invoice Shipping Charge API is `GET /api/kinko/v1/invoice/charges/.json`. Documented parameters are `md` (`E` or `S`), `cgm` in grams, `o_pin`, `d_pin`, and `ss` (`Delivered`, `RTO`, or `DTO`). `pt` is sent as `Pre-paid` or `COD`. There is no documented partial-COD amount parameter, so `cod_due` is kept on the quote and is not sent. `total_amount` is the provider total and already includes tax. GST is not added again. Fuel, LM, peak, and other surcharge fields stay unknown unless that response includes them. Zone and destination state stay separate. A missing state stays unknown. Courier cost is not a customer shipping fee. The difference is reporting only. Failures return no amount, not zero and not ₹129. Chargeable weight is calculated once and is not passed through volumetric calculation again. Parcels are quoted separately.
+
+Pounds and ounces now convert to grams: 1 lb is 453.59237 g and 1 oz is 28.349523125 g. Product forms were not changed.
+
+The read-only audit wrote `backend/reports/shipping-weight-data-audit.csv` from local `goldencreation_local`. It has 1,461 issue rows: 1,404 missing dimensions, 172 missing weights, 113 missing weight units, 1 invalid length, 1 invalid breadth, and 2 variants missing weight. The serial column used is `barcode`. No estimated weights were assigned.
+
+Files: `backend/services/delhivery-shipping-cost.js`, `backend/services/shipping-data-audit.js`, `backend/scripts/audit-shipping-weight-data.js`, `backend/test/delhivery-shipping-cost.test.js`, `backend/services/shipping-weight.js`, `backend/test/shipping-weight.test.js`.
+
+Shipping-cost tests: 6 passed. Weight tests: 5 passed. Existing Delhivery tests remained in the suite. Backend suite on throwaway MySQL 8 `gc_ci`: 263 tests, 259 passed, 0 failed, 4 skipped. Dedicated reruns: locked import 9 passed, sequential allocation 8 passed, synthetic payment 1 passed. MariaDB 10.11 replay remains pending.
+
+## [Added] Step 360 shipping weight calculation
+
+Local only. Nothing was committed, pushed, or deployed. The calculator is not connected to checkout, shipping fees, or shipment booking. No product or order row was changed. No database migration was added. The observed staging divisor 4000 and live calculator divisor 5000 are not stored as defaults.
+
+`products` and `product_variants` already have `weight`, `weight_unit`, and `dimensions`. On local `goldencreation_local`, 5,622 products that are not deleted have 172 null weights, 0 zero weights, 0 negative weights, 113 blank weight units, and 5,509 units of `g`. Dimensions are missing on 1,404 products. Of the rows that have dimensions, 4,210 use `cm`, 8 use `mm`, and 1 length is negative. All 193 variants use `g`; 2 variant weights are null and no variant dimensions are null. Excel import already maps Variant Grams, Variant Weight Unit, and length, width, and height. Add and Edit Product already collect weight and dimensions. Those forms were not changed. The admin weight list also offers `lb` and `oz`, which this calculator rejects until a conversion is approved.
+
+Chargeable weight is the greater of packed actual grams and volumetric grams. Volumetric grams are length × width × height in centimetres, divided by the supplied divisor, then converted from kilograms to grams. Staging and production divisors are separate environment values and both fail closed when blank or invalid. Missing weight is not replaced with 500 g. Packed dimensions must be supplied; product dimensions are not added together. Parcel results are not combined. Quantities must be whole numbers, matching checkout. Billing-slab rounding is not applied.
+
+Files: `backend/services/shipping-weight.js`, `backend/test/shipping-weight.test.js`, `backend/.env.example`.
+
+Weight tests: 5 passed. Existing Delhivery tests: 26 passed. Backend suite on throwaway MySQL 8 `gc_ci`: 257 tests, 253 passed, 0 failed, 4 skipped. Dedicated reruns: locked import on `gc_import_359` 9 passed; sequential allocation on `gc_359_seq` 8 passed; synthetic payment on `gc_pay_359` 1 passed. MariaDB 10.11 replay remains pending because the client is not available.
+
+## [Added] Step 359.2 Delhivery pincode serviceability
+
+Local only. Nothing was committed, pushed, or deployed. The module is not connected to checkout, shipping fees, Porter, shipment status, or booking. No AWB, shipment, pickup, or database migration was added. No live Delhivery request was made.
+
+Official Pincode Serviceability API: `GET /c/api/pin-codes/json/?filter_codes=` on `https://staging-express.delhivery.com` for staging and `https://track.delhivery.com` for production. The official test page says to send one PIN per request. Documented response fields used are `delivery_codes[].postal_code.pin`, `pre_paid`, `cod`, `pickup`, `is_oda`, `district`, `state_code`, and `covid_zone`. `Y` and `N` map to true and false. A missing flag stays unknown. An empty `delivery_codes` list is not serviceable and does not invent flags. `covid_zone` is kept as a temporary restriction. Embargo is read only from an explicit `embargo` field; it is not inferred. `pickup` is stored as pickup. A separate reverse-pickup flag is unknown because the documented payload has no distinct field. Every result sets `authorizesShipment` to false. The cache key includes the environment, expires, and can be bypassed with a fresh check. Failures are not cached and are not treated as serviceable.
+
+Files: `backend/services/delhivery-serviceability.js`, `backend/test/delhivery-serviceability.test.js`. Checkout, payment, shipping, Porter, NCR, import, brand, and menu files were not modified.
+
+Serviceability tests and the 15 credential tests: 26 passed, 0 failed, 0 skipped. Backend suite on throwaway MySQL 8 `gc_ci`: 252 tests, 248 passed, 0 failed, 4 skipped. The four skips are the locked import database, sequence database, payment database, and MariaDB 10.11 client. Dedicated reruns: locked import on `gc_import_359` 9 passed; sequential allocation on `gc_359_seq` 8 passed; synthetic payment on `gc_pay_359` 1 passed. MariaDB 10.11 replay remains pending because the client is not available.
+
+## [Fixed] Step 359.1 Delhivery credential isolation
+
+Local only. Nothing was committed, pushed, or deployed. Pincode serviceability was not added.
+
+`DELHIVERY_API_TOKEN` was a fallback for both staging and production. With the default environment set to staging, a production value in that generic variable was sent to `https://staging-express.delhivery.com` when the staging token was empty. The client now uses `DELHIVERY_STAGING_API_TOKEN` only for staging and `DELHIVERY_PRODUCTION_API_TOKEN` only for production. The generic variable is ignored, and a configuration warning names the variable without printing its value. The same non-empty token in both environment variables is rejected before a request. A missing environment token fails before any network call. `DELHIVERY_ENABLED` remains false by default. Host checks, redirect rejection, timeout, read-only retries, redaction, and production request blocking are unchanged.
+
+Files: `backend/services/delhivery-client.js`, `backend/test/delhivery-client.test.js`, `backend/.env.example`. Checkout, shipping, payment, Porter, import, brand, and menu files were not modified. No `.env` file or production setting was changed.
+
+Delhivery client tests: 15 passed, 0 failed, 0 skipped. Backend suite on throwaway MySQL 8 `gc_ci`: 241 tests, 237 passed, 0 failed, 4 skipped. The four skips are the locked import database, sequence database, payment database, and MariaDB 10.11 client. Dedicated reruns: locked import on `gc_import_359` 9 passed; sequential allocation on `gc_359_seq` 8 passed; synthetic payment on `gc_pay_359` 1 passed. MariaDB 10.11 replay remains pending because the client is not available.
+
+## [Stopped] Step 359 before pincode serviceability
+
+Local verification only. No pincode module was added. Nothing was committed, pushed, or deployed.
+
+`DELHIVERY_API_TOKEN` is a fallback for both staging and production. The default environment is staging. If that generic value holds the production token and `DELHIVERY_STAGING_API_TOKEN` is empty, the production token is sent to `https://staging-express.delhivery.com`. The environment-specific production variable is not used for staging, but the shared fallback is. Pincode serviceability was not started.
+
+Backend suite on throwaway MySQL 8 database `gc_ci`: 237 tests, 233 passed, 0 failed, 4 skipped. Skipped: locked import database, sequence database, payment database, and MariaDB 10.11 client. MariaDB 10.11 was not available. Checkout, shipping, payment, Porter, import, brand, and menu files were not modified.
+
+## [Added] Step 358 Delhivery API foundation
+
+Local only. Nothing was committed, pushed, or deployed. The client is disabled by default and is not connected to checkout, shipping fees, Porter, shipment status, or webhooks. No shipment booking, AWB, pickup, rate, or database migration was added.
+
+Official Delhivery B2C documentation uses `Authorization: Token <token>`, staging origin `https://staging-express.delhivery.com`, and production origin `https://track.delhivery.com`. Staging and production tokens stay separate. Production requests are refused unless `NODE_ENV` is production, and they are refused during automated tests. Only those HTTPS hosts are accepted. Read requests may retry twice. Write requests are not retried. Errors redact the token.
+
+Files: `backend/services/delhivery-client.js`, `backend/test/delhivery-client.test.js`, `backend/.env.example`. Checkout, payment, shipping, import, brand, and menu files were not modified.
+
+New tests: 11 passed, 0 failed, 0 skipped. Backend suite on throwaway MySQL 8 `gc_358`: 237 tests, 230 passed, 2 failed only because that database name is refused by the audit and payment-policy migration guards, 5 skipped. Those two tests were rerun on `gc_358_itest`: 7 passed, 0 failed. The five skips are the locked import database, sequence database, payment database, schema-init database, and MariaDB 10.11 client. MariaDB 10.11 was not available locally for this step.
+
+Prior checkout, shipping, payment, Porter, and import behavior was not changed. No live Delhivery request was made. Production token presence was not checked. Volumetric divisor, embargo handling, and courier rates remain unimplemented.
+
+## [Clarified] Gallery image Excel separator
+
+No code change and no deployment. Gallery URL, alt text, title, caption, description, and SEO filename cells split only on a pipe with spaces on both sides: ` | `. A bare `|` stays inside one value. `Image Alt Text` applies to `Image Src` and is not split. Additional images belong in `Gallery Images` and the matching gallery text columns, in the same order, joined by ` | `.
+
+`docs/gallery-image-import-sample.xlsx` targets existing SKU `GC-IMAGE-TEST-20261202`. It has one primary image and nine gallery images. It does not include price, stock, category, brand, or status columns, so those fields are not part of the import. The separator is documented in `docs/client-delivery/02-api-documentation.md`. Do not confirm this sample against production unless the image update is approved.
+
+## [Accepted] Step 346 live acceptance
+
+No code change and no redeploy. Live release remains `5229158c1ca1ca88c508dffdda088ed039009e2b` at `/opt/goldencreation/releases/20261202T161536Z`. Rollback remains `/opt/goldencreation/releases/20261201T164415Z`.
+
+The pre-deploy backup is `/opt/goldencreation/backups/db/goldencreation_db-pre-5229158-20261202T161441Z.sql`, SHA-256 `75cecb59a2c39cd251c6d7971618c15eab19fab9ea49e6c211d81987040dabdb`. The deployment backup is `/opt/goldencreation/backups/db/goldencreation_db-20261202T161536Z.sql`, SHA-256 `dfc6495ec43c82be00ceb6806ed1a5d5da52a72f691d358b35c71c8eceb15994`. The deployment log is `/opt/goldencreation/logs/deploy-5229158-20261202T161441Z.log`.
+
+The earlier product figures are two different counts. `products` has 5,625 rows: 5,624 are not deleted and 1 is soft-deleted. Of the rows that are not deleted, 3,859 are Active and 1,765 are Inactive. The soft-deleted row is also Inactive.
+
+Public brands returned 106 unique names across 5 pages. The first is 3M and Zoook is present. BATCH and Bell are not in the public list. The homepage shows the same brand range. Desktop shows the category navbar. The mobile header shows the menu button, search, wishlist, and cart. A checkout quote returned a total and created no order or payment. Orders stayed 64 and payments stayed 122. The PM2 error log has two JSON parse lines at 16:17 UTC from the deployment smoke request, and no later application error.
+
+Admin login, Excel sample and preview checks, brand-management pagination, product brand selection, and the authenticated customer cart and order history were not tested. No production admin or customer credential was available.
+
+## [Deployed] Step 345 production deployment
+
+Deployed `5229158c1ca1ca88c508dffdda088ed039009e2b` to `/opt/goldencreation/releases/20261202T161536Z`. The live symlink is that release. PM2 `goldencreation-api` was restarted by the deployment script and is online. The verified rollback target is `/opt/goldencreation/releases/20261201T164415Z`. The database was not restored and no migration was run.
+
+The pre-deploy backup is `/opt/goldencreation/backups/db/goldencreation_db-pre-5229158-20261202T161441Z.sql`. Its SHA-256 is `75cecb59a2c39cd251c6d7971618c15eab19fab9ea49e6c211d81987040dabdb`. It was restored into the empty database `gc_rehearsal_345`, where product, order, payment, brand, stock, counter, BATCH, and Bell counts matched production. That rehearsal database was then dropped. `deploy.sh` wrote a second checksummed backup, `/opt/goldencreation/backups/db/goldencreation_db-20261202T161536Z.sql`, SHA-256 `dfc6495ec43c82be00ceb6806ed1a5d5da52a72f691d358b35c71c8eceb15994`. The deployment log is `/opt/goldencreation/logs/deploy-5229158-20261202T161441Z.log`. Isolated server tests passed before the switch.
+
+After deployment, website, admin, checkout, brands, navbar, and a product page returned success. The public brand list contains 106 brands and does not include BATCH or Bell. Cart and customer order history require authentication and returned no customer data. An empty checkout quote was rejected and did not create an order. An unsigned Razorpay webhook was rejected as an invalid signature. Anonymous Excel preview requests were rejected with “Admin login required” and did not write. Active products remained 5,624, orders 64, payments 122, website stock 174,278.180, warehouse stock 87,664, shop stock 6,947, and the customer order counter 82. BATCH and Bell remain Inactive.
+
+## [Preflight] Step 344 production deployment preparation
+
+Not deployed. Production services were not restarted. Checkout was not interrupted. No production database statement changed data.
+
+Production is `a3c14c44b753a0af71af83f580dc4774c7ee3d8b` at `/opt/goldencreation/releases/20261201T164415Z` on `srv1675756.hstgr.cloud`. PM2 `goldencreation-api` is online, pid 609619, uptime 23 hours 21 minutes, Node 20.20.2. MariaDB is 10.11.16. Disk has 174G free of 199G. Website, admin, API health, and checkout each returned success. `JWT_SECRET` is set and `IMPORT_PREVIEW_SECRET` is not, so preview tokens use the existing JWT secret. Razorpay key, secret, and webhook secret are set. Their values were not recorded.
+
+Counts: 5,624 products, 3,859 active; 112 brands, 106 active, 3 inactive, 3 deleted. BATCH id 7981 and Bell id 1620 are Inactive. Orders 64, maximum id 81. Payments: 14 Paid, 47 Failed, 61 Pending. Order payment status: 5 Paid, 9 Partially Paid, 2 COD Due, 47 Failed, 1 Pending. Website stock 174,278.180, warehouse 87,664, shop 6,947. `order_number_counters.customer_order` next value is 82. `sequential_order_counters.confirmed_order` next value is 16. Paid payment rows joined to an order that is not Paid or Partially Paid: 0. Orders 33 and 42 were not reconciled.
+
+The candidate `5229158c1ca1ca88c508dffdda088ed039009e2b` has no schema migration. `deploy/candidate-5229158.sh` is pinned to that commit, passes `bash -n`, and exits before `deploy.sh` unless `STEP344_EXECUTE=yes`. Its SHA-256 is `652BA10F139C789DAAFDC3FD16D4C30404CAB2CAC9B644F5F1C71CD10D729443`. It was not executed. The documentation commit `e49a6c3` is not the deployment candidate. `deploy/candidate-2c21b2e.sh` was not executed.
+
+`deploy.sh` takes a fresh `mariadb-dump` of `goldencreation_db`, writes a SHA-256 checksum, and checks it before switching the release. Rollback points `current` and PM2 at the previous release, `/opt/goldencreation/releases/20261201T160336Z`, without restoring the database. A restore rehearsal was not run. The newest checksummed dump already on the server is `goldencreation-dev-source-20261201-084856.sql`.
+
 ## [Pushed] Step 342 GitHub CI
 
 Pushed to `integration/goldencreation-safe` and not deployed. Production remains `a3c14c44b753a0af71af83f580dc4774c7ee3d8b`.

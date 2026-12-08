@@ -13,12 +13,15 @@ export function presentCheckoutAmounts(quote, { loading = false, error = "" } = 
     };
   }
 
-  const shippingAmount = Number(quote.shippingFee);
+  const shippingAmount = quote.shippingQuoteRequired ? null : Number(quote.shippingFee);
   const taxAmount = Number(quote.taxAmount || 0);
-  const totalAmount = Number(quote.totalAmount);
+  const totalAmount = quote.shippingQuoteRequired ? null : Number(quote.totalAmount);
   return {
-    ready: Number.isFinite(totalAmount),
-    shippingConfirmed: Number.isFinite(shippingAmount),
+    ready: !quote.shippingQuoteRequired && Number.isFinite(totalAmount),
+    shippingConfirmed: !quote.shippingQuoteRequired && Number.isFinite(shippingAmount),
+    courierCharge: quote.courierCharge ?? null,
+    gcContribution: quote.gcContribution ?? null,
+    customerShipping: quote.customerShipping ?? null,
     shippingLabel: Number.isFinite(shippingAmount) ? "" : "Calculated at checkout",
     shippingAmount: Number.isFinite(shippingAmount) ? shippingAmount : null,
     taxLabel: taxAmount > 0 ? "" : "Included",

@@ -8,9 +8,10 @@ import {
   allocateDiscountedLines,
   assertCapturedQuote,
   buildPaymentPlan,
+  checkoutShippingDecision,
   rupeesToPaise,
-  standardDeliveryCharge,
 } from "./payment-policy.js";
+import { checkoutEnabled } from "./delhivery-shipping-policy.js";
 import { eligiblePinSet, pinIsEligible } from "./ncr-pins.js";
 
 export function dbQuery(sql, values = [], connection = db) {
@@ -581,7 +582,13 @@ export async function buildCheckoutQuote(payload, connection = db) {
   let productDiscountAmount = 0;
   let discountCode = cleanString(payload.discountCode || payload.couponCode);
   let appliedDiscounts = [];
-  const policyShippingBeforeDiscount = deliveryMethod === "Porter" ? 0 : standardDeliveryCharge(subtotal);
+  const legacyShipping = checkoutShippingDecision({
+    deliveryMethod,
+    subtotal,
+    merchandiseAfterDiscount: subtotal,
+    delhiveryCheckoutEnabled: checkoutEnabled(),
+  });
+  const policyShippingBeforeDiscount = legacyShipping.before;
   let shippingFee = policyShippingBeforeDiscount;
   const discountResult = await validateDiscountCart({
     code: discountCode,
@@ -611,7 +618,13 @@ export async function buildCheckoutQuote(payload, connection = db) {
     : policyShippingBeforeDiscount;
   const shippingReduction = Math.max(0, toMoney(policyShippingBeforeDiscount - returnedShipping));
   const merchandiseAfterDiscount = toMoney(Math.max(0, subtotal - productDiscountAmount));
-  const policyShipping = deliveryMethod === "Porter" ? 0 : standardDeliveryCharge(merchandiseAfterDiscount);
+  const shippingDecision = checkoutShippingDecision({
+    deliveryMethod,
+    subtotal,
+    merchandiseAfterDiscount,
+    delhiveryCheckoutEnabled: checkoutEnabled(),
+  });
+  const policyShipping = shippingDecision.fee;
   shippingFee = toMoney(Math.max(0, policyShipping - shippingReduction));
   let priced = composeCheckoutTotal({
     subtotal,
@@ -651,6 +664,11 @@ export async function buildCheckoutQuote(payload, connection = db) {
     appliedDiscounts,
     discountedSubtotal,
     shippingFee,
+    courierCharge: contribution?.courierCharge ?? null,
+    gcContribution: contribution?.gcContribution ?? null,
+    customerShipping: contribution?.customerShipping ?? null,
+    shippingQuoteRequired: shippingDecision.shippingQuoteRequired,
+    booksShipment: false,
     shippingRule,
     taxAmount,
     totalAmount: priced.totalAmount,

@@ -354,11 +354,17 @@ export function importResultMessage(totals, { preview = false } = {}) {
   return `${verb} complete: ${totals.created} created, ${totals.updated} updated, ${totals.skipped} skipped${errorCount ? `, ${errorCount} error(s)` : ""}.`;
 }
 
+function csvFormulaSafe(value) {
+  const text = String(value ?? "");
+  if (/^[\t\r\n ]*[=+\-@]/.test(text)) return `'${text}`;
+  return text;
+}
+
 export function importErrorReportCsv(errors = []) {
   const lines = ["Row,Reason"];
   errors.forEach((error) => {
     const item = normalizeImportError(error);
-    const reason = String(item.message).replace(/"/g, '""');
+    const reason = csvFormulaSafe(item.message).replace(/"/g, '""');
     lines.push(`${item.row},"${reason}"`);
   });
   return lines.join("\n");

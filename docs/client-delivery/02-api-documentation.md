@@ -702,6 +702,12 @@ Product import payload:
 }
 ```
 
+Gallery images use one product row. `Image Src` is the primary image. `Image Alt Text` belongs to that primary image and is not split. Additional images go in `Gallery Images`. Their alt text and title go in `Gallery Image Alt Text` and `Gallery Image Title`.
+
+The separator inside every gallery cell is exactly ` | `: a pipe with one space on each side. A bare `|` is not a separator and remains part of one value. Gallery URL, alt text, title, caption, description, and SEO filename are split separately and then paired by position. Nine gallery values therefore need eight ` | ` separators.
+
+Leave out `Variant Price`, stock columns, category, brand, and `Status` when those values must stay as they are. A blank omitted column is not a change. The workbook `docs/gallery-image-import-sample.xlsx` matches existing SKU `GC-IMAGE-TEST-20261202` and contains only the SKU and image columns: one primary image and nine gallery images. Preview it before any confirm. Do not confirm it against production unless that image update is approved.
+
 Lookup types:
 
 - `products`

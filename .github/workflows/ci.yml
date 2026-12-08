@@ -49,6 +49,7 @@ jobs:
         working-directory: saas-panel
         run: npm ci
       - name: Create the restricted order-number sequence database
+        # gc_ci_seq is disposable and exists only in this CI database container.
         working-directory: backend
         env:
           CI_ROOT_PASSWORD: ci-only-password
