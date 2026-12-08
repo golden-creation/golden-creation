@@ -714,10 +714,14 @@ function ConnectedCheckout() {
                   <span>-{formatCurrency(checkoutDiscount)}</span>
                 </div>
               )}
-              <div className="flex justify-between"><span>Courier charge</span><span>{amounts.courierCharge == null ? "Unconfirmed" : formatCurrency(amounts.courierCharge)}</span></div>
-              <div className="flex justify-between"><span>Golden Creation contribution</span><span>{amounts.gcContribution == null ? "Unconfirmed" : formatCurrency(amounts.gcContribution)}</span></div>
+              {form.deliveryMethod !== "Porter" && (quote?.shippingQuoteRequired || amounts.courierCharge != null || amounts.gcContribution != null) && (
+                <>
+                <div className="flex justify-between"><span>Courier charge</span><span>{amounts.courierCharge == null ? "Unconfirmed" : formatCurrency(amounts.courierCharge)}</span></div>
+                <div className="flex justify-between"><span>Golden Creation contribution</span><span>{amounts.gcContribution == null ? "Unconfirmed" : formatCurrency(amounts.gcContribution)}</span></div>
+                </>
+              )}
               <div className="flex justify-between">
-                <span>{form.deliveryMethod === "Porter" ? "Porter delivery" : "Customer shipping"}</span>
+                <span>{form.deliveryMethod === "Porter" ? "Porter delivery" : "Standard delivery"}</span>
                 <span>{form.deliveryMethod === "Porter" ? "Paid by you to Porter" : amounts.shippingConfirmed ? formatCurrency(amounts.customerShipping ?? amounts.shippingAmount) : "Unconfirmed"}</span>
               </div>
               <div className="flex justify-between border-b pb-2">
