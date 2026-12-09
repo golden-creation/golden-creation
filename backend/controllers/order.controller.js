@@ -4,14 +4,19 @@ import {
   recordDiscountUsage,
   validateDiscountCart,
 } from "../services/discount.service.js";
-import {
-  deductVariantStock,
-  findVariantForCart,
-} from "../services/variant.service.js";
+import { findVariantForCart } from "../services/variant.service.js";
 import { refreshLowStockNotifications } from "./expansion.controller.js";
 import { sendOrderConfirmationSms } from "../services/sms.service.js";
 import { createCodOrder } from "./checkout.controller.js";
 import { includedTaxTotal } from "../services/invoice-tax-display.js";
+import {
+  beginTransaction,
+  commit,
+  connectionQuery,
+  getConnection,
+  rollback,
+} from "../services/commerce.service.js";
+import { allocateCustomerOrderNumber, withOrderTransaction } from "../services/order-number.service.js";
 
 function dbQuery(sql, values = []) {
   return new Promise((resolve, reject) => {
@@ -41,10 +46,6 @@ function parseJsonArray(value) {
   } catch {
     return [];
   }
-}
-
-function createOrderNumber() {
-  return `LM-${Date.now().toString().slice(-8)}`;
 }
 
 function queueOrderConfirmationSms({ phone, customerName, orderNumber, totalAmount }) {
@@ -216,58 +217,57 @@ async function createOrderLegacy(req, res) {
     "Guest Customer";
 
   try {
-    const orderNumber = createOrderNumber();
-    const orderResult = await dbQuery(
-      `
-        INSERT INTO orders (
-          order_number,
-          user_id,
-          customer_name,
-          customer_email,
-          customer_phone,
-          street_address,
-          city,
-          state,
-          zip_code,
-          payment_method,
+    const placed = await withOrderTransaction(async (query) => {
+      const orderNumber = await allocateCustomerOrderNumber(query);
+      const orderResult = await query(
+        `
+          INSERT INTO orders (
+            order_number,
+            user_id,
+            customer_name,
+            customer_email,
+            customer_phone,
+            street_address,
+            city,
+            state,
+            zip_code,
+            payment_method,
+            subtotal,
+            shipping_fee,
+            tax_amount,
+            discount_id,
+            discount_code,
+            discount_amount,
+            total_amount,
+            order_status
+          )
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `,
+        [
+          orderNumber,
+          Number(req.body?.userId || customer.userId) || null,
+          customerName,
+          cleanString(customer.email) || null,
+          cleanString(customer.phoneNumber || customer.phone) || null,
+          cleanString(customer.streetAddress) || null,
+          cleanString(customer.city) || null,
+          cleanString(customer.state) || null,
+          cleanString(customer.zipCode) || null,
+          cleanString(customer.paymentMethod) || "Cash on Delivery",
           subtotal,
-          shipping_fee,
-          tax_amount,
-          discount_id,
-          discount_code,
-          discount_amount,
-          total_amount,
-          order_status
-        )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `,
-      [
-        orderNumber,
-        Number(req.body?.userId || customer.userId) || null,
-        customerName,
-        cleanString(customer.email) || null,
-        cleanString(customer.phoneNumber || customer.phone) || null,
-        cleanString(customer.streetAddress) || null,
-        cleanString(customer.city) || null,
-        cleanString(customer.state) || null,
-        cleanString(customer.zipCode) || null,
-        cleanString(customer.paymentMethod) || "Cash on Delivery",
-        subtotal,
-        shippingFee,
-        taxAmount,
-        discountId,
-        discountCode,
-        discountAmount,
-        totalAmount,
-        "Processing",
-      ]
-    );
+          shippingFee,
+          taxAmount,
+          discountId,
+          discountCode,
+          discountAmount,
+          totalAmount,
+          "Processing",
+        ]
+      );
+      const orderId = orderResult.insertId;
 
-    const orderId = orderResult.insertId;
-
-    await Promise.all(
-      validItems.map((item) =>
-        dbQuery(
+      for (const item of validItems) {
+        await query(
           `
             INSERT INTO order_items (
               order_id,
@@ -301,26 +301,38 @@ async function createOrderLegacy(req, res) {
             item.price,
             item.lineTotal,
           ]
-        )
-      )
-    );
-
-    for (const item of validItems) {
-      if (item.variantId) {
-        const deducted = await deductVariantStock(item.variantId, item.quantity);
-        if (!deducted) {
-          console.log("Variant stock deduction skipped for", item.variantId);
-        }
-      } else if (item.productId) {
-        const deducted = await dbQuery(
-          "UPDATE products SET stock_quantity=stock_quantity-? WHERE id=? AND stock_quantity>=?",
-          [item.quantity, item.productId, item.quantity]
         );
-        if (!deducted.affectedRows) {
-          console.log("Product stock deduction skipped for", item.productId);
+        if (item.variantId) {
+          const deducted = await query(
+            "UPDATE product_variants SET stock = stock - ? WHERE id = ? AND stock >= ?",
+            [item.quantity, item.variantId, item.quantity]
+          );
+          if (!Number(deducted?.affectedRows || 0)) {
+            const error = new Error("Not enough stock");
+            error.statusCode = 409;
+            throw error;
+          }
+        } else if (item.productId) {
+          const deducted = await query(
+            "UPDATE products SET stock_quantity=stock_quantity-? WHERE id=? AND stock_quantity>=?",
+            [item.quantity, item.productId, item.quantity]
+          );
+          if (!Number(deducted?.affectedRows || 0)) {
+            const error = new Error("Not enough stock");
+            error.statusCode = 409;
+            throw error;
+          }
         }
       }
-    }
+      return { orderId, orderNumber };
+    }, {
+      connect: getConnection,
+      begin: beginTransaction,
+      commit,
+      rollback,
+      query: connectionQuery,
+    });
+    const { orderId, orderNumber } = placed;
 
     try {
       await refreshLowStockNotifications();
@@ -377,9 +389,9 @@ async function createOrderLegacy(req, res) {
     });
   } catch (error) {
     console.log("Create Order Error:", error);
-
-    res.status(500).json({
-      message: "Failed to place order",
+    const status = Number(error.statusCode) || 500;
+    res.status(status).json({
+      message: status === 500 ? "Failed to place order" : error.message,
     });
   }
 }
@@ -400,6 +412,7 @@ export async function downloadOrderInvoice(req, res) {
         SELECT
           o.id,
           o.order_number,
+          CAST(o.sequential_order_no AS CHAR) AS sequential_order_no,
           o.customer_name,
           o.customer_email,
           o.customer_phone,
@@ -445,11 +458,8 @@ export async function downloadOrderInvoice(req, res) {
             (? > 0 AND o.user_id = ?)
             OR (
               ? = 0
-              AND (
-                ? = ''
-                OR o.customer_email = ?
-                OR o.customer_phone = ?
-              )
+              AND ? <> ''
+              AND (o.customer_email = ? OR o.customer_phone = ?)
             )
           )
         ORDER BY oi.id
@@ -569,6 +579,7 @@ export async function getCustomerOrders(req, res) {
         SELECT
           o.id,
           o.order_number,
+          CAST(o.sequential_order_no AS CHAR) AS sequential_order_no,
           o.customer_name,
           o.customer_email,
           o.customer_phone,
@@ -628,6 +639,10 @@ export async function getCustomerOrders(req, res) {
       if (!ordersById.has(row.id)) {
         ordersById.set(row.id, {
           id: row.order_number,
+          orderNumber: row.order_number,
+          sequentialOrderNo: row.sequential_order_no
+            ? String(row.sequential_order_no).padStart(2, "0")
+            : "",
           createdAt: row.created_at,
           status: row.order_status,
           trackingUrl: row.tracking_url || "",

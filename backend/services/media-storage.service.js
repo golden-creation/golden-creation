@@ -53,15 +53,36 @@ export function isSpacesConfigured() {
   );
 }
 
+function storageEndpoint() {
+  const region = cleanString(process.env.DO_SPACES_REGION) || "sgp1";
+  return cleanString(process.env.DO_SPACES_ENDPOINT) || `https://${region}.digitaloceanspaces.com`;
+}
+
+function endpointIsLoopback(endpoint) {
+  try {
+    const host = new URL(endpoint).hostname.replace(/^\[|\]$/g, "").toLowerCase();
+    return host === "127.0.0.1" || host === "localhost" || host === "::1";
+  } catch {
+    return false;
+  }
+}
+
+function assertIsolatedMediaTarget() {
+  const endpoint = storageEndpoint();
+  if (cleanString(process.env.GC_LOCAL_MEDIA_ONLY) === "yes" && !endpointIsLoopback(endpoint)) {
+    throw new Error("Isolated media mode refuses a non-local storage endpoint");
+  }
+  return endpoint;
+}
+
 function getSpacesClient() {
   const region = cleanString(process.env.DO_SPACES_REGION) || "sgp1";
-  const endpoint =
-    cleanString(process.env.DO_SPACES_ENDPOINT) || `https://${region}.digitaloceanspaces.com`;
+  const endpoint = assertIsolatedMediaTarget();
 
   return new S3Client({
     region,
     endpoint,
-    forcePathStyle: false,
+    forcePathStyle: endpointIsLoopback(endpoint),
     credentials: {
       accessKeyId: cleanString(process.env.DO_SPACES_ACCESS_KEY_ID),
       secretAccessKey: cleanString(process.env.DO_SPACES_SECRET_KEY),
@@ -89,6 +110,7 @@ export async function uploadBufferToSpaces({
   if (!isSpacesConfigured()) {
     throw new Error("DigitalOcean Spaces is not configured");
   }
+  assertIsolatedMediaTarget();
 
   if (!buffer?.length) {
     throw new Error("File is empty");

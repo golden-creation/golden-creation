@@ -4,6 +4,7 @@ import {
   getPaymentSettings,
   updateGstReturnStatus,
   updatePaymentSettings,
+  saveShippingContribution,
 } from "../lib/adminApi";
 
 const money = (value) => `Rs. ${Number(value || 0).toLocaleString("en-IN")}`;
@@ -17,6 +18,7 @@ function PaymentIntegrations() {
     gstReturn: null,
   });
   const [message, setMessage] = useState("");
+  const [shippingSettings, setShippingSettings] = useState({ enabled: true, minimumOrderValue: "1000.00", maximumContribution: "99.00", surfaceEnabled: true, expressEnabled: true });
   const [loading, setLoading] = useState(true);
   const [paymentConfig, setPaymentConfig] = useState({
     full_online_enabled: false,
@@ -48,6 +50,7 @@ function PaymentIntegrations() {
       setData(response);
       const config = await getPaymentSettings();
       setPaymentConfig(config.settings || paymentConfig);
+      if (config.settings) setShippingSettings({ enabled: Boolean(Number(config.settings.shipping_contribution_enabled)), minimumOrderValue: config.settings.shipping_contribution_minimum, maximumContribution: config.settings.shipping_contribution_maximum, surfaceEnabled: Boolean(Number(config.settings.shipping_surface_enabled)), expressEnabled: Boolean(Number(config.settings.shipping_express_enabled)) });
       setPartialRules(config.rules || []);
     } catch (error) {
       setMessage(error.message || "Unable to load payment integrations");
@@ -134,20 +137,23 @@ function PaymentIntegrations() {
                 <Toggle label="Full COD" checked={Boolean(Number(paymentConfig.full_cod_enabled))} onChange={(value) => setPaymentConfig({ ...paymentConfig, full_cod_enabled: value })} />
               </div>
             </div>
+            <form className="mt-4 grid gap-2 text-sm sm:grid-cols-3" onSubmit={(event) => { event.preventDefault(); saveShippingContribution(shippingSettings).then((result) => { setShippingSettings({ ...shippingSettings, ...result.settings, enabled: Boolean(Number(result.settings.enabled)), surfaceEnabled: Boolean(Number(result.settings.surfaceEnabled)), expressEnabled: Boolean(Number(result.settings.expressEnabled)) }); setMessage("Shipping contribution saved"); }).catch((error) => setMessage(error.message)); }}>
+              <label>Contribution enabled<input type="checkbox" checked={shippingSettings.enabled} onChange={(event) => setShippingSettings({ ...shippingSettings, enabled: event.target.checked })} /></label>
+              <label>Minimum merchandise<input value={shippingSettings.minimumOrderValue} onChange={(event) => setShippingSettings({ ...shippingSettings, minimumOrderValue: event.target.value })} /></label>
+              <label>Maximum contribution<input value={shippingSettings.maximumContribution} onChange={(event) => setShippingSettings({ ...shippingSettings, maximumContribution: event.target.value })} /></label>
+              <label>Surface<input type="checkbox" checked={shippingSettings.surfaceEnabled} onChange={(event) => setShippingSettings({ ...shippingSettings, surfaceEnabled: event.target.checked })} /></label>
+              <label>Express<input type="checkbox" checked={shippingSettings.expressEnabled} onChange={(event) => setShippingSettings({ ...shippingSettings, expressEnabled: event.target.checked })} /></label>
+              <button className="rounded border px-3 py-1" type="submit">Save shipping contribution</button>
+            </form>
             <div className="mt-4 grid gap-3 text-sm text-gray-600 sm:grid-cols-2">
               <p>Full Online stays available for every deliverable address.</p>
-              <p>The cart merchandise total after product discounts and coupons decides the option, before shipping and extra tax. Below ₹1,000: online only. ₹1,000 to ₹3,000: full COD or online. Above ₹3,000: 20% online and 80% COD, or full online.</p>
-              <label className="text-xs text-gray-500">Eligibility mode
-                <select value={paymentConfig.eligibility_mode === "road" ? "road" : "pin"} onChange={(event) => setPaymentConfig({ ...paymentConfig, eligibility_mode: event.target.value })} className="mt-1 w-full rounded border px-3 py-2 text-sm">
-                  <option value="pin">Delhi-NCR PIN Code</option>
-                  <option value="road">40 KM Road Distance</option>
-                </select>
-              </label>
+              <p>The cart merchandise total after product discounts and coupons decides the option, before shipping and extra tax. Below ₹1,000: online only. ₹1,000 to ₹3,000: full COD or online. Above ₹3,000: 20% online and 80% COD, or full online. Shipping follows the courier charge. Orders of ₹1,000 and above receive up to ₹99 towards that charge. There is no extra prepaid discount.</p>
+              <p className="text-xs text-gray-500">Checkout always uses the approved Delhi-NCR PIN list below. The older 40 km road-distance check stays in the codebase and is not used for payment, Porter, or delivery eligibility.</p>
               <Field label="Stock hold minutes" type="number" value={paymentConfig.stock_hold_minutes} onChange={(value) => setPaymentConfig({ ...paymentConfig, stock_hold_minutes: value })} />
             </div>
             <div className="mt-4 rounded-lg border p-3">
               <h3 className="text-sm font-semibold">Eligible PIN codes</h3>
-              <p className="mt-1 text-xs text-gray-500">{paymentConfig.eligibility_mode === "road" ? "Road-distance mode checks a verified driving route of 40.000 km. 40,001 metres is outside the limit. The PIN list is kept for when Delhi-NCR PIN mode is selected again." : "Delhi-NCR PIN mode is active. Cash on Delivery and Porter use this exact post-office list. A city name or a PIN prefix is not enough. HeiGIT routing stays configured and is not called in this mode."}</p>
+              <p className="mt-1 text-xs text-gray-500">Cash on Delivery, partial COD, and Porter use this exact post-office list. A city name or a PIN prefix is not enough. Saving this page does not replace the list unless you edit it. Porter is not given the Golden Creation shipping contribution.</p>
               <textarea value={paymentConfig.eligible_pins || ""} onChange={(event) => setPaymentConfig({ ...paymentConfig, eligible_pins: event.target.value })} rows={8} className="mt-3 w-full rounded border px-3 py-2 font-mono text-xs" placeholder="One 6-digit PIN code on each line" />
             </div>
             <div className="mt-4 rounded-lg border p-3">

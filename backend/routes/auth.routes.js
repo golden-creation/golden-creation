@@ -9,6 +9,8 @@ import {
   verifyOtpMobile,
   nativeGoogleLogin,
   getAuthenticatedProfile,
+  devCustomerLogin,
+  localDevCustomerLoginAllowed,
   updateAuthenticatedProfile,
   removeAuthenticatedProfileImage,
 } from "../controllers/auth.fallback.controller.js";
@@ -40,6 +42,9 @@ router.get("/google", startGoogleLogin);
 router.get("/google/callback", googleCallback);
 router.post("/google/session", completeGoogleLogin);
 router.post("/google/mobile", nativeGoogleLogin);
+if (localDevCustomerLoginAllowed()) {
+  router.post("/dev-login", devCustomerLogin);
+}
 router.get("/me", requireCustomer, getAuthenticatedProfile);
 router.put("/me", requireCustomer, updateAuthenticatedProfile);
 router.delete("/me/image", requireCustomer, removeAuthenticatedProfileImage);

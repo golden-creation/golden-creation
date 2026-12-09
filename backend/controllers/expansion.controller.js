@@ -8,6 +8,8 @@ import { readStockDetail, parseStockQuantity, stockWritePlan, auditHistoryAvaila
 import { inventoryStatusSql, physicalStockFilter } from "../services/inventory-status.js";
 import { planLowStockStateWrite } from "../services/low-stock-state.js";
 import { applyShopImportPlan, planShopImport, SHOP_EXPORT_COLUMNS } from "../services/shop-import.js";
+import { connectionQuery } from "../services/commerce.service.js";
+import { expectedPreviewRow, lockProductImportState, signImportPreview, writeGuardedImportRow } from "../services/import-preview-guard.js";
 import { cancelStoredOrder } from "../services/order-cancellation-store.js";
 import { statusTransitionAllowed } from "../services/order-cancellation.js";
 
@@ -49,9 +51,9 @@ function parseJson(value, fallback = null) {
   }
 }
 
-function pagination(query = {}) {
+function pagination(query = {}, maximum = 100) {
   const page = Math.max(1, number(query.page, 1));
-  const limit = Math.min(100, Math.max(1, number(query.limit, 20)));
+  const limit = Math.min(maximum, Math.max(1, number(query.limit, 20)));
   return { page, limit, offset: (page - 1) * limit };
 }
 
@@ -529,7 +531,71 @@ const PRODUCT_IMPORT_EXPORT_COLUMNS = [
   ["Reorder Level", "reorder_level", 16],
   ["Status", "status", 14],
   ["ID", "id", 14],
+  ["Product Weight (g)", "product_weight_g", 18],
+  ["Product Length (cm)", "product_length_cm", 18],
+  ["Product Width (cm)", "product_width_cm", 18],
+  ["Product Height (cm)", "product_height_cm", 18],
+  ["Measurement Remarks", "measurement_remarks", 28],
 ];
+
+const WEBSITE_PRODUCT_SEO_EXPORT_COLUMNS = [
+  ["SEO Title", "seo_title", 36],
+  ["Meta Description", "meta_description", 42],
+  ["Meta Keywords", "meta_keywords", 32],
+  ["Focus Keyword", "focus_keyword", 24],
+  ["SEO Description", "seo_description", 46],
+  ["SEO Slug", "seo_slug", 28],
+  ["Canonical URL", "canonical_url", 42],
+  ["Robots Directive", "robots_directive", 18],
+  ["OG Image", "og_image", 42],
+  ["Schema Override", "schema_override", 36],
+];
+
+const WEBSITE_PRODUCT_GALLERY_EXPORT_COLUMNS = [
+  ["Gallery Images", "gallery_images", 48],
+  ["Gallery Image Alt Text", "gallery_image_alt_text", 36],
+  ["Gallery Image Title", "gallery_image_title", 28],
+  ["Gallery Image Caption", "gallery_image_caption", 28],
+  ["Gallery Image Description", "gallery_image_description", 36],
+  ["Gallery SEO Filename", "gallery_seo_filename", 28],
+];
+
+const IMAGE_LIST_DELIMITER = " | ";
+
+function joinGalleryField(images, key) {
+  return images.map((image) => image?.[key] || "").join(IMAGE_LIST_DELIMITER);
+}
+
+function websiteProductSeoFields(product = {}) {
+  const schema = product.schema_override_json;
+  return {
+    seo_title: product.meta_title ?? "",
+    meta_description: product.meta_description ?? "",
+    meta_keywords: product.search_keywords ?? "",
+    focus_keyword: product.focus_keyword ?? "",
+    seo_description: product.seo_description ?? "",
+    seo_slug: product.slug ?? "",
+    canonical_url: product.canonical_url ?? "",
+    robots_directive: product.robots_directive ?? "",
+    og_image: product.og_image ?? "",
+    schema_override: schema == null ? "" : typeof schema === "string" ? schema : JSON.stringify(schema),
+  };
+}
+
+function productWeightGrams(weight, unit) {
+  const value = Number(weight);
+  if (!Number.isFinite(value) || value <= 0) return "";
+  const normalized = String(unit || "").trim().toLowerCase();
+  if (normalized === "g" || normalized === "gram" || normalized === "grams") return value;
+  if (normalized === "kg" || normalized === "kilogram" || normalized === "kilograms") return value * 1000;
+  return "";
+}
+
+function productCentimetres(dimensions, key) {
+  const parsed = parseJson(dimensions, {});
+  if (String(parsed.unit || "").trim().toLowerCase() !== "cm") return "";
+  return dimensionValue(parsed, key);
+}
 
 function dimensionValue(dimensions, key) {
   const parsed = parseJson(dimensions, {});
@@ -583,11 +649,15 @@ async function productImages(productIds) {
         id,
         product_id,
         image_url,
-        COALESCE(NULLIF(sort_order, 0), id) AS position,
-        alt_text
+        alt_text,
+        title_text,
+        caption,
+        description,
+        seo_filename,
+        COALESCE(NULLIF(sort_order, 0), id) AS position
       FROM product_images
       WHERE product_id IN (?)
-      ORDER BY product_id, id
+      ORDER BY product_id, sort_order, id
     `,
     [productIds]
   );
@@ -645,7 +715,11 @@ function variantOptions(row) {
     .slice(0, 3);
 }
 
-async function websiteProductExportRows(products) {
+export function mapWebsiteProductSeo(product) {
+  return websiteProductSeoFields(product);
+}
+
+export async function websiteProductExportRows(products) {
   const ids = products.map((product) => number(product.id)).filter(Boolean);
   const [tagsByProduct, imagesByProduct, variantsByProduct] = await Promise.all([
     productTags(ids),
@@ -680,10 +754,28 @@ async function websiteProductExportRows(products) {
       options_text: "",
     }];
 
+    const orderedImages = [...images].sort((left, right) => Number(left.position) - Number(right.position) || Number(left.id) - Number(right.id));
+    const primaryImage = orderedImages[0] || {};
+    const galleryImages = orderedImages.slice(1);
+
     exportVariants.forEach((variant, index) => {
       const optionValues = variantOptions(variant);
-      const imageRow = images[index] || images[0] || {};
       const dimensions = variant.dimensions || product.dimensions;
+      const galleryFields = index === 0 ? {
+        gallery_images: joinGalleryField(galleryImages, "image_url"),
+        gallery_image_alt_text: joinGalleryField(galleryImages, "alt_text"),
+        gallery_image_title: joinGalleryField(galleryImages, "title_text"),
+        gallery_image_caption: joinGalleryField(galleryImages, "caption"),
+        gallery_image_description: joinGalleryField(galleryImages, "description"),
+        gallery_seo_filename: joinGalleryField(galleryImages, "seo_filename"),
+      } : {
+        gallery_images: "",
+        gallery_image_alt_text: "",
+        gallery_image_title: "",
+        gallery_image_caption: "",
+        gallery_image_description: "",
+        gallery_seo_filename: "",
+      };
       rows.push({
         handle: product.sku || product.slug || product.id,
         title: product.name,
@@ -707,18 +799,25 @@ async function websiteProductExportRows(products) {
         variant_price: number(variant.price ?? product.price),
         variant_compare_at_price: variant.compare_price || "",
         variant_barcode: variant.barcode || product.barcode || "",
-        image_src: imageRow.image_url || product.image || "",
-        image_position: imageRow.position || index + 1,
-        image_alt_text: imageRow.alt_text || product.name || "",
+        image_src: index === 0 ? (primaryImage.image_url || product.image || "") : "",
+        image_position: index === 0 ? (primaryImage.position || 1) : "",
+        image_alt_text: index === 0 ? (primaryImage.alt_text || "") : "",
         height: dimensionValue(dimensions, "height"),
         length: dimensionValue(dimensions, "length"),
         width: dimensionValue(dimensions, "width"),
-        variant_image: variant.image || imageRow.image_url || product.image || "",
+        variant_image: variant.image || "",
         variant_weight_unit: variant.weight_unit || product.weight_unit || "",
         cost_per_item: variant.cost_price || "",
         reorder_level: number(product.reorder_level || 0),
         status: product.status || "Active",
         id: product.id,
+        product_weight_g: productWeightGrams(variant.weight ?? product.weight, variant.weight_unit || product.weight_unit),
+        product_length_cm: productCentimetres(dimensions, "length"),
+        product_width_cm: productCentimetres(dimensions, "width"),
+        product_height_cm: productCentimetres(dimensions, "height"),
+        measurement_remarks: "",
+        ...websiteProductSeoFields(product),
+        ...galleryFields,
       });
     });
   }
@@ -822,7 +921,7 @@ export async function getLookups(req, res) {
   const type = clean(req.params.type).toLowerCase();
   const q = clean(req.query.q);
   const like = `%${q}%`;
-  const { page, limit, offset } = pagination(req.query);
+  const { page, limit, offset } = pagination(req.query, type === "brands" ? 2000 : 100);
   try {
     let rows = [];
     let total = 0;
@@ -842,6 +941,33 @@ export async function getLookups(req, res) {
       };
       const config = map[type];
       if (!config) return res.status(404).json({ message: "Lookup type not found" });
+      if (type === "categories") {
+        rows = await dbQuery(
+          `
+            SELECT c.id, c.name AS label, c.slug, c.parent_id,
+                   CASE WHEN pc.name IS NULL THEN '' ELSE pc.name END AS subtitle
+            FROM categories c
+            LEFT JOIN categories pc ON pc.id = c.parent_id
+            WHERE COALESCE(c.status, 'Active') = 'Active'
+              AND (c.name LIKE ? OR pc.name LIKE ?)
+            ORDER BY COALESCE(pc.name, c.name), c.parent_id IS NOT NULL, c.name
+            LIMIT ? OFFSET ?
+          `,
+          [like, like, limit, offset]
+        );
+        const countRows = await dbQuery(
+          `
+            SELECT COUNT(*) AS total
+            FROM categories c
+            LEFT JOIN categories pc ON pc.id = c.parent_id
+            WHERE COALESCE(c.status, 'Active') = 'Active'
+              AND (c.name LIKE ? OR pc.name LIKE ?)
+          `,
+          [like, like]
+        );
+        total = number(countRows[0]?.total);
+        return res.json({ results: rows, pagination: { page, limit, total } });
+      }
       const [table, label, where, searchColumn, extraColumns] = config;
       rows = await dbQuery(
         `SELECT id, ${label} AS label${extraColumns ? `, ${extraColumns}` : ""} FROM ${table} WHERE ${where} AND (${searchColumn} LIKE ?) ORDER BY label LIMIT ? OFFSET ?`,
@@ -1071,7 +1197,7 @@ async function shopImportCatalog(rows) {
       params.push(...skus);
     }
     products.push(...await dbQuery(
-      `SELECT p.id, p.sku, COALESCE(shop.stock_on_hand, 0) AS shop_stock
+      `SELECT p.id, p.sku, p.price, p.updated_at, COALESCE(shop.stock_on_hand, 0) AS shop_stock
        FROM products p
        LEFT JOIN product_stock_counts shop ON shop.product_id = p.id AND shop.bucket = 'shop'
        WHERE p.deleted_at IS NULL AND (${clauses.join(" OR ")})`,
@@ -1093,39 +1219,89 @@ export async function importStoreProducts(req, res) {
   if (!rows.length) return res.status(400).json({ message: "Spreadsheet rows are required" });
   try {
     const plan = planShopImport(rows, await shopImportCatalog(rows));
-    const applied = await applyShopImportPlan(plan, {
-      dryRun,
-      write: async (kind, item) => {
-        if (kind === "product") {
+    const previewRows = plan.rows.filter((item) => item.action === "update").map((item) => ({
+      row: item.row,
+      sku: item.sku,
+      productId: item.productId,
+      price: Object.prototype.hasOwnProperty.call(item.fields, "price") ? item.observedPrice : null,
+      stock: null,
+      shopStock: item.shopStock !== undefined ? item.currentShopStock : null,
+      revision: item.revision || null,
+      nextPrice: Object.prototype.hasOwnProperty.call(item.fields, "price") ? item.fields.price : null,
+      nextStock: null,
+      nextShopStock: item.shopStock !== undefined ? item.shopStock : null,
+    }));
+    if (dryRun) {
+      res.json({
+        message: "Shop import preview ready",
+        dryRun: true,
+        created: 0,
+        updated: plan.updated,
+        skipped: plan.skipped,
+        saved: 0,
+        writes: 0,
+        errors: plan.errors,
+        previewToken: signImportPreview(previewRows, { adminId: req.admin?.id, importType: "shop" }),
+      });
+      return;
+    }
+    const errors = [...plan.errors];
+    let writes = 0;
+    let updated = 0;
+    for (const item of plan.rows) {
+      if (item.action !== "update") continue;
+      const watchedPrice = Object.prototype.hasOwnProperty.call(item.fields, "price");
+      const watchedStock = item.shopStock !== undefined;
+      const decision = expectedPreviewRow(req.body?.previewToken, {
+        row: item.row,
+        productId: item.productId,
+        sku: item.sku,
+        adminId: req.admin?.id,
+        importType: "shop",
+        nextPrice: watchedPrice ? item.fields.price : null,
+        nextShopStock: watchedStock ? item.shopStock : null,
+      });
+      if (decision.error) {
+        errors.push({ row: item.row, message: decision.error });
+        continue;
+      }
+      const guarded = await writeGuardedImportRow({
+        expected: decision.expected,
+        actualQuery: (connection) => lockProductImportState(connection, { productId: item.productId, sku: item.sku }),
+        write: async (connection) => {
           const columns = Object.keys(item.fields).filter((column) => SHOP_PRODUCT_FIELDS.has(column));
-          if (!columns.length) return;
-          await dbQuery(
-            `UPDATE products SET ${columns.map((column) => `${column}=?`).join(", ")} WHERE id=? AND deleted_at IS NULL`,
-            [...columns.map((column) => item.fields[column]), item.productId]
-          );
-          return;
-        }
-        await setProductStock(
-          req,
-          item.productId,
-          "shop",
-          item.shopStock !== undefined ? item.shopStock : item.currentShopStock,
-          item.reorderLevel !== undefined ? item.reorderLevel : null,
-          "set",
-          "Shop spreadsheet import"
-        );
-      },
-    });
-    if (!dryRun && applied.writes) await logActivity(req, "Imported Shop products", "Shop", `${plan.updated} rows`);
+          if (columns.length) {
+            await connectionQuery(connection, `UPDATE products SET ${columns.map((column) => `${column}=?`).join(", ")} WHERE id=? AND deleted_at IS NULL`, [...columns.map((column) => item.fields[column]), item.productId]);
+          }
+          if (watchedStock || item.reorderLevel !== undefined) {
+            await connectionQuery(
+              connection,
+              `INSERT INTO product_stock_counts (product_id, bucket, stock_on_hand, reserved_stock, reorder_level)
+               VALUES (?, 'shop', ?, 0, COALESCE(?, 0))
+               ON DUPLICATE KEY UPDATE stock_on_hand = VALUES(stock_on_hand), reorder_level = COALESCE(?, reorder_level)`,
+              [item.productId, watchedStock ? item.shopStock : item.currentShopStock, item.reorderLevel !== undefined ? item.reorderLevel : null, item.reorderLevel !== undefined ? item.reorderLevel : null]
+            );
+          }
+          await connectionQuery(connection, "UPDATE products SET updated_at = DATE_ADD(GREATEST(COALESCE(updated_at, CURRENT_TIMESTAMP), CURRENT_TIMESTAMP), INTERVAL 1 SECOND) WHERE id = ?", [item.productId]);
+        },
+      });
+      if (!guarded.ok) {
+        errors.push({ row: item.row, message: guarded.message });
+        continue;
+      }
+      writes += 1;
+      updated += 1;
+    }
+    if (writes) await logActivity(req, "Imported Shop products", "Shop", `${updated} rows`);
     res.json({
-      message: dryRun ? "Shop import preview ready" : "Shop spreadsheet imported into unified inventory",
-      dryRun,
+      message: errors.length ? "Shop spreadsheet import needs a fresh preview for conflicting rows" : "Shop spreadsheet imported into unified inventory",
+      dryRun: false,
       created: 0,
-      updated: plan.updated,
+      updated,
       skipped: plan.skipped,
-      saved: dryRun ? 0 : plan.updated,
-      writes: applied.writes,
-      errors: plan.errors,
+      saved: updated,
+      writes,
+      errors,
     });
   } catch (error) {
     respondError(res, error, "Failed to import Shop spreadsheet");
@@ -1708,7 +1884,7 @@ export async function exportAdminXlsx(req, res) {
       const rows = await allCatalogRows(catalog, req.query);
       if (catalog === "website") {
         const exportRows = await websiteProductExportRows(rows);
-        return sendWorkbook(res, `${type}.xlsx`, "Products", PRODUCT_IMPORT_EXPORT_COLUMNS, exportRows);
+        return sendWorkbook(res, `${type}.xlsx`, "Products", [...PRODUCT_IMPORT_EXPORT_COLUMNS, ...WEBSITE_PRODUCT_SEO_EXPORT_COLUMNS, ...WEBSITE_PRODUCT_GALLERY_EXPORT_COLUMNS], exportRows);
       }
       if (catalog === "store") {
         return sendWorkbook(res, `${type}.xlsx`, "Products", SHOP_EXPORT_COLUMNS, rows);
@@ -1716,19 +1892,28 @@ export async function exportAdminXlsx(req, res) {
       return sendWorkbook(res, `${type}.xlsx`, "Products", [["ID", "id"], ["SKU", "sku"], ["Name", "name", 34], ["Category", "category_name"], ["Brand", "brand_name"], ["Stock", "stock_on_hand"], ["Reorder Level", "reorder_level"], ["Status", "status"]], rows);
     }
     const maps = {
-      orders: ["orders", "Orders", [["Order", "order_number"], ["Customer", "customer_name"], ["Email", "customer_email"], ["Phone", "customer_phone"], ["Amount", "total_amount"], ["Status", "order_status"], ["Tracking URL", "tracking_url", 36], ["Created", "created_at"]]],
+      orders: ["orders", "Orders", [["Sequential No", "sequential_order_no"], ["Order", "order_number"], ["Customer", "customer_name"], ["Email", "customer_email"], ["Phone", "customer_phone"], ["Amount", "total_amount"], ["Status", "order_status"], ["Tracking URL", "tracking_url", 36], ["Created", "created_at"]]],
       bills: ["manual_bills", "Bills", [["Bill", "bill_number"], ["Customer", "customer_name"], ["Email", "customer_email"], ["Amount", "total_amount"], ["Status", "status"], ["Created", "created_at"]]],
       customers: ["users", "Customers", [["ID", "id"], ["Name", "name"], ["Email", "email"], ["Phone", "phone"], ["Verified", "is_verified"], ["Created", "created_at"]]],
+      "free-pen-registrations": ["free_pen_registrations", "Free Pen", [["Registration", "id"], ["Customer", "user_id"], ["Name", "full_name"], ["Email", "email_normalized"], ["Mobile", "phone_e164"], ["Email Verified", "email_verified"], ["Mobile Verified", "phone_verified"], ["Source", "source"], ["Reward", "reward_status"], ["Registered", "created_at"]]],
       subscribers: ["newsletter_subscribers", "Subscribers", [["Email", "email", 34], ["Source", "source"], ["Status", "status"], ["Subscribed", "subscribed_at"], ["Unsubscribed", "unsubscribed_at"]]],
       suppliers: ["suppliers", "Suppliers", [["Name", "name"], ["Company", "company"], ["Email", "email"], ["Phone", "phone"], ["Status", "status"]]],
       blogs: ["blog_posts", "Blogs", [["Title", "title", 40], ["Slug", "slug"], ["Category", "category"], ["Status", "status"], ["Published", "published_at"]]],
       brands: ["brands", "Brands", [["Name", "name", 30], ["Slug", "slug"], ["Status", "status"], ["Featured", "featured"], ["Website", "website_url", 36]]],
     };
+    if (type === "free-pen-registrations" && String(process.env.FREE_PEN_CAMPAIGN_ENABLED || "").toLowerCase() !== "true") {
+      return res.status(404).json({ message: "Not found" });
+    }
     const config = maps[type];
     if (!config) return res.status(404).json({ message: "Export type not found" });
     const [table, sheet, columns] = config;
     const ids = clean(req.query.ids).split(",").map(number).filter(Boolean);
     const rows = await dbQuery(`SELECT * FROM ${table}${ids.length ? " WHERE id IN (?)" : ""} ORDER BY id DESC`, ids.length ? [ids] : []);
+    if (type === "orders") {
+      rows.forEach((row) => {
+        row.sequential_order_no = row.sequential_order_no == null ? "" : String(row.sequential_order_no).padStart(2, "0");
+      });
+    }
     return sendWorkbook(res, `${type}.xlsx`, sheet, columns, rows);
   } catch (error) {
     respondError(res, error, "Failed to export workbook");

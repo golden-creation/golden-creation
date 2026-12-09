@@ -108,6 +108,21 @@ test("dry run performs no writes", async () => {
   assert.equal(result.writes, 0);
 });
 
+test("confirm replans after the SKU changes and does not write the old product", async () => {
+  const preview = planShopImport([{ SKU: "BOOK-1", Stock: "5" }], catalog);
+  assert.equal(preview.rows[0].productId, 11);
+  const current = {
+    ...catalog,
+    products: catalog.products.map((product) => product.sku === "BOOK-1" ? { ...product, sku: "MOVED" } : product),
+  };
+  const confirm = planShopImport([{ SKU: "BOOK-1", Stock: "5" }], current);
+  assert.equal(confirm.rows[0].action, "error");
+  const writes = [];
+  const result = await applyShopImportPlan(confirm, { dryRun: false, write: async (kind) => writes.push(kind) });
+  assert.equal(result.writes, 0);
+  assert.deepEqual(writes, []);
+});
+
 test("apply writes shop stock and not a product row when only stock changed", async () => {
   const plan = planShopImport([{ SKU: "BOOK-1", Stock: 0 }], catalog);
   const writes = [];

@@ -16,6 +16,25 @@ import {
   issueCustomerSession,
   publicUser,
 } from "../services/customer-session.service.js";
+import { dbQuery } from "../services/commerce.service.js";
+
+export function localDevCustomerLoginAllowed(env = process.env) {
+  const nodeEnv = String(env.NODE_ENV || "").trim().toLowerCase();
+  const allow = String(env.ALLOW_LOCAL_DEV_LOGIN || "").trim().toLowerCase();
+  const host = String(env.DB_HOST || "").trim().toLowerCase();
+  const name = String(env.DB_NAME || "").trim();
+  const loopback = host === "127.0.0.1" || host === "localhost" || host === "::1";
+  const localDatabase = name === "goldencreation_local" || /_(itest|seq)$/.test(name);
+  return nodeEnv === "development" && allow === "yes" && loopback && localDatabase;
+}
+
+export function requestIsLoopback(req) {
+  const addresses = [req?.socket?.localAddress, req?.socket?.remoteAddress, req?.ip];
+  return addresses.some((value) => {
+    const address = String(value || "").replace(/^::ffff:/, "");
+    return address === "127.0.0.1" || address === "::1" || address === "localhost";
+  });
+}
 
 function createOtp() {
   return Math.floor(100000 + Math.random() * 900000).toString();
@@ -88,18 +107,14 @@ async function loginResponse(req, user, message) {
   };
 }
 
-function boolEnv(name, fallback = false) {
-  const value = cleanString(process.env[name]).toLowerCase();
-  if (!value) return fallback;
+export function shouldExposeDevOtp(env = process.env) {
+  const value = String(env.EXPOSE_DEV_OTP ?? "").trim().toLowerCase();
+  if (!value) return false;
   return ["1", "true", "yes", "on"].includes(value);
 }
 
-function shouldExposeDevOtp() {
-  return boolEnv("EXPOSE_DEV_OTP", process.env.NODE_ENV !== "production");
-}
-
 function otpResponse(payload, otp) {
-  if (!shouldExposeDevOtp()) return payload;
+  if (!shouldExposeDevOtp(process.env)) return payload;
   return {
     ...payload,
     otp,
@@ -733,6 +748,35 @@ export const updateAuthenticatedProfile = (req, res) => {
     }
   );
 };
+
+export async function devCustomerLogin(req, res) {
+  if (!localDevCustomerLoginAllowed() || !requestIsLoopback(req)) {
+    return res.status(404).json({ message: "Not found" });
+  }
+  const email = cleanString(req.body?.email).toLowerCase();
+  const name = cleanString(req.body?.name) || "Local Customer";
+  if (!/^[a-z0-9._+-]+@goldencreation\.test$/.test(email)) {
+    return res.status(400).json({
+      message: "Local development login only accepts @goldencreation.test addresses",
+    });
+  }
+  try {
+    const existing = await dbQuery("SELECT * FROM users WHERE email = ? LIMIT 1", [email]);
+    let user = existing[0];
+    if (!user) {
+      const created = await dbQuery(
+        "INSERT INTO users (name, email, is_verified) VALUES (?, ?, TRUE)",
+        [name, email]
+      );
+      const rows = await dbQuery("SELECT * FROM users WHERE id = ? LIMIT 1", [created.insertId]);
+      user = rows[0];
+    }
+    const session = await issueCustomerSession(user, sessionMetadata(req));
+    res.json({ message: "Local development login successful", ...session });
+  } catch {
+    res.status(500).json({ message: "Unable to create local development login" });
+  }
+}
 
 export const removeAuthenticatedProfileImage = (req, res) => {
   const id = Number(req.customer?.id);

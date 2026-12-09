@@ -18,7 +18,7 @@ const pool = mysql.createPool({
 
 let poolClosed = false;
 
-pool.getConnection((error, connection) => {
+if (!process.env.NODE_TEST_CONTEXT) pool.getConnection((error, connection) => {
   if (poolClosed || (error && /Pool is closed/i.test(String(error.message)))) {
     if (connection) connection.destroy();
     return;
@@ -73,9 +73,22 @@ const db = {
   },
 
   end(callback) {
+    if (poolClosed) {
+      if (typeof callback === "function") queueMicrotask(() => callback());
+      return;
+    }
     poolClosed = true;
-    pool.end(callback);
+    pool.end((error) => {
+      if (typeof callback === "function") callback(error);
+    });
   },
 };
+
+if (process.env.NODE_TEST_CONTEXT) {
+  const { after } = await import("node:test");
+  after(() => new Promise((resolve, reject) => {
+    db.end((error) => (error ? reject(error) : resolve()));
+  }));
+}
 
 export default db;

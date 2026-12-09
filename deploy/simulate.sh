@@ -31,7 +31,7 @@ export GC_TEST_DB_HOST=127.0.0.1
 export GC_FAIL_HEALTH="${GC_FAIL_HEALTH:-0}"
 
 mkdir -p "$BIN" "$GC_ROOT/releases/previous/public/.well-known" "$GC_ROOT/shared" "$SOURCE/backend" "$SOURCE/frontend" "$SOURCE/saas-panel"
-printf 'NODE_ENV=production\nDB_NAME=goldencreation_db\nDB_USER=app_user\n' > "$GC_ROOT/shared/.env"
+printf 'NODE_ENV=production\nDB_NAME=goldencreation_db\nDB_USER=app_user\nPAYMENT_REMINDER_ENABLED=false\n' > "$GC_ROOT/shared/.env"
 printf 'DB_PASSWORD=simulate-only\n' > "$GC_ROOT/gc-ci.env"
 printf 'ok' > "$GC_ROOT/releases/previous/public/.well-known/assetlinks.json"
 printf '%s\n' "$GC_ROOT/releases/previous" > "$GC_ROOT/current.link"
@@ -59,6 +59,10 @@ EOF
 
 cat > "$BIN/npm" << 'EOF'
 #!/bin/bash
+if [ "${GC_HANG_TESTS:-}" = 1 ] && [[ "$*" == *test* ]]; then
+  sleep 30
+  exit 0
+fi
 dir=$(pwd)
 if [[ "$*" == *ci* ]]; then
   mkdir -p "$dir/node_modules/jszip"
@@ -79,7 +83,16 @@ EOF
 
 cat > "$BIN/node" << 'EOF'
 #!/bin/bash
-if [ "$1" = "--test" ]; then exit 0; fi
+args="$*"
+if [ "${GC_HANG_TESTS:-}" = 1 ]; then
+  case "$args" in
+    *--test*|*"npm-cli.js"*" test"*)
+      sleep 30
+      exit 0
+      ;;
+  esac
+fi
+if [[ "$args" == *"--test"* ]]; then exit 0; fi
 if [ "$1" = "--input-type=module" ]; then
   if [ -t 0 ]; then exit 0; fi
   input=$(cat)
@@ -169,12 +182,14 @@ EOF
 chmod +x "$BIN/pm2"
 
 bash "$SCRIPT" > "$ROOT/success.txt"
+grep -q "preflight_payment_reminder=ok" "$ROOT/dry-run.txt"
 grep -q "preflight_payment_columns=ok" "$ROOT/dry-run.txt"
 grep -q "preflight_audit=ok" "$ROOT/dry-run.txt"
 grep -q "preflight_audit_triggers=ok" "$ROOT/dry-run.txt"
 grep -q "preflight_audit_chain=ok" "$ROOT/dry-run.txt"
 grep -q "preflight_audit_outbox=ok" "$ROOT/dry-run.txt"
 grep -q "deployment_status=ok" "$ROOT/success.txt"
+grep -q "preflight_payment_reminder=ok" "$ROOT/success.txt"
 grep -q "preflight_payment_columns=ok" "$ROOT/success.txt"
 grep -q "preflight_audit=ok" "$ROOT/success.txt"
 grep -q "preflight_audit_triggers=ok" "$ROOT/success.txt"
@@ -224,11 +239,33 @@ test "$(cat "$GC_ROOT/current.link")" = "$GC_ROOT/releases/previous"
 echo "simulation_rollback_failure_reported=ok"
 unset GC_PM2_RESTART_FAIL
 
+pm2_lines=$(wc -l < "$GC_ROOT/pm2.log" | tr -d ' ')
+release_before=$(cat "$GC_ROOT/current.link")
+export GC_HANG_TESTS=1
+export TEST_TIMEOUT_SECONDS=3
+set +e
+bash "$SCRIPT" > "$ROOT/interrupted.txt" 2>&1
+interrupt_status=$?
+set -e
+unset GC_HANG_TESTS
+test "$interrupt_status" -ne 0
+if ! grep -q "isolated backend tests exceeded" "$ROOT/interrupted.txt"; then
+  echo "interrupted deployment did not report the test timeout" >&2
+  exit 1
+fi
+test "$(cat "$GC_ROOT/current.link")" = "$release_before"
+test "$(wc -l < "$GC_ROOT/pm2.log" | tr -d ' ')" = "$pm2_lines"
+if grep -q "deployment_status=ok" "$ROOT/interrupted.txt"; then
+  echo "interrupted deployment switched the release" >&2
+  exit 1
+fi
+echo "simulation_interrupted_cleanup=ok"
+
 if grep -q "defaults-extra-file" "$SCRIPT"; then
   echo "simulation found a MariaDB client that can inherit root defaults" >&2
   exit 1
 fi
-if grep -q "simulate-only" "$ROOT/dry-run.txt" "$ROOT/success.txt" "$ROOT/rollback.txt" "$ROOT/rollback-failed.txt"; then
+if grep -q "simulate-only" "$ROOT/dry-run.txt" "$ROOT/success.txt" "$ROOT/rollback.txt" "$ROOT/rollback-failed.txt" "$ROOT/interrupted.txt"; then
   echo "simulation printed the test password" >&2
   exit 1
 fi

@@ -35,6 +35,44 @@ export function hasImportValue(row, keys) {
   return keys.some((key) => importValue(row, [key], "") !== "");
 }
 
+export function stockCell(row, keys) {
+  const normalizedRow = Object.entries(row || {}).reduce((lookup, [key, value]) => {
+    lookup[normalizeImportKey(key)] = value;
+    return lookup;
+  }, {});
+  let seen = false;
+  let raw = "";
+  for (const key of keys) {
+    const normalized = normalizeImportKey(key);
+    if (!Object.prototype.hasOwnProperty.call(normalizedRow, normalized)) continue;
+    seen = true;
+    raw = normalizedRow[normalized];
+    if (cleanString(raw) !== "") break;
+  }
+  if (!seen) return { present: false, blank: false };
+  const text = cleanString(raw).replace(/^'/, "").replace(/[₹,]/g, "").trim();
+  if (text === "") return { present: true, blank: true };
+  if (!/^[+-]?(?:\d+\.\d+|\d+)$/.test(text)) {
+    return { present: true, blank: false, error: "is not a valid quantity" };
+  }
+  const value = Number(text);
+  if (value < 0) return { present: true, blank: false, error: "cannot be negative" };
+  return { present: true, blank: false, value };
+}
+
+export function summarizeStockColumn(rows, keys, label) {
+  const cells = rows.map((row) => stockCell(row, keys));
+  const invalid = cells.find((cell) => cell.error);
+  if (invalid) return { error: `${label} ${invalid.error}` };
+  const values = cells.filter((cell) => cell.value !== undefined).map((cell) => cell.value);
+  return {
+    present: cells.some((cell) => cell.present),
+    blank: cells.some((cell) => cell.blank) && values.length === 0,
+    value: values.length ? values.reduce((total, value) => total + value, 0) : null,
+  };
+}
+
+
 export function strictImportId(value) {
   const text = cleanString(value);
   return /^\d+$/.test(text) ? Number(text) : 0;
@@ -68,6 +106,20 @@ const BUSY_STOCK_KEYS = [
 ];
 const WAREHOUSE_STOCK_KEYS = ["Warehouse Stock", "warehouse_stock", "warehouseStock"];
 const SHOP_STOCK_KEYS = ["Shop Stock", "Store Stock", "shop_stock", "store_stock", "shopStock", "storeStock"];
+
+export function negativeStockMessage(row) {
+  const columns = [
+    ["Busy Stock", BUSY_STOCK_KEYS],
+    ["Warehouse Stock", WAREHOUSE_STOCK_KEYS],
+    ["Shop Stock", SHOP_STOCK_KEYS],
+    ["Stock", ["Stock"]],
+  ];
+  for (const [label, keys] of columns) {
+    const cell = stockCell(row, keys);
+    if (cell.error) return `${label} ${cell.error}`;
+  }
+  return "";
+}
 const PRODUCT_MATCH_COLUMNS = "id, sku, name, price, category_id, brand_id, image, description";
 
 function categorySegments(row) {
@@ -207,8 +259,44 @@ function placeholders(values) {
   return values.map(() => "?").join(", ");
 }
 
-export async function resolveImportProduct(query, { productId = 0, sku = "", variantSkus = [], name = "" } = {}) {
+export async function resolveImportProduct(query, { productId = 0, sku = "", variantSkus = [], serial = "", name = "" } = {}) {
   const skus = uniqueSkus(sku, variantSkus);
+  const serials = uniqueSkus(serial, []);
+  let serialProductId = 0;
+
+  const prdSerial = serials.find((value) => /^PRD-\d+$/i.test(value));
+  const prdId = prdSerial ? Number(prdSerial.slice(4)) : 0;
+
+  if (serials.length) {
+    const productSerials = await queryRows(
+      query,
+      `SELECT id, barcode FROM products WHERE barcode IN (${placeholders(serials)}) ORDER BY id`,
+      serials
+    );
+    const variantSerials = await queryVariantRows(
+      query,
+      `SELECT product_id, barcode FROM product_variants WHERE barcode IN (${placeholders(serials)}) ORDER BY id`,
+      serials
+    );
+    const ids = [...new Set([
+      ...productSerials.map((row) => Number(row.id)),
+      ...variantSerials.map((row) => Number(row.product_id)),
+    ])];
+    if (ids.length > 1) {
+      return { error: `serial number matches more than one product (${ids.join(", ")})` };
+    }
+    if (prdId && ids.length && !ids.includes(prdId)) {
+      return { error: `serial number ${cleanString(serial)} is PRD-${prdId}, which is not the same product as barcode match ${ids.join(", ")}` };
+    }
+    if (!ids.length && !prdId) return { error: `serial number ${cleanString(serial)} was not found` };
+    serialProductId = ids[0] || prdId;
+  } else if (prdId) {
+    serialProductId = prdId;
+  }
+
+  if (productId && serialProductId && productId !== serialProductId) {
+    return { error: `serial number ${cleanString(serial)} belongs to product ${serialProductId}, not product ${productId}` };
+  }
 
   if (productId) {
     const rows = await queryRows(
@@ -258,6 +346,10 @@ export async function resolveImportProduct(query, { productId = 0, sku = "", var
       return { error: `SKU matches more than one product (${ids.join(", ")})` };
     }
 
+    if (serialProductId && ids.length === 1 && ids[0] !== serialProductId) {
+      return { error: `serial number ${cleanString(serial)} belongs to product ${serialProductId}, not product ${ids[0]}` };
+    }
+
     if (productRows.length === 1) {
       return { product: productRows[0], matchedBy: "sku" };
     }
@@ -271,6 +363,16 @@ export async function resolveImportProduct(query, { productId = 0, sku = "", var
       if (!rows[0]) return { error: `variant SKU matches missing product ${ids[0]}` };
       return { product: rows[0], matchedBy: "variant_sku" };
     }
+  }
+
+  if (serialProductId) {
+    const rows = await queryRows(
+      query,
+      `SELECT ${PRODUCT_MATCH_COLUMNS} FROM products WHERE id = ? LIMIT 1`,
+      [serialProductId]
+    );
+    if (!rows[0]) return { error: `serial number matches missing product ${serialProductId}` };
+    return { product: rows[0], matchedBy: "serial" };
   }
 
   if (cleanString(name)) {
@@ -300,6 +402,71 @@ export function stockColumnsFromRows(rows) {
     busy: present(BUSY_STOCK_KEYS),
     warehouse: present(WAREHOUSE_STOCK_KEYS),
     shop: present(SHOP_STOCK_KEYS),
+  };
+}
+
+const WEIGHT_KEYS = ["Variant Grams", "weight", "Weight", "Product Weight (g)"];
+const WEIGHT_UNIT_KEYS = ["Variant Weight Unit", "weight_unit", "Weight Unit"];
+const LENGTH_KEYS = ["LENGTH (product.metafields.custom.length)", "Length", "Product Length", "Product Length (cm)", "length"];
+const BREADTH_KEYS = ["WIDTH (product.metafields.custom.width)", "Breadth", "Width", "Product Breadth", "Product Width", "Product Width (cm)", "breadth", "width"];
+const HEIGHT_KEYS = ["HEIGHT (product.metafields.custom.height)", "Height", "Product Height", "Product Height (cm)", "height"];
+const DIMENSION_UNIT_KEYS = ["Dimension Unit", "Size Unit", "dimension_unit", "dimensions_unit"];
+const WEIGHT_UNITS = new Set(["g", "gram", "grams", "kg", "kilogram", "kilograms", "lb", "lbs", "pound", "pounds", "oz", "ounce", "ounces"]);
+const DIMENSION_UNITS = new Set(["mm", "cm", "in", "m"]);
+
+function measurement(row, keys, label) {
+  if (!hasImportValue(row, keys)) return { present: false };
+  const text = importValue(row, keys, "").replace(/^'/, "");
+  if (!/^\d+(\.\d+)?$/.test(text)) return { present: true, error: `${label} must be a positive number` };
+  const value = Number(text);
+  if (!(value > 0)) return { present: true, error: `${label} must be greater than 0` };
+  return { present: true, value };
+}
+
+function storedDimensions(existing) {
+  const raw = existing?.dimensions;
+  if (!raw) return {};
+  if (typeof raw === "object") return { ...raw };
+  try { return { ...JSON.parse(raw) }; } catch { return {}; }
+}
+
+export function planShippingUpdate(row, existing = {}) {
+  const problems = [];
+  const weight = measurement(row, WEIGHT_KEYS, "weight");
+  const length = measurement(row, LENGTH_KEYS, "length");
+  const breadth = measurement(row, BREADTH_KEYS, "breadth");
+  const height = measurement(row, HEIGHT_KEYS, "height");
+  if (weight.error) problems.push(weight.error);
+  if (length.error) problems.push(length.error);
+  if (breadth.error) problems.push(breadth.error);
+  if (height.error) problems.push(height.error);
+  const gramsColumn = hasImportValue(row, ["Product Weight (g)"]);
+  const explicitWeightUnit = hasImportValue(row, WEIGHT_UNIT_KEYS);
+  let hasUnit = explicitWeightUnit || gramsColumn;
+  let weightUnit = explicitWeightUnit ? importValue(row, WEIGHT_UNIT_KEYS, "").toLowerCase() : (gramsColumn ? "g" : "");
+  if (gramsColumn && explicitWeightUnit && weightUnit !== "g") problems.push("weight unit does not match grams column");
+  if (hasUnit && !WEIGHT_UNITS.has(weightUnit)) problems.push("unsupported weight unit");
+  const centimetreColumn = hasImportValue(row, ["Product Length (cm)", "Product Width (cm)", "Product Height (cm)"]);
+  const explicitDimensionUnit = hasImportValue(row, DIMENSION_UNIT_KEYS);
+  let hasDimensionUnit = explicitDimensionUnit || centimetreColumn;
+  let dimensionUnit = explicitDimensionUnit ? importValue(row, DIMENSION_UNIT_KEYS, "").toLowerCase() : (centimetreColumn ? "cm" : "");
+  if (centimetreColumn && explicitDimensionUnit && dimensionUnit !== "cm") problems.push("dimension unit does not match centimetre columns");
+  if (hasDimensionUnit && !DIMENSION_UNITS.has(dimensionUnit)) problems.push("unsupported dimension unit");
+  const hasDimensions = length.present || breadth.present || height.present || hasDimensionUnit;
+  const dimensions = storedDimensions(existing);
+  if (length.present && !length.error) dimensions.length = length.value;
+  if (breadth.present && !breadth.error) dimensions.breadth = breadth.value;
+  if (height.present && !height.error) dimensions.height = height.value;
+  if (hasDimensionUnit && DIMENSION_UNITS.has(dimensionUnit)) dimensions.unit = dimensionUnit;
+  if (hasDimensions && !dimensions.unit && !problems.length) problems.push("dimension unit is required");
+  return {
+    problems,
+    hasWeight: weight.present && !weight.error,
+    weight: weight.value ?? null,
+    hasUnit: hasUnit && WEIGHT_UNITS.has(weightUnit),
+    weightUnit,
+    hasDimensions: hasDimensions && !problems.length,
+    dimensions: hasDimensions && !problems.length ? dimensions : null,
   };
 }
 

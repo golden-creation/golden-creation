@@ -1,0 +1,282 @@
+import React, { useEffect, useState } from "react";
+import { calculateDelhiveryWeight, checkDelhiveryPins, getDelhiveryAudit, getDelhiveryStatus, listDelhiveryShipments, getDelhiveryTracking, previewDelhiveryBooking, bookDelhiveryShipment, cancelDelhiveryShipment, listDelhiveryReconciliation, reviewDelhiveryReconciliation, previewDelhiveryLabels, previewDelhiveryManifest, previewDelhiveryPickup, previewDelhiveryAccounts, previewDelhiveryLifecycle, previewDelhiveryPolicy, previewDelhiveryReturns, previewDelhiveryTracking, quoteDelhiveryAdminShipping, reportDelhiveryExpenses, listCourierExpenses, saveCourierExpense, updateCourierExpense, saveDelhiveryManifest, listDelhiveryManifests } from "../lib/adminApi";
+import { API_BASE_URL, getAdminToken } from "../lib/api";
+
+function Value({ label, value }) {
+  return <div className="rounded-lg border p-3"><p className="text-xs text-gray-500">{label}</p><p className="font-medium break-words">{value === undefined || value === null || value === "" ? "Unknown" : String(value)}</p></div>;
+}
+
+export default function DelhiveryManagement() {
+  const [status, setStatus] = useState(null);
+  const [message, setMessage] = useState("");
+  const [pin, setPin] = useState("");
+  const [service, setService] = useState(null);
+  const [weightForm, setWeightForm] = useState({ weight: "", weightUnit: "g", quantity: 1, packagingWeight: "", length: "", width: "", height: "", unit: "cm" });
+  const [weight, setWeight] = useState(null);
+  const [quoteForm, setQuoteForm] = useState({ originPin: "", destinationPin: "", destinationState: "", mode: "surface", paymentMode: "prepaid", shipmentType: "forward", codDue: "", chargeableWeightGrams: "", customerShippingCharge: "" });
+  const [quote, setQuote] = useState(null);
+  const [audit, setAudit] = useState({ rows: [], total: 0, page: 1 });
+  const [filters, setFilters] = useState({ q: "", issue: "" });
+  const [previewOrder, setPreviewOrder] = useState("");
+  const [bookingMode, setBookingMode] = useState("");
+  const [preview, setPreview] = useState(null);
+  const [shipmentQuery, setShipmentQuery] = useState({ q: "", status: "" });
+  const [shipments, setShipments] = useState([]);
+  const [documents, setDocuments] = useState(null);
+  const [tracking, setTracking] = useState(null);
+  const [selected, setSelected] = useState([]);
+  const [manifests, setManifests] = useState([]);
+  const [pickup, setPickup] = useState({ pickupDate: "", pickupTime: "", manifestReference: "" });
+  const [pickupPreview, setPickupPreview] = useState(null);
+  const [trackingPreview, setTrackingPreview] = useState(null);
+  const [returnsPreview, setReturnsPreview] = useState(null);
+  const [accountsPreview, setAccountsPreview] = useState(null);
+  const [lifecyclePreview, setLifecyclePreview] = useState(null);
+  const [policyPreview, setPolicyPreview] = useState(null);
+  const [expenseReport, setExpenseReport] = useState(null);
+  const [expenseFilter, setExpenseFilter] = useState({ state: "", mode: "" });
+  const [expenseForm, setExpenseForm] = useState({ id: "", state: "", mode: "surface", paymentMode: "prepaid", actual: "", customerShipping: "0.00", expenseDate: "" });
+  const [expenseRows, setExpenseRows] = useState([]);
+  const [reconciliation, setReconciliation] = useState([]);
+  const [actionResult, setActionResult] = useState("");
+
+  async function loadAudit(page = 1, nextFilters = filters) {
+    const result = await getDelhiveryAudit({ ...nextFilters, page, limit: 25 });
+    setAudit(result);
+  }
+
+  useEffect(() => {
+    getDelhiveryStatus().then(setStatus).catch((error) => setMessage(error.message));
+    getDelhiveryAudit({ page: 1, limit: 25 }).then(setAudit).catch((error) => setMessage(error.message));
+  }, []);
+
+  async function run(action) {
+    setMessage("");
+    try {
+      await action();
+    } catch (error) {
+      setMessage(error.message || "Request failed");
+    }
+  }
+
+  async function downloadLabel(id) {
+    const response = await fetch(`${API_BASE_URL}/admin/delhivery/shipments/${id}/label`, { headers: { Authorization: `Bearer ${getAdminToken()}` } });
+    if (!response.ok) throw new Error("The test label could not be downloaded.");
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `mock-label-${id}.pdf`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  async function downloadManifest(id, reprint) {
+    const response = await fetch(`${API_BASE_URL}/admin/delhivery/manifests/${id}/pdf${reprint ? "?reprint=1" : ""}`, { headers: { Authorization: `Bearer ${getAdminToken()}` } });
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `internal-manifest-${id}.pdf`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  async function downloadExpenses() {
+    const response = await fetch(`${API_BASE_URL}/admin/delhivery/expenses/export?state=${encodeURIComponent(expenseFilter.state)}&mode=${encodeURIComponent(expenseFilter.mode)}`, {
+      headers: { Authorization: `Bearer ${getAdminToken()}` },
+    });
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "courier-expenses.xlsx";
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+  async function downloadAudit() {
+    const response = await fetch(`${API_BASE_URL}/admin/delhivery/audit?format=csv&q=${encodeURIComponent(filters.q)}&issue=${encodeURIComponent(filters.issue)}`, {
+      headers: { Authorization: `Bearer ${getAdminToken()}` },
+    });
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "shipping-weight-data-audit.csv";
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  const row = service?.results?.[0];
+  return (
+    <div className="space-y-6 p-4 md:p-6">
+      <div>
+        <h1 className="text-2xl font-semibold">Delhivery Management</h1>
+        <p className="text-sm text-gray-500">Courier estimates only. Customer shipping charges and Porter are unchanged.</p>
+      </div>
+      {message ? <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{message}</p> : null}
+      <section className="space-y-3 rounded-xl border p-4">
+        <h2 className="text-lg font-semibold">API configuration</h2>
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <Value label="Integration" value={status ? (status.enabled ? "Enabled" : "Disabled") : "Loading"} />
+          <Value label="Environment" value={status?.environment} />
+          <Value label="Token" value={status?.tokenConfigured ? "Configured" : "Not configured"} />
+          <Value label="Pickup location" value={status?.pickupConfigured ? "Configured" : "Not configured"} />
+          <Value label="Volumetric divisor" value={status?.volumetricDivisorConfigured ? "Configured" : "Not configured"} />
+          <Value label="Credential editing" value="Not available" />
+        </div>
+      </section>
+      <section className="space-y-3 rounded-xl border p-4">
+        <h2 className="text-lg font-semibold">Pincode serviceability</h2>
+        <form className="flex flex-col gap-3 sm:flex-row" onSubmit={(event) => { event.preventDefault(); run(async () => setService(await checkDelhiveryPins(pin))); }}>
+          <input aria-label="PIN code" className="rounded-lg border p-2" value={pin} onChange={(event) => setPin(event.target.value)} placeholder="Six-digit PIN" />
+          <button className="rounded-lg bg-black px-4 py-2 text-white" type="submit">Check PIN</button>
+        </form>
+        {row ? <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4"><Value label="Prepaid" value={row.prepaid} /><Value label="COD" value={row.cod} /><Value label="Pickup" value={row.pickup} /><Value label="Reverse pickup" value={row.reversePickup} /><Value label="Embargo" value={row.embargo} /><Value label="Temporary restriction" value={row.temporaryRestriction} /><Value label="Checked" value={row.checkedAt} /><Value label="Environment" value={row.environment} /></div> : null}
+        {service?.mock ? <p className="text-sm text-amber-700">This is a mock result, not a live provider estimate.</p> : null}
+      </section>
+      <section className="space-y-3 rounded-xl border p-4">
+        <h2 className="text-lg font-semibold">Weight calculator</h2>
+        <form className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" onSubmit={(event) => { event.preventDefault(); run(async () => setWeight(await calculateDelhiveryWeight({ items: [{ weight: weightForm.weight, weightUnit: weightForm.weightUnit, quantity: weightForm.quantity }], packagingWeight: weightForm.packagingWeight, packedDimensions: { length: weightForm.length, width: weightForm.width, height: weightForm.height, unit: weightForm.unit } }))); }}>
+          {[["weight", "Item weight"], ["packagingWeight", "Packaging weight"], ["length", "Length"], ["width", "Width"], ["height", "Height"]].map(([key, label]) => <label key={key} className="text-sm">{label}<input className="mt-1 w-full rounded-lg border p-2" value={weightForm[key]} onChange={(event) => setWeightForm({ ...weightForm, [key]: event.target.value })} /></label>)}
+          <label className="text-sm">Weight unit<select className="mt-1 w-full rounded-lg border p-2" value={weightForm.weightUnit} onChange={(event) => setWeightForm({ ...weightForm, weightUnit: event.target.value })}><option>g</option><option>kg</option><option>lb</option><option>oz</option></select></label>
+          <label className="text-sm">Dimension unit<select className="mt-1 w-full rounded-lg border p-2" value={weightForm.unit} onChange={(event) => setWeightForm({ ...weightForm, unit: event.target.value })}><option>cm</option><option>mm</option><option>m</option><option>in</option></select></label>
+          <button className="rounded-lg bg-black px-4 py-2 text-white sm:col-span-2" type="submit">Calculate weight</button>
+        </form>
+        {weight ? <div className="grid gap-3 sm:grid-cols-3"><Value label="Actual grams" value={weight.actualWeightGrams} /><Value label="Volumetric grams" value={weight.volumetricWeightGrams} /><Value label="Chargeable grams" value={weight.chargeableWeightGrams} />{weight.errors?.length ? <p className="text-sm text-amber-700 sm:col-span-3">{weight.errors.join(" ")}</p> : null}</div> : null}
+      </section>
+      <section className="space-y-3 rounded-xl border p-4">
+        <h2 className="text-lg font-semibold">Shipping rate estimate</h2>
+        <p className="text-sm text-amber-700">Rates are estimates. COD amount-dependent charges are not verified because the documented invoice API does not accept an outstanding COD amount. DTO is a Deliver to Origin return estimate, not a booked reverse pickup.</p>
+        <form className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" onSubmit={(event) => { event.preventDefault(); run(async () => setQuote(await quoteDelhiveryAdminShipping(quoteForm))); }}>
+          {[["originPin", "Origin PIN"], ["destinationPin", "Destination PIN"], ["destinationState", "Destination state"], ["chargeableWeightGrams", "Chargeable grams"], ["codDue", "Partial COD outstanding"], ["customerShippingCharge", "Current customer shipping"]].map(([key, label]) => <label key={key} className="text-sm">{label}<input className="mt-1 w-full rounded-lg border p-2" value={quoteForm[key]} onChange={(event) => setQuoteForm({ ...quoteForm, [key]: event.target.value })} /></label>)}
+          <label className="text-sm">Mode<select className="mt-1 w-full rounded-lg border p-2" value={quoteForm.mode} onChange={(event) => setQuoteForm({ ...quoteForm, mode: event.target.value })}><option value="surface">Surface</option><option value="express">Express</option></select></label>
+          <label className="text-sm">Payment<select className="mt-1 w-full rounded-lg border p-2" value={quoteForm.paymentMode} onChange={(event) => setQuoteForm({ ...quoteForm, paymentMode: event.target.value })}><option value="prepaid">Prepaid</option><option value="cod">COD</option><option value="partial-cod">Partial COD</option></select></label>
+          <label className="text-sm">Operation<select className="mt-1 w-full rounded-lg border p-2" value={quoteForm.shipmentType} onChange={(event) => setQuoteForm({ ...quoteForm, shipmentType: event.target.value })}><option value="forward">Forward</option><option value="rto">RTO</option><option value="reverse">DTO return estimate</option></select></label>
+          <button className="rounded-lg bg-black px-4 py-2 text-white" type="submit">Estimate courier cost</button>
+        </form>
+        {quote ? <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4"><Value label="Estimate" value={quote.estimate ? "Provider estimate" : "Not an estimate"} /><Value label="Total courier cost" value={quote.totalAmount} /><Value label="GST" value={quote.gst} /><Value label="Zone" value={quote.zone} /><Value label="State" value={quote.state} /><Value label="Customer shipping" value={quote.customerShippingCharge} /><Value label="Estimated cost borne" value={quote.difference} /><Value label="Quoted" value={quote.quotedAt} />{quote.codWarning ? <p className="text-sm text-amber-700 sm:col-span-2">{quote.codWarning}</p> : null}{quote.reverseWarning ? <p className="text-sm text-amber-700 sm:col-span-2">{quote.reverseWarning}</p> : null}</div> : null}
+      </section>
+      <section className="space-y-3 rounded-xl border p-4">
+        <h2 className="text-lg font-semibold">Product shipping data</h2>
+        <p className="text-sm text-gray-500">One PIN does not set the rate for a whole state. This report does not change customer shipping rules or product records.</p>
+        <div className="flex flex-col gap-3 sm:flex-row">
+          <input aria-label="Search audit" className="rounded-lg border p-2" value={filters.q} onChange={(event) => setFilters({ ...filters, q: event.target.value })} placeholder="Search ID, PRD serial, SKU, barcode" />
+          <input aria-label="Issue filter" className="rounded-lg border p-2" value={filters.issue} onChange={(event) => setFilters({ ...filters, issue: event.target.value })} placeholder="Issue" />
+          <button className="rounded-lg border px-4 py-2" type="button" onClick={() => loadAudit(1)}>Filter</button>
+          <button className="rounded-lg border px-4 py-2" type="button" onClick={downloadAudit}>Export CSV</button>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="min-w-full text-left text-sm">
+            <thead><tr>{["Product", "PRD serial", "SKU", "Barcode", "Issue"].map((heading) => <th key={heading} className="p-2">{heading}</th>)}</tr></thead>
+            <tbody>{audit.rows?.map((item) => <tr key={`${item.recordType}-${item.productId}-${item.variantId}`}><td className="p-2">{item.productId}</td><td className="p-2">{item.serialNumber}</td><td className="p-2">{item.sku}</td><td className="p-2">{item.barcode}</td><td className="p-2">{item.issues?.join("; ")}</td></tr>)}</tbody>
+          </table>
+        </div>
+        <div className="flex gap-2"><button className="rounded border px-3 py-1" type="button" onClick={() => loadAudit(Math.max(1, audit.page - 1))}>Previous</button><span className="text-sm">Page {audit.page} of {Math.max(1, Math.ceil((audit.total || 0) / 25))}</span><button className="rounded border px-3 py-1" type="button" onClick={() => loadAudit(audit.page + 1)}>Next</button></div>
+      </section>
+      <section className="space-y-3 rounded-xl border p-4">
+        <h2 className="text-lg font-semibold">Shipment booking preview</h2>
+        <p className="text-sm text-gray-500">The button stores a local reservation only. It does not call Delhivery or create a real AWB.</p>
+        <form className="flex flex-col gap-3 sm:flex-row" onSubmit={(event) => { event.preventDefault(); run(async () => setPreview(await previewDelhiveryBooking(previewOrder, { parcel: "1", mode: bookingMode, weightGrams: "500", lengthCm: "10", widthCm: "10", heightCm: "10" }))); }}>
+          <input aria-label="Preview order number" className="rounded-lg border p-2" value={previewOrder} onChange={(event) => setPreviewOrder(event.target.value)} placeholder="Order number" />
+          <select aria-label="Shipping mode" className="rounded-lg border p-2" value={bookingMode} onChange={(event) => setBookingMode(event.target.value)}><option value="">Mode</option><option value="surface">Surface</option><option value="express">Express</option></select>
+          <button className="rounded-lg border px-4 py-2" type="submit">Preview eligibility</button>
+          <button className="rounded-lg border px-4 py-2" type="button" onClick={() => run(async () => { if (!bookingMode) throw new Error("Select Surface or Express."); const booked = await bookDelhiveryShipment(previewOrder, bookingMode); setPreview(booked); setActionResult(`Booking ${booked.bookingStatus}. AWB ${booked.awbNumber || "none"}.`); })}>Book mock shipment</button>
+        </form>
+        {actionResult ? <p className="text-sm">{actionResult}</p> : null}
+        {preview ? <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4"><Value label="Order" value={preview.orderNumber} /><Value label="Customer" value={preview.customerName} /><Value label="Delivery" value={preview.address} /><Value label="Payment" value={preview.paymentMethod} /><Value label="COD amount" value={preview.codAmount} /><Value label="Parcel" value={`${preview.parcel?.weightGrams || preview.packedWeightGrams || ""} g`} /><Value label="Serviceability" value={preview.serviceability} /><Value label="Estimated courier cost" value={preview.estimatedCourierCost} /><Value label="Eligible" value={preview.eligible == null ? "" : preview.eligible ? "Yes" : "No"} /><Value label="AWB" value={preview.awbNumber} /><Value label="Booking" value={preview.bookingStatus || "Not booked"} />{preview.warnings?.length ? <p className="text-sm text-amber-700 sm:col-span-2">{preview.warnings.join(" ")}</p> : null}{preview.message ? <p className="text-sm text-amber-700 sm:col-span-2">{preview.message}</p> : null}</div> : null}
+      </section>
+      <section className="space-y-3 rounded-xl border p-4">
+        <h2 className="text-lg font-semibold">Labels and handover manifest</h2>
+        <p className="text-sm text-gray-500">TEST ONLY previews. Provider labels and manifest submission stay disabled and do not mark a shipment dispatched.</p>
+        <div className="flex flex-col gap-3 sm:flex-row">
+          <input aria-label="Shipment search" className="rounded-lg border p-2" value={shipmentQuery.q} onChange={(event) => setShipmentQuery({ ...shipmentQuery, q: event.target.value })} placeholder="Order number or AWB" />
+          <input aria-label="Booking status" className="rounded-lg border p-2" value={shipmentQuery.status} onChange={(event) => setShipmentQuery({ ...shipmentQuery, status: event.target.value })} placeholder="Booking status" />
+          <button className="rounded-lg border px-4 py-2" type="button" onClick={() => run(async () => { const result = await listDelhiveryShipments(shipmentQuery); setShipments(result.rows || []); })}>Search shipments</button>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="min-w-full text-left text-sm">
+            <thead><tr>{["Select", "Order", "Parcel", "AWB", "Status", "COD", "Tracking"].map((heading) => <th key={heading} className="p-2">{heading}</th>)}</tr></thead>
+            <tbody>{shipments.map((item) => <tr key={item.id}><td className="p-2"><input aria-label={`Select ${item.awbNumber || item.orderNumber}`} type="checkbox" checked={selected.includes(item.id)} onChange={(event) => setSelected(event.target.checked ? [...selected, item.id] : selected.filter((id) => id !== item.id))} /></td><td className="p-2">{item.orderNumber}</td><td className="p-2">{item.parcelReference}</td><td className="p-2">{item.awbNumber}</td><td className="p-2">{item.bookingStatus}</td><td className="p-2">{item.codAmount}</td><td className="p-2"><button type="button" className="underline" onClick={() => run(async () => setTracking(await getDelhiveryTracking(item.id)))}>Tracking</button> <button type="button" className="underline" onClick={() => run(async () => { if (!window.confirm("Cancel this mock shipment? The customer order, stock, and payment stay unchanged.")) return; const result = await cancelDelhiveryShipment(item.id); setActionResult(`Cancellation ${result.outcome}. Order unchanged.`); })}>Cancel shipment</button></td></tr>)}</tbody>
+          </table>
+        </div>
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <button className="rounded-lg border px-4 py-2" type="button" onClick={() => run(async () => { const id = selected[0]; if (!id) throw new Error("Select a mock shipment."); const row = shipments.find((item) => item.id === id); setActionResult(`TEST ONLY. Mock AWB ${row?.awbNumber || "none"}.`); await downloadLabel(id); })}>Download test label</button>
+          <button className="rounded-lg border px-4 py-2" type="button" onClick={() => run(async () => setDocuments(await previewDelhiveryLabels(selected, "A4")))}>Combined labels</button>
+          <button className="rounded-lg border px-4 py-2" type="button" onClick={() => run(async () => setDocuments(await previewDelhiveryManifest(selected)))}>Manifest preview</button>
+          <button className="rounded-lg border px-4 py-2" type="button" onClick={() => run(async () => { setDocuments(await saveDelhiveryManifest(selected)); setManifests((await listDelhiveryManifests()).rows || []); })}>Save dispatch manifest</button>
+          <button className="rounded-lg border px-4 py-2" type="button" onClick={() => run(async () => { const saved = await saveDelhiveryManifest(selected, { testOnly: true, reference: "TEST-MF-LOCAL" }); setDocuments(saved); setManifests((await listDelhiveryManifests()).rows || []); setActionResult(saved.manifestReference ? "TEST ONLY — NOT FOR COURIER DISPATCH" : saved.message); })}>Save test manifest</button>
+          <button className="rounded-lg border px-4 py-2 text-gray-400" type="button" disabled>Submit to Delhivery</button>
+        </div>
+        {documents?.message ? <p className="text-sm text-amber-700">{documents.message}</p> : null}
+        {documents?.labels ? <p className="text-sm">TEST ONLY. {documents.labels.length} label preview(s). Provider request: no.</p> : null}
+        {tracking ? <div className="text-sm"><p>Order {tracking.orderNumber}. AWB {tracking.awb}. Status {tracking.currentStatus}. Updated {tracking.lastUpdate}. NDR {tracking.ndr ? "Yes" : "No"}. RTO {tracking.rto ? "Yes" : "No"}.</p>{tracking.timeline?.map((event) => <p key={`${event.scannedAt}-${event.status}`}>{event.scannedAt} {event.status} {event.location}</p>)}</div> : null}
+        {documents?.manifestReference ? <p className="text-sm">Manifest {documents.manifestReference}. Orders {documents.totalOrders}, parcels {documents.totalParcels}, weight {documents.totalPackedWeightGrams} g, COD {documents.totalCodAmount}. Internal dispatch document. Not dispatched.</p> : null}
+        {manifests.map((item) => <p className="text-sm" key={item.id}>{item.manifestReference} <a className="underline" href={`${API_BASE_URL}/admin/delhivery/manifests/${item.id}/pdf`} onClick={(event) => { event.preventDefault(); run(() => downloadManifest(item.id, false)); }}>Download</a> <button className="underline" type="button" onClick={() => run(() => downloadManifest(item.id, true))}>Reprint</button></p>)}
+      </section>
+      <section className="space-y-3 rounded-xl border p-4">
+        <h2 className="text-lg font-semibold">Pickup and tracking</h2>
+        <p className="text-sm text-gray-500">Previews only. Pickup submission and automatic tracking stay disabled. A requested pickup is not a completed pickup. Mock tracking is not a provider scan.</p>
+        <p className="text-sm">Automatic tracking: {status?.trackingEnabled ? "Enabled" : "Disabled"}</p>
+        <div className="grid gap-3 sm:grid-cols-3">
+          <input aria-label="Pickup date" className="rounded-lg border p-2" type="date" value={pickup.pickupDate} onChange={(event) => setPickup({ ...pickup, pickupDate: event.target.value })} />
+          <input aria-label="Pickup time" className="rounded-lg border p-2" placeholder="HH:MM:SS" value={pickup.pickupTime} onChange={(event) => setPickup({ ...pickup, pickupTime: event.target.value })} />
+          <input aria-label="Manifest reference" className="rounded-lg border p-2" placeholder="Internal manifest reference" value={pickup.manifestReference} onChange={(event) => setPickup({ ...pickup, manifestReference: event.target.value })} />
+        </div>
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <button className="rounded-lg border px-4 py-2" type="button" onClick={() => run(async () => setPickupPreview(await previewDelhiveryPickup({ ...pickup, pickupLocation: shipments.find((item) => selected.includes(item.id))?.pickupLocation || "", expectedPackageCount: selected.length, shipments: shipments.filter((item) => selected.includes(item.id)).map((item) => ({ ...item, bookingStatus: item.bookingStatus, awbNumber: item.awbNumber, pickupLocation: item.pickupLocation })) })))}>Pickup preview</button>
+          <button className="rounded-lg border px-4 py-2" type="button" onClick={() => run(async () => setTrackingPreview(await previewDelhiveryTracking([{ awb: shipments.find((item) => selected.includes(item.id))?.awbNumber || "TEST", statusType: "UD", rawStatus: "In Transit", scannedAt: "2026-12-03T10:00:00", location: "Delhi hub" }])))}>Tracking preview</button>
+          <button className="rounded-lg border px-4 py-2 text-gray-400" type="button" disabled>Submit pickup</button>
+        </div>
+        {pickupPreview?.pickup_date ? <p className="text-sm">Pickup {pickupPreview.pickup_date} {pickupPreview.pickup_time}. Packages {pickupPreview.expected_package_count}. Not picked up.</p> : null}
+        {trackingPreview?.current ? <p className="text-sm">Mock status {trackingPreview.current.rawStatus || trackingPreview.current.statusType} at {trackingPreview.current.scannedAt}. Scheduler {trackingPreview.scheduler?.reason || "not running"}.</p> : null}
+      </section>
+      <section className="space-y-3 rounded-xl border p-4">
+        <h2 className="text-lg font-semibold">NDR, RTO and reverse pickup</h2>
+        <p className="text-sm text-gray-500">Previews only. Provider NDR actions, reverse booking, stock restoration, and refunds stay disabled.</p>
+        <button className="rounded-lg border px-4 py-2" type="button" onClick={() => run(async () => setReconciliation((await listDelhiveryReconciliation()).rows || []))}>Load reconciliation</button>
+        {reconciliation.map((item) => <p className="text-sm" key={item.id}>Shipment {item.id} {item.orderNumber} {item.bookingStatus}. Attempts {item.attempts?.map((attempt) => `${attempt.attemptStatus} ${attempt.errorCode}`).join(", ") || item.latestAttempt || "none"}. <button type="button" className="underline" onClick={() => run(async () => { const reviewed = await reviewDelhiveryReconciliation(item.id); setActionResult(`Review ${reviewed.bookingStatus}. Retried: ${reviewed.retried ? "yes" : "no"}.`); setReconciliation((await listDelhiveryReconciliation()).rows || []); })}>Review reconciliation</button></p>)}
+        <button className="rounded-lg border px-4 py-2" type="button" onClick={() => run(async () => setReturnsPreview(await previewDelhiveryReturns({ ndr: { action: "RE-ATTEMPT", awb: shipments.find((item) => selected.includes(item.id))?.awbNumber || "", statusCode: "EOD-74" }, tracking: { statusType: "RTO" }, reverse: { order: { orderStatus: "delivered", deliveryMethod: "Standard" }, adminApproved: false, pickupAddress: "12 Market Road", returnLocation: "Warehouse", items: [{ quantity: 1, deliveredQuantity: 1 }] }, cost: { forward: 99, rto: 40, reverse: 0, rtoIncludesForward: true } })))}>Returns preview</button>
+        {returnsPreview?.rto ? <p className="text-sm">RTO phase {returnsPreview.rto.phase}. Stock restored: no. Refunded: no.</p> : null}
+        {returnsPreview?.message ? <p className="text-sm text-amber-700">{returnsPreview.message}</p> : null}
+      </section>
+      <section className="space-y-3 rounded-xl border p-4">
+        <h2 className="text-lg font-semibold">COD settlement and courier accounts</h2>
+        <p className="text-sm text-gray-500">Synthetic preview. No settlement is posted and no order is marked paid. Financial access is required.</p>
+        <button className="rounded-lg border px-4 py-2" type="button" onClick={() => run(async () => setAccountsPreview(await previewDelhiveryAccounts({ cod: { paymentMode: "partial-cod", orderTotal: "500.00", advance: "100.00", codDue: "400.00", collected: "400.00", providerRemittance: "400.00", bankReceipt: "0.00" }, expense: { forward: "99.00", rto: "40.00", gst: "18.00", walletRecharge: "500.00", customerShipping: "99.00", rtoIncludesForward: true }, rows: [], knownAwbs: [] })))}>Accounts preview</button>
+        {accountsPreview?.cod ? <p className="text-sm">Mock COD due {accountsPreview.cod.storedCodDue}. Bank verified {accountsPreview.cod.verifiedBankReceipt}. Paid: no. Expense {accountsPreview.expense.total}. Wallet stays separate.</p> : null}
+        {accountsPreview?.message ? <p className="text-sm text-amber-700">{accountsPreview.message}</p> : null}
+      </section>
+      <section className="space-y-3 rounded-xl border p-4">
+        <h2 className="text-lg font-semibold">Order lifecycle and notifications</h2>
+        <p className="text-sm text-gray-500">Preview only. Order status, stock, payment, and customer messages stay unchanged.</p>
+        <button className="rounded-lg border px-4 py-2" type="button" onClick={() => run(async () => setLifecyclePreview(await previewDelhiveryLifecycle({ lifecycle: { event: "pickup_confirmed", order: { orderStatus: "Processing", deliveryMethod: "Standard", codDue: "400.00" }, parcels: [{ status: "booked" }, { status: "booked" }] }, notification: { event: "dispatched", orderNumber: "GC100", customerName: "Asha", awb: "TESTAWB1", channel: "email" } })))}>Lifecycle preview</button>
+        {lifecyclePreview?.lifecycle ? <p className="text-sm">Current {lifecyclePreview.lifecycle.currentStatus}. Proposed {lifecyclePreview.lifecycle.proposedStatus || "none"}. Applied: no. Stock deducted: no. Notification sent: no.</p> : null}
+        {lifecyclePreview?.message ? <p className="text-sm text-amber-700">{lifecyclePreview.message}</p> : null}
+      </section>
+      <section className="space-y-3 rounded-xl border p-4">
+        <h2 className="text-lg font-semibold">Approved shipping policy</h2>
+        <p className="text-sm text-gray-500">Surface is the default. Checkout integration stays disabled. Express is never selected automatically. COD handling stays with Golden Creation.</p>
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <button className="rounded-lg border px-4 py-2" type="button" onClick={() => run(async () => setPolicyPreview(await previewDelhiveryPolicy({ preview: true, subtotal: "800.00", mode: "surface", surfaceCost: "59.14", expressCost: "78.64" })))}>Surface preview</button>
+          <button className="rounded-lg border px-4 py-2" type="button" onClick={() => run(async () => setPolicyPreview(await previewDelhiveryPolicy({ preview: true, subtotal: "800.00", mode: "express", surfaceCost: "59.14", expressCost: "78.64", paymentMode: "prepaid", codHandlingSeparated: true, serviceable: true })))}>Express preview</button>
+          <button className="rounded-lg border px-4 py-2" type="button" onClick={() => run(async () => setExpenseReport(await reportDelhiveryExpenses([{ state: "Delhi", pin: "110001", zone: "A", mode: "surface", paymentMode: "cod", estimated: "59.14", actual: "59.14", codHandling: "10.00", customerShipping: "99.00", gstIncluded: true }])))}>State expenses</button>
+          <input className="rounded border px-2 py-1" placeholder="Filter state" value={expenseFilter.state} onChange={(event) => setExpenseFilter({ ...expenseFilter, state: event.target.value })} />
+          <select className="rounded border px-2 py-1" value={expenseFilter.mode} onChange={(event) => setExpenseFilter({ ...expenseFilter, mode: event.target.value })}><option value="">Any mode</option><option value="surface">Surface</option><option value="express">Express</option></select>
+          <button className="rounded-lg border px-4 py-2" type="button" onClick={() => run(async () => { const listed = await listCourierExpenses(expenseFilter); setExpenseRows(listed.rows || []); setExpenseReport(listed.report ? { rows: listed.report } : listed); })}>Saved expenses</button>
+          <button className="rounded-lg border px-4 py-2" type="button" onClick={downloadExpenses}>Excel export</button>
+          <input className="rounded border px-2 py-1" placeholder="State" value={expenseForm.state} onChange={(event) => setExpenseForm({ ...expenseForm, state: event.target.value })} />
+          <input className="rounded border px-2 py-1" placeholder="Verified actual amount" value={expenseForm.actual} onChange={(event) => setExpenseForm({ ...expenseForm, actual: event.target.value })} />
+          <button className="rounded-lg border px-4 py-2" type="button" onClick={() => run(async () => { const payload = { ...expenseForm, expenseDate: expenseForm.expenseDate || new Date().toISOString().slice(0, 10), verified: true }; if (expenseForm.id) await updateCourierExpense(expenseForm.id, payload); else await saveCourierExpense(payload); const listed = await listCourierExpenses(expenseFilter); setExpenseRows(listed.rows || []); setExpenseReport(listed.report ? { rows: listed.report } : listed); setExpenseForm({ ...expenseForm, id: "" }); })}>{expenseForm.id ? "Update expense" : "Save verified expense"}</button>
+        </div>
+        {policyPreview ? <p className="text-sm">Mode {policyPreview.selectedMode}. Standard {policyPreview.standardCharge}. Express extra {policyPreview.expressSurcharge || "0.00"}. Customer charge {policyPreview.customerCharge}. Checkout enabled: {policyPreview.checkoutEnabled ? "yes" : "no"}.</p> : null}
+        {expenseRows.map((row) => <p className="text-sm" key={row.id}>{row.state} {row.parcelReference || "manual"} actual {row.actual} <button type="button" className="underline" onClick={() => setExpenseForm({ id: row.id, state: row.state, mode: row.mode, paymentMode: row.paymentMode, actual: row.actual, customerShipping: row.customerShipping, expenseDate: row.expenseDate })}>Edit expense</button></p>)}
+        {expenseReport?.rows?.[0] ? <p className="text-sm">Report {expenseReport.rows[0].state} {expenseReport.rows[0].pin}. Actual {expenseReport.rows[0].actual}. Net borne {expenseReport.rows[0].netBorne}.</p> : null}
+      </section>
+      <section className="space-y-2 rounded-xl border p-4">
+        <h2 className="text-lg font-semibold">Pending courier operations</h2>
+        <ul className="grid gap-2 sm:grid-cols-2">{status?.futureModules?.map((item) => <li key={item.name}><button className="w-full rounded-lg border px-3 py-2 text-left text-gray-400" type="button" disabled>{item.name} · {item.status}</button></li>)}</ul>
+      </section>
+    </div>
+  );
+}

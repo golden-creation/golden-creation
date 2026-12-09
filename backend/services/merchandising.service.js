@@ -258,7 +258,7 @@ export async function getCollectionProducts(collection, filters = {}) {
   const limit = Math.min(120, Math.max(1, Number(filters.limit) || 48));
   const offset = (page - 1) * limit;
   const values = [];
-  const where = ["COALESCE(p.status, 'Active') = 'Active'"];
+  const where = ["p.status = 'Active'", "p.deleted_at IS NULL"];
   const manualJoin =
     normalized.type === "manual"
       ? "INNER JOIN collection_products cp ON cp.product_id = p.id AND cp.collection_id = ?"

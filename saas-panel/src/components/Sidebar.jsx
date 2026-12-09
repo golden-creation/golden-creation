@@ -22,6 +22,7 @@ function Sidebar({ admin }) {
   const canUseSalesWorkspace = isPrivilegedAdmin || isSalesman;
   const permissions = expandPermissionKeys(admin?.permissions);
   const can = (permission) => isPrivilegedAdmin || !permission || permissions.includes(permission);
+  const freePenEnabled = import.meta.env.VITE_FREE_PEN_CAMPAIGN_ENABLED === "true";
   const fullMenuGroups = [
     {
       title: "Dashboard",
@@ -44,7 +45,11 @@ function Sidebar({ admin }) {
         { name: "Newsletter Subscribers", icon: usersIcon, path: "/newsletter", permission: "newsletter" },
         { name: "Returns & Replacements", icon: ordersIcon, path: "/returns", permission: "returns" },
         { name: "Customers", icon: usersIcon, path: "/customers", permission: "customers" },
+        ...(freePenEnabled
+          ? [{ name: "Free Pen Registrations", icon: usersIcon, path: "/free-pen-registrations", permission: "customers" }]
+          : []),
         { name: "Shipping", icon: supplierIcon, path: "/shipping", permission: "shipping" },
+        { name: "Delhivery", icon: supplierIcon, path: "/delhivery", permission: "shipping" },
         { name: "Payment Management", icon: reportIcon, path: "/payments", permission: "payments" },
         { name: "Discount Management", icon: reportIcon, path: "/discounts", permission: "discounts" },
         { name: "Referral & Affiliate", icon: usersIcon, path: "/referrals", permission: "referral_affiliate" },

@@ -28,8 +28,8 @@ body {
   height: var(--announcement-offset);
   padding-bottom: env(safe-area-inset-bottom);
   overflow: hidden;
-  background: #1b332f;
-  color: #e7cb81;
+  background: #f28c28;
+  color: #000000;
 }
 
 .announcement-track {

@@ -60,7 +60,8 @@ async function getBundleItems(bundleIds = []) {
       LEFT JOIN brands br ON br.id = p.brand_id
       LEFT JOIN product_variants pv ON pv.id = bpi.variant_id
       WHERE bpi.bundle_id IN (${ids.map(() => "?").join(", ")})
-        AND COALESCE(p.status, 'Active') = 'Active'
+        AND p.status = 'Active'
+        AND p.deleted_at IS NULL
       ORDER BY bpi.bundle_id, bpi.sort_order, bpi.id
     `,
     ids
@@ -120,7 +121,8 @@ export async function getBundles(req, res) {
             FROM bundle_product_items valid_bpi
             INNER JOIN products valid_p ON valid_p.id = valid_bpi.product_id
             WHERE valid_bpi.bundle_id = bp.id
-              AND COALESCE(valid_p.status, 'Active') = 'Active'
+              AND valid_p.status = 'Active'
+              AND valid_p.deleted_at IS NULL
           )
         GROUP BY bp.id
         ORDER BY bp.featured DESC, bp.created_at DESC

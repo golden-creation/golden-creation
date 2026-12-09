@@ -9,6 +9,6 @@ test("public brand list limit includes catalogs larger than 100", () => {
   assert.equal(resolveBrandListLimit(100), 100);
   assert.equal(resolveBrandListLimit(120), 120);
   assert.equal(resolveBrandListLimit(500), 500);
-  assert.equal(resolveBrandListLimit(5000), 500);
+  assert.equal(resolveBrandListLimit(5000), 2000);
   assert.equal(resolveBrandListLimit("108"), 108);
 });

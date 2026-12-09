@@ -7,9 +7,11 @@ const appSource = readFileSync(new URL("../src/App.jsx", import.meta.url), "utf8
 const cssSource = readFileSync(new URL("../src/index.css", import.meta.url), "utf8");
 
 test("the store announcement is one fixed bottom ribbon", () => {
-  assert.match(componentSource, /ORDERS UP TO ₹999/);
-  assert.match(componentSource, /₹1,000–₹3,000/);
-  assert.match(componentSource, /₹3,001 ONWARDS/);
+  assert.match(componentSource, /ORDERS BELOW ₹1,000/);
+  assert.match(componentSource, /₹1,000–₹3,000 — FULL COD OR ONLINE PAYMENT/);
+  assert.match(componentSource, /20% ADVANCE PAYMENT AND 80% COD/);
+  assert.equal(componentSource.includes("40 KM"), false);
+  assert.equal(componentSource.includes("3%"), false);
   assert.equal((appSource.match(/<AnnouncementBar \/>/g) || []).length, 1);
   assert.match(cssSource, /position:\s*fixed/);
   assert.match(cssSource, /background:\s*#1b332f/);

@@ -1,8 +1,7 @@
+import jwt from "jsonwebtoken";
 import {
   createMockProduct,
   deleteMockProduct,
-  getMockProductById,
-  getMockProducts,
   updateMockProduct,
 } from "../config/mock-store.js";
 import { Product } from "../models/product.model.js";
@@ -17,10 +16,11 @@ import {
 
 async function syncProductImageList(productId, primaryImage, images) {
   if (!Array.isArray(images)) return;
-  const unique = [
-    primaryImage,
-    ...images,
-  ]
+  const listed = [...images];
+  if (primaryImage && !listed.some((value) => String(value?.url || value?.image_url || value?.image || value || "").trim() === String(primaryImage).trim())) {
+    listed.unshift(primaryImage);
+  }
+  const unique = listed
     .map((value, index) => {
       if (typeof value === "string") {
         return { url: value.trim(), sortOrder: index + 1 };
@@ -59,10 +59,25 @@ async function syncProductImageList(productId, primaryImage, images) {
   await dbQuery("UPDATE products SET image=? WHERE id=?", [unique[0]?.url || null, productId]);
 }
 
-export const getProducts = (req, res) => {
+async function adminRequest(req) {
+  const header = req.headers.authorization || "";
+  const token = header.startsWith("Bearer ") ? header.slice(7) : "";
+  if (!token) return false;
+  try {
+    const payload = jwt.verify(token, process.env.JWT_SECRET || "local_dev_secret_change_before_deploy");
+    if (payload.type !== "admin" || !payload.id) return false;
+    const rows = await dbQuery("SELECT id FROM admins WHERE id = ? AND status = 'Active' LIMIT 1", [payload.id]);
+    return Boolean(rows.length);
+  } catch {
+    return false;
+  }
+}
+
+export const getProducts = async (req, res) => {
+  const filters = { ...req.query, adminRequest: await adminRequest(req) };
   const handler = (err, results) => {
     if (err) {
-      res.json(getMockProducts(req.query.category));
+      res.status(500).json({ message: "Failed to load products" });
       return;
     }
 
@@ -82,34 +97,32 @@ export const getProducts = (req, res) => {
     req.query.limit;
 
   if (hasAdvancedFilters && typeof Product.search === "function") {
-    Product.search(req.query, handler);
+    Product.search(filters, handler);
     return;
   }
 
   if (req.query.category && !isNaN(req.query.category)) {
-    Product.getAllByCategory(Number(req.query.category), handler);
+    Product.getAllByCategory(Number(req.query.category), handler, filters);
     return;
   }
 
-  Product.getAll(handler);
+  Product.getAll(handler, filters);
 };
 
-export const getProduct = (req, res) => {
+export const getProduct = async (req, res) => {
   const id = String(req.params.id || "").trim();
 
   if (!id) {
     return res.status(400).json({ message: "Invalid product identifier" });
   }
 
+  const filters = { adminRequest: await adminRequest(req) };
   Product.getById(id, (err, results) => {
-    if (err || !results.length) {
-      const fallbackProduct = getMockProductById(id);
-
-      if (!fallbackProduct) {
-        return res.status(404).json({ message: "Product not found" });
-      }
-
-      return res.json(fallbackProduct);
+    if (err) {
+      return res.status(500).json({ message: "Failed to load product" });
+    }
+    if (!results.length) {
+      return res.status(404).json({ message: "Product not found" });
     }
 
     const product = results[0];
@@ -132,7 +145,7 @@ export const getProduct = (req, res) => {
         product.images = fallbackImages;
         res.json(product);
       });
-  });
+  }, filters);
 };
 
 export const getVariantFilters = async (_req, res) => {
@@ -149,7 +162,10 @@ export const getVariantFilters = async (_req, res) => {
         JOIN variant_option_values vov ON vov.option_id = vo.id
         JOIN variant_attribute_map vam ON vam.option_id = vo.id AND vam.value_id = vov.id
         JOIN product_variants pv ON pv.id = vam.variant_id
+        JOIN products p ON p.id = pv.product_id
         WHERE pv.status = 'Active'
+          AND p.status = 'Active'
+          AND p.deleted_at IS NULL
           AND pv.visibility <> 'Hidden'
         GROUP BY vo.id, vo.name, vov.id, vov.value
         ORDER BY vo.name, vov.value

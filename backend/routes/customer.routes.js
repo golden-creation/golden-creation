@@ -18,6 +18,7 @@ import {
   upsertCartItem,
 } from "../controllers/customer.controller.js";
 import { requireCustomer } from "../middleware/customer-auth.middleware.js";
+import { startFreePenRegistration, verifyFreePenRegistration } from "../controllers/free-pen.controller.js";
 import {
   downloadOrderInvoice,
   getCustomerOrders,
@@ -162,6 +163,8 @@ router.get("/checkout/payments/:orderNumber/status", (req, res) => {
   req.query.phone = req.customer.phone || "";
   return getPaymentStatus(req, res);
 });
+router.post("/free-pen/start", startFreePenRegistration);
+router.post("/free-pen/verify", verifyFreePenRegistration);
 router.use(handleMediaUploadError);
 
 export default router;

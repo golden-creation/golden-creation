@@ -17,9 +17,11 @@ import AddNewBlog from "./pages/AddNewBlog";
 import AddEditProduct from "./pages/AddEditProduct";
 import Login from "./pages/Login";
 import CustomerManagement from "./pages/CustomerManagement";
+import FreePenRegistrations from "./pages/FreePenRegistrations";
 import InventoryManagement from "./pages/InventoryManagement";
 import PaymentIntegrations from "./pages/PaymentIntegrations";
 import ShippingManagement from "./pages/ShippingManagement";
+import DelhiveryManagement from "./pages/DelhiveryManagement";
 import StoreManagement from "./pages/StoreManagement";
 import StaffForm from "./pages/StaffForm";
 import StaffProfile from "./pages/StaffProfile";
@@ -173,6 +175,7 @@ function App() {
               <Route path="/orders/new" element={guarded("orders", <CreateOrder />)} />
               <Route path="/orders/:id" element={guarded("orders", <OrderDetail />)} />
               <Route path="/product" element={guarded("products", <ProductManagement />)} />
+              <Route path="/products" element={guarded("products", <ProductManagement />)} />
               <Route path="/brands" element={guarded("brands", <BrandManagement />)} />
               <Route path="/brands/new" element={guarded("brands", <BrandForm />)} />
               <Route path="/brands/:id" element={guarded("brands", <BrandForm />)} />
@@ -204,6 +207,9 @@ function App() {
               <Route path="/users" element={guarded("users", <StaffManagement />)} />
               <Route path="/roles" element={guarded("roles", <Navigate to="/staff" replace />)} />
               <Route path="/customers" element={guarded("customers", <CustomerManagement />)} />
+              {import.meta.env.VITE_FREE_PEN_CAMPAIGN_ENABLED === "true" ? (
+                <Route path="/free-pen-registrations" element={guarded("customers", <FreePenRegistrations />)} />
+              ) : null}
               <Route path="/customers/:id" element={guarded("customers", <CustomerDetail />)} />
               <Route path="/categories" element={guarded("categories", <ManageCategories />)} />
               <Route path="/inventory" element={guarded("inventory", <InventoryManagement />)} />
@@ -221,6 +227,7 @@ function App() {
               <Route path="/newsletter" element={guarded("newsletter", <NewsletterManagement />)} />
               <Route path="/returns" element={guarded("returns", <ReturnsManagement />)} />
               <Route path="/shipping" element={guarded("shipping", <ShippingManagement />)} />
+              <Route path="/delhivery" element={guarded("shipping", <DelhiveryManagement />)} />
               <Route path="/payments" element={guarded("payments", <PaymentIntegrations />)} />
               <Route path="/referrals" element={guarded("referral_affiliate", <ReferralAffiliate />)} />
               <Route path="/seo" element={guarded("seo_marketing", <SeoMarketing />)} />

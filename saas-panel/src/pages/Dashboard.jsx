@@ -246,7 +246,7 @@ const Dashboard = () => {
 
       change: `${
         summary.pendingOrders || 0
-      } pending`,
+      } awaiting dispatch`,
 
       up: false,
     },
@@ -290,9 +290,7 @@ const Dashboard = () => {
 
       icon: pendingIcon,
 
-      change: `${
-        summary.premiumProducts || 0
-      } premium products`,
+      change: `${formatCurrency(summary.amountReceived || 0)} received`,
 
       up: true,
     },
@@ -321,6 +319,17 @@ const Dashboard = () => {
               Dashboard
             </h1>
 
+            <div className="mt-3 space-y-1 text-sm">
+              {(dashboard.recentConfirmedOrders || []).map((order) => (
+                <p key={order.id}>
+                  <span className="font-semibold">{order.sequentialOrderNo || "—"}</span>
+                  <span className="text-gray-500"> · {order.orderNumber} · {order.customer}</span>
+                </p>
+              ))}
+              {!(dashboard.recentConfirmedOrders || []).length && (
+                <p className="text-gray-500">No confirmed orders yet.</p>
+              )}
+            </div>
             <p className="mt-2 max-w-2xl text-sm text-gray-500">
               Monitor orders,
               products, users,

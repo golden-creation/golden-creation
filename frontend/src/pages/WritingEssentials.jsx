@@ -31,6 +31,23 @@ const priceRanges = [
   { label: "Above ₹3,000", min: 3000, max: Infinity },
 ];
 
+function descendantCategoryIds(categories, rootId) {
+  const ids = new Set([Number(rootId)]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    categories.forEach((category) => {
+      const id = Number(category.id);
+      const parentId = Number(category.parent_id);
+      if (ids.has(parentId) && !ids.has(id)) {
+        ids.add(id);
+        grew = true;
+      }
+    });
+  }
+  return ids;
+}
+
 function WritingEssentials() {
   const [products, setProducts] = useState([]);
   const [categories, setCategories] = useState([]);
@@ -184,8 +201,9 @@ function WritingEssentials() {
 
   const filteredProducts = useMemo(() => {
     const filtered = products.filter((product) => {
+    const categoryIds = selectedCategory == null ? null : descendantCategoryIds(categories, selectedCategory);
     const matchesCategory =
-      selectedCategory == null || Number(product.categoryId) === Number(selectedCategory);
+      categoryIds == null || categoryIds.has(Number(product.categoryId));
     const matchesSearch =
       !searchTerm ||
       product.name.toLowerCase().includes(searchTerm) ||
@@ -245,6 +263,7 @@ function WritingEssentials() {
     products,
     searchTerm,
     selectedCategory,
+    categories,
     selectedBrands,
     selectedTags,
     selectedVariantFilters,

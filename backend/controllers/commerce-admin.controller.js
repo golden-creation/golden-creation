@@ -6,7 +6,7 @@ import {
   getConnection,
   rollback,
 } from "../services/commerce.service.js";
-import { PORTER_STATUSES, normalizeEligibilityMode, porterDispatchAllowed } from "../services/payment-policy.js";
+import { PORTER_STATUSES, confirmedOrderPredicate, normalizeEligibilityMode, porterDispatchAllowed } from "../services/payment-policy.js";
 import { sanitizeEligiblePinText } from "../services/ncr-pins.js";
 import { changedAuditFields, joinedAuditDb, sanitizeAuditValue, writeAuditEvent } from "../services/admin-audit.js";
 
@@ -100,8 +100,9 @@ export async function getCommerceShipping(req, res) {
       });
     }
     const orders = await dbQuery(`
-      SELECT id, order_number, customer_name, city, state, shipping_fee, order_status, created_at
+      SELECT id, order_number, customer_name, city, state, shipping_fee, order_status, created_at, payment_status
         FROM orders
+       WHERE ${confirmedOrderPredicate()}
        ORDER BY created_at DESC
        LIMIT 80
     `);
@@ -231,6 +232,25 @@ export function updateCommerceShippingRule(req, res) {
   const id = Number(req.params.id);
   if (!id) return res.status(400).json({ message: "Invalid shipping rule ID" });
   return saveShippingRule(req, res, id);
+}
+
+export async function updateShippingContribution(req, res) {
+  const enabled = req.body?.enabled;
+  const minimum = Number(req.body?.minimumOrderValue);
+  const maximum = Number(req.body?.maximumContribution);
+  const surface = req.body?.surfaceEnabled;
+  const express = req.body?.expressEnabled;
+  if (typeof enabled !== "boolean" || typeof surface !== "boolean" || typeof express !== "boolean" || !Number.isFinite(minimum) || !Number.isFinite(maximum) || minimum < 0 || maximum < 0) {
+    return res.status(422).json({ message: "Shipping contribution settings are invalid." });
+  }
+  await dbQuery(
+    `UPDATE payment_settings
+        SET shipping_contribution_enabled = ?, shipping_contribution_minimum = ?, shipping_contribution_maximum = ?, shipping_surface_enabled = ?, shipping_express_enabled = ?
+      WHERE id = 1`,
+    [enabled ? 1 : 0, minimum.toFixed(2), maximum.toFixed(2), surface ? 1 : 0, express ? 1 : 0]
+  );
+  const [settings] = await dbQuery("SELECT shipping_contribution_enabled AS enabled, shipping_contribution_minimum AS minimumOrderValue, shipping_contribution_maximum AS maximumContribution, shipping_surface_enabled AS surfaceEnabled, shipping_express_enabled AS expressEnabled FROM payment_settings WHERE id = 1");
+  res.json({ settings, booksShipment: false });
 }
 
 export async function getPaymentSettings(_req, res) {

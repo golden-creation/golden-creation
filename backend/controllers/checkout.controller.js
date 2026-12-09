@@ -18,8 +18,9 @@ import {
   sendPaymentSuccessEmail,
 } from "../services/email.service.js";
 import { razorpayAmountPaise } from "../services/checkout-totals.js";
-import { buildPaymentPlan, normalizeEligibilityMode, shouldMeasureRoadDistance } from "../services/payment-policy.js";
-import { measureRoadDistance } from "../services/road-distance.js";
+import { applyCapturedPayment } from "../services/payment-finalizer.js";
+import { sendIncompletePaymentReminders } from "../services/payment-reminder.service.js";
+import { buildPaymentPlan } from "../services/payment-policy.js";
 import { normalizeCartItems } from "../services/commerce.service.js";
 import { placeRazorpayCheckout } from "../services/checkout-transaction.js";
 import {
@@ -34,6 +35,12 @@ import {
   calculateOrderCommission,
   captureOrderAttribution,
 } from "../services/referral-affiliate.service.js";
+import {
+  reconcileCapturedProviderPayments,
+  reconcileStoredWebhookEvents,
+  recoverWebhookEvent,
+  webhookEventDecision,
+} from "../services/payment-webhook-recovery.js";
 
 function cleanString(value) {
   return String(value || "").trim();
@@ -232,6 +239,10 @@ export async function createCodOrder(payload) {
 function codOrderResponse(order, payload, quote) {
   return {
     id: order.order_number,
+    orderNumber: order.order_number,
+    sequentialOrderNo: order.sequential_order_no
+      ? String(order.sequential_order_no).padStart(2, "0")
+      : "",
     databaseId: order.id,
     createdAt: order.created_at || new Date().toISOString(),
     status: order.order_status,
@@ -454,70 +465,42 @@ async function finalizePayment({
   eventType,
 }) {
   const connection = await getConnection();
+  let committed = false;
   try {
     await beginTransaction(connection);
-    const rows = await connectionQuery(
-      connection,
-      "SELECT * FROM orders WHERE razorpay_order_id = ? FOR UPDATE",
-      [providerOrderId]
-    );
-    const order = rows[0];
-    if (!order) throw new Error("Application order not found");
-    if (["Paid", "Partially Paid"].includes(order.payment_status)) {
+    const query = (sql, values = []) => connectionQuery(connection, sql, values);
+    const result = await applyCapturedPayment(query, {
+      providerOrderId,
+      providerPaymentId,
+      amount,
+      payload,
+      eventType,
+    });
+    if (result.flagged) {
       await commit(connection);
-      return order;
+      committed = true;
+      const error = new Error(result.plan.message);
+      error.statusCode = 409;
+      error.code = "PAYMENT_RECONCILIATION";
+      throw error;
     }
-    if (order.stock_restored_at || order.order_status === "Cancelled") {
-      throw new Error("Payment arrived after the stock hold expired");
+    if (result.plan.action === "already_paid") {
+      await commit(connection);
+      return result.order;
     }
-    const expected = toMoney(
-      order.payment_method === "Partial COD"
-        ? Number(order.total_amount) - Number(order.cod_due)
-        : order.total_amount
-    );
-    if (amount !== null && razorpayAmountPaise(amount) !== razorpayAmountPaise(expected)) {
-      throw new Error("Payment amount does not match the order");
-    }
-    const paymentStatus =
-      Number(order.cod_due || 0) > 0 ? "Partially Paid" : "Paid";
-    await connectionQuery(
-      connection,
-      `UPDATE orders
-          SET payment_status = ?,
-              amount_paid = ?,
-              razorpay_payment_id = ?,
-              payment_completed_at = NOW(),
-              payment_expires_at = NULL,
-              order_status = 'Processing'
-        WHERE id = ?`,
-      [paymentStatus, expected, providerPaymentId, order.id]
-    );
-    await connectionQuery(
-      connection,
-      `INSERT IGNORE INTO payment_transactions
-        (order_id, provider, provider_order_id, provider_payment_id, event_type, status, amount, payload_json)
-       VALUES (?, 'Razorpay', ?, ?, ?, 'Paid', ?, ?)`,
-      [
-        order.id,
-        providerOrderId,
-        providerPaymentId,
-        eventType,
-        expected,
-        JSON.stringify(payload || {}),
-      ]
-    );
-    await calculateOrderCommission(order.id, connection);
+    await calculateOrderCommission(result.order.id, connection);
     await commit(connection);
-    const updatedRows = await dbQuery("SELECT * FROM orders WHERE id = ?", [order.id]);
-    await notifyOrder(updatedRows[0]);
-    if (cleanString(updatedRows[0]?.customer_email)) {
+    committed = true;
+    const updatedRows = await dbQuery("SELECT * FROM orders WHERE id = ?", [result.order.id]);
+    if (result.plan.notifyFulfilment) await notifyOrder(updatedRows[0]);
+    if (!result.plan.preserveFulfilment && cleanString(updatedRows[0]?.customer_email)) {
       void sendPaymentSuccessEmail(updatedRows[0]).catch((error) => {
         console.error(`Payment email failed for ${updatedRows[0].order_number}:`, error.message);
       });
     }
     return updatedRows[0];
   } catch (error) {
-    await rollback(connection);
+    if (!committed) await rollback(connection);
     throw error;
   } finally {
     connection.release();
@@ -604,17 +587,49 @@ export async function razorpayWebhook(req, res) {
        VALUES ('Razorpay', ?, ?, ?)`,
       [eventId, cleanString(event.event), rawBody.toString("utf8")]
     );
-    if (!result.affectedRows) return res.json({ received: true, duplicate: true });
+    if (!result.affectedRows) {
+      const existing = await dbQuery(
+        `SELECT id, event_id, status, payload_json
+           FROM payment_webhook_events
+          WHERE provider = 'Razorpay' AND event_id = ?
+          LIMIT 1`,
+        [eventId]
+      );
+      const stored = existing[0];
+      if (!stored || webhookEventDecision(stored.status) === "duplicate") {
+        return res.json({ received: true, duplicate: true });
+      }
+      const outcome = await recoverWebhookEvent(stored, {
+        fetchPayment: (paymentId) => callRazorpay(`/payments/${encodeURIComponent(paymentId)}`),
+        finalize: finalizePayment,
+        mark: async (target, status, errorMessage) => {
+          await dbQuery(
+            `UPDATE payment_webhook_events
+                SET status = ?, error_message = ?, processed_at = NOW()
+              WHERE id = ? AND status IN ('Failed', 'Received')`,
+            [status, errorMessage, target.id]
+          );
+        },
+      });
+      if (outcome.outcome === "unverified" || outcome.outcome === "failed" || outcome.outcome === "invalid") {
+        return res.status(409).json({ received: true, reconciled: false, outcome: outcome.outcome });
+      }
+      return res.json({ received: true, reconciled: true, outcome: outcome.outcome });
+    }
 
     const payment = event.payload?.payment?.entity;
     if (["payment.captured", "order.paid"].includes(event.event) && payment) {
-      await finalizePayment({
-        providerOrderId: payment.order_id,
-        providerPaymentId: payment.id,
-        amount: Number(payment.amount || 0) / 100,
-        payload: event,
-        eventType: event.event,
-      });
+      try {
+        await finalizePayment({
+          providerOrderId: payment.order_id,
+          providerPaymentId: payment.id,
+          amount: Number(payment.amount || 0) / 100,
+          payload: event,
+          eventType: event.event,
+        });
+      } catch (error) {
+        if (error.code !== "PAYMENT_RECONCILIATION") throw error;
+      }
       await dbQuery(
         `UPDATE payment_webhook_events
             SET status = 'Processed', processed_at = NOW()
@@ -641,6 +656,43 @@ export async function razorpayWebhook(req, res) {
   }
 }
 
+export async function reconcileAdminPaymentWebhooks(req, res) {
+  const role = String(req.admin?.role || "").trim().toLowerCase();
+  if (role !== "super admin") {
+    return res.status(403).json({ message: "Only a Super Admin can reconcile payments" });
+  }
+  try {
+    const results = await reconcileStoredWebhookEvents({
+      query: dbQuery,
+      fetchPayment: (paymentId) => callRazorpay(`/payments/${encodeURIComponent(paymentId)}`),
+      finalize: finalizePayment,
+    });
+    res.json({ results });
+  } catch (error) {
+    res.status(500).json({ message: error.message || "Payment reconciliation failed" });
+  }
+}
+
+export async function reconcileAdminCapturedPayments(req, res) {
+  const role = String(req.admin?.role || "").trim().toLowerCase();
+  if (role !== "super admin") {
+    return res.status(403).json({ message: "Only a Super Admin can reconcile payments" });
+  }
+  const paymentIds = Array.isArray(req.body?.paymentIds) ? req.body.paymentIds : [];
+  if (!paymentIds.length || paymentIds.length > 100) {
+    return res.status(400).json({ message: "Provide between 1 and 100 Razorpay payment ids" });
+  }
+  try {
+    const results = await reconcileCapturedProviderPayments(paymentIds, {
+      fetchPayment: (paymentId) => callRazorpay(`/payments/${encodeURIComponent(paymentId)}`),
+      finalize: finalizePayment,
+    });
+    res.json({ results });
+  } catch (error) {
+    res.status(500).json({ message: error.message || "Payment reconciliation failed" });
+  }
+}
+
 export async function getPaymentStatus(req, res) {
   const orderNumber = cleanString(req.params.orderNumber);
   const userId = Number(req.customer?.id || 0);
@@ -656,7 +708,8 @@ export async function getPaymentStatus(req, res) {
             (? > 0 AND user_id = ?)
             OR (
               ? = 0
-              AND (? = '' OR customer_email = ? OR customer_phone = ?)
+              AND ? <> ''
+              AND (customer_email = ? OR customer_phone = ?)
             )
           )
         LIMIT 1`,
@@ -729,20 +782,7 @@ export async function previewPaymentEligibility(req, res) {
     }
     const [settings] = await dbQuery("SELECT * FROM payment_settings WHERE id = 1");
     const customer = req.body?.customer || {};
-    const address = [customer.streetAddress || customer.address, customer.city, customer.state, customer.zipCode || customer.pin]
-      .filter(Boolean)
-      .join(", ");
     const pin = customer.zipCode || customer.pin || "";
-    const mode = normalizeEligibilityMode(settings?.eligibility_mode);
-    const distance = shouldMeasureRoadDistance(mode) && address
-      ? await measureRoadDistance({
-        street: customer.streetAddress || customer.address || "",
-        city: customer.city || "",
-        state: customer.state || "",
-        pin,
-        address,
-      })
-      : { verified: false, meters: null, kilometers: null, reason: "" };
     const plan = buildPaymentPlan({
       lines: items.map((item) => ({
         productId: item.productId,
@@ -751,7 +791,6 @@ export async function previewPaymentEligibility(req, res) {
         lineTotal: item.lineTotal,
       })),
       settings: settings || {},
-      distance,
       pin,
       razorpayConfigured: Boolean(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET),
       deliveryMethod: req.body?.deliveryMethod === "Porter" ? "Porter" : "Standard",
@@ -780,6 +819,11 @@ export async function expirePendingPayments() {
   );
   for (const row of rows) {
     await cancelPendingOrder(Number(row.id), "Payment hold expired");
+  }
+  if (String(process.env.PAYMENT_REMINDER_ENABLED || "").toLowerCase() === "true") {
+    await sendIncompletePaymentReminders().catch((error) => {
+      console.error("Incomplete payment reminder failed:", error.message);
+    });
   }
   return rows.length;
 }

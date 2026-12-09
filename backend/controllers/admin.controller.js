@@ -4,6 +4,20 @@ import crypto from "crypto";
 import jwt from "jsonwebtoken";
 import { sendEmailOtp } from "../services/email.service.js";
 import { sendOtpSms } from "../services/sms.service.js";
+import { confirmedOrderPredicate } from "../services/payment-policy.js";
+
+function orderLifecycleWhere(value) {
+  const lifecycle = String(value || "confirmed").trim().toLowerCase();
+  if (lifecycle === "pending") {
+    return `NOT (${confirmedOrderPredicate("o")}) AND o.order_status NOT IN ('Cancelled', 'Failed', 'Payment Failed')`;
+  }
+  if (lifecycle === "cancelled") return "o.order_status = 'Cancelled'";
+  if (lifecycle === "failed") {
+    return "(o.order_status IN ('Failed', 'Payment Failed') OR o.payment_status = 'Failed')";
+  }
+  if (lifecycle === "all") return "1=1";
+  return confirmedOrderPredicate("o");
+}
 
 import {
   getMockAdminProfile,
@@ -741,6 +755,7 @@ export async function getAdminDashboard(
     const orders = await dbQuery(`
         SELECT *
         FROM orders
+        WHERE ${confirmedOrderPredicate()}
       `).catch((error) => {
         if (!missingOrdersStoreError(error)) throw error;
         return null;
@@ -798,9 +813,15 @@ export async function getAdminDashboard(
     const totalRevenue = ordersAvailable
       ? orders.reduce((sum, order) => sum + Number(order.total_amount || 0), 0)
       : null;
+    const amountReceived = ordersAvailable
+      ? orders.reduce((sum, order) => sum + Number(order.amount_paid || 0), 0)
+      : null;
+    const outstandingCod = ordersAvailable
+      ? orders.reduce((sum, order) => sum + Number(order.cod_due || 0), 0)
+      : null;
 
     const pendingOrders = ordersAvailable
-      ? orders.filter((order) => order.order_status === "Pending").length
+      ? orders.filter((order) => ["Processing", "Pending"].includes(order.order_status)).length
       : null;
 
     const premiumProducts =
@@ -854,11 +875,29 @@ export async function getAdminDashboard(
         pendingOrders,
 
         totalRevenue,
+        amountReceived,
+        outstandingCod,
 
         catalogValue,
 
         premiumProducts,
       },
+
+      recentConfirmedOrders: ordersAvailable
+        ? orders
+            .slice()
+            .sort((left, right) => new Date(right.created_at) - new Date(left.created_at))
+            .slice(0, 5)
+            .map((order) => ({
+              id: order.id,
+              orderNumber: order.order_number,
+              sequentialOrderNo: order.sequential_order_no
+                ? String(order.sequential_order_no).padStart(2, "0")
+                : "",
+              customer: order.customer_name || "Guest Customer",
+              total: Number(order.total_amount) || 0,
+            }))
+        : [],
 
       recentProducts:
         recentProducts.map(
@@ -936,7 +975,7 @@ export async function getAdminDashboard(
 /* ORDERS */
 
 export async function getAdminOrders(
-  _req,
+  req,
   res
 ) {
   try {
@@ -944,6 +983,7 @@ export async function getAdminOrders(
       SELECT 
         o.id,
         o.order_number,
+        CAST(o.sequential_order_no AS CHAR) AS sequential_order_no,
         o.total_amount,
         o.payment_method,
         o.payment_status,
@@ -972,9 +1012,12 @@ export async function getAdminOrders(
       LEFT JOIN products p
       ON oi.product_id = p.id
 
+      WHERE ${orderLifecycleWhere(req.query?.lifecycle)}
+
       GROUP BY
         o.id,
         o.order_number,
+        o.sequential_order_no,
         o.total_amount,
         o.payment_method,
         o.payment_status,
@@ -1000,6 +1043,10 @@ export async function getAdminOrders(
           orderId:
             order.order_number ||
             `ORD-${order.id}`,
+          orderNumber: order.order_number || "",
+          sequentialOrderNo: order.sequential_order_no
+            ? String(order.sequential_order_no).padStart(2, "0")
+            : "",
 
           customer:
             order.customer_name ||
@@ -1059,6 +1106,8 @@ export async function getAdminOrders(
           order.amount,
         0
       );
+    const amountReceived = formattedOrders.reduce((sum, order) => sum + order.amountPaid, 0);
+    const outstandingCod = formattedOrders.reduce((sum, order) => sum + order.codDue, 0);
 
     const deliveredCount =
       formattedOrders.filter(
@@ -1081,6 +1130,8 @@ export async function getAdminOrders(
     res.json({
       metrics: {
         totalRevenue,
+        amountReceived,
+        outstandingCod,
 
         activeOrders:
           activeCount,

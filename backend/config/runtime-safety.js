@@ -65,7 +65,8 @@ export function startupJobsEnabled(env = process.env) {
 }
 
 export function listenHost(env = process.env) {
-  return isIsolatedTest(env) ? "127.0.0.1" : null;
+  if (isIsolatedTest(env) || token(env.NODE_ENV) === "development") return "127.0.0.1";
+  return null;
 }
 
 export function productionDatabaseFailures(env = process.env) {

@@ -8,6 +8,15 @@ import { uploadBufferToSpaces } from "../services/media-storage.service.js";
 import { copyRemoteImageToSpaces } from "../services/remote-media.service.js";
 import { replaceProductVariants } from "../services/variant.service.js";
 import { sendOrderConfirmationSms } from "../services/sms.service.js";
+import {
+  beginTransaction,
+  commit,
+  connectionQuery,
+  getConnection,
+  rollback,
+} from "../services/commerce.service.js";
+import { allocateCustomerOrderNumber, withOrderTransaction } from "../services/order-number.service.js";
+import { isApprovedLocalMediaPath } from "../services/remote-image-policy.js";
 import { ensureProductSlug } from "../services/seo.service.js";
 import {
   releaseEligibleCommissions,
@@ -21,10 +30,13 @@ import {
   resolveImportBrand,
   resolveImportCategory,
   resolveImportProduct,
-  stockColumnsFromRows,
+  summarizeStockColumn,
+  planShippingUpdate,
   strictImportId,
 } from "../services/product-import.js";
+import { expectedPreviewRow, lockProductImportState, signImportPreview, writeGuardedImportRow } from "../services/import-preview-guard.js";
 import { additionalTaxTotal, splitInvoiceTax } from "../services/invoice-tax-display.js";
+import { confirmedOrderPredicate } from "../services/payment-policy.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const INVOICE_LOGO_PATH = path.join(__dirname, "..", "assets", "golden-creation-official-logo.png");
@@ -201,10 +213,6 @@ function slugify(value) {
 
 function toMoney(value) {
   return Number(Number(value || 0).toFixed(2));
-}
-
-function createOrderNumber() {
-  return `LM-${Date.now().toString().slice(-8)}`;
 }
 
 function createBillNumber() {
@@ -560,8 +568,21 @@ function inferExtensionFromContentType(contentType) {
 
 async function importRemoteImage(imageUrl, productSlug, results, rowNumber) {
   const url = cleanString(imageUrl);
-  if (!/^https?:\/\//i.test(url)) {
+  if (!url) return "";
+    if (url.startsWith("/")) {
+    if (!isApprovedLocalMediaPath(url)) {
+      results.errors.push(`Row ${rowNumber}: image path is not an approved local media path`);
+      return "";
+    }
+    if (!/\.(png|jpe?g|webp|gif)$/i.test(url)) {
+      results.errors.push(`Row ${rowNumber}: image file must be PNG, JPG, WEBP, or GIF`);
+      return "";
+    }
     return url;
+  }
+  if (!/^https?:\/\//i.test(url)) {
+    results.errors.push(`Row ${rowNumber}: image URL is not allowed`);
+    return "";
   }
 
   try {
@@ -574,8 +595,48 @@ async function importRemoteImage(imageUrl, productSlug, results, rowNumber) {
     return importedUrl;
   } catch (error) {
     results.errors.push(`Row ${rowNumber}: image import failed (${error.message})`);
-    return url;
+    return "";
   }
+}
+
+async function mergeImportedProductImages(productId, images = []) {
+  const existing = await dbQuery(
+    "SELECT image_url, sort_order FROM product_images WHERE product_id = ?",
+    [productId]
+  );
+  const seen = new Set(existing.map((row) => row.image_url));
+  let nextOrder = existing.reduce((max, row) => Math.max(max, Number(row.sort_order) || 0), 0);
+
+  for (const image of images) {
+    if (!image.url || seen.has(image.url)) continue;
+    seen.add(image.url);
+    nextOrder += 1;
+    await dbQuery(
+      `INSERT INTO product_images
+        (product_id, image_url, alt_text, title_text, caption, description, seo_filename, sort_order)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        productId,
+        image.url,
+        image.altText || null,
+        image.titleText || image.altText || null,
+        image.caption || null,
+        image.description || null,
+        image.seoFilename || null,
+        image.sortOrder || nextOrder,
+      ]
+    );
+  }
+}
+
+function splitImageList(value) {
+  return cleanString(value).split(/\s+\|\s+/).map((item) => item.trim()).filter(Boolean);
+}
+
+function acceptableImageReference(url) {
+  if (String(url || "").includes("@")) return false;
+  if (url.startsWith("/")) return isApprovedLocalMediaPath(url);
+  return /^https?:\/\//i.test(url);
 }
 
 async function syncProductImages(productId, images = []) {
@@ -1101,6 +1162,9 @@ export async function createAdminCategory(req, res) {
       },
     });
   } catch (error) {
+    if (error?.code === "ER_DUP_ENTRY") {
+      return res.status(409).json({ message: "A category with this name already exists" });
+    }
     moduleResponse(res, error, "Failed to create category");
   }
 }
@@ -1168,6 +1232,18 @@ export async function deleteAdminCategory(req, res) {
       return res.status(404).json({ message: "Category was not found" });
     }
 
+    const childRows = await dbQuery("SELECT COUNT(*) AS total FROM categories WHERE parent_id = ?", [id]);
+    const productRows = await dbQuery("SELECT COUNT(*) AS total FROM products WHERE category_id = ?", [id]);
+    const childCount = Number(childRows[0]?.total || 0);
+    const productCount = Number(productRows[0]?.total || 0);
+    if (childCount || productCount) {
+      return res.status(409).json({
+        message: "This category cannot be deleted while subcategories or products still use it",
+        childCount,
+        productCount,
+      });
+    }
+
     await dbQuery("UPDATE categories SET parent_id = ? WHERE parent_id = ?", [category.parent_id || null, id]);
     await dbQuery("UPDATE products SET category_id = NULL WHERE category_id = ?", [id]);
     await dbQuery("DELETE FROM category_tax_rules WHERE category_id = ?", [id]);
@@ -1195,11 +1271,14 @@ export async function importAdminProducts(req, res) {
     imagesUploaded: 0,
     errors: [],
     preview: [],
+    previewToken: "",
   };
+  const previewBaselines = [];
 
   try {
     const productGroups = new Map();
     const seenSkus = new Set();
+    const seenSerials = new Set();
 
     for (const [index, row] of rows.entries()) {
       const rowNumber = index + 2;
@@ -1227,12 +1306,14 @@ export async function importAdminProducts(req, res) {
       const name = importValue(firstRow, ["Title", "Name", "name", "product_name", "ProductName"]);
       const firstSku = importValue(firstRow, ["Variant SKU", "sku", "SKU"]);
       const variantSkus = group.rows.map(({ row }) => importValue(row, ["Variant SKU", "variant_sku", "sku", "SKU"]));
+      const serial = importValue(firstRow, ["Serial Number", "Product Serial", "Serial", "serial_number", "Barcode"]);
       const hasPriceData = hasImportValue(firstRow, ["Variant Price", "price", "Price"]);
       const price = importNumber(firstRow, ["Variant Price", "price", "Price"], 0);
       const productResult = await resolveImportProduct(dbQuery, {
         productId: productIdFromSheet,
         sku: firstSku,
         variantSkus,
+        serial,
         name,
       });
       const categoryResult = await resolveImportCategory(dbQuery, firstRow);
@@ -1247,9 +1328,18 @@ export async function importAdminProducts(req, res) {
         .map((sku) => cleanString(sku).toLowerCase())
         .find((sku) => sku && seenSkus.has(sku));
 
+      const serialKey = cleanString(serial).toLowerCase();
       if (repeatedSku) problems.push(`duplicate SKU ${repeatedSku} inside this product`);
       if (seenSku) problems.push(`duplicate SKU ${seenSku} in this import`);
+      if (serialKey && seenSerials.has(serialKey)) problems.push(`duplicate serial number ${serial} in this import`);
+      const busyStock = summarizeStockColumn(group.rows.map(({ row }) => row), ["Busy Stock", "busy_stock", "busyStock", "Website Stock", "website_stock", "websiteStock", "Variant Inventory Qty", "variant_stock", "stock_quantity", "stock", "Stock"], "Busy Stock");
+      const warehouseStock = summarizeStockColumn(group.rows.map(({ row }) => row), ["Warehouse Stock", "warehouse_stock", "warehouseStock"], "Warehouse Stock");
+      const shopStockColumn = summarizeStockColumn(group.rows.map(({ row }) => row), ["Shop Stock", "Store Stock", "shop_stock", "store_stock", "shopStock", "storeStock"], "Shop Stock");
+      if (busyStock.error) problems.push(busyStock.error);
+      if (warehouseStock.error) problems.push(warehouseStock.error);
+      if (shopStockColumn.error) problems.push(shopStockColumn.error);
       if (productResult.error) problems.push(productResult.error);
+      for (const { row } of group.rows) problems.push(...planShippingUpdate(row, existingProduct).problems);
       if (categoryResult.error) problems.push(categoryResult.error);
       if (brandResult.error) problems.push(brandResult.error);
       if (!existingProduct && !productResult.error) {
@@ -1269,6 +1359,7 @@ export async function importAdminProducts(req, res) {
         const key = cleanString(sku).toLowerCase();
         if (key) seenSkus.add(key);
       });
+      if (serialKey) seenSerials.add(serialKey);
 
       const category = categoryResult.blank ? null : categoryResult;
       const categorySource = Boolean(category);
@@ -1278,31 +1369,42 @@ export async function importAdminProducts(req, res) {
       const brandId = brandResult.id || existingProduct?.brand_id || null;
       const variants = [];
       const imageSources = [];
-      const productDimensions = buildDimensions(firstRow);
-      const productWeight = importNumber(firstRow, ["Variant Grams", "weight", "Weight"], 0) || null;
-      const productWeightUnit = importValue(firstRow, ["Variant Weight Unit", "weight_unit", "Weight Unit"], productWeight ? "g" : "");
+      const shippingPlan = planShippingUpdate(firstRow, existingProduct);
+      const productDimensions = shippingPlan.dimensions;
+      const productWeight = shippingPlan.hasWeight ? shippingPlan.weight : null;
+      const productWeightUnit = shippingPlan.hasUnit ? shippingPlan.weightUnit : "";
       const productBarcode = importValue(firstRow, ["Variant Barcode", "barcode", "Barcode"]);
       const productSpecifications = buildImportSpecifications(firstRow, category?.path || []);
-      const hasImageData = hasImportValueInRows(group.rows, ["Image Src", "image", "Image", "Variant Image"]);
+      const hasImageData = hasImportValueInRows(group.rows, [
+        "Image Src",
+        "image",
+        "Image",
+        "Variant Image",
+        "Gallery Images",
+        "gallery_images",
+      ]);
       const hasDescriptionData = hasImportValue(firstRow, ["Body (HTML)", "description", "Description"]);
-      const hasWeightData = hasImportValue(firstRow, ["Variant Grams", "weight", "Weight"]);
+      const hasWeightData = hasImportValue(firstRow, ["Variant Grams", "weight", "Weight", "Product Weight (g)"]);
       const hasWeightUnitData = hasImportValue(firstRow, ["Variant Weight Unit", "weight_unit", "Weight Unit"]);
       const hasBarcodeData = hasImportValue(firstRow, ["Variant Barcode", "barcode", "Barcode"]);
       const hasDimensionData = hasImportValue(firstRow, [
         "LENGTH (product.metafields.custom.length)",
         "Length",
         "Product Length",
+        "Product Length (cm)",
         "length",
         "WIDTH (product.metafields.custom.width)",
         "Breadth",
         "Width",
         "Product Breadth",
         "Product Width",
+        "Product Width (cm)",
         "breadth",
         "width",
         "HEIGHT (product.metafields.custom.height)",
         "Height",
         "Product Height",
+        "Product Height (cm)",
         "height",
       ]);
       const hasSpecificationData = hasImportValue(firstRow, [
@@ -1314,16 +1416,115 @@ export async function importAdminProducts(req, res) {
         "Color (product.metafields.shopify.color-pattern)",
         "Pen type (product.metafields.shopify.pen-type)",
       ]);
-      const stockColumns = stockColumnsFromRows(group.rows.map(({ row }) => row));
-      const hasStockData = stockColumns.busy;
-      const hasWarehouseStockData = stockColumns.warehouse;
-      const hasShopStockData = stockColumns.shop;
+      const hasStockData = busyStock.value !== null;
+      const hasWarehouseStockData = warehouseStock.value !== null;
+      const hasShopStockData = shopStockColumn.value !== null;
       const hasStatusData = hasImportValue(firstRow, ["Status", "Published"]);
       const hasReorderData = hasImportValue(firstRow, ["Reorder Level", "reorder_level", "ReorderLevel"]);
+      const nextStock = hasStockData ? busyStock.value : null;
+      const nextShopStock = hasShopStockData ? shopStockColumn.value : null;
+      let observedPrice = null;
+      let observedStock = null;
+      let observedShop = null;
+      let observedRevision = null;
+      if (existingProduct) {
+        const current = await dbQuery("SELECT price, stock_quantity, updated_at FROM products WHERE id = ? LIMIT 1", [existingProduct.id]);
+        observedPrice = Number(current[0]?.price || 0);
+        observedStock = Number(current[0]?.stock_quantity || 0);
+        observedRevision = current[0]?.updated_at ? String(current[0].updated_at) : null;
+      }
+      if (existingProduct && hasShopStockData) {
+        const current = await dbQuery("SELECT stock_on_hand FROM product_stock_counts WHERE product_id = ? AND bucket = 'shop' LIMIT 1", [existingProduct.id]);
+        observedShop = current[0] ? Number(current[0].stock_on_hand) : 0;
+      }
+      const baseline = {
+        row: firstRowNumber,
+        sku: firstSku || existingProduct?.sku || "",
+        productId: existingProduct?.id || null,
+        create: !existingProduct,
+        revision: observedRevision,
+        price: hasPriceData ? observedPrice : null,
+        stock: hasStockData ? observedStock : null,
+        shopStock: hasShopStockData ? observedShop : null,
+        nextPrice: hasPriceData ? resolvedPrice : null,
+        nextStock,
+        nextShopStock,
+      };
+      previewBaselines.push(baseline);
+      let guardedProductId = null;
+      let guardedPrice = false;
+      let guardedStock = false;
+      let guardedShop = false;
+      if (!dryRun) {
+        try {
+          const decision = expectedPreviewRow(req.body?.previewToken, {
+            row: baseline.row,
+            productId: baseline.productId,
+            sku: baseline.sku,
+            adminId: req.admin?.id,
+            importType: "catalog",
+            nextPrice: baseline.nextPrice,
+            nextStock: baseline.nextStock,
+            nextShopStock: baseline.nextShopStock,
+          });
+          if (decision.error) {
+            results.skipped += 1;
+            results.errors.push({ row: firstRowNumber, message: decision.error });
+            continue;
+          }
+          const guarded = await writeGuardedImportRow({
+            expected: decision.expected,
+            actualQuery: (connection) => lockProductImportState(connection, { productId: baseline.productId, sku: baseline.sku, create: baseline.create }),
+            write: async (connection) => {
+              if (!baseline.create) {
+                if (hasPriceData) await connectionQuery(connection, "UPDATE products SET price = ? WHERE id = ?", [resolvedPrice, existingProduct.id]);
+                if (hasStockData) await connectionQuery(connection, "UPDATE products SET stock_quantity = ? WHERE id = ?", [nextStock, existingProduct.id]);
+                if (hasShopStockData) {
+                  await connectionQuery(
+                    connection,
+                    `INSERT INTO product_stock_counts (product_id, bucket, stock_on_hand, reserved_stock, reorder_level)
+                     VALUES (?, 'shop', ?, 0, 0)
+                     ON DUPLICATE KEY UPDATE stock_on_hand = VALUES(stock_on_hand)`,
+                    [existingProduct.id, nextShopStock]
+                  );
+                }
+                await connectionQuery(connection, "UPDATE products SET updated_at = DATE_ADD(GREATEST(COALESCE(updated_at, CURRENT_TIMESTAMP), CURRENT_TIMESTAMP), INTERVAL 1 SECOND) WHERE id = ?", [existingProduct.id]);
+                return {};
+              }
+              const inserted = await connectionQuery(
+                connection,
+                `INSERT INTO products (sku, name, description, price, category_id, brand_id, stock_quantity, status)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+                [firstSku || handle || null, resolvedName, description || null, resolvedPrice, categoryId, brandId, hasStockData ? nextStock : 0, normalizeProductStatus(importValue(firstRow, ["Status", "Published"], "Active"))]
+              );
+              return { productId: inserted.insertId };
+            },
+          });
+          if (!guarded.ok) {
+            results.skipped += 1;
+            results.errors.push({ row: firstRowNumber, message: guarded.message });
+            continue;
+          }
+          guardedPrice = hasPriceData && !baseline.create;
+          guardedStock = hasStockData && !baseline.create;
+          guardedShop = hasShopStockData && !baseline.create;
+          guardedProductId = guarded.result?.productId || null;
+        } catch (error) {
+          if (error.statusCode === 409) {
+            results.skipped += 1;
+            results.errors.push({ row: firstRowNumber, message: error.message });
+            continue;
+          }
+          throw error;
+        }
+      }
 
+      const importRowChanges = hasPriceData || hasStockData || hasWarehouseStockData || hasShopStockData || Boolean(name) || categorySource || Boolean(brandName) || hasStatusData || hasReorderData || hasDescriptionData || hasImageData || hasBarcodeData || hasWeightData || hasWeightUnitData || hasDimensionData || hasSpecificationData;
       if (dryRun) {
-        if (existingProduct) results.updated += 1;
-        else results.created += 1;
+        if (existingProduct) {
+          if (importRowChanges) results.updated += 1;
+          else results.skipped += 1;
+        } else results.created += 1;
         results.preview.push({
           row: firstRowNumber,
           action: existingProduct ? "update" : "create",
@@ -1343,24 +1544,54 @@ export async function importAdminProducts(req, res) {
       }
 
       for (const { row, rowNumber } of group.rows) {
-        const imageSrc = importValue(row, ["Image Src", "image", "Image"]);
+        const imageParts = splitImageList(importValue(row, ["Image Src", "image", "Image"]));
+        const galleryUrls = splitImageList(importValue(row, ["Gallery Images", "gallery_images"]));
+        const galleryAlts = splitImageList(importValue(row, ["Gallery Image Alt Text", "gallery_image_alt_text"]));
+        const galleryTitles = splitImageList(importValue(row, ["Gallery Image Title", "gallery_image_title"]));
+        const galleryCaptions = splitImageList(importValue(row, ["Gallery Image Caption", "gallery_image_caption"]));
+        const galleryDescriptions = splitImageList(importValue(row, ["Gallery Image Description", "gallery_image_description"]));
+        const galleryFilenames = splitImageList(importValue(row, ["Gallery SEO Filename", "gallery_seo_filename"]));
         const variantImage = importValue(row, ["Variant Image"]);
-        const resolvedImage = await importRemoteImage(
-          variantImage || imageSrc,
-          slugify(handle || resolvedName),
-          results,
-          rowNumber
-        );
-
-        if (resolvedImage) {
+        const queueImage = async (rawUrl, metadata, position) => {
+          const url = cleanString(rawUrl);
+          if (!url) return "";
+          if (!acceptableImageReference(url)) {
+            results.errors.push({ row: rowNumber, message: `Unsupported image URL: ${url}` });
+            return "";
+          }
+          const resolvedImage = await importRemoteImage(url, slugify(handle || resolvedName), results, rowNumber);
+          if (!resolvedImage) return "";
           imageSources.push({
             url: resolvedImage,
-            altText: importValue(row, ["Image Alt Text", "image_alt_text", "alt_text"]) || resolvedName,
-            titleText: importValue(row, ["Image Title", "image_title", "title_text"]) || "",
-            caption: importValue(row, ["Image Caption", "image_caption"]) || "",
-            description: importValue(row, ["Image Description", "image_description"]) || "",
-            sortOrder: importNumber(row, ["Image Position", "image_position"], imageSources.length + 1) || imageSources.length + 1,
+            altText: metadata.altText || resolvedName,
+            titleText: metadata.titleText || "",
+            caption: metadata.caption || "",
+            description: metadata.description || "",
+            seoFilename: metadata.seoFilename || "",
+            sortOrder: position,
           });
+          return resolvedImage;
+        };
+        let resolvedImage = "";
+        for (const [index, url] of imageParts.entries()) {
+          const saved = await queueImage(url, {
+            altText: importValue(row, ["Image Alt Text", "image_alt_text", "alt_text"]) || resolvedName,
+          }, importNumber(row, ["Image Position", "image_position"], imageSources.length + 1) || index + 1);
+          if (!resolvedImage) resolvedImage = saved;
+        }
+        for (const [index, url] of galleryUrls.entries()) {
+          await queueImage(url, {
+            altText: galleryAlts[index] || resolvedName,
+            titleText: galleryTitles[index] || "",
+            caption: galleryCaptions[index] || "",
+            description: galleryDescriptions[index] || "",
+            seoFilename: galleryFilenames[index] || "",
+          }, imageSources.length + 1);
+        }
+        if (variantImage && acceptableImageReference(variantImage)) {
+          resolvedImage = await importRemoteImage(variantImage, slugify(handle || resolvedName), results, rowNumber) || resolvedImage;
+        } else if (variantImage) {
+          results.errors.push({ row: rowNumber, message: `Unsupported image URL: ${variantImage}` });
         }
 
         const variantSku =
@@ -1368,9 +1599,10 @@ export async function importAdminProducts(req, res) {
           `${slugify(handle || resolvedName).toUpperCase()}-${String(variants.length + 1).padStart(2, "0")}`;
         const variantPrice = importNumber(row, ["Variant Price", "variant_price", "price", "Price"], resolvedPrice);
         const variantOptions = variantOptionsFromRow(row);
-        const variantDimensions = buildDimensions(row) || productDimensions;
-        const variantWeight = importNumber(row, ["Variant Grams", "weight", "Weight"], 0) || null;
-        const variantWeightUnit = importValue(row, ["Variant Weight Unit", "weight_unit", "Weight Unit"], variantWeight ? "g" : "");
+        const variantPlan = planShippingUpdate(row, {});
+        const variantDimensions = variantPlan.dimensions || productDimensions;
+        const variantWeight = variantPlan.hasWeight ? variantPlan.weight : null;
+        const variantWeightUnit = variantPlan.hasUnit ? variantPlan.weightUnit : "";
 
         variants.push({
           sku: variantSku,
@@ -1391,7 +1623,7 @@ export async function importAdminProducts(req, res) {
         });
       }
 
-      const image = imageSources[0]?.url || "";
+      const image = variants.find((variant) => variant.image)?.image || "";
       const stockQuantity = variants.reduce((total, variant) => total + Number(variant.stock || 0), 0);
       const reorderLevel = importNumber(firstRow, ["Reorder Level", "reorder_level", "ReorderLevel"], 0);
       const status = normalizeProductStatus(importValue(firstRow, ["Status", "Published"], "Active"));
@@ -1410,24 +1642,27 @@ export async function importAdminProducts(req, res) {
         const updateFields = {
           ...(firstSku ? { sku: firstSku } : {}),
           ...(name ? { name } : {}),
-          ...(hasPriceData ? { price: resolvedPrice } : {}),
+          ...(hasPriceData && !guardedPrice ? { price: resolvedPrice } : {}),
           ...(categorySource ? { category_id: categoryId } : {}),
           ...(brandName ? { brand_id: brandId } : {}),
-          ...(hasStockData ? { stock_quantity: stockQuantity } : {}),
+          ...(hasStockData && !guardedStock ? { stock_quantity: stockQuantity } : {}),
           ...(hasReorderData ? { reorder_level: reorderLevel } : {}),
           ...(hasStatusData ? { status } : {}),
           ...(hasBarcodeData ? { barcode: productBarcode || null } : {}),
-          ...(hasWeightData ? { weight: productWeight } : {}),
-          ...(hasWeightUnitData ? { weight_unit: productWeightUnit || null } : {}),
-          ...(hasDimensionData ? { dimensions: productDimensions ? JSON.stringify(productDimensions) : null } : {}),
+          ...(shippingPlan.hasWeight ? { weight: shippingPlan.weight } : {}),
+          ...(shippingPlan.hasUnit ? { weight_unit: shippingPlan.weightUnit } : {}),
+          ...(shippingPlan.hasDimensions ? { dimensions: JSON.stringify(shippingPlan.dimensions) } : {}),
           ...(hasSpecificationData ? { specifications: productSpecifications ? JSON.stringify(productSpecifications) : null } : {}),
         };
         if (hasDescriptionData) updateFields.description = description || null;
-        if (hasImageData) updateFields.image = image || null;
+        if (hasImageData && image) updateFields.image = image;
         productChanged = await updateProductChangedFields(productId, updateFields);
         if (productChanged) {
           results.updated += 1;
         }
+      } else if (guardedProductId) {
+        productId = guardedProductId;
+        results.created += 1;
       } else {
         const insertResult = await dbQuery(
           `
@@ -1462,8 +1697,36 @@ export async function importAdminProducts(req, res) {
         results.created += 1;
       }
 
-      if (productId && hasImageData) {
-        await syncProductImages(productId, imageSources);
+      if (productId && !productWasExisting && image) {
+        await updateProductChangedFields(productId, { image });
+      }
+
+      if (productId && imageSources.length) {
+        await mergeImportedProductImages(productId, imageSources);
+      }
+
+      if (productId) {
+        const seoFields = {
+          meta_title: importValue(firstRow, ["SEO Title", "meta_title"]),
+          meta_description: importValue(firstRow, ["Meta Description", "meta_description"]),
+          search_keywords: importValue(firstRow, ["Meta Keywords", "search_keywords"]),
+          focus_keyword: importValue(firstRow, ["Focus Keyword", "focus_keyword"]),
+          seo_description: importValue(firstRow, ["SEO Description", "seo_description"]),
+          canonical_url: importValue(firstRow, ["Canonical URL", "canonical_url"]),
+          robots_directive: importValue(firstRow, ["Robots Directive", "robots_directive"]),
+          og_image: importValue(firstRow, ["OG Image", "og_image"]),
+          schema_override_json: importValue(firstRow, ["Schema Override", "schema_override_json"]),
+        };
+        const seoSlug = importValue(firstRow, ["SEO Slug", "slug"]);
+        const seoUpdates = Object.fromEntries(Object.entries(seoFields).filter(([, value]) => value));
+        if (seoSlug) seoUpdates.slug = seoSlug;
+        if (Object.keys(seoUpdates).length) {
+          try {
+            await updateProductChangedFields(productId, seoUpdates);
+          } catch (error) {
+            results.errors.push({ row: firstRowNumber, message: error.message || "SEO fields were not saved" });
+          }
+        }
       }
 
       let physicalStockChanged = false;
@@ -1473,22 +1736,51 @@ export async function importAdminProducts(req, res) {
             req,
             productId,
             "warehouse",
-            firstImportNumberInRows(group.rows, ["Warehouse Stock", "warehouse_stock", "warehouseStock"], 0),
+            warehouseStock.value,
             hasReorderData ? reorderLevel : null
           )) || physicalStockChanged;
       }
-      if (productId && hasShopStockData) {
+      if (productId && hasShopStockData && !guardedShop) {
         physicalStockChanged =
           (await setPhysicalStockFromImport(
             req,
             productId,
             "shop",
-            firstImportNumberInRows(group.rows, ["Shop Stock", "Store Stock", "shop_stock", "store_stock", "shopStock", "storeStock"], 0),
+            shopStockColumn.value,
             hasReorderData ? reorderLevel : null
           )) || physicalStockChanged;
       }
-      if (productWasExisting && physicalStockChanged && !productChanged) {
+      if (productWasExisting && !productChanged && (physicalStockChanged || guardedPrice || guardedStock || guardedShop)) {
         results.updated += 1;
+      }
+
+      if (productWasExisting && productId) {
+        for (const { row } of group.rows) {
+          const variantSku = importValue(row, ["Variant SKU", "variant_sku", "sku", "SKU"]);
+          if (!variantSku) continue;
+          const variantPlan = planShippingUpdate(row, {});
+          if (!variantPlan.hasWeight && !variantPlan.hasUnit && !variantPlan.hasDimensions) continue;
+          const matched = await dbQuery(
+            "SELECT id, dimensions FROM product_variants WHERE product_id = ? AND sku = ? LIMIT 1",
+            [productId, variantSku]
+          );
+          if (!matched[0]) continue;
+          const merged = planShippingUpdate(row, matched[0]);
+          if (merged.problems.length || (!merged.hasWeight && !merged.hasUnit && !merged.hasDimensions)) continue;
+          await dbQuery(
+            `UPDATE product_variants
+                SET weight = IF(? = 1, ?, weight),
+                    weight_unit = IF(? = 1, ?, weight_unit),
+                    dimensions = IF(? = 1, ?, dimensions)
+              WHERE id = ? AND product_id = ?`,
+            [
+              merged.hasWeight ? 1 : 0, merged.weight,
+              merged.hasUnit ? 1 : 0, merged.weightUnit,
+              merged.hasDimensions ? 1 : 0, merged.hasDimensions ? JSON.stringify(merged.dimensions) : null,
+              matched[0].id, productId,
+            ]
+          );
+        }
       }
 
       if (productId && tagNames.length) {
@@ -1543,6 +1835,7 @@ export async function importAdminProducts(req, res) {
     if (!dryRun && applied) {
       await logActivity(req, "Imported products", "Products", `${results.created} created, ${results.updated} updated, ${results.imagesUploaded} images uploaded`);
     }
+    if (dryRun) results.previewToken = signImportPreview(previewBaselines, { adminId: req.admin?.id, importType: "catalog" });
     const failed = applied === 0 && (results.skipped > 0 || results.errors.length > 0);
     res.json({
       message: dryRun
@@ -1593,13 +1886,21 @@ export async function searchAdmin(req, res) {
       ),
       dbQuery(
         `
-          SELECT id, order_number AS title, customer_name AS subtitle
+          SELECT id, order_number AS title, CAST(sequential_order_no AS CHAR) AS sequential_order_no, customer_name AS subtitle
           FROM orders
-          WHERE order_number LIKE ? OR customer_name LIKE ? OR customer_email LIKE ? OR customer_phone LIKE ?
+          WHERE (${confirmedOrderPredicate()})
+            AND (
+              order_number LIKE ?
+              OR CAST(sequential_order_no AS CHAR) LIKE ?
+              OR LPAD(CAST(sequential_order_no AS CHAR), 2, '0') LIKE ?
+              OR customer_name LIKE ?
+              OR customer_email LIKE ?
+              OR customer_phone LIKE ?
+            )
           ORDER BY created_at DESC
           LIMIT 6
         `,
-        [like, like, like, like]
+        [like, like, like, like, like, like]
       ),
       dbQuery(
         `
@@ -1853,9 +2154,12 @@ export async function getAdminCustomerDetail(req, res) {
           created_at,
           payment_method
         FROM orders
-        WHERE user_id = ?
-          OR (? <> '' AND customer_email = ?)
-          OR (? <> '' AND customer_phone = ?)
+        WHERE (${confirmedOrderPredicate()})
+          AND (
+            user_id = ?
+            OR (? <> '' AND customer_email = ?)
+            OR (? <> '' AND customer_phone = ?)
+          )
         ORDER BY created_at DESC
       `,
       [id, customer.email || "", customer.email || "", customer.phone || "", customer.phone || ""]
@@ -2015,38 +2319,37 @@ export async function createAdminOrder(req, res) {
   const phone = cleanString(customer.phone) || null;
 
   try {
-    const orderNumber = createOrderNumber();
-    const orderResult = await dbQuery(
-      `
-        INSERT INTO orders (
-          order_number, user_id, customer_name, customer_email, customer_phone,
-          street_address, city, state, zip_code, payment_method,
-          subtotal, shipping_fee, tax_amount, total_amount, order_status
-        )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `,
-      [
-        orderNumber,
-        Number(customer.userId) || null,
-        customerName,
-        email,
-        phone,
-        cleanString(customer.streetAddress) || null,
-        cleanString(customer.city) || null,
-        cleanString(customer.state) || null,
-        cleanString(customer.zipCode) || null,
-        cleanString(customer.paymentMethod || req.body?.paymentMethod) || "Cash on Delivery",
-        subtotal,
-        shippingFee,
-        taxAmount,
-        totalAmount,
-        status,
-      ]
-    );
-
-    await Promise.all(
-      normalizedItems.map((item) =>
-        dbQuery(
+    const placed = await withOrderTransaction(async (query) => {
+      const orderNumber = await allocateCustomerOrderNumber(query);
+      const orderResult = await query(
+        `
+          INSERT INTO orders (
+            order_number, user_id, customer_name, customer_email, customer_phone,
+            street_address, city, state, zip_code, payment_method,
+            subtotal, shipping_fee, tax_amount, total_amount, order_status
+          )
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `,
+        [
+          orderNumber,
+          Number(customer.userId) || null,
+          customerName,
+          email,
+          phone,
+          cleanString(customer.streetAddress) || null,
+          cleanString(customer.city) || null,
+          cleanString(customer.state) || null,
+          cleanString(customer.zipCode) || null,
+          cleanString(customer.paymentMethod || req.body?.paymentMethod) || "Cash on Delivery",
+          subtotal,
+          shippingFee,
+          taxAmount,
+          totalAmount,
+          status,
+        ]
+      );
+      for (const item of normalizedItems) {
+        await query(
           `
             INSERT INTO order_items (
               order_id,
@@ -2074,21 +2377,28 @@ export async function createAdminOrder(req, res) {
             item.price,
             item.lineTotal,
           ]
-        )
-      )
-    );
+        );
+      }
+      return { orderId: orderResult.insertId, orderNumber };
+    }, {
+      connect: getConnection,
+      begin: beginTransaction,
+      commit,
+      rollback,
+      query: connectionQuery,
+    });
 
-    await logActivity(req, "Created order", "Orders", orderNumber);
+    await logActivity(req, "Created order", "Orders", placed.orderNumber);
     queueOrderConfirmationSms({
       phone,
       customerName,
-      orderNumber,
+      orderNumber: placed.orderNumber,
       totalAmount,
     });
     res.status(201).json({
       order: {
-        id: orderResult.insertId,
-        order_number: orderNumber,
+        id: placed.orderId,
+        order_number: placed.orderNumber,
       },
     });
   } catch (error) {
@@ -2636,6 +2946,7 @@ export async function getAdminShipping(_req, res) {
     const orders = await dbQuery(`
       SELECT id, order_number, customer_name, city, state, shipping_fee, order_status, created_at
       FROM orders
+      WHERE ${confirmedOrderPredicate()}
       ORDER BY created_at DESC
       LIMIT 80
     `);
@@ -3844,6 +4155,7 @@ export async function getAdminPayments(_req, res) {
         COUNT(*) AS orders,
         COALESCE(SUM(total_amount), 0) AS revenue
       FROM orders
+      WHERE ${confirmedOrderPredicate()}
       GROUP BY COALESCE(payment_method, 'Unknown')
       ORDER BY revenue DESC
     `);
@@ -3859,7 +4171,8 @@ export async function getAdminPayments(_req, res) {
         order_status,
         created_at
       FROM orders
-      WHERE COALESCE(tax_amount, 0) > 0
+      WHERE ${confirmedOrderPredicate()}
+        AND COALESCE(tax_amount, 0) > 0
       ORDER BY created_at DESC
       LIMIT 200
     `);
@@ -3867,7 +4180,8 @@ export async function getAdminPayments(_req, res) {
       `
         SELECT COALESCE(SUM(tax_amount), 0) AS total_tax
         FROM orders
-        WHERE DATE(created_at) BETWEEN ? AND ?
+        WHERE ${confirmedOrderPredicate()}
+          AND DATE(created_at) BETWEEN ? AND ?
       `,
       [start, end]
     );
@@ -3958,7 +4272,8 @@ export async function getAdminReportsData(req, res) {
       `
         SELECT *
         FROM orders
-        WHERE DATE(created_at) BETWEEN ? AND ?
+        WHERE ${confirmedOrderPredicate()}
+          AND DATE(created_at) BETWEEN ? AND ?
         ORDER BY created_at DESC
       `,
       [range.start, range.end]
@@ -3969,10 +4284,13 @@ export async function getAdminReportsData(req, res) {
           DATE(created_at) AS date,
           COUNT(*) AS orders,
           COALESCE(SUM(total_amount), 0) AS revenue,
+          COALESCE(SUM(amount_paid), 0) AS amountReceived,
+          COALESCE(SUM(cod_due), 0) AS outstandingCod,
           COALESCE(SUM(tax_amount), 0) AS tax,
           GROUP_CONCAT(DISTINCT COALESCE(payment_method, 'Unknown') ORDER BY payment_method SEPARATOR ', ') AS paymentSplit
         FROM orders
-        WHERE DATE(created_at) BETWEEN ? AND ?
+        WHERE ${confirmedOrderPredicate()}
+          AND DATE(created_at) BETWEEN ? AND ?
         GROUP BY DATE(created_at)
         ORDER BY DATE(created_at)
       `,
@@ -3982,7 +4300,8 @@ export async function getAdminReportsData(req, res) {
       `
         SELECT COALESCE(payment_method, 'Unknown') AS label, COUNT(*) AS value, COALESCE(SUM(total_amount), 0) AS amount
         FROM orders
-        WHERE DATE(created_at) BETWEEN ? AND ?
+        WHERE ${confirmedOrderPredicate()}
+          AND DATE(created_at) BETWEEN ? AND ?
         GROUP BY COALESCE(payment_method, 'Unknown')
         ORDER BY amount DESC
       `,
@@ -3992,7 +4311,8 @@ export async function getAdminReportsData(req, res) {
       `
         SELECT COALESCE(order_status, 'Unknown') AS label, COUNT(*) AS value
         FROM orders
-        WHERE DATE(created_at) BETWEEN ? AND ?
+        WHERE ${confirmedOrderPredicate()}
+          AND DATE(created_at) BETWEEN ? AND ?
         GROUP BY COALESCE(order_status, 'Unknown')
         ORDER BY value DESC
       `,
@@ -4295,6 +4615,7 @@ export async function getAdminOrderDetail(req, res) {
         SELECT
           id,
           order_number,
+          CAST(sequential_order_no AS CHAR) AS sequential_order_no,
           user_id,
           customer_name,
           customer_email,
@@ -4314,6 +4635,12 @@ export async function getAdminOrderDetail(req, res) {
           porter_status,
           subtotal,
           shipping_fee,
+          shipping_mode,
+          estimated_courier_charge,
+          shipping_contribution,
+          shipping_coupon_discount,
+          shipping_threshold,
+          shipping_cap,
           tax_amount,
           total_amount,
           order_status,

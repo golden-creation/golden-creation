@@ -1,0 +1,18 @@
+---
+description: Fix new issues without breaking previously working Golden Creation functionality
+alwaysApply: true
+---
+
+# Regression protection
+
+Fix the requested issue without breaking previously working behavior. Read `CHANGELOG.md` and review `git status` before editing. Preserve uncommitted work, including Excel import and brand-list fixes. Do not revert or overwrite those files unless the task is about them.
+
+Make the smallest change that solves the request. Keep existing API responses, database columns, and business rules. Do not drop tests, skip assertions, or delete user work to get a green result. Do not use destructive git commands. Do not modify production data, push, deploy, or merge unless the owner explicitly approves that step.
+
+Protected behavior includes Razorpay verification and webhook recovery, Full Online, COD, and Partial COD, NCR PIN eligibility, shipping and Porter rules, cart, checkout, GST, discounts, sequential order numbers, cancellation and stock restoration, duplicate order and payment protection, navbar and Menu Management, responsive layout, product and shop Excel import (`.xls`, `.xlsx`, `.csv`, preview, confirmation, SKU and serial matching), image galleries, inventory, admin auth and audit logs, and rerunnable migrations.
+
+After a meaningful fix, run the new tests and the existing tests for the touched area. Compare them with the baseline. Before any release, run the full backend suite on isolated MySQL and MariaDB, plus frontend and admin tests, lint, and production builds. Report failed, skipped, and untested cases. A new dependency needs a vulnerability check.
+
+Do not deploy when a regression exists, critical tests are incomplete, database integrity is uncertain, payment or checkout safety is affected, or backup and rollback are not verified. GitHub CI must succeed and the owner must approve before production deployment.
+
+Update `CHANGELOG.md` with the requirement, files touched, tests run, prior behavior verified, remaining risks, and deployment status.

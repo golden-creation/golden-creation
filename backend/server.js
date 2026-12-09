@@ -3,7 +3,7 @@ import app from "./app.js";
 import { recoverInterruptedCatalogGenerations } from "./controllers/sales.controller.js";
 import { expirePendingPayments } from "./controllers/checkout.controller.js";
 import { releaseEligibleCommissions } from "./services/referral-affiliate.service.js";
-import { isIsolatedTest, listenHost, startupJobsEnabled } from "./config/runtime-safety.js";
+import { listenHost, startupJobsEnabled } from "./config/runtime-safety.js";
 import { startAuditOutboxWorker } from "./services/admin-audit-worker.js";
 
 const PORT = Number(process.env.PORT) || 5000;
@@ -38,7 +38,7 @@ const host = listenHost(process.env);
 const onListen = () => {
   console.log(host ? `Server running on ${host}:${PORT}` : `Server running on port ${PORT}`);
 };
-if (host && isIsolatedTest(process.env)) {
+if (host) {
   app.listen(PORT, host, onListen);
 } else {
   app.listen(PORT, onListen);

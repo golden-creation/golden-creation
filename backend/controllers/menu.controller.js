@@ -5,6 +5,8 @@ import {
 } from "../services/menu-fallback.js";
 import {
   buildMenuTree,
+  mergeCategoryChildren,
+  menuParentCreatesCycle,
   cleanString,
   dbQuery,
   getMenuRows,
@@ -15,14 +17,7 @@ import {
   validateMenuPayload,
 } from "../services/menu.service.js";
 
-let cachedNavbar = null;
-let cachedNavbarAt = 0;
-const cacheTtlMs = 60 * 1000;
-
-function clearMenuCache() {
-  cachedNavbar = null;
-  cachedNavbarAt = 0;
-}
+function clearMenuCache() {}
 
 function removeBrandPenItems(items) {
   if (!Array.isArray(items)) return [];
@@ -65,15 +60,18 @@ async function logMenuActivity(req, action, detail) {
 
 export async function getNavbarMenus(_req, res) {
   try {
-    const now = Date.now();
-    if (cachedNavbar && now - cachedNavbarAt < cacheTtlMs) {
-      return res.json(cachedNavbar);
-    }
-
     const rows = await getMenuRows();
-    cachedNavbar = { menus: removeBrandPenItems(buildMenuTree(rows)), cached: false };
-    cachedNavbarAt = now;
-    res.json(cachedNavbar);
+    const categories = await dbQuery(
+      `SELECT id, parent_id, name, status
+         FROM categories
+        WHERE COALESCE(status, 'Active') = 'Active'`
+    );
+    const menus = mergeCategoryChildren(
+      removeBrandPenItems(buildMenuTree(rows, { promoteOrphans: false })),
+      categories
+    );
+    res.set("Cache-Control", "no-store");
+    res.json({ menus, cached: false });
   } catch (error) {
     if (canUseDevelopmentMenuFallback() && isDatabaseUnavailable(error)) {
       console.log("Navbar is using the local development menu because MySQL is unavailable.");
@@ -100,7 +98,14 @@ export async function getAdminMenus(_req, res) {
 export async function getMenuReferences(_req, res) {
   try {
     const [categories, collections, brands] = await Promise.all([
-      dbQuery("SELECT id, name AS title FROM categories WHERE COALESCE(status, 'Active') = 'Active' ORDER BY name"),
+      dbQuery(`
+        SELECT c.id, c.parent_id, c.name AS title,
+               CASE WHEN pc.name IS NULL THEN c.name ELSE CONCAT(pc.name, ' > ', c.name) END AS path
+        FROM categories c
+        LEFT JOIN categories pc ON pc.id = c.parent_id
+        WHERE COALESCE(c.status, 'Active') = 'Active'
+        ORDER BY COALESCE(pc.name, c.name), c.parent_id IS NOT NULL, c.name
+      `),
       dbQuery("SELECT id, name AS title, slug FROM collections WHERE deleted_at IS NULL AND status = 'Active' ORDER BY name"),
       dbQuery("SELECT id, name AS title, slug FROM brands WHERE deleted_at IS NULL AND status = 'Active' ORDER BY name"),
     ]);
@@ -116,6 +121,28 @@ export async function getMenuReferences(_req, res) {
   }
 }
 
+async function menuParentCreatesCycleFor(menuId, parentId) {
+  const rows = await dbQuery("SELECT id, parent_id FROM menus WHERE deleted_at IS NULL");
+  return menuParentCreatesCycle(rows, menuId, parentId);
+}
+
+async function findDuplicateMenu(payload, ignoreId = null) {
+  if (!["category", "collection", "brand"].includes(payload.type) || !payload.referenceId) return null;
+  const rows = await dbQuery(
+    `
+      SELECT id FROM menus
+      WHERE deleted_at IS NULL
+        AND type = ?
+        AND reference_id = ?
+        AND (parent_id <=> ?)
+        AND (? IS NULL OR id <> ?)
+      LIMIT 1
+    `,
+    [payload.type, payload.referenceId, payload.parentId, ignoreId, ignoreId]
+  );
+  return rows[0] || null;
+}
+
 export async function createAdminMenu(req, res) {
   const payload = normalizeMenuPayload(req.body);
   const validation = validateMenuPayload(payload);
@@ -123,6 +150,9 @@ export async function createAdminMenu(req, res) {
   if (validation) return res.status(400).json({ message: validation });
 
   try {
+    if (await findDuplicateMenu(payload)) {
+      return res.status(409).json({ message: "This item is already in the menu at this level" });
+    }
     const url = await resolveMenuUrl(payload);
     const result = await dbQuery(
       `
@@ -162,8 +192,14 @@ export async function updateAdminMenu(req, res) {
   if (!id) return res.status(400).json({ message: "Invalid menu id" });
   if (validation) return res.status(400).json({ message: validation });
   if (payload.parentId === id) return res.status(400).json({ message: "Menu cannot be its own parent" });
+  if (await menuParentCreatesCycleFor(id, payload.parentId)) {
+    return res.status(400).json({ message: "Menu cannot be moved under one of its own items" });
+  }
 
   try {
+    if (await findDuplicateMenu(payload, id)) {
+      return res.status(409).json({ message: "This item is already in the menu at this level" });
+    }
     const url = await resolveMenuUrl(payload);
     const result = await dbQuery(
       `
@@ -223,6 +259,17 @@ export async function reorderAdminMenus(req, res) {
   if (!items.length) return res.status(400).json({ message: "No menu order supplied" });
 
   try {
+    const existing = await dbQuery("SELECT id, parent_id FROM menus WHERE deleted_at IS NULL");
+    const proposed = existing.map((row) => ({ ...row }));
+    for (const item of items) {
+      const id = Number(item.id);
+      const match = proposed.find((row) => Number(row.id) === id);
+      if (!match) continue;
+      match.parent_id = Number(item.parent_id ?? item.parentId) || null;
+      if (menuParentCreatesCycle(proposed, id, match.parent_id)) {
+        return res.status(400).json({ message: "Menu order would create a circular relationship" });
+      }
+    }
     for (const item of items) {
       const id = Number(item.id);
       if (!id) continue;

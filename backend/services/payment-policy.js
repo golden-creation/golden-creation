@@ -129,6 +129,35 @@ export function cartPaymentBand(merchandisePaise) {
   return "partial-cod";
 }
 
+export const TEMPORARY_STANDARD_DELIVERY_RUPEES = 99;
+
+export function standardDeliveryCharge(merchandiseRupees) {
+  return cartPaymentBand(rupeesToPaise(merchandiseRupees)) === "online-only"
+    ? TEMPORARY_STANDARD_DELIVERY_RUPEES
+    : 0;
+}
+
+export function checkoutShippingDecision({ deliveryMethod, subtotal, merchandiseAfterDiscount, delhiveryCheckoutEnabled = false } = {}) {
+  if (deliveryMethod === "Porter") return { before: 0, fee: 0, shippingQuoteRequired: false };
+  if (delhiveryCheckoutEnabled) return { before: 0, fee: 0, shippingQuoteRequired: true };
+  return {
+    before: standardDeliveryCharge(subtotal),
+    fee: standardDeliveryCharge(merchandiseAfterDiscount),
+    shippingQuoteRequired: false,
+  };
+}
+
+export const CONFIRMED_PAYMENT_STATUSES = ["Paid", "Partially Paid", "COD Due", "Refunded"];
+
+export function confirmedOrderPredicate(alias = "") {
+  const column = alias ? `${alias}.payment_status` : "payment_status";
+  return `${column} IN ('Paid', 'Partially Paid', 'COD Due', 'Refunded')`;
+}
+
+export function isConfirmedCustomerOrder(order = {}) {
+  return CONFIRMED_PAYMENT_STATUSES.includes(String(order.payment_status || ""));
+}
+
 export function paymentBand(merchandiseRupees) {
   return cartPaymentBand(rupeesToPaise(merchandiseRupees));
 }
@@ -213,24 +242,15 @@ export function buildPaymentPlan({
   deliveryMethod = "Standard",
   quoteTotal = null,
 } = {}) {
-  const mode = normalizeEligibilityMode(settings.eligibility_mode);
-  const meters = acceptedRoadMeters(distance.meters);
-  const distanceVerified = distance.verified === true && meters != null;
-  const withinDistance = distanceVerified && meters <= APPROVED_DISTANCE_METERS;
+  void distance;
   const allowlist = eligiblePinSet(settings.eligible_pins);
   const pinEligible = pinIsEligible(pin, allowlist);
-  const areaEligible = mode === "road" ? withinDistance : pinEligible;
+  const areaEligible = pinEligible;
   const porterSelected = deliveryMethod === "Porter";
   const codAllowed = areaEligible && !porterSelected;
-  const areaReason = mode === "road"
-    ? (!distanceVerified
-      ? "Cash on Delivery is unavailable until the road distance from the shop can be verified."
-      : meters > APPROVED_DISTANCE_METERS
-        ? "Cash on Delivery is available only within 40 km by road."
-        : "")
-    : (pinEligible
-      ? ""
-      : "Cash on Delivery is available only for an approved Delhi-NCR PIN code. Full online payment remains available.");
+  const areaReason = pinEligible
+    ? ""
+    : "Cash on Delivery and Porter are available only for an approved Delhi-NCR PIN code. Full online payment remains available.";
   if (Number(shippingFee) < 0 || Number(taxAmount) < 0) {
     throw quoteError("Shipping and tax cannot be negative");
   }
@@ -298,14 +318,8 @@ export function buildPaymentPlan({
   const orderTotal = paiseToRupees(totalPaise);
   const porterAvailable = Boolean(Number(settings.porter_enabled)) && areaEligible;
   const porterMessage = porterAvailable
-    ? (mode === "pin"
-      ? "Porter is available for this approved Delhi-NCR PIN code. Its delivery charge is paid by you to Porter and is not added to this order. The product amount must be paid in full before booking."
-      : "Porter is available within 40 km by road. Its delivery charge is paid by you to Porter and is not added to this order. The product amount must be paid in full before booking.")
-    : (mode === "pin"
-      ? "Porter is available only for an approved Delhi-NCR PIN code. The customer pays Porter separately, and Porter cannot collect cash."
-      : distanceVerified
-        ? "Porter is available only within 40 km by road, and it cannot collect cash."
-        : "Porter is unavailable until the road distance from the shop can be verified.");
+    ? "Porter is available for this approved Delhi-NCR PIN code. Booking is manual and subject to Porter service availability. Its delivery charge is paid by you to Porter and is not added to this order. The product amount must be paid in full before booking."
+    : "Porter is available only for an approved Delhi-NCR PIN code. The customer pays Porter separately, and Porter cannot collect cash.";
   return {
     lines: displayLines,
     cart: {
@@ -314,23 +328,20 @@ export function buildPaymentPlan({
       label: describeCartPayment(paiseToRupees(merchandisePaise)).label,
     },
     eligibility: {
-      mode,
-      pinEligible: mode === "pin" ? pinEligible : null,
-      message: mode === "pin"
-        ? (pinEligible
-          ? "This PIN code is approved for Delhi-NCR Cash on Delivery and Porter."
-          : "Cash on Delivery and Porter are available only for an approved Delhi-NCR PIN code. Full online payment remains available.")
-        : (withinDistance
-          ? "This address is within 40 km by road."
-          : areaReason),
+      mode: "pin",
+      pinEligible,
+      message: pinEligible
+        ? "This PIN code is approved for Delhi-NCR Cash on Delivery and Porter."
+        : "Cash on Delivery and Porter are available only for an approved Delhi-NCR PIN code. Full online payment remains available.",
     },
     distance: {
-      verified: distanceVerified,
-      meters: distanceVerified ? meters : null,
-      kilometers: distanceVerified ? Number((meters / 1000).toFixed(2)) : null,
-      codLimitMeters: APPROVED_DISTANCE_METERS,
-      porterLimitMeters: APPROVED_DISTANCE_METERS,
-      withinCodDistance: withinDistance,
+      verified: false,
+      meters: null,
+      kilometers: null,
+      inactive: true,
+      codLimitMeters: null,
+      porterLimitMeters: null,
+      withinCodDistance: false,
     },
     fullCod: {
       enabled: fullCodSelected,

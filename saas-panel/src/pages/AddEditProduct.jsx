@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import closeIcon from "../assets/close.png";
 import reportIcon from "../assets/report.png";
@@ -17,6 +17,7 @@ import {
   getAdminTags,
   uploadAdminMedia,
 } from "../lib/adminApi";
+import { appendGalleryImages, uploadProductImageBatch } from "../lib/productImageBatch";
 import ProductVariantEditor, {
   normalizeVariantEditorState,
   prepareVariantOptions,
@@ -141,6 +142,10 @@ const AddEditProduct = () => {
   const [removedImages, setRemovedImages] = useState([]);
   const [uploading, setUploading] = useState(false);
   const [dragImageIndex, setDragImageIndex] = useState(null);
+  const galleryRevision = useRef(0);
+  const markGalleryEdited = () => {
+    galleryRevision.current += 1;
+  };
 
   useEffect(() => {
     getAdminTags({ status: "Active", limit: 100 })
@@ -150,9 +155,12 @@ const AddEditProduct = () => {
 
   useEffect(() => {
     if (!form.id) return;
+    const revisionAtRequest = galleryRevision.current;
+    let ignore = false;
 
     apiRequest(`/products/${form.id}`)
       .then((payload) => {
+        if (ignore || galleryRevision.current !== revisionAtRequest) return;
         const variantState = normalizeVariantEditorState(payload);
         setHasVariants(variantState.enabled);
         setVariantOptions(variantState.options);
@@ -183,6 +191,10 @@ const AddEditProduct = () => {
         }
       })
       .catch(() => {});
+
+    return () => {
+      ignore = true;
+    };
   }, [form.id]);
 
   const filteredTags = tags.filter((tag) =>
@@ -206,7 +218,7 @@ const AddEditProduct = () => {
 
   const showToast = (message) => {
     setToast(message);
-    setTimeout(() => setToast(""), 2500);
+    setTimeout(() => setToast(""), message.includes("\n") ? 6000 : 2500);
   };
 
   const updateField = (field, value) => {
@@ -215,29 +227,24 @@ const AddEditProduct = () => {
 
   const uploadImageFiles = async (fileList) => {
     const files = Array.from(fileList || []);
-    const accepted = [];
-    for (const file of files) {
-      const allowed = ["image/jpeg", "image/png", "image/webp", "image/gif"].includes(file.type);
-      if (!allowed) {
-        showToast(`${file.name} must be JPG, PNG, WebP, or GIF`);
-        continue;
-      }
-      if (file.size > 5 * 1024 * 1024) {
-        showToast(`${file.name} is larger than 5 MB`);
-        continue;
-      }
-      accepted.push(file);
-    }
-    if (!accepted.length) return;
+    if (!files.length) return;
+    markGalleryEdited();
     setUploading(true);
     try {
-      for (const file of accepted) {
-        const media = await uploadAdminMedia(file, "products");
-        setImages((current) => [...current, { ...media, altText: form.name, titleText: form.name, isNew: true }]);
+      const result = await uploadProductImageBatch(files, {
+        existing: images,
+        upload: (file) => uploadAdminMedia(file, "products"),
+        removeNewUpload: (key) => deleteAdminMedia(key),
+      });
+      if (result.uploaded.length) {
+        setImages((current) => appendGalleryImages(current, result.uploaded.map((media) => ({
+          ...media,
+          altText: form.name,
+          titleText: form.name,
+          isNew: true,
+        }))).images);
       }
-      showToast("Product media uploaded");
-    } catch (error) {
-      showToast(error.message || "Unable to upload product media");
+      showToast([result.summary, ...result.errors].join("\n"));
     } finally {
       setUploading(false);
     }
@@ -250,6 +257,7 @@ const AddEditProduct = () => {
 
   const moveImage = (fromIndex, toIndex) => {
     if (fromIndex === toIndex || fromIndex < 0 || toIndex < 0) return;
+    markGalleryEdited();
     setImages((current) => {
       if (toIndex >= current.length) return current;
       const next = [...current];
@@ -262,6 +270,7 @@ const AddEditProduct = () => {
   const removeImage = async (index) => {
     const media = images[index];
     if (!window.confirm("Remove this image from the product? It stays in storage until you save.")) return;
+    markGalleryEdited();
     setImages((current) => current.filter((_, imageIndex) => imageIndex !== index));
     if (media?.isNew && media.key) {
       await deleteAdminMedia(media.key).catch(() => {});
@@ -271,6 +280,7 @@ const AddEditProduct = () => {
   };
 
   const setPrimaryImage = (index) => {
+    markGalleryEdited();
     setImages((current) => {
       const next = [...current];
       const [selected] = next.splice(index, 1);
@@ -399,7 +409,7 @@ const AddEditProduct = () => {
         onConfirm={handleSave}
         onDiscard={() => setConfirmSave(false)}
       />
-      {toast && <div className="fixed top-5 right-5 bg-black text-white px-4 py-2 rounded-lg shadow-lg z-50 text-sm">{toast}</div>}
+      {toast && <div className="fixed top-5 right-5 bg-black text-white px-4 py-2 rounded-lg shadow-lg z-50 text-sm whitespace-pre-line">{toast}</div>}
       <div className="max-w-5xl mx-auto">
         <div className="flex flex-col md:flex-row justify-between md:items-center gap-4 mb-6">
           <h1 className="text-lg md:text-xl font-semibold">Edit Product</h1>
@@ -622,6 +632,7 @@ const AddEditProduct = () => {
                   <input
                     value={media.altText || ""}
                     onChange={(event) => {
+                      markGalleryEdited();
                       const nextImages = [...images];
                       nextImages[index] = { ...media, altText: event.target.value };
                       setImages(nextImages);

@@ -242,7 +242,9 @@ async function loadProduct(identifier) {
        LEFT JOIN categories c ON c.id=p.category_id
        LEFT JOIN brands b ON b.id=p.brand_id
        LEFT JOIN product_reviews pr ON pr.product_id=p.id
-      WHERE p.id=? OR p.slug=?
+      WHERE (p.id=? OR p.slug=?)
+        AND p.status = 'Active'
+        AND p.deleted_at IS NULL
       GROUP BY p.id
       LIMIT 1`,
     [numeric, value]
@@ -672,7 +674,7 @@ export async function buildSitemap(req, type = "index") {
     const rows = await dbQuery(
       `SELECT id, slug, name, image, COALESCE(updated_at, created_at) AS lastmod
          FROM products
-        WHERE COALESCE(status,'Active')='Active'
+        WHERE status = 'Active'
           AND deleted_at IS NULL
           AND COALESCE(robots_directive,'index,follow') NOT LIKE 'noindex%'
         ORDER BY COALESCE(updated_at, created_at) DESC
@@ -717,7 +719,7 @@ export async function buildSitemap(req, type = "index") {
               pi.image_url, pi.alt_text, pi.caption, pi.title_text
          FROM products p
          JOIN product_images pi ON pi.product_id=p.id
-        WHERE COALESCE(p.status,'Active')='Active' AND p.deleted_at IS NULL
+        WHERE p.status = 'Active' AND p.deleted_at IS NULL
         ORDER BY p.id, pi.sort_order, pi.id
         LIMIT 10000`
     );
@@ -799,7 +801,7 @@ async function productFeedRows() {
        FROM products p
        LEFT JOIN categories c ON c.id=p.category_id
        LEFT JOIN brands b ON b.id=p.brand_id
-      WHERE COALESCE(p.status,'Active')='Active' AND p.deleted_at IS NULL
+      WHERE p.status = 'Active' AND p.deleted_at IS NULL
       ORDER BY p.id`
   );
 }

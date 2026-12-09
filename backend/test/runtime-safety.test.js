@@ -49,6 +49,13 @@ test("startup jobs run unless RUN_STARTUP_JOBS is false", () => {
 test("production keeps the existing listen behavior", () => {
   assert.equal(listenHost({}), null);
   assert.equal(listenHost({ PORT: "5000" }), null);
+  assert.equal(listenHost({ NODE_ENV: "production" }), null);
+  assert.equal(listenHost({ NODE_ENV: "production", PORT: "5000" }), null);
+});
+
+test("development binds only to loopback", () => {
+  assert.equal(listenHost({ NODE_ENV: "development" }), "127.0.0.1");
+  assert.equal(listenHost({ NODE_ENV: "development", PORT: "5000" }), "127.0.0.1");
 });
 
 test("isolated test binds only to localhost and accepts the safe configuration", () => {

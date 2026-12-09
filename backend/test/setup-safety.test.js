@@ -5,12 +5,30 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { seedAdminModuleData } from "../scripts/admin-module-seed.js";
 import { dataSeedAuthorized, dataSeedRefusalReason, refuseProductionSchemaTarget } from "../scripts/setup-safety.js";
+import { localDevCustomerLoginAllowed } from "../controllers/auth.fallback.controller.js";
 
 const scriptsDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "../scripts");
 
 function source(name) {
   return fs.readFileSync(path.join(scriptsDir, name), "utf8");
 }
+
+test("local customer login fails closed outside an explicit loopback development database", () => {
+  const local = {
+    NODE_ENV: "development",
+    ALLOW_LOCAL_DEV_LOGIN: "yes",
+    DB_HOST: "127.0.0.1",
+    DB_NAME: "goldencreation_local",
+  };
+  assert.equal(localDevCustomerLoginAllowed(local), true);
+  assert.equal(localDevCustomerLoginAllowed({ ...local, NODE_ENV: "production" }), false);
+  assert.equal(localDevCustomerLoginAllowed({ ...local, NODE_ENV: "test" }), false);
+  assert.equal(localDevCustomerLoginAllowed({ ...local, NODE_ENV: "" }), false);
+  assert.equal(localDevCustomerLoginAllowed({ ...local, ALLOW_LOCAL_DEV_LOGIN: "no" }), false);
+  assert.equal(localDevCustomerLoginAllowed({ ...local, DB_HOST: "db.example.com" }), false);
+  assert.equal(localDevCustomerLoginAllowed({ ...local, DB_NAME: "goldencreation_db" }), false);
+  assert.equal(localDevCustomerLoginAllowed({ ...local, DB_NAME: "goldencreation_dev" }), false);
+});
 
 test("production never authorizes data seed, even with the flag", () => {
   assert.equal(dataSeedAuthorized({ NODE_ENV: "production", ALLOW_DATA_SEED: "yes" }), false);

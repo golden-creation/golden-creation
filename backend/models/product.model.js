@@ -82,6 +82,8 @@ const productSelectWithCategory = `
 `;
 
 const productSelectOnly = "SELECT * FROM products";
+const publicProductSql = "p.status = 'Active' AND p.deleted_at IS NULL";
+const publicProductSqlUnaliased = "status = 'Active' AND deleted_at IS NULL";
 
 export const Product = {
   search: (filters = {}, callback) => {
@@ -98,10 +100,10 @@ export const Product = {
       .map((item) => item.trim())
       .filter(Boolean);
     const q = String(filters.q || filters.search || "").trim();
-    const includeInactive = filters.includeInactive === true || filters.includeInactive === "true";
+    const includeInactive = filters.adminRequest === true;
 
     if (!includeInactive) {
-      where.push("COALESCE(p.status, 'Active') = 'Active'");
+      where.push(publicProductSql);
     }
 
     if (categoryId) {
@@ -196,38 +198,41 @@ export const Product = {
     );
   },
 
-  getAll: (callback) => {
+  getAll: (callback, filters = {}) => {
+    const admin = filters.adminRequest === true;
     queryFirstAvailable(
       [
-        `${productSelectWithImages} GROUP BY p.id`,
-        `${productSelectWithCategory} GROUP BY p.id`,
-        productSelectOnly,
+        `${productSelectWithImages} ${admin ? "" : `WHERE ${publicProductSql}`} GROUP BY p.id`,
+        `${productSelectWithCategory} ${admin ? "" : `WHERE ${publicProductSql}`} GROUP BY p.id`,
+        admin ? productSelectOnly : `${productSelectOnly} WHERE ${publicProductSqlUnaliased}`,
       ],
       [],
       callback
     );
   },
 
-  getAllByCategory: (categoryId, callback) => {
+  getAllByCategory: (categoryId, callback, filters = {}) => {
+    const admin = filters.adminRequest === true;
     queryFirstAvailable(
       [
-        `${productSelectWithImages} WHERE p.category_id = ? GROUP BY p.id`,
-        `${productSelectWithCategory} WHERE p.category_id = ? GROUP BY p.id`,
-        `${productSelectOnly} WHERE category_id = ?`,
+        `${productSelectWithImages} WHERE p.category_id = ? ${admin ? "" : `AND ${publicProductSql}`} GROUP BY p.id`,
+        `${productSelectWithCategory} WHERE p.category_id = ? ${admin ? "" : `AND ${publicProductSql}`} GROUP BY p.id`,
+        `${productSelectOnly} WHERE category_id = ? ${admin ? "" : `AND ${publicProductSqlUnaliased}`}`,
       ],
       [categoryId],
       callback
     );
   },
 
-  getById: (id, callback) => {
+  getById: (id, callback, filters = {}) => {
     const identifier = clean(id);
     const numericId = /^\d+$/.test(identifier) ? Number(identifier) : 0;
+    const admin = filters.adminRequest === true;
     queryFirstAvailable(
       [
-        `${productSelectWithImages} WHERE p.id = ? OR p.slug = ? GROUP BY p.id`,
-        `${productSelectWithCategory} WHERE p.id = ? OR p.slug = ? GROUP BY p.id`,
-        `${productSelectOnly} WHERE id = ? OR slug = ?`,
+        `${productSelectWithImages} WHERE (p.id = ? OR p.slug = ?) ${admin ? "" : `AND ${publicProductSql}`} GROUP BY p.id`,
+        `${productSelectWithCategory} WHERE (p.id = ? OR p.slug = ?) ${admin ? "" : `AND ${publicProductSql}`} GROUP BY p.id`,
+        `${productSelectOnly} WHERE (id = ? OR slug = ?) ${admin ? "" : `AND ${publicProductSqlUnaliased}`}`,
       ],
       [numericId, identifier],
       callback

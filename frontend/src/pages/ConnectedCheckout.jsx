@@ -214,6 +214,9 @@ function ConnectedCheckout() {
         if (!cancelled) {
           setQuote(null);
           setValidationMessage(error.message || "Unable to calculate delivery");
+          if (form.deliveryMethod === "Porter") {
+            setForm((previous) => ({ ...previous, deliveryMethod: "Standard" }));
+          }
         }
       } finally {
         if (!cancelled) setQuoteLoading(false);
@@ -227,6 +230,7 @@ function ConnectedCheckout() {
     cartItems,
     quoteCustomer,
     discountState.appliedDiscount?.code,
+    form.deliveryMethod,
     outOfStockItems.length,
     stockWarning,
   ]);
@@ -636,7 +640,7 @@ function ConnectedCheckout() {
 
             <button
               onClick={handlePlaceOrder}
-              disabled={placingOrder || quoteLoading || !quote || !hasPaymentOptions || outOfStockItems.length > 0}
+              disabled={placingOrder || quoteLoading || !quote || quote.shippingQuoteRequired || !hasPaymentOptions || outOfStockItems.length > 0}
               className="mobile-touch-target mt-6 w-full rounded-md bg-[#C2863F] px-6 py-2.5 text-white disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto"
             >
               {placingOrder ? "Placing Order..." : "Continue to Payment"}
@@ -710,9 +714,15 @@ function ConnectedCheckout() {
                   <span>-{formatCurrency(checkoutDiscount)}</span>
                 </div>
               )}
+              {form.deliveryMethod !== "Porter" && (quote?.shippingQuoteRequired || amounts.courierCharge != null || amounts.gcContribution != null) && (
+                <>
+                <div className="flex justify-between"><span>Courier charge</span><span>{amounts.courierCharge == null ? "Unconfirmed" : formatCurrency(amounts.courierCharge)}</span></div>
+                <div className="flex justify-between"><span>Golden Creation contribution</span><span>{amounts.gcContribution == null ? "Unconfirmed" : formatCurrency(amounts.gcContribution)}</span></div>
+                </>
+              )}
               <div className="flex justify-between">
-                <span>{form.deliveryMethod === "Porter" ? "Porter delivery" : "Shipping"}</span>
-                <span>{form.deliveryMethod === "Porter" ? "Paid by you to Porter" : amounts.shippingConfirmed ? formatCurrency(amounts.shippingAmount) : amounts.shippingLabel}</span>
+                <span>{form.deliveryMethod === "Porter" ? "Porter delivery" : "Standard delivery"}</span>
+                <span>{form.deliveryMethod === "Porter" ? "Paid by you to Porter" : amounts.shippingConfirmed ? formatCurrency(amounts.customerShipping ?? amounts.shippingAmount) : "Unconfirmed"}</span>
               </div>
               <div className="flex justify-between border-b pb-2">
                 <span>GST</span>
@@ -772,7 +782,7 @@ function ConnectedCheckout() {
 
             <button
               onClick={handlePlaceOrder}
-              disabled={placingOrder || quoteLoading || !quote || !hasPaymentOptions || outOfStockItems.length > 0}
+              disabled={placingOrder || quoteLoading || !quote || quote.shippingQuoteRequired || !hasPaymentOptions || outOfStockItems.length > 0}
               className="mobile-touch-target mt-3 w-full rounded-md bg-[#FFF49C] py-3 font-semibold disabled:cursor-not-allowed disabled:opacity-60"
             >
               {placingOrder ? "Placing Order..." : "Place Order"}

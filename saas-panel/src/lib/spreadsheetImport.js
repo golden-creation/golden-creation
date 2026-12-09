@@ -59,7 +59,7 @@ function parseCsv(text) {
 
   row.push(value);
   if (row.some((cell) => cell !== "")) rows.push(row);
-  return rowsFromMatrix(rows);
+  return rowsFromMatrix(assertWorkbookShape(rows));
 }
 
 function xmlDocument(xml, fileName) {
@@ -162,7 +162,7 @@ async function parseNamespacedXlsx(buffer) {
     return cells;
   });
 
-  return rowsFromMatrix(matrix);
+  return rowsFromMatrix(assertWorkbookShape(matrix));
 }
 
 async function parseExcelJsXlsx(buffer) {
@@ -172,6 +172,13 @@ async function parseExcelJsXlsx(buffer) {
   const worksheet = workbook.worksheets[0];
 
   if (!worksheet) throw new Error("No worksheet found in XLSX file");
+  if (workbook.worksheets.length > 5) throw new Error("Spreadsheet has more than 5 worksheets.");
+  if (worksheet.rowCount > MAX_SPREADSHEET_ROWS + 1) {
+    throw new Error(`Spreadsheet has more than ${MAX_SPREADSHEET_ROWS} data rows.`);
+  }
+  if (worksheet.columnCount > MAX_SPREADSHEET_COLUMNS) {
+    throw new Error(`Spreadsheet has more than ${MAX_SPREADSHEET_COLUMNS} columns.`);
+  }
 
   const headers = worksheet.getRow(1).values.slice(1).map(normalizeCell);
   const rows = [];
@@ -187,28 +194,131 @@ async function parseExcelJsXlsx(buffer) {
   return rows;
 }
 
-export async function readSpreadsheetRows(file) {
-  const fileName = String(file?.name || "").toLowerCase();
+export const SPREADSHEET_ACCEPT = ".xls,.xlsx,.csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv";
+export const MAX_SPREADSHEET_BYTES = 8 * 1024 * 1024;
+export const MAX_SPREADSHEET_ROWS = 5000;
+export const MAX_SPREADSHEET_COLUMNS = 80;
 
-  if (fileName.endsWith(".xls") && !fileName.endsWith(".xlsx")) {
-    throw new Error("Binary .xls files are not supported. Save the workbook as .xlsx or .csv and import that file.");
+function assertWorkbookShape(matrix) {
+  if (matrix.length > MAX_SPREADSHEET_ROWS + 1) {
+    throw new Error(`Spreadsheet has more than ${MAX_SPREADSHEET_ROWS} data rows.`);
   }
+  const widest = matrix.reduce((max, row) => Math.max(max, Array.isArray(row) ? row.length : 0), 0);
+  if (widest > MAX_SPREADSHEET_COLUMNS) {
+    throw new Error(`Spreadsheet has more than ${MAX_SPREADSHEET_COLUMNS} columns.`);
+  }
+  return matrix;
+}
 
-  if (fileName.endsWith(".xlsx")) {
-    const buffer = await file.arrayBuffer();
-    try {
-      return await parseExcelJsXlsx(buffer);
-    } catch {
-      return parseNamespacedXlsx(buffer);
-    }
+function signature(buffer) {
+  return Array.from(new Uint8Array(buffer.slice(0, 8)));
+}
+
+function isZip(bytes) {
+  return bytes[0] === 0x50 && bytes[1] === 0x4b;
+}
+
+function isOle(bytes) {
+  return bytes[0] === 0xd0 && bytes[1] === 0xcf && bytes[2] === 0x11 && bytes[3] === 0xe0;
+}
+
+async function parseXls(buffer) {
+  const { read, utils } = await import("xlsx");
+  const workbook = read(buffer, {
+    type: "array",
+    bookVBA: false,
+    cellDates: false,
+    sheetRows: MAX_SPREADSHEET_ROWS + 1,
+    dense: true,
+  });
+  if ((workbook.SheetNames || []).length > 5) {
+    throw new Error("Spreadsheet has more than 5 worksheets.");
+  }
+  const sheetName = workbook.SheetNames[0];
+  const sheet = sheetName ? workbook.Sheets[sheetName] : null;
+  if (!sheet) throw new Error("No worksheet found in XLS file");
+  return rowsFromMatrix(assertWorkbookShape(utils.sheet_to_json(sheet, { header: 1, raw: false, defval: "" })));
+}
+
+function assertRequiredHeaders(rows, requiredAny) {
+  if (!requiredAny?.length || !rows.length) return;
+  const keys = new Set(Object.keys(rows[0]).map((key) => key.toLowerCase()));
+  const found = requiredAny.some((header) => keys.has(String(header).toLowerCase()));
+  if (!found) {
+    throw new Error(`Missing a required column. Include one of: ${requiredAny.join(", ")}`);
+  }
+}
+
+export async function readSpreadsheetRows(file, { requiredAny = [] } = {}) {
+  const fileName = String(file?.name || "").toLowerCase();
+  const allowed = fileName.endsWith(".xlsx") || fileName.endsWith(".xls") || fileName.endsWith(".csv");
+  if (!allowed) throw new Error("Import a .xls, .xlsx, or .csv file.");
+  if (Number(file.size || 0) > MAX_SPREADSHEET_BYTES) {
+    throw new Error("Spreadsheet is larger than 8 MB.");
   }
 
   if (fileName.endsWith(".csv")) {
-    return parseCsv(await file.text());
+    const text = await file.text();
+    if (/^\s*<(!doctype|html|script)/i.test(text)) {
+      throw new Error("This file is not a valid CSV workbook.");
+    }
+    const rows = parseCsv(text);
+    if (!rows.length) throw new Error("No data rows found in the spreadsheet.");
+    assertRequiredHeaders(rows, requiredAny);
+    return rows;
   }
 
-  throw new Error("Import a .xlsx or .csv file.");
+  const buffer = await file.arrayBuffer();
+  const bytes = signature(buffer);
+  const textStart = new TextDecoder().decode(buffer.slice(0, 64)).trim().toLowerCase();
+  if (textStart.startsWith("<html") || textStart.startsWith("<!doctype") || textStart.startsWith("<script")) {
+    throw new Error("This file is not a valid Excel workbook.");
+  }
+
+  let rows;
+  if (fileName.endsWith(".xls") && !fileName.endsWith(".xlsx")) {
+    if (!isOle(bytes)) throw new Error("This file is not a valid Excel 97-2003 workbook.");
+    rows = await parseXls(buffer);
+  } else if (!isZip(bytes)) {
+    throw new Error("This file is not a valid Excel workbook.");
+  } else {
+    try {
+      rows = await parseExcelJsXlsx(buffer);
+    } catch {
+      try {
+        rows = await parseNamespacedXlsx(buffer);
+      } catch {
+        throw new Error("This Excel file is corrupted or uses an unsupported workbook feature.");
+      }
+    }
+  }
+
+  if (!rows.length) throw new Error("No data rows found in the spreadsheet.");
+  assertRequiredHeaders(rows, requiredAny);
+  return rows;
 }
+
+export async function downloadSampleWorkbook(fileName, headers, exampleRows) {
+  const { default: ExcelJS } = await import("exceljs");
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet("Import");
+  sheet.addRow(headers);
+  exampleRows.forEach((row) => sheet.addRow(row));
+  const buffer = await workbook.xlsx.writeBuffer();
+  const blob = new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = fileName.endsWith(".xlsx") ? fileName : `${fileName}.xlsx`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
+export const PRODUCT_REQUIRED_HEADERS = ["Title", "Name", "Variant SKU", "SKU", "ID", "Product ID", "Serial Number"];
+export const SHOP_REQUIRED_HEADERS = ["SKU", "ID", "Product ID"];
+export const SHOP_SAMPLE_HEADERS = ["ID", "SKU", "Name", "Category", "Brand", "Barcode", "Stock", "Reorder Level", "Status"];
 
 export function normalizeImportError(error) {
   if (error && typeof error === "object") {
@@ -244,11 +354,17 @@ export function importResultMessage(totals, { preview = false } = {}) {
   return `${verb} complete: ${totals.created} created, ${totals.updated} updated, ${totals.skipped} skipped${errorCount ? `, ${errorCount} error(s)` : ""}.`;
 }
 
+function csvFormulaSafe(value) {
+  const text = String(value ?? "");
+  if (/^[\t\r\n ]*[=+\-@]/.test(text)) return `'${text}`;
+  return text;
+}
+
 export function importErrorReportCsv(errors = []) {
   const lines = ["Row,Reason"];
   errors.forEach((error) => {
     const item = normalizeImportError(error);
-    const reason = String(item.message).replace(/"/g, '""');
+    const reason = csvFormulaSafe(item.message).replace(/"/g, '""');
     lines.push(`${item.row},"${reason}"`);
   });
   return lines.join("\n");
@@ -292,6 +408,22 @@ export const PRODUCT_IMPORT_HEADERS = [
   "Reorder Level",
   "Status",
   "ID",
+  "Gallery Images",
+  "Gallery Image Alt Text",
+  "Gallery Image Title",
+  "Gallery Image Caption",
+  "Gallery Image Description",
+  "Gallery SEO Filename",
+  "SEO Title",
+  "Meta Description",
+  "Meta Keywords",
+  "Focus Keyword",
+  "SEO Description",
+  "SEO Slug",
+  "Canonical URL",
+  "Robots Directive",
+  "OG Image",
+  "Schema Override",
 ];
 
 export function groupedImportBatches(rows, maximumRows = 100) {

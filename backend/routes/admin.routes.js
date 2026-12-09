@@ -1,4 +1,5 @@
 import express from "express";
+import { listFreePenRegistrations } from "../controllers/free-pen.controller.js";
 import jwt from "jsonwebtoken";
 import db from "../config/db.js";
 import { attachAdminAudit } from "../middleware/admin-audit.middleware.js";
@@ -215,6 +216,7 @@ import {
   deletePartialCodRule,
   getCommerceShipping,
   getPaymentSettings,
+  updateShippingContribution,
   savePartialCodRule,
   updateCommerceShippingRule,
   savePorterBooking,
@@ -253,7 +255,7 @@ import {
   updateAdminReferralSettings,
   updateAdminWithdrawal,
 } from "../controllers/referral-affiliate.controller.js";
-import { markCodCollected } from "../controllers/checkout.controller.js";
+import { markCodCollected, reconcileAdminCapturedPayments, reconcileAdminPaymentWebhooks } from "../controllers/checkout.controller.js";
 import {
   decideRemovalRequest,
   getRemovalRequests,
@@ -461,6 +463,8 @@ function requiredPermissions(path) {
   if (path.startsWith("/exports/orders")) return "orders";
   if (path.startsWith("/exports/bills")) return "billing";
   if (path.startsWith("/exports/customers")) return "customers";
+  if (path.startsWith("/exports/free-pen-registrations")) return "customers";
+  if (path.startsWith("/free-pen-registrations")) return "customers";
   if (path.startsWith("/exports/suppliers")) return "suppliers";
   if (path.startsWith("/exports/subscribers")) return "newsletter";
   if (path.startsWith("/exports/blogs")) return "blog";
@@ -490,6 +494,7 @@ function requiredPermissions(path) {
     ["/store-settings", "store"],
     ["/tax-rules", "store"],
     ["/shipping", "shipping"],
+    ["/delhivery", "shipping"],
     ["/payments", "payments"],
     ["/payment-settings", "payments"],
     ["/discounts", "discounts"],
@@ -703,6 +708,18 @@ router.get(
   getAdminOrderDetail
 );
 
+router.get(
+  "/orders/:id/packing",
+  requireOrderAccess,
+  getOrderPacking
+);
+
+router.put(
+  "/orders/:id/packing",
+  requireOrderAccess,
+  putOrderPacking
+);
+
 router.put(
   "/orders/:id/status",
   updateAdminOrderStatus
@@ -775,6 +792,11 @@ router.get(
   "/activity",
   requireSuperAdmin,
   getAdminActivity
+);
+
+router.get(
+  "/free-pen-registrations",
+  listFreePenRegistrations
 );
 
 router.get(
@@ -1173,6 +1195,77 @@ router.get(
   getCommerceShipping
 );
 
+import {
+  calculateAdminWeight,
+  checkAdminServiceability,
+  getDelhiveryStatus,
+  getShippingDataAudit,
+  previewDelhiveryBooking,
+  listDelhiveryShipments,
+  previewDelhiveryLabels,
+  previewDelhiveryManifest,
+  previewDelhiveryPickup,
+  previewDelhiveryTracking,
+  previewDelhiveryReturns,
+  previewDelhiveryAccounts,
+  exportDelhiveryAccounts,
+  requireFinanceAccess,
+  requireOrderAccess,
+  getOrderPacking,
+  putOrderPacking,
+  previewDelhiveryLifecycle,
+  previewDelhiveryPolicy,
+  reportDelhiveryExpenses,
+  getCourierExpenses,
+  postCourierExpense,
+  putCourierExpense,
+  exportCourierExpenses,
+  postInternalManifest,
+  postBookShipment,
+  postCancelShipment,
+  postMockTracking,
+  getMockTracking,
+  getReconciliation,
+  postReviewReconciliation,
+  downloadMockLabel,
+  getManifestHistory,
+  downloadManifest,
+  quoteAdminShipping,
+  requireShippingAccess,
+} from "../controllers/delhivery-admin.controller.js";
+
+router.get("/delhivery/status", requireShippingAccess, getDelhiveryStatus);
+router.post("/delhivery/serviceability", requireShippingAccess, checkAdminServiceability);
+router.post("/delhivery/weight", requireShippingAccess, calculateAdminWeight);
+router.post("/delhivery/quote", requireShippingAccess, quoteAdminShipping);
+router.get("/delhivery/audit", requireShippingAccess, getShippingDataAudit);
+router.get("/delhivery/preview", requireShippingAccess, previewDelhiveryBooking);
+router.get("/delhivery/shipments", requireShippingAccess, listDelhiveryShipments);
+router.post("/delhivery/labels/preview", requireShippingAccess, previewDelhiveryLabels);
+router.post("/delhivery/manifests/preview", requireShippingAccess, previewDelhiveryManifest);
+router.post("/delhivery/pickups/preview", requireShippingAccess, previewDelhiveryPickup);
+router.post("/delhivery/tracking/preview", requireShippingAccess, previewDelhiveryTracking);
+router.post("/delhivery/returns/preview", requireShippingAccess, previewDelhiveryReturns);
+router.post("/delhivery/accounts/preview", requireFinanceAccess, previewDelhiveryAccounts);
+router.post("/delhivery/accounts/export", requireFinanceAccess, exportDelhiveryAccounts);
+router.post("/delhivery/lifecycle/preview", requireShippingAccess, previewDelhiveryLifecycle);
+router.post("/delhivery/policy/preview", requireShippingAccess, previewDelhiveryPolicy);
+router.post("/delhivery/policy/expenses", requireFinanceAccess, reportDelhiveryExpenses);
+router.get("/delhivery/expenses", requireFinanceAccess, getCourierExpenses);
+router.post("/delhivery/expenses", requireFinanceAccess, postCourierExpense);
+router.put("/delhivery/expenses/:id", requireFinanceAccess, putCourierExpense);
+router.get("/delhivery/expenses/export", requireFinanceAccess, exportCourierExpenses);
+router.post("/delhivery/bookings", requireShippingAccess, postBookShipment);
+router.post("/delhivery/shipments/:id/cancel", requireShippingAccess, postCancelShipment);
+router.post("/delhivery/shipments/:id/tracking", requireShippingAccess, postMockTracking);
+router.get("/delhivery/shipments/:id/tracking", requireShippingAccess, getMockTracking);
+router.get("/delhivery/reconciliation", requireShippingAccess, getReconciliation);
+router.post("/delhivery/reconciliation/:id/review", requireShippingAccess, postReviewReconciliation);
+router.get("/delhivery/shipments/:id/label", requireShippingAccess, downloadMockLabel);
+router.post("/delhivery/manifests", requireShippingAccess, postInternalManifest);
+router.get("/delhivery/manifests", requireShippingAccess, getManifestHistory);
+router.get("/delhivery/manifests/:id/pdf", requireShippingAccess, downloadManifest);
+
 router.post(
   "/shipping/rules",
   createCommerceShippingRule
@@ -1194,6 +1287,16 @@ router.get(
   getAdminPayments
 );
 
+router.post(
+  "/payments/reconcile-webhooks",
+  reconcileAdminPaymentWebhooks
+);
+
+router.post(
+  "/payments/reconcile-captured",
+  reconcileAdminCapturedPayments
+);
+
 router.get(
   "/payment-settings",
   getPaymentSettings
@@ -1202,6 +1305,11 @@ router.get(
 router.put(
   "/payment-settings",
   updatePaymentSettings
+);
+
+router.put(
+  "/payment-settings/shipping-contribution",
+  updateShippingContribution
 );
 
 router.post(

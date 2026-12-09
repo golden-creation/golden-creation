@@ -76,6 +76,72 @@ read_secret() {
   printf '%s' "$value"
 }
 
+# payment-reminder-preflight:begin
+parse_dotenv_assignment_value() {
+  local raw="$1"
+  raw="${raw#"${raw%%[![:space:]]*}"}"
+  raw="${raw%"${raw##*[![:space:]]}"}"
+  if [ "${raw#\"}" != "$raw" ]; then
+    raw="${raw#\"}"
+    raw="${raw%%\"*}"
+    raw="${raw//\\n/$'\n'}"
+    raw="${raw//\\r/$'\r'}"
+    printf '%s' "$raw"
+    return
+  fi
+  if [ "${raw#\'}" != "$raw" ]; then
+    raw="${raw#\'}"
+    raw="${raw%%\'*}"
+    printf '%s' "$raw"
+    return
+  fi
+  raw="${raw%%#*}"
+  raw="${raw%"${raw##*[![:space:]]}"}"
+  printf '%s' "$raw"
+}
+
+require_payment_reminder_disabled() {
+  local file="$1" line trimmed value item first
+  local -a values=()
+  local reminder_error="Deployment blocked: PAYMENT_REMINDER_ENABLED must explicitly be false until payment reminder verification and deduplication are approved."
+  if [ ! -f "$file" ]; then
+    echo "$reminder_error" >&2
+    return 1
+  fi
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line%$'\r'}"
+    trimmed="${line#"${line%%[![:space:]]*}"}"
+    case "$trimmed" in
+      ""|\#*) continue ;;
+    esac
+    case "$trimmed" in
+      export[[:space:]]*)
+        trimmed="${trimmed#export}"
+        trimmed="${trimmed#"${trimmed%%[![:space:]]*}"}"
+        ;;
+    esac
+    case "$trimmed" in
+      PAYMENT_REMINDER_ENABLED=*|PAYMENT_REMINDER_ENABLED[[:space:]]*=*) ;;
+      *) continue ;;
+    esac
+    value="$(parse_dotenv_assignment_value "${trimmed#*=}")"
+    values+=("$value")
+  done < "$file"
+  if [ "${#values[@]}" -eq 0 ]; then
+    echo "$reminder_error" >&2
+    return 1
+  fi
+  first="${values[0]}"
+  for item in "${values[@]}"; do
+    if [ "$item" != "false" ] || [ "$item" != "$first" ]; then
+      echo "$reminder_error" >&2
+      return 1
+    fi
+  done
+  return 0
+}
+# payment-reminder-preflight:end
+
 resolve_current() {
   if [ -L "$CURRENT" ]; then
     readlink -f "$CURRENT"
@@ -157,6 +223,8 @@ preflight() {
     mode=$(file_mode "$ENV_FILE")
     test "$mode" = "600"
   fi
+  require_payment_reminder_disabled "$ENV_FILE"
+  echo "preflight_payment_reminder=ok"
   node --input-type=module -e '
 import fs from "node:fs";
 const env = Object.fromEntries(fs.readFileSync(process.argv[1], "utf8").split(/\n/).filter((line) => /^[A-Z0-9_]+=/.test(line)).map((line) => {
@@ -205,6 +273,9 @@ if ((env.DOTENV_CONFIG_PATH || "").includes(".env.test")) process.exit(1);
   schema_count "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='${SOURCE_DB}' AND TABLE_NAME='orders' AND COLUMN_NAME='checkout_attempt_id'"
   schema_count "SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA='${SOURCE_DB}' AND TABLE_NAME='checkout_attempts' AND INDEX_NAME='uq_checkout_attempt_key' AND NON_UNIQUE=0"
   schema_count "SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA='${SOURCE_DB}' AND TABLE_NAME='orders' AND INDEX_NAME='uq_orders_checkout_attempt' AND NON_UNIQUE=0"
+  schema_count "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='${SOURCE_DB}' AND TABLE_NAME='orders' AND COLUMN_NAME='sequential_order_no'"
+  schema_count "SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA='${SOURCE_DB}' AND TABLE_NAME='orders' AND INDEX_NAME='uq_orders_sequential_order_no' AND NON_UNIQUE=0"
+  schema_count "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA='${SOURCE_DB}' AND TABLE_NAME='sequential_order_counters'"
   local payment_column
   for payment_column in \
     payment_settings:cod_min_amount \
@@ -354,7 +425,51 @@ run_isolated() {
     WHATSAPP_PHONE_NUMBER_ID= \
     DELHIVERY_API_TOKEN= \
     DELHIVERY_TOKEN= \
+    GC_HANG_TESTS="${GC_HANG_TESTS:-}" \
     "$@"
+}
+
+child_pids() {
+  local pid="$1"
+  if ps -o pid= --ppid "$pid" >/dev/null 2>&1; then
+    ps -o pid= --ppid "$pid" 2>/dev/null
+    return
+  fi
+  ps | awk -v parent="$pid" 'NR > 1 && $2 == parent { print $1 }'
+}
+
+stop_process_tree() {
+  local pid="$1" signal="${2:-TERM}" child
+  for child in $(child_pids "$pid"); do
+    stop_process_tree "$child" "$signal"
+  done
+  kill "-$signal" "$pid" 2>/dev/null || true
+}
+
+run_bounded() {
+  local seconds="$1"
+  shift
+  local pid deadline status
+  set +e
+  "$@" &
+  pid=$!
+  deadline=$((SECONDS + seconds))
+  while kill -0 "$pid" 2>/dev/null; do
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      echo "STOP: isolated backend tests exceeded ${seconds}s" >&2
+      stop_process_tree "$pid" TERM
+      sleep 1
+      stop_process_tree "$pid" KILL
+      wait "$pid" >/dev/null 2>&1
+      set -e
+      return 124
+    fi
+    sleep 1
+  done
+  wait "$pid"
+  status=$?
+  set -e
+  return "$status"
 }
 
 stop_schema_process() {
@@ -689,7 +804,11 @@ fi
   cd "$CHECKOUT/backend"
   test "$(pwd -P)" = "$(cd "$CHECKOUT/backend" && pwd -P)"
   test "$(pwd -P)" != "$(cd "$RELEASE" && pwd -P)"
-  run_isolated npm test
+  echo "isolated_tests_begin timeout_s=${TEST_TIMEOUT_SECONDS:-600}"
+  if ! run_bounded "${TEST_TIMEOUT_SECONDS:-600}" run_isolated npm test; then
+    echo "isolated_tests=failed" >&2
+    exit 1
+  fi
 )
 echo "isolated_tests=ok"
 echo "isolated_test_cwd=$CHECKOUT/backend"

@@ -168,7 +168,7 @@ await db.query(`
 `);
 
 await addColumnIfMissing("products", "sku", "sku VARCHAR(80) NULL");
-await addColumnIfMissing("products", "stock_quantity", "stock_quantity INT NOT NULL DEFAULT 0");
+await addColumnIfMissing("products", "stock_quantity", "stock_quantity DECIMAL(20,6) NOT NULL DEFAULT 0");
 await addColumnIfMissing("products", "reorder_level", "reorder_level INT NOT NULL DEFAULT 0");
 await addColumnIfMissing("products", "status", "status VARCHAR(40) NOT NULL DEFAULT 'Active'");
 await addColumnIfMissing("products", "barcode", "barcode VARCHAR(120) NULL");

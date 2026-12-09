@@ -1,0 +1,33 @@
+export function presentOrderShipping(order = {}, expenses = []) {
+  const missing = order.estimated_courier_charge == null;
+  const seen = new Set();
+  const matched = [];
+  for (const expense of expenses) {
+    if ((expense.orderNumber || "") !== (order.order_number || "")) continue;
+    const identity = expense.shipmentId || expense.awb || expense.parcelReference || expense.id;
+    if (!identity || seen.has(String(identity))) continue;
+    seen.add(String(identity));
+    matched.push(expense);
+  }
+  const actual = matched.reduce((sum, expense) => sum + Number(expense.actual || 0), 0);
+  const estimated = missing ? null : Number(order.estimated_courier_charge);
+  const collected = order.shipping_fee == null ? null : Number(order.shipping_fee);
+  const net = estimated == null || collected == null || !matched.length ? null : actual - collected;
+  return {
+    state: order.state || null,
+    pin: order.zip_code || null,
+    mode: order.shipping_mode || null,
+    estimatedCourierCharge: estimated,
+    gcContribution: order.shipping_contribution == null ? null : Number(order.shipping_contribution),
+    couponDiscount: order.shipping_coupon_discount == null ? null : Number(order.shipping_coupon_discount),
+    customerShipping: collected,
+    threshold: order.shipping_threshold == null ? null : Number(order.shipping_threshold),
+    cap: order.shipping_cap == null ? null : Number(order.shipping_cap),
+    actualCourierExpense: matched.length ? actual : null,
+    estimateDifference: estimated == null || !matched.length ? null : actual - estimated,
+    netBorne: net == null ? null : Math.max(0, net),
+    shippingSurplus: net != null && net < 0 ? Math.abs(net) : net == null ? null : 0,
+    unavailable: missing,
+    collectsMore: false,
+  };
+}

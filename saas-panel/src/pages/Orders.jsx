@@ -25,6 +25,7 @@ const Orders = () => {
 
   const [search, setSearch] =
     useState("");
+  const [lifecycle, setLifecycle] = useState("confirmed");
 
   const [metrics, setMetrics] =
     useState({
@@ -43,7 +44,7 @@ const Orders = () => {
 
   useEffect(() => {
     fetchOrders();
-  }, []);
+  }, [lifecycle]);
 
   const fetchOrders = async () => {
     try {
@@ -51,7 +52,7 @@ const Orders = () => {
       setMessage("");
 
       const response =
-        await getAdminOrders();
+        await getAdminOrders(lifecycle);
 
       setOrders(response.orders || []);
 
@@ -139,6 +140,8 @@ const Orders = () => {
       return orders.filter((order) => {
         const text = `
           ${order.orderId}
+          ${order.orderNumber || ""}
+          ${order.sequentialOrderNo || ""}
           ${order.customer}
           ${order.product}
           ${order.status}
@@ -156,6 +159,20 @@ const Orders = () => {
 
       <div className="mb-8 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
         <div>
+          <label className="text-sm font-medium text-slate-600">
+            Order view
+            <select
+              className="ml-2 rounded border border-slate-300 px-2 py-1"
+              value={lifecycle}
+              onChange={(event) => setLifecycle(event.target.value)}
+            >
+              <option value="confirmed">Confirmed</option>
+              <option value="pending">Pending</option>
+              <option value="cancelled">Cancelled</option>
+              <option value="failed">Failed</option>
+              <option value="all">All</option>
+            </select>
+          </label>
           <h1 className="text-3xl font-bold">
             Order Management
           </h1>
@@ -286,9 +303,8 @@ const Orders = () => {
                       className="border-b"
                     >
                       <td className="py-4 font-medium">
-                        {
-                          order.orderId
-                        }
+                        <div>{order.sequentialOrderNo || "—"}</div>
+                        <div className="text-xs text-gray-500">{order.orderNumber || order.orderId}</div>
                       </td>
 
                       <td className="py-4">

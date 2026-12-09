@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import RemoteLookup from "../components/RemoteLookup";
 import {
   approveOperationalMovement,
@@ -10,7 +10,7 @@ import {
   saveOperationalStock,
   submitOperationalMovement,
 } from "../lib/adminApi";
-import { importErrorReportCsv, importResultMessage, readSpreadsheetRows } from "../lib/spreadsheetImport";
+import { SHOP_REQUIRED_HEADERS, SHOP_SAMPLE_HEADERS, SPREADSHEET_ACCEPT, downloadSampleWorkbook, importErrorReportCsv, importResultMessage, readSpreadsheetRows } from "../lib/spreadsheetImport";
 import { formatQuantity, quantityFieldValue } from "../lib/formatQuantity";
 
 const productInitial = { sku: "", barcode: "", name: "", unit: "pcs", purchasePrice: 0, mrp: 0, reorderLevel: 10, status: "Active" };
@@ -31,7 +31,9 @@ export default function OperationalCatalog({ catalog }) {
   const [stockProduct, setStockProduct] = useState(null);
   const [movement, setMovement] = useState(movementInitial);
   const [movementProduct, setMovementProduct] = useState(null);
-  const [importPreview, setImportPreview] = useState(true);
+  const [pendingImport, setPendingImport] = useState(null);
+  const [previewToken, setPreviewToken] = useState("");
+  const importLock = useRef(false);
   const [importErrors, setImportErrors] = useState([]);
 
   const load = async () => {
@@ -72,12 +74,14 @@ export default function OperationalCatalog({ catalog }) {
     const file = event.target.files?.[0]; if (!file) return;
     try {
       setMessage("Reading spreadsheet...");
-      const rows = await readSpreadsheetRows(file);
-      const response = await importStoreProducts(rows, { dryRun: importPreview });
+      const rows = await readSpreadsheetRows(file, { requiredAny: SHOP_REQUIRED_HEADERS });
+      const response = await importStoreProducts(rows, { dryRun: true });
       const totals = { created: response.created || 0, updated: response.updated || 0, skipped: response.skipped || 0, errors: response.errors || [] };
       setImportErrors(totals.errors);
-      setMessage(importResultMessage(totals, { preview: importPreview }));
-      if (!importPreview) await load();
+      totals.totalRows = rows.length;
+      setPendingImport(rows);
+      setPreviewToken(response.previewToken || "");
+      setMessage(importResultMessage(totals, { preview: true }));
     } catch (error) {
       setImportErrors([]);
       setMessage(error.message || "Unable to import spreadsheet.");
@@ -94,10 +98,26 @@ export default function OperationalCatalog({ catalog }) {
     link.click();
     URL.revokeObjectURL(url);
   };
+  const confirmSpreadsheet = async () => {
+    if (importLock.current || !pendingImport) return;
+    importLock.current = true;
+    const rows = pendingImport;
+    try {
+      const response = await importStoreProducts(rows, { dryRun: false, previewToken });
+      setPendingImport(null);
+      await load();
+      setImportErrors(response.errors || []);
+      setMessage(importResultMessage({ created: response.created || 0, updated: response.updated || 0, skipped: response.skipped || 0, errors: response.errors || [], totalRows: rows.length }, { preview: false }));
+    } catch (error) {
+      setMessage(error.message || "Unable to import spreadsheet.");
+    } finally {
+      importLock.current = false;
+    }
+  };
 
   return (
     <main className="min-h-screen bg-[#F8F6F2] p-4 md:p-6">
-      <div className="flex flex-wrap items-end justify-between gap-3"><div><h1 className="text-2xl font-semibold">{label} Products</h1><p className="text-sm text-gray-500">Unified website inventory with {label.toLowerCase()} stock workflow and approval history.</p></div><div className="flex flex-wrap gap-2">{catalog === "store" && <label className="flex items-center gap-2 rounded bg-white px-3 py-2 text-sm shadow"><input type="checkbox" checked={importPreview} onChange={(event) => setImportPreview(event.target.checked)} />Preview only</label>}{catalog === "store" && <label className="cursor-pointer whitespace-nowrap rounded bg-white px-3 py-2 text-sm shadow">{importPreview ? "Preview XLSX" : "Import XLSX"}<input type="file" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" className="hidden" onChange={importSpreadsheet} /></label>}<button onClick={() => downloadAdminXlsx(`${catalog}-products`, selected.length ? { ids: selected.join(",") } : {})} className="rounded bg-black px-3 py-2 text-sm text-white">Export XLSX</button></div></div>
+      <div className="flex flex-wrap items-end justify-between gap-3"><div><h1 className="text-2xl font-semibold">{label} Products</h1><p className="text-sm text-gray-500">Unified website inventory with {label.toLowerCase()} stock workflow and approval history.</p></div><div className="flex flex-wrap gap-2">{catalog === "store" && <button type="button" onClick={() => downloadSampleWorkbook("golden-creation-shop-stock-sample.xlsx", SHOP_SAMPLE_HEADERS, [["", "SAMPLE-PEN", "Sample Pen", "Pens", "Parker", "SN-100", "", "5", "Active"], ["", "SAMPLE-PEN-2", "Sample Pencil", "Pens", "Parker", "SN-101", "0", "5", "Active"]])} className="rounded bg-white px-3 py-2 text-sm shadow">Download Sample Excel</button>}{catalog === "store" && <label className="cursor-pointer whitespace-nowrap rounded bg-white px-3 py-2 text-sm shadow">Import Excel<input type="file" accept={SPREADSHEET_ACCEPT} className="hidden" onChange={importSpreadsheet} /></label>}{catalog === "store" && pendingImport && <button type="button" onClick={confirmSpreadsheet} className="rounded bg-black px-3 py-2 text-sm text-white">Confirm import</button>}<button onClick={() => downloadAdminXlsx(`${catalog}-products`, selected.length ? { ids: selected.join(",") } : {})} className="rounded bg-black px-3 py-2 text-sm text-white">Export XLSX</button></div></div>
       {message && <p className="mt-4 rounded border border-amber-200 bg-amber-50 p-3 text-sm">{message}</p>}
       {catalog === "store" && importErrors.length > 0 && <div className="mt-3 rounded border border-red-200 bg-red-50 p-3 text-sm"><div className="mb-2 flex items-center justify-between"><span>{importErrors.length} row error(s)</span><button type="button" onClick={downloadImportErrors} className="rounded bg-white px-2 py-1 text-xs shadow">Download errors</button></div><ul className="max-h-40 space-y-1 overflow-auto">{importErrors.slice(0, 20).map((error) => <li key={`${error.row}-${error.message}`}>Row {error.row}: {error.message}</li>)}</ul></div>}
       <div className="mt-5 flex gap-2">{["products", "stock", "requests"].map((item) => <button key={item} onClick={() => setTab(item)} className={`rounded px-4 py-2 text-sm capitalize ${tab === item ? "bg-[#A68B5B] text-white" : "bg-white"}`}>{item}</button>)}</div>

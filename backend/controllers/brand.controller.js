@@ -188,7 +188,8 @@ export async function getBrandBySlug(req, res) {
         LEFT JOIN product_images pi ON p.id = pi.product_id
         LEFT JOIN product_reviews pr ON p.id = pr.product_id
         WHERE p.brand_id = ?
-          AND COALESCE(p.status, 'Active') = 'Active'
+          AND p.status = 'Active'
+          AND p.deleted_at IS NULL
         GROUP BY p.id
         ORDER BY p.created_at DESC
       `,

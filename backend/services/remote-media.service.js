@@ -5,6 +5,7 @@ import {
   uploadBufferToSpaces,
 } from "./media-storage.service.js";
 import { registerMediaAsset } from "./media-reference.service.js";
+import { assertSafeRemoteImageUrl, downloadPublicImage } from "./remote-image-policy.js";
 
 function query(sql, values = []) {
   return new Promise((resolve, reject) => {
@@ -55,31 +56,18 @@ function release() {
   waiters.shift()?.();
 }
 
-async function fetchWithRetry(url, attempts = 3) {
+async function fetchSafeImage(url) {
+  await assertSafeRemoteImageUrl(url);
   let lastError;
-  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
     try {
-      const response = await fetch(url, {
-        redirect: "follow",
-        signal: AbortSignal.timeout(20000),
-        headers: { "User-Agent": "GoldenCreationMediaImporter/2.0" },
-      });
-      if (!response.ok) throw new Error(`Image request failed with ${response.status}`);
-      const contentType = cleanString(
-        response.headers.get("content-type") || "image/jpeg"
-      ).toLowerCase();
-      if (!contentType.startsWith("image/")) {
-        throw new Error(`Unsupported image content type ${contentType}`);
-      }
-      return {
-        buffer: Buffer.from(await response.arrayBuffer()),
-        contentType,
-      };
+      return await downloadPublicImage(url);
     } catch (error) {
       lastError = error;
-      if (attempt < attempts) {
-        await new Promise((resolve) => setTimeout(resolve, attempt * 750));
+      if (/blocked|credentials|not allowed|not valid|must use HTTP|supported image|redirected too many/.test(error.message)) {
+        throw error;
       }
+      if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 400));
     }
   }
   throw lastError;
@@ -91,6 +79,7 @@ export async function copyRemoteImageToSpaces(
 ) {
   const sourceUrl = cleanString(url);
   if (!/^https?:\/\//i.test(sourceUrl)) return sourceUrl;
+  await assertSafeRemoteImageUrl(sourceUrl);
   if (storageKeyFromUrl(sourceUrl)) return sourceUrl;
   const sourceHash = crypto.createHash("sha256").update(sourceUrl).digest("hex");
   const existing = await query(
@@ -115,7 +104,7 @@ export async function copyRemoteImageToSpaces(
         WHERE source_hash=?`,
       [sourceHash]
     );
-    const fetched = await fetchWithRetry(sourceUrl);
+    const fetched = await fetchSafeImage(sourceUrl);
     const sourceName = decodeURIComponent(new URL(sourceUrl).pathname.split("/").pop() || "");
     const originalName =
       sourceName && sourceName.includes(".")

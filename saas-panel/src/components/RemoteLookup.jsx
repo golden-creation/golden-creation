@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { getAdminLookup } from "../lib/adminApi";
+import { loadEveryBrandLookup } from "../lib/brandLookup";
 
 export default function RemoteLookup({
   type,
@@ -19,7 +20,9 @@ export default function RemoteLookup({
     const timer = setTimeout(async () => {
       setLoading(true);
       try {
-        const payload = await getAdminLookup(type, { q: query, catalog, limit: 20 });
+        const payload = type === "brands"
+          ? await loadEveryBrandLookup(query, catalog)
+          : await getAdminLookup(type, { q: query, catalog, limit: 20 });
         setOptions(payload.results || payload.options || []);
       } catch {
         setOptions([]);
