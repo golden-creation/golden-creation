@@ -14,8 +14,8 @@ test("the store announcement is one fixed bottom ribbon", () => {
   assert.equal(componentSource.includes("3%"), false);
   assert.equal((appSource.match(/<AnnouncementBar \/>/g) || []).length, 1);
   assert.match(cssSource, /position:\s*fixed/);
-  assert.match(cssSource, /background:\s*#1b332f/);
-  assert.match(cssSource, /color:\s*#e7cb81/);
+  assert.match(cssSource, /background:\s*#f28c28/);
+  assert.match(cssSource, /color:\s*#000000/);
   assert.match(cssSource, /@keyframes announcement-scroll/);
   assert.match(cssSource, /translateX\(-50%\)/);
   assert.match(cssSource, /prefers-reduced-motion:\s*reduce/);
