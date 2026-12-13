@@ -17,7 +17,12 @@ import {
   pushDataLayer,
   verifyRazorpayCheckoutPayment,
 } from "../lib/api";
-import { presentCheckoutAmounts, acceptLatestQuote } from "../lib/checkoutTotals";
+import {
+  presentCheckoutAmounts,
+  acceptLatestQuote,
+  shippingVerificationPending,
+  SHIPPING_VERIFICATION_MESSAGE,
+} from "../lib/checkoutTotals";
 import { SkeletonBlock } from "../components/Skeleton";
 
 function loadRazorpayCheckout() {
@@ -250,6 +255,11 @@ function ConnectedCheckout() {
   const amounts = presentCheckoutAmounts(quote, { loading: quoteLoading, error: validationMessage });
   const checkoutSubtotal = amounts.ready ? amounts.subtotal : subtotal;
   const checkoutDiscount = amounts.ready ? amounts.discountAmount : Number(discountAmount || 0);
+  const shippingPending = shippingVerificationPending(quote) || amounts.shippingVerificationPending;
+  const shippingPendingMessage =
+    amounts.shippingVerificationMessage ||
+    quote?.shippingVerificationMessage ||
+    SHIPPING_VERIFICATION_MESSAGE;
   const enabledPaymentMethods = quote?.paymentOptions
     ? [
         quote.paymentOptions.fullCod?.enabled && "Full COD",
@@ -319,6 +329,13 @@ function ConnectedCheckout() {
     if (nextValidationMessage) {
       setValidationMessage(nextValidationMessage);
       setStep("address");
+      return;
+    }
+
+    if (!quote || shippingVerificationPending(quote)) {
+      setValidationMessage(
+        quote?.shippingVerificationMessage || SHIPPING_VERIFICATION_MESSAGE
+      );
       return;
     }
 
@@ -638,9 +655,13 @@ function ConnectedCheckout() {
               {form.deliveryMethod === "Porter" && <p className="mt-2 text-xs text-gray-500">{quote?.delivery?.porter?.message}</p>}
             </div>
 
+            {shippingPending && (
+              <p className="mt-4 text-sm text-[#7a4d18]">{shippingPendingMessage}</p>
+            )}
+
             <button
               onClick={handlePlaceOrder}
-              disabled={placingOrder || quoteLoading || !quote || quote.shippingQuoteRequired || !hasPaymentOptions || outOfStockItems.length > 0}
+              disabled={placingOrder || quoteLoading || !quote || shippingPending || !hasPaymentOptions || outOfStockItems.length > 0}
               className="mobile-touch-target mt-6 w-full rounded-md bg-[#C2863F] px-6 py-2.5 text-white disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto"
             >
               {placingOrder ? "Placing Order..." : "Continue to Payment"}
@@ -724,6 +745,9 @@ function ConnectedCheckout() {
                 <span>{form.deliveryMethod === "Porter" ? "Porter delivery" : "Standard delivery"}</span>
                 <span>{form.deliveryMethod === "Porter" ? "Paid by you to Porter" : amounts.shippingConfirmed ? formatCurrency(amounts.customerShipping ?? amounts.shippingAmount) : "Unconfirmed"}</span>
               </div>
+              {shippingPending && (
+                <p className="text-xs text-[#7a4d18]">{shippingPendingMessage}</p>
+              )}
               <div className="flex justify-between border-b pb-2">
                 <span>GST</span>
                 <span>{amounts.taxLabel || (amounts.taxAmount > 0 ? formatCurrency(amounts.taxAmount) : "Included")}</span>
@@ -782,7 +806,7 @@ function ConnectedCheckout() {
 
             <button
               onClick={handlePlaceOrder}
-              disabled={placingOrder || quoteLoading || !quote || quote.shippingQuoteRequired || !hasPaymentOptions || outOfStockItems.length > 0}
+              disabled={placingOrder || quoteLoading || !quote || shippingPending || !hasPaymentOptions || outOfStockItems.length > 0}
               className="mobile-touch-target mt-3 w-full rounded-md bg-[#FFF49C] py-3 font-semibold disabled:cursor-not-allowed disabled:opacity-60"
             >
               {placingOrder ? "Placing Order..." : "Place Order"}

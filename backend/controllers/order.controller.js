@@ -17,6 +17,8 @@ import {
   rollback,
 } from "../services/commerce.service.js";
 import { allocateCustomerOrderNumber, withOrderTransaction } from "../services/order-number.service.js";
+import { trackingUrl } from "../services/delhivery-lifecycle.js";
+import { eligiblePinSet, pinIsEligible } from "../services/ncr-pins.js";
 
 function dbQuery(sql, values = []) {
   return new Promise((resolve, reject) => {
@@ -70,6 +72,14 @@ export async function createOrder(req, res) {
     ) {
       return res.status(400).json({
         message: "Online and partial COD orders must be started through checkout",
+      });
+    }
+    const zip = cleanString(req.body?.customer?.zipCode || req.body?.customer?.zip_code || req.body?.zipCode);
+    const settings = await dbQuery("SELECT eligible_pins FROM payment_settings WHERE id = 1");
+    if (!pinIsEligible(zip, eligiblePinSet(settings[0]?.eligible_pins))) {
+      return res.status(422).json({
+        message: "Cash on Delivery is available only for a verified Delhi-NCR COD PIN. Full online payment remains available.",
+        code: "NCR_COD_REJECTED",
       });
     }
     const order = await createCodOrder({
@@ -562,6 +572,89 @@ export async function downloadOrderInvoice(req, res) {
   }
 }
 
+function safeCustomerTrackingUrl(awb) {
+  try {
+    return trackingUrl(awb);
+  } catch {
+    return "";
+  }
+}
+
+function customerShipmentSummary(shipment, scans = []) {
+  const awb = String(shipment?.awb_number || "").trim();
+  const mock = awb.startsWith("MOCK-");
+  if (!shipment) return null;
+  if (mock) {
+    return {
+      testOnly: true,
+      shipmentStatus: "TEST ONLY",
+      awb: null,
+      trackingUrl: "",
+      scans: [],
+      lastUpdated: shipment.updated_at || null,
+      realShipment: false,
+    };
+  }
+  return {
+    testOnly: false,
+    shipmentStatus: String(shipment.provider_status || shipment.booking_status || "").trim() || "Unavailable",
+    awb: awb || null,
+    trackingUrl: awb ? safeCustomerTrackingUrl(awb) : "",
+    scans: scans.map((scan) => ({
+      status: String(scan.raw_status || "").trim(),
+      scannedAt: String(scan.scanned_at || "").trim(),
+      location: String(scan.location || "").trim(),
+    })).filter((scan) => scan.status && scan.scannedAt),
+    lastUpdated: shipment.updated_at || scans[0]?.scanned_at || null,
+    realShipment: Boolean(awb),
+  };
+}
+
+async function attachCustomerShipments(ordersById) {
+  const ids = [...ordersById.keys()];
+  if (!ids.length) return;
+  try {
+    const placeholders = ids.map(() => "?").join(",");
+    const shipments = await dbQuery(
+      `SELECT order_id, booking_status, awb_number, provider_status, updated_at
+         FROM delhivery_shipments
+        WHERE order_id IN (${placeholders})
+          AND booking_status <> 'packing_saved'
+        ORDER BY id DESC`,
+      ids
+    );
+    const latest = new Map();
+    for (const row of Array.isArray(shipments) ? shipments : []) {
+      if (!latest.has(row.order_id)) latest.set(row.order_id, row);
+    }
+    const awbs = [...latest.values()]
+      .map((row) => String(row.awb_number || "").trim())
+      .filter((awb) => awb && !awb.startsWith("MOCK-"));
+    const scansByAwb = new Map();
+    if (awbs.length) {
+      const scanRows = await dbQuery(
+        `SELECT awb_number, raw_status, scanned_at, location
+           FROM delhivery_tracking_events
+          WHERE awb_number IN (${awbs.map(() => "?").join(",")})
+          ORDER BY scanned_at DESC`,
+        awbs
+      );
+      for (const scan of Array.isArray(scanRows) ? scanRows : []) {
+        const list = scansByAwb.get(scan.awb_number) || [];
+        if (list.length < 8) list.push(scan);
+        scansByAwb.set(scan.awb_number, list);
+      }
+    }
+    for (const [orderId, order] of ordersById.entries()) {
+      const shipment = latest.get(orderId) || null;
+      order.shipment = customerShipmentSummary(shipment, scansByAwb.get(String(shipment?.awb_number || "")) || []);
+    }
+  } catch (error) {
+    if (error?.code !== "ER_NO_SUCH_TABLE") throw error;
+    for (const order of ordersById.values()) order.shipment = null;
+  }
+}
+
 export async function getCustomerOrders(req, res) {
   const userId = Number(req.customer?.id || 0);
   const email = cleanString(req.query.email);
@@ -701,8 +794,10 @@ export async function getCustomerOrders(req, res) {
       }
     });
 
+    const orders = Array.from(ordersById.values());
+    await attachCustomerShipments(ordersById);
     res.json({
-      orders: Array.from(ordersById.values()),
+      orders,
     });
   } catch (error) {
     console.log("Customer Orders Error:", error);

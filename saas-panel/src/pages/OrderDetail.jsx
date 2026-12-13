@@ -1,9 +1,16 @@
 import React, { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
+  bookMockDelhiveryShipment,
+  downloadDelhiveryLabel,
+  openOfficialLabelBlob,
   getAdminOrderDetail,
+  getDelhiveryStatus,
+  getDelhiveryTracking,
   getOrderPacking,
+  listDelhiveryShipments,
   markOrderCodCollected,
+  previewDelhiveryBooking,
   saveOrderPacking,
   savePorterBooking,
   updateAdminShipment,
@@ -25,6 +32,15 @@ function OrderDetail() {
   const [dispatchPrompt, setDispatchPrompt] = useState(false);
   const [cancelPrompt, setCancelPrompt] = useState(null);
   const [packing, setPacking] = useState({ packedWeightGrams: "", lengthCm: "", widthCm: "", heightCm: "" });
+  const [packingFrozen, setPackingFrozen] = useState(false);
+  const [packingLockMessage, setPackingLockMessage] = useState("");
+  const [deliveryBusy, setDeliveryBusy] = useState("");
+  const [deliveryState, setDeliveryState] = useState("");
+  const [shipment, setShipment] = useState(null);
+  const [bookingPreview, setBookingPreview] = useState(null);
+  const [trackingView, setTrackingView] = useState(null);
+  const [shippingMode, setShippingMode] = useState("surface");
+  const [labelExecutionEnabled, setLabelExecutionEnabled] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -42,13 +58,28 @@ function OrderDetail() {
           setPorterStatus(payload.order?.porter_status || "Not booked");
           try {
             const packed = await getOrderPacking(id);
-            if (!cancelled && packed.packing) {
-              setPacking({
-                packedWeightGrams: packed.packing.packedWeightGrams,
-                lengthCm: packed.packing.lengthCm,
-                widthCm: packed.packing.widthCm,
-                heightCm: packed.packing.heightCm,
-              });
+            if (!cancelled) {
+              setPackingFrozen(packed.packingFrozen === true);
+              setPackingLockMessage(packed.packingLockMessage || "");
+              if (packed.packing) {
+                setPacking({
+                  packedWeightGrams: packed.packing.packedWeightGrams,
+                  lengthCm: packed.packing.lengthCm,
+                  widthCm: packed.packing.widthCm,
+                  heightCm: packed.packing.heightCm,
+                });
+              }
+            }
+            if (!cancelled && payload.order?.order_number) {
+              const listed = await listDelhiveryShipments({ q: payload.order.order_number });
+              const match = (listed.rows || []).find((row) => row.orderNumber === payload.order.order_number);
+              if (match) setShipment(match);
+            }
+            try {
+              const deliveryStatus = await getDelhiveryStatus();
+              if (!cancelled) setLabelExecutionEnabled(deliveryStatus?.labelExecutionEnabled === true);
+            } catch {
+              if (!cancelled) setLabelExecutionEnabled(false);
             }
           } catch {
             // Packing storage is unavailable until the shipment table exists.
@@ -71,6 +102,12 @@ function OrderDetail() {
       cancelled = true;
     };
   }, [id]);
+
+  async function openOfficialLabel(shipmentId, size, action) {
+    if (labelExecutionEnabled !== true) throw Object.assign(new Error("Provider label execution is disabled."), { code: "LABEL_EXECUTION_DISABLED" });
+    const result = await downloadDelhiveryLabel(shipmentId, { size, action });
+    openOfficialLabelBlob(result, { id: shipmentId, size, action });
+  }
 
   const changeStatus = async (status, extra = {}) => {
     if (status === "Dispatched" && !extra.fulfillmentStockSource && !order?.physical_stock_deducted_at) {
@@ -301,12 +338,13 @@ function OrderDetail() {
           <section className="rounded-xl bg-white p-5 shadow">
             <h2 className="text-lg font-semibold">Shipment Packing Details</h2>
             <p className="mt-1 text-xs text-gray-500">Packed carton measurements. These do not change the product master and do not book a shipment.</p>
+            {packingFrozen ? <p className="mt-2 text-xs text-amber-800">{packingLockMessage || "Packing is read-only after an active booking."}</p> : null}
             <div className="mt-4 grid gap-3">
-              <input value={packing.packedWeightGrams} onChange={(event) => setPacking({ ...packing, packedWeightGrams: event.target.value })} placeholder="Actual packed weight (grams)" className="rounded border px-3 py-2 text-sm" />
-              <input value={packing.lengthCm} onChange={(event) => setPacking({ ...packing, lengthCm: event.target.value })} placeholder="Parcel length (cm)" className="rounded border px-3 py-2 text-sm" />
-              <input value={packing.widthCm} onChange={(event) => setPacking({ ...packing, widthCm: event.target.value })} placeholder="Parcel width (cm)" className="rounded border px-3 py-2 text-sm" />
-              <input value={packing.heightCm} onChange={(event) => setPacking({ ...packing, heightCm: event.target.value })} placeholder="Parcel height (cm)" className="rounded border px-3 py-2 text-sm" />
-              <button type="button" onClick={async () => {
+              <input disabled={packingFrozen} value={packing.packedWeightGrams} onChange={(event) => setPacking({ ...packing, packedWeightGrams: event.target.value })} placeholder="Actual packed weight (grams)" className="rounded border px-3 py-2 text-sm" />
+              <input disabled={packingFrozen} value={packing.lengthCm} onChange={(event) => setPacking({ ...packing, lengthCm: event.target.value })} placeholder="Parcel length (cm)" className="rounded border px-3 py-2 text-sm" />
+              <input disabled={packingFrozen} value={packing.widthCm} onChange={(event) => setPacking({ ...packing, widthCm: event.target.value })} placeholder="Parcel width (cm)" className="rounded border px-3 py-2 text-sm" />
+              <input disabled={packingFrozen} value={packing.heightCm} onChange={(event) => setPacking({ ...packing, heightCm: event.target.value })} placeholder="Parcel height (cm)" className="rounded border px-3 py-2 text-sm" />
+              <button type="button" disabled={packingFrozen || Boolean(deliveryBusy)} onClick={async () => {
                 try {
                   const saved = await saveOrderPacking(id, packing);
                   setPacking({
@@ -315,12 +353,142 @@ function OrderDetail() {
                     widthCm: saved.packing.widthCm,
                     heightCm: saved.packing.heightCm,
                   });
+                  setPackingFrozen(saved.packingFrozen === true);
                   setMessage("Packing details saved. No shipment or AWB was created.");
                 } catch (error) {
                   setMessage(error.message || "Unable to save packing details");
                 }
-              }} className="rounded bg-[#A68B5B] px-3 py-2 text-sm text-white">Save packing details</button>
+              }} className="rounded bg-[#A68B5B] px-3 py-2 text-sm text-white disabled:opacity-50">Save packing details</button>
             </div>
+          </section>
+
+          <section className="rounded-xl bg-white p-5 shadow">
+            <h2 className="text-lg font-semibold">Delivery workflow</h2>
+            <p className="mt-1 text-xs text-gray-500">Save packing, review shipping, book a mock shipment, then open the TEST ONLY label and tracking. Real provider booking, labels, and tracking stay disabled.</p>
+            <div className="mt-3 space-y-2 text-sm">
+              <Detail label="Payment" value={order.payment_method || "-"} />
+              <Detail label="Payment status" value={order.payment_status || "Pending"} />
+              <Detail label="Outstanding COD" value={order.cod_due ?? 0} />
+              <Detail label="Packed weight" value={packing.packedWeightGrams ? `${packing.packedWeightGrams} g` : "Not saved"} />
+              <Detail label="Dimensions" value={packing.lengthCm ? `${packing.lengthCm} x ${packing.widthCm} x ${packing.heightCm} cm` : "Not saved"} />
+              <Detail label="Pickup location" value={shipment?.pickupLocation || "Configured at booking"} />
+              <Detail label="Customer shipping collected" value={order.shipping_fee ?? "Unavailable"} />
+              <label className="block text-xs text-gray-500">Shipping mode
+                <select className="mt-1 w-full rounded border px-3 py-2 text-sm" value={shippingMode} onChange={(event) => setShippingMode(event.target.value)}>
+                  <option value="surface">Surface</option>
+                  <option value="express">Express</option>
+                </select>
+              </label>
+            </div>
+            {deliveryBusy ? <p className="mt-2 text-xs text-gray-500">Action in progress. Repeated submission is blocked.</p> : null}
+            {deliveryState ? <p className="mt-2 text-xs">{deliveryState}</p> : null}
+            <div className="mt-3 grid gap-2">
+              <button type="button" disabled={Boolean(deliveryBusy)} className="rounded border px-3 py-2 text-sm" onClick={async () => {
+                setDeliveryBusy("preview");
+                try {
+                  const preview = await previewDelhiveryBooking(order.order_number, { parcel: "1", mode: shippingMode, weightGrams: packing.packedWeightGrams, lengthCm: packing.lengthCm, widthCm: packing.widthCm, heightCm: packing.heightCm });
+                  setBookingPreview(preview);
+                  setDeliveryState(preview.eligible ? "Shipping review complete. Booking is not confirmed." : (preview.message || "Shipping review blocked booking."));
+                } catch (error) {
+                  setDeliveryState(error.message || "Shipping review failed.");
+                } finally {
+                  setDeliveryBusy("");
+                }
+              }}>Review shipping charges</button>
+              <button type="button" disabled={Boolean(deliveryBusy) || packingFrozen} className="rounded bg-black px-3 py-2 text-sm text-white disabled:opacity-50" onClick={async () => {
+                setDeliveryBusy("book");
+                try {
+                  const booked = await bookMockDelhiveryShipment(order.order_number, shippingMode);
+                  if (booked.bookingStatus !== "booked" || !String(booked.awbNumber || "").startsWith("MOCK-")) {
+                    setDeliveryState(booked.code || booked.message || "Booking was not confirmed.");
+                    return;
+                  }
+                  setShipment({ ...booked, orderNumber: order.order_number, awbNumber: booked.awbNumber, bookingStatus: booked.bookingStatus });
+                  setPackingFrozen(true);
+                  setPackingLockMessage("Packing is read-only after an active booking.");
+                  setDeliveryState(`TEST ONLY. Mock booking confirmed. AWB ${booked.awbNumber}.`);
+                } catch (error) {
+                  setDeliveryState(error.message || "Mock booking failed.");
+                } finally {
+                  setDeliveryBusy("");
+                }
+              }}>Book mock shipment</button>
+              <button type="button" disabled={Boolean(deliveryBusy) || !String(shipment?.awbNumber || "").startsWith("MOCK-")} className="rounded border px-3 py-2 text-sm disabled:opacity-50" onClick={async () => {
+                setDeliveryBusy("label");
+                try {
+                  const label = await downloadDelhiveryLabel(shipment.id);
+                  if (label.kind !== "pdf" || label.mock !== true) throw new Error(label.code || "LABEL_UNAVAILABLE");
+                  const url = URL.createObjectURL(label.blob);
+                  window.open(url, "_blank", "noopener");
+                  window.setTimeout(() => URL.revokeObjectURL(url), 60000);
+                  setDeliveryState("TEST ONLY label opened for print preview. This is not a Delhivery label.");
+                } catch (error) {
+                  setDeliveryState(error.message || "Label unavailable.");
+                } finally {
+                  setDeliveryBusy("");
+                }
+              }}>Open TEST ONLY label</button>
+              <button type="button" disabled={Boolean(deliveryBusy) || labelExecutionEnabled !== true || shipment?.bookingStatus !== "booked" || String(shipment?.awbNumber || "").startsWith("MOCK-") || !shipment?.id} className="rounded border px-3 py-2 text-sm disabled:opacity-50" onClick={async () => {
+                setDeliveryBusy("official-download");
+                try {
+                  await openOfficialLabel(shipment.id, "A4", "download");
+                  setDeliveryState("Official Delhivery PDF label downloaded from the authenticated admin endpoint.");
+                } catch (error) {
+                  setDeliveryState(error.code ? `${error.code}: ${error.message || "Label unavailable."}` : (error.message || "Label unavailable."));
+                } finally {
+                  setDeliveryBusy("");
+                }
+              }}>Download Shipping Label – PDF</button>
+              <button type="button" disabled={Boolean(deliveryBusy) || labelExecutionEnabled !== true || shipment?.bookingStatus !== "booked" || String(shipment?.awbNumber || "").startsWith("MOCK-") || !shipment?.id} className="rounded border px-3 py-2 text-sm disabled:opacity-50" onClick={async () => {
+                setDeliveryBusy("official-thermal");
+                try {
+                  await openOfficialLabel(shipment.id, "4x6", "print");
+                  setDeliveryState("Official Delhivery thermal PDF opened for print. No new AWB was created.");
+                } catch (error) {
+                  setDeliveryState(error.code ? `${error.code}: ${error.message || "Label unavailable."}` : (error.message || "Label unavailable."));
+                } finally {
+                  setDeliveryBusy("");
+                }
+              }}>Print Thermal Label – 4x6</button>
+              <button type="button" disabled={Boolean(deliveryBusy) || labelExecutionEnabled !== true || shipment?.bookingStatus !== "booked" || String(shipment?.awbNumber || "").startsWith("MOCK-") || !shipment?.id} className="rounded border px-3 py-2 text-sm disabled:opacity-50" onClick={async () => {
+                setDeliveryBusy("official-a4");
+                try {
+                  await openOfficialLabel(shipment.id, "A4", "print");
+                  setDeliveryState("Official Delhivery A4 PDF opened for print. No new AWB was created.");
+                } catch (error) {
+                  setDeliveryState(error.code ? `${error.code}: ${error.message || "Label unavailable."}` : (error.message || "Label unavailable."));
+                } finally {
+                  setDeliveryBusy("");
+                }
+              }}>Print A4 Label</button>
+              <button type="button" disabled={Boolean(deliveryBusy) || labelExecutionEnabled !== true || shipment?.bookingStatus !== "booked" || String(shipment?.awbNumber || "").startsWith("MOCK-") || !shipment?.id} className="rounded border px-3 py-2 text-sm disabled:opacity-50" onClick={async () => {
+                setDeliveryBusy("official-reprint");
+                try {
+                  await openOfficialLabel(shipment.id, "4x6", "reprint");
+                  setDeliveryState("Official Delhivery PDF label reopened. No new AWB was created.");
+                } catch (error) {
+                  setDeliveryState(error.code ? `${error.code}: ${error.message || "Label unavailable."}` : (error.message || "Label unavailable."));
+                } finally {
+                  setDeliveryBusy("");
+                }
+              }}>Reprint Shipping Label</button>
+              <button type="button" disabled={Boolean(deliveryBusy) || !shipment?.id} className="rounded border px-3 py-2 text-sm disabled:opacity-50" onClick={async () => {
+                setDeliveryBusy("track");
+                try {
+                  const next = await getDelhiveryTracking(shipment.id);
+                  setTrackingView(next);
+                  setDeliveryState(next.mock ? "TEST ONLY mock tracking." : (next.message || "Tracking loaded."));
+                } catch (error) {
+                  setDeliveryState(error.message || "Tracking unavailable.");
+                } finally {
+                  setDeliveryBusy("");
+                }
+              }}>Track shipment</button>
+            </div>
+            {bookingPreview ? <p className="mt-2 text-xs">Review: {bookingPreview.paymentMethod || order.payment_method}. COD {bookingPreview.codAmount ?? order.cod_due}. Eligible {bookingPreview.eligible ? "yes" : "no"}.</p> : null}
+            {shipment ? <p className="mt-2 text-xs">Shipment {shipment.bookingStatus || "unavailable"}. AWB {shipment.awbNumber || "none"}. {String(shipment.awbNumber || "").startsWith("MOCK-") ? "TEST ONLY mock shipment." : "Stored shipment."} {shipment.bookingStatus === "reconciliation_required" ? "Reconciliation is required." : ""}</p> : null}
+            {trackingView ? <p className="mt-2 text-xs">Tracking {trackingView.displayStatus || trackingView.currentStatus || "Unavailable"}. Updated {trackingView.lastUpdate || "Unavailable"}.</p> : null}
+            <p className="mt-2 text-xs text-amber-800">Automatic shipment cancellation is not available in Phase 1. Cancellation and return automation stay disabled.</p>
           </section>
         </aside>
       </div>

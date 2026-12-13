@@ -1104,16 +1104,139 @@ export async function getAdminShipping() {
   );
 }
 
+const delhiveryMutations = new Set();
+
+async function withDelhiveryMutation(key, action) {
+  if (delhiveryMutations.has(key)) {
+    const error = new Error("This Delhivery action is already in progress.");
+    error.code = "DELHIVERY_MUTATION_PENDING";
+    throw error;
+  }
+  delhiveryMutations.add(key);
+  try {
+    return await action();
+  } finally {
+    delhiveryMutations.delete(key);
+  }
+}
+
 export async function getDelhiveryTracking(id) {
   return apiRequest(`/admin/delhivery/shipments/${id}/tracking`);
 }
 
 export async function bookDelhiveryShipment(orderNumber, mode) {
-  return apiRequest("/admin/delhivery/bookings", { method: "POST", body: JSON.stringify({ orderNumber, mode, serviceability: { source: "local-mock", ok: true, prepaid: true, cod: true, embargo: false, temporaryRestriction: false, checkedAt: new Date().toISOString() }, mock: { local: true } }) });
+  return withDelhiveryMutation(`book:${orderNumber}`, () => apiRequest("/admin/delhivery/bookings", {
+    method: "POST",
+    body: JSON.stringify({ orderNumber, mode, bookingMode: "live" }),
+  }));
 }
 
-export async function cancelDelhiveryShipment(id) {
-  return apiRequest(`/admin/delhivery/shipments/${id}/cancel`, { method: "POST", body: JSON.stringify({ mock: { success: true } }) });
+export async function bookMockDelhiveryShipment(orderNumber, mode) {
+  return withDelhiveryMutation(`book-mock:${orderNumber}`, () => apiRequest("/admin/delhivery/bookings", {
+    method: "POST",
+    body: JSON.stringify({ orderNumber, mode, bookingMode: "mock", mock: { local: true } }),
+  }));
+}
+
+export async function cancelDelhiveryShipment(id, { confirm = false } = {}) {
+  return withDelhiveryMutation(`cancel:${id}`, async () => {
+    const result = await apiRequest(`/admin/delhivery/shipments/${id}/cancel`, {
+      method: "POST",
+      body: JSON.stringify({ confirm: confirm === true }),
+    });
+    if (result?.cancelled === true && result?.cancellationResponseContractVerified !== true) {
+      const error = new Error("Cancellation was not confirmed.");
+      error.code = result.code || "CANCELLATION_OUTCOME_UNCONFIRMED";
+      throw error;
+    }
+    return result;
+  });
+}
+
+export async function cancelMockDelhiveryShipment(id) {
+  return withDelhiveryMutation(`cancel-mock:${id}`, () => apiRequest(`/admin/delhivery/shipments/${id}/cancel`, {
+    method: "POST",
+    body: JSON.stringify({ confirm: true, mock: { success: true } }),
+  }));
+}
+
+const OFFICIAL_LABEL_SIZES = new Set(["A4", "4R", "4x6"]);
+const OFFICIAL_LABEL_ACTIONS = new Set(["download", "print", "reprint"]);
+const labelRequests = new Map();
+
+export async function downloadDelhiveryLabel(id, options = {}) {
+  const official = Boolean(options.size || options.action);
+  const size = String(options.size || "").trim();
+  const action = String(options.action || "download").trim().toLowerCase();
+  if (official && (!OFFICIAL_LABEL_SIZES.has(size) || !OFFICIAL_LABEL_ACTIONS.has(action))) {
+    const error = new Error("Label size or action is not supported.");
+    error.code = "LABEL_SIZE_INVALID";
+    throw error;
+  }
+  const key = `label:${id}`;
+  if (labelRequests.has(key)) {
+    const error = new Error("A label request is already in progress for this shipment.");
+    error.code = "LABEL_DOWNLOAD_IN_PROGRESS";
+    throw error;
+  }
+  labelRequests.set(key, size || "mock");
+  try {
+    const token = getAdminToken();
+    const params = official ? `?${new URLSearchParams({ size, action }).toString()}` : "";
+    const response = await fetch(`${API_BASE_URL}/admin/delhivery/shipments/${id}/label${params}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    const contentType = String(response.headers.get("content-type") || "");
+    if (contentType.includes("application/pdf")) {
+      if (!response.ok) {
+        const error = new Error("The shipping label could not be downloaded.");
+        error.status = response.status;
+        throw error;
+      }
+      return {
+        kind: "pdf",
+        mock: response.headers.get("X-Delhivery-Label") === "MOCK-TEST-ONLY",
+        official: response.headers.get("X-Delhivery-Label") === "OFFICIAL-PROVIDER-PDF",
+        blob: await response.blob(),
+      };
+    }
+    const data = await response.json().catch(() => ({ message: "Label response was not valid." }));
+    if (!response.ok) {
+      const error = new Error(data?.message || "Label is unavailable.");
+      error.status = response.status;
+      error.code = data?.code || null;
+      throw error;
+    }
+    return { kind: "json", ...data };
+  } finally {
+    labelRequests.delete(key);
+  }
+}
+
+export function openOfficialLabelBlob(result, { id, size, action }) {
+  if (result?.kind !== "pdf" || result.official !== true || result.mock === true) {
+    const error = new Error(result?.code || "The shipping label was not an official Delhivery PDF.");
+    error.code = result?.code || "LABEL_UNAVAILABLE";
+    throw error;
+  }
+  const url = URL.createObjectURL(result.blob);
+  const filename = size === "4R" || size === "4x6" ? `delhivery-label-${id}-4R.pdf` : `delhivery-label-${id}-A4.pdf`;
+  if (action === "download") {
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    link.click();
+  } else {
+    const preview = window.open(url, "_blank", "noopener");
+    if (!preview) {
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = filename;
+      link.click();
+    }
+  }
+  window.setTimeout(() => URL.revokeObjectURL(url), 60000);
+  return filename;
 }
 
 export async function listDelhiveryReconciliation() {

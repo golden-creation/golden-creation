@@ -43,7 +43,7 @@ for (const scenario of [
           }];
         } else if (/FROM payment_settings\b/i.test(sql)) {
           rows = [{ id: 1, porter_enabled: 0 }];
-        } else if (/FROM (collection_products|shipping_rule_targets|shipping_rule_locations)\b/i.test(sql)) {
+        } else if (/FROM (collection_products|shipping_rule_targets|shipping_rule_locations|discounts)\b/i.test(sql)) {
           rows = [];
         } else {
           return callback(new Error("Unexpected query: " + sql));
@@ -67,6 +67,9 @@ for (const scenario of [
     assert.equal(quote.shippingFee, scenario.shipping);
     assert.equal(quote.totalAmount, scenario.total);
     assert.equal(quote.shippingQuoteRequired, false);
+    assert.equal(quote.shippingVerified, true);
+    assert.equal(quote.shippingStatus, "legacy_flat");
+    assert.equal(quote.shippingVerificationMessage, null);
     assert.equal(quote.courierCharge, null);
     assert.equal(quote.gcContribution, null);
     assert.equal(quote.customerShipping, null);

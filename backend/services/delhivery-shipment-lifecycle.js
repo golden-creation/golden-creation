@@ -1,5 +1,33 @@
 import db from "../config/db.js";
-import { applyTrackingEvents } from "./delhivery-tracking.js";
+import { applyTrackingEvents, parseTrackingResponse, TRACKING_PATH } from "./delhivery-tracking.js";
+import { delhiveryRequest, fetchProviderStoragePdf, DELHIVERY_PRODUCTION_ORIGIN, DELHIVERY_STAGING_ORIGIN } from "./delhivery-client.js";
+import {
+  PACKING_SLIP_PATH,
+  approveOfficialPdfUrl,
+  OFFICIAL_PDF_MAX_BYTES,
+  officialPdfRequestQuery,
+  parseOfficialPdfLabelResponse,
+  validateOfficialPdfBytes,
+  inspectOfficialPdfEngine,
+  observedOfficialPdfPath,
+  OFFICIAL_PDF_STORAGE_HOST_OBSERVED,
+  OFFICIAL_PDF_STORAGE_HOSTS_VERIFIED,
+} from "./delhivery-label.js";
+import { isMockAwb } from "./delhivery-live-booking-adapter.js";
+import { runMysqlStyleTransaction } from "./delhivery-admin-booking-flow.js";
+
+export const DELHIVERY_LABEL_EXECUTION_ENABLED = false;
+export const DELHIVERY_TRACKING_EXECUTION_ENABLED = false;
+export const DELHIVERY_CANCELLATION_CONTRACT_VERIFIED = false;
+export const DELHIVERY_CANCELLATION_REQUEST_CONTRACT_VERIFIED = true;
+export const DELHIVERY_CANCELLATION_RESPONSE_CONTRACT_VERIFIED = false;
+export const DELHIVERY_CANCELLATION_EXECUTION_ENABLED = false;
+export const CANCELLATION_PATH = "/api/p/edit";
+const TERMINAL_PROVIDER_TYPES = new Set(["DL", "RT", "RTO", "CN"]);
+const DOCUMENTED_TRACKING_TYPES = new Set(["UD", "DL", "RT", "RTO", "PP", "CN"]);
+const UNSUPPORTED_CANCEL_TYPES = new Set(["PP", "UD", "RT", "RTO", "CN"]);
+const ACTIVE_CANCELLATION_STATUSES = new Set(["reserved", "confirmed", "reconciliation_required"]);
+const UNRESOLVED_BOOKING_ATTEMPTS = new Set(["reserved", "dispatched", "reconciliation_required", "booking_pending"]);
 
 function query(connection, sql, params = []) {
   return new Promise((resolve, reject) => {
@@ -107,4 +135,1082 @@ export async function saveMockTracking(shipment, event) {
   const decision = nextTrackingState(shipment.events || [], incoming);
   if (!decision.ok) return { status: 422, code: decision.code, providerRequest: false };
   return { status: 200, event: incoming[0], current: decision.applied.current, providerRequest: false };
+}
+
+function cleanText(value) {
+  return String(value ?? "").trim();
+}
+
+function approvedLabelOrigin(value) {
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && (url.origin === DELHIVERY_PRODUCTION_ORIGIN || url.origin === DELHIVERY_STAGING_ORIGIN) && !url.username && !url.password;
+  } catch {
+    return false;
+  }
+}
+
+export function evaluateLabelPrerequisites(shipment = {}, request = {}) {
+  if (request.url || request.baseUrl || request.providerUrl) return { ok: false, code: "PROVIDER_URL_REJECTED", labelAvailable: false };
+  if (!shipment || !Number(shipment.id)) return { ok: false, code: "SHIPMENT_NOT_FOUND", labelAvailable: false };
+  if (request.orderId != null && Number(request.orderId) !== Number(shipment.orderId)) return { ok: false, code: "SHIPMENT_ORDER_MISMATCH", labelAvailable: false };
+  if (cleanText(shipment.bookingStatus) !== "booked") return { ok: false, code: "LABEL_BOOKING_REQUIRED", labelAvailable: false };
+  const awb = cleanText(shipment.awbNumber);
+  if (!awb) return { ok: false, code: "AWB_MISSING", labelAvailable: false };
+  if (!/^[A-Za-z0-9-]{6,40}$/.test(awb)) return { ok: false, code: "AWB_MALFORMED", labelAvailable: false };
+  return { ok: true, code: "", awb, mock: isMockAwb(awb), labelAvailable: isMockAwb(awb) };
+}
+
+export function interpretProviderLabelResponse(body, awb) {
+  if (!body || typeof body !== "object" || Array.isArray(body) || !Array.isArray(body.packages)) {
+    return { ok: false, code: "LABEL_INVALID", labelAvailable: false };
+  }
+  const match = body.packages.find((item) => cleanText(item?.wbn) === cleanText(awb));
+  if (!match) return { ok: false, code: "LABEL_AWB_MISMATCH", labelAvailable: false };
+  const link = cleanText(match.pdf_download_link);
+  if (link && !approvedLabelOrigin(link)) return { ok: false, code: "LABEL_URL_REJECTED", labelAvailable: false };
+  return {
+    ok: true,
+    code: "",
+    labelAvailable: true,
+    documentKind: "provider-json",
+    waybill: cleanText(awb),
+    providerUrl: link || "",
+    providerUrlFetched: false,
+    packages: [{ wbn: cleanText(match.wbn) }],
+  };
+}
+
+const officialLabelQueues = new Map();
+
+function withOfficialLabelSequence(awb, work) {
+  const key = cleanText(awb);
+  const previous = officialLabelQueues.get(key) || Promise.resolve();
+  const next = previous.then(work, work);
+  officialLabelQueues.set(key, next.then(() => undefined, () => undefined));
+  return next;
+}
+
+export async function requestProviderPdfLabel(shipment, options = {}) {
+  const prerequisites = evaluateLabelPrerequisites(shipment, options);
+  if (!prerequisites.ok) return { ...prerequisites, providerRequest: false, mock: false, pdf: null };
+  if (prerequisites.mock) return { ok: false, code: "MOCK_AWB_REAL_LABEL_REJECTED", providerRequest: false, mock: true, labelAvailable: true, pdf: null };
+  const requestedSize = options.size != null && String(options.size).trim() !== "" ? options.size : options.pdfSize;
+  if (options.size != null && options.pdfSize != null && String(options.size).trim() && String(options.pdfSize).trim()) {
+    const sizeMapped = officialPdfRequestQuery(prerequisites.awb, options.size);
+    const pdfSizeMapped = officialPdfRequestQuery(prerequisites.awb, options.pdfSize);
+    if (!sizeMapped.ok || !pdfSizeMapped.ok || sizeMapped.pdfSize !== pdfSizeMapped.pdfSize) {
+      return { ok: false, code: "LABEL_SIZE_INVALID", providerRequest: false, labelAvailable: false, pdf: null };
+    }
+  }
+  const mapped = officialPdfRequestQuery(prerequisites.awb, requestedSize);
+  if (!mapped.ok) return { ok: false, code: mapped.code, providerRequest: false, labelAvailable: false, pdf: null };
+  if (DELHIVERY_LABEL_EXECUTION_ENABLED !== true && options.injectedTestExecution !== true) {
+    return { ok: false, code: "LABEL_EXECUTION_DISABLED", providerRequest: false, labelAvailable: false, pdf: null, mock: false };
+  }
+  return withOfficialLabelSequence(prerequisites.awb, () => executeProviderPdfLabel(prerequisites, mapped, options));
+}
+
+async function executeProviderPdfLabel(prerequisites, mapped, options = {}) {
+  if (typeof options.fetchImpl !== "function" || options.fetchImpl === globalThis.fetch) {
+    return { ok: false, code: "TRANSPORT_INVALID", providerRequest: false, labelAvailable: false, pdf: null };
+  }
+  let calls = 0;
+  const fetchImpl = async (url, init = {}) => {
+    calls += 1;
+    const target = new URL(String(url));
+    if (target.searchParams.has("token") || /token=/i.test(String(url))) {
+      const error = new Error("A label URL cannot carry an API token.");
+      error.code = "LABEL_URL_REJECTED";
+      throw error;
+    }
+    const response = await options.fetchImpl(url, { ...init, method: "GET", redirect: "error" });
+    if (response?.url) {
+      const finalUrl = new URL(String(response.url));
+      if (finalUrl.origin !== target.origin) {
+        const error = new Error("Delhivery response left the approved host.");
+        error.code = "DELHIVERY_REDIRECT_BLOCKED";
+        throw error;
+      }
+    }
+    return response;
+  };
+  try {
+    const response = await delhiveryRequest({
+      env: options.env,
+      path: PACKING_SLIP_PATH,
+      method: "GET",
+      query: mapped.query,
+      fetchImpl,
+      retry: false,
+    });
+    const parsed = parseOfficialPdfLabelResponse(response.body, prerequisites.awb, { status: response.status });
+    if (!parsed.ok) {
+      return { ...parsed, providerRequest: calls > 0, requestCount: calls, labelAvailable: false, pdf: null, mock: false, providerUrl: undefined };
+    }
+    const approved = await approveOfficialPdfUrl(parsed.providerUrl, {
+      awb: prerequisites.awb,
+      lookup: options.lookup,
+    });
+    if (!approved.ok) {
+      return { ok: false, code: approved.code, providerRequest: calls > 0, requestCount: calls, labelAvailable: false, pdf: null, mock: false, providerUrl: undefined };
+    }
+    const downloaded = await fetchProviderStoragePdf({
+      url: approved.url,
+      connectImpl: options.storageConnectImpl,
+      timeoutMs: options.timeoutMs,
+      maxBytes: OFFICIAL_PDF_MAX_BYTES,
+      lookup: options.lookup,
+      pinnedAddress: approved.pinnedAddress,
+      downloadEnabled: options.injectedTestExecution === true && typeof options.storageConnectImpl === "function",
+    });
+    const officialStorageContract = OFFICIAL_PDF_STORAGE_HOSTS_VERIFIED === true
+      && approved.hostname === OFFICIAL_PDF_STORAGE_HOST_OBSERVED
+      && approved.pathname === observedOfficialPdfPath(prerequisites.awb);
+    const valid = validateOfficialPdfBytes(downloaded.bytes, downloaded.contentType, OFFICIAL_PDF_MAX_BYTES, downloaded.contentLength, {
+      allowAbsentOfficialContentType: officialStorageContract,
+    });
+    if (!valid.ok) {
+      return { ok: false, code: valid.code, providerRequest: true, requestCount: calls, labelAvailable: false, pdf: null, mock: false };
+    }
+    const engine = await inspectOfficialPdfEngine(valid.bytes, { pdfSize: mapped.pdfSize });
+    if (!engine.ok) {
+      return { ok: false, code: engine.code, providerRequest: true, requestCount: calls, labelAvailable: false, pdf: null, mock: false };
+    }
+    return {
+      ok: true,
+      code: "",
+      labelAvailable: true,
+      documentKind: "provider-pdf",
+      waybill: prerequisites.awb,
+      pdfSize: mapped.pdfSize,
+      printSize: mapped.printSize,
+      pageCount: engine.pageCount,
+      pages: engine.pages,
+      pageDimensionsVerified: engine.pageDimensionsVerified === true,
+      contentTypeAbsent: valid.contentTypeAbsent === true,
+      completePdfVerified: true,
+      barcodeVerified: false,
+      brandingVerified: false,
+      pdfEncoding: parsed.pdfEncoding,
+      pdfEncodingAuthorizesLabel: false,
+      pdf: valid.bytes,
+      providerRequest: true,
+      requestCount: calls,
+      mock: false,
+      changesOrder: false,
+      bookingCreated: false,
+      shipmentMutated: false,
+      providerUrl: undefined,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      code: cleanText(error?.code) || "LABEL_UNAVAILABLE",
+      providerRequest: calls > 0,
+      requestCount: calls,
+      labelAvailable: false,
+      pdf: null,
+      mock: false,
+      providerUrl: undefined,
+    };
+  }
+}
+
+export async function requestProviderLabel(shipment, options = {}) {
+  const prerequisites = evaluateLabelPrerequisites(shipment, options);
+  if (!prerequisites.ok) return { ...prerequisites, providerRequest: false, mock: false };
+  if (prerequisites.mock) return { ok: false, code: "MOCK_LABEL_ONLY", providerRequest: false, mock: true, labelAvailable: true };
+  if (DELHIVERY_LABEL_EXECUTION_ENABLED !== true && options.injectedTestExecution !== true) {
+    return { ok: false, code: "LABEL_EXECUTION_DISABLED", providerRequest: false, labelAvailable: false };
+  }
+  if (typeof options.fetchImpl !== "function" || options.fetchImpl === globalThis.fetch) {
+    return { ok: false, code: "TRANSPORT_INVALID", providerRequest: false, labelAvailable: false };
+  }
+  let calls = 0;
+  const fetchImpl = async (url, init = {}) => {
+    calls += 1;
+    const target = new URL(String(url));
+    if (target.searchParams.has("token") || /token=/i.test(String(url))) {
+      const error = new Error("A label URL cannot carry an API token.");
+      error.code = "LABEL_URL_REJECTED";
+      throw error;
+    }
+    if (init.redirect && init.redirect !== "error") {
+      const error = new Error("Cross-origin redirects are not allowed.");
+      error.code = "DELHIVERY_REDIRECT_BLOCKED";
+      throw error;
+    }
+    const response = await options.fetchImpl(url, { ...init, method: "GET", redirect: "error" });
+    if (response?.url) {
+      const finalUrl = new URL(String(response.url));
+      if (finalUrl.origin !== target.origin) {
+        const error = new Error("Delhivery response left the approved host.");
+        error.code = "DELHIVERY_REDIRECT_BLOCKED";
+        throw error;
+      }
+    }
+    return response;
+  };
+  try {
+    const response = await delhiveryRequest({
+      env: options.env,
+      path: PACKING_SLIP_PATH,
+      method: "GET",
+      query: { wbns: prerequisites.awb },
+      fetchImpl,
+      retry: false,
+    });
+    const interpreted = interpretProviderLabelResponse(response.body, prerequisites.awb);
+    return { ...interpreted, providerRequest: calls === 1, requestCount: calls, mock: false };
+  } catch (error) {
+    return {
+      ok: false,
+      code: cleanText(error?.code) || "LABEL_UNAVAILABLE",
+      providerRequest: calls > 0,
+      requestCount: calls,
+      labelAvailable: false,
+      mock: false,
+    };
+  }
+}
+
+export function evaluateTrackingPrerequisites(shipment = {}, request = {}) {
+  if (request.url || request.baseUrl || request.providerUrl || request.awb) {
+    return { ok: false, code: request.awb ? "CLIENT_AWB_REJECTED" : "PROVIDER_URL_REJECTED" };
+  }
+  if (!shipment || !Number(shipment.id)) return { ok: false, code: "SHIPMENT_NOT_FOUND" };
+  if (request.orderId != null && Number(request.orderId) !== Number(shipment.orderId)) return { ok: false, code: "SHIPMENT_ORDER_MISMATCH" };
+  const awb = cleanText(shipment.awbNumber);
+  if (!awb) return { ok: false, code: "AWB_MISSING" };
+  if (isMockAwb(awb)) return { ok: false, code: "MOCK_AWB_PROVIDER_TRACKING_REJECTED", mock: true };
+  if (cleanText(shipment.bookingStatus) !== "booked" && cleanText(shipment.bookingStatus) !== "cancelled") {
+    return { ok: false, code: "TRACKING_BOOKING_REQUIRED" };
+  }
+  return { ok: true, code: "", awb };
+}
+
+export function preserveDocumentedStatusType(value) {
+  const type = cleanText(value).toUpperCase();
+  return DOCUMENTED_TRACKING_TYPES.has(type) ? type : "unknown";
+}
+
+export function describeDocumentedTrackingStatus(rawStatus, statusType) {
+  const raw = cleanText(rawStatus);
+  const type = preserveDocumentedStatusType(statusType);
+  const rawKey = raw.toLowerCase();
+  if (rawKey === "delivered" && type === "DL") {
+    return { displayStatus: "Delivered", cancellationConfirmed: false, returnCompleted: false, returnInProgress: false };
+  }
+  if (rawKey === "manifested" && type === "UD") {
+    return { displayStatus: "Manifested / Undelivered", cancellationConfirmed: false, returnCompleted: false, returnInProgress: false };
+  }
+  if ((rawKey === "in transit" || rawKey === "pending") && type === "RT") {
+    return { displayStatus: "Return to Origin in progress", cancellationConfirmed: false, returnCompleted: false, returnInProgress: true };
+  }
+  if ((rawKey === "canceled" || rawKey === "cancelled") && type === "CN") {
+    return { displayStatus: "Cancellation status reported by provider", cancellationConfirmed: false, returnCompleted: false, returnInProgress: false };
+  }
+  return {
+    displayStatus: raw || type || "unknown",
+    cancellationConfirmed: false,
+    returnCompleted: false,
+    returnInProgress: type === "RT" || type === "RTO",
+  };
+}
+
+function restoreDocumentedTracking(body, parsed) {
+  const source = Array.isArray(body?.ShipmentData) ? body.ShipmentData : [];
+  return parsed.map((row) => {
+    const shipment = source.find((item) => cleanText(item?.Shipment?.AWB) === row.awb)?.Shipment || {};
+    const statusType = preserveDocumentedStatusType(shipment.Status?.StatusType || row.statusType);
+    const scans = Array.isArray(shipment.Scans) ? shipment.Scans : [];
+    const events = row.events.map((event) => {
+      const scan = scans.find((item) => cleanText(item?.ScanDetail?.ScanDateTime || item?.ScanDetail?.StatusDateTime) === event.scannedAt && cleanText(item?.ScanDetail?.Scan) === event.rawStatus);
+      return { ...event, statusType: preserveDocumentedStatusType(scan?.ScanDetail?.ScanType || event.statusType) };
+    });
+    return { ...row, rawStatus: cleanText(shipment.Status?.Status) || row.rawStatus, statusType, events };
+  });
+}
+
+export function interpretProviderTracking(body, awb, previous = null) {
+  let rows;
+  try {
+    rows = restoreDocumentedTracking(body, parseTrackingResponse(body));
+  } catch (error) {
+    return { ok: false, code: error?.code || "TRACKING_INVALID" };
+  }
+  if (!rows.length) return { ok: false, code: "TRACKING_SHIPMENT_MISSING" };
+  if (rows.length !== 1) return { ok: false, code: "TRACKING_AWB_AMBIGUOUS" };
+  if (rows.some((row) => row.awb && row.awb !== cleanText(awb))) return { ok: false, code: "TRACKING_AWB_MISMATCH" };
+  const match = rows.find((row) => row.awb === cleanText(awb));
+  if (!match) return { ok: false, code: "TRACKING_AWB_MISMATCH" };
+  const applied = applyTrackingEvents([], match.events);
+  const described = describeDocumentedTrackingStatus(match.rawStatus, match.statusType);
+  const latest = match.latestScan || applied.current;
+  const incomingAt = cleanText(latest.scannedAt || match.statusDateTime);
+  const previousAt = cleanText(previous?.scannedAt || previous?.lastUpdate);
+  const previousType = cleanText(previous?.statusType || previous?.currentStatus).toUpperCase();
+  if (previousAt && incomingAt && incomingAt < previousAt) {
+    return {
+      ok: true,
+      code: "TRACKING_STALE",
+      stale: true,
+      awb: match.awb,
+      rawStatus: previous?.rawStatus || previous?.currentStatus || "",
+      statusType: previousType || "unknown",
+      scannedAt: previousAt,
+      events: previous?.events || [],
+      preserved: true,
+      displayStatus: previous?.displayStatus || previous?.rawStatus || previousType,
+      cancellationConfirmed: false,
+      returnCompleted: false,
+      returnInProgress: previousType === "RT" || previousType === "RTO",
+    };
+  }
+  if (TERMINAL_PROVIDER_TYPES.has(previousType) && match.statusType !== previousType && (!incomingAt || incomingAt <= previousAt)) {
+    return {
+      ok: true,
+      code: "TRACKING_TERMINAL_PRESERVED",
+      stale: true,
+      awb: match.awb,
+      statusType: previousType,
+      rawStatus: previous?.rawStatus || previous?.currentStatus || "",
+      scannedAt: previousAt,
+      events: previous?.events || match.events,
+      preserved: true,
+      displayStatus: previous?.displayStatus || previous?.rawStatus || previousType,
+      cancellationConfirmed: false,
+      returnCompleted: false,
+      returnInProgress: previousType === "RT" || previousType === "RTO",
+    };
+  }
+  return {
+    ok: true,
+    code: "",
+    stale: false,
+    preserved: false,
+    awb: match.awb,
+    rawStatus: match.rawStatus,
+    statusType: match.statusType,
+    rawStatusType: match.rawStatusType,
+    statusCode: match.statusCode,
+    displayStatus: described.displayStatus,
+    cancellationConfirmed: false,
+    returnCompleted: false,
+    returnInProgress: described.returnInProgress,
+    scannedAt: incomingAt,
+    timezoneResolved: match.timezoneResolved === true,
+    expectedDeliveryDate: match.expectedDeliveryDate,
+    events: match.events.map((event) => ({
+      awb: event.awb,
+      rawStatus: event.rawStatus,
+      statusType: event.statusType,
+      rawStatusType: event.rawStatusType,
+      scannedAt: event.scannedAt,
+      timezoneResolved: event.timezoneResolved === true,
+    })),
+  };
+}
+
+export async function requestProviderTracking(shipment, options = {}) {
+  const prerequisites = evaluateTrackingPrerequisites(shipment, options);
+  if (!prerequisites.ok) return { ...prerequisites, providerRequest: false, trackingAvailable: false };
+  if (DELHIVERY_TRACKING_EXECUTION_ENABLED !== true && options.injectedTestExecution !== true) {
+    return { ok: false, code: "TRACKING_EXECUTION_DISABLED", providerRequest: false, trackingAvailable: false };
+  }
+  if (typeof options.fetchImpl !== "function" || options.fetchImpl === globalThis.fetch) {
+    return { ok: false, code: "TRANSPORT_INVALID", providerRequest: false, trackingAvailable: false };
+  }
+  let calls = 0;
+  try {
+    const response = await delhiveryRequest({
+      env: options.env,
+      path: TRACKING_PATH,
+      method: "GET",
+      query: { waybill: prerequisites.awb },
+      retry: false,
+      fetchImpl: async (url, init = {}) => {
+        calls += 1;
+        return options.fetchImpl(url, { ...init, method: "GET", redirect: "error" });
+      },
+    });
+    const interpreted = interpretProviderTracking(response.body, prerequisites.awb, options.previous || null);
+    return {
+      ...interpreted,
+      providerRequest: calls === 1,
+      requestCount: calls,
+      trackingAvailable: interpreted.ok === true,
+      changesOrder: false,
+      paymentChanged: false,
+      stockChanged: false,
+      notificationSent: false,
+      bookingCreated: false,
+      cancellationRequested: false,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      code: cleanText(error?.code) || "TRACKING_UNAVAILABLE",
+      providerRequest: calls > 0,
+      requestCount: calls,
+      trackingAvailable: false,
+      changesOrder: false,
+      paymentChanged: false,
+      stockChanged: false,
+    };
+  }
+}
+
+export function evaluateCancellationPrerequisites(shipment = {}, request = {}) {
+  if (request.url || request.baseUrl || request.providerUrl) return { ok: false, code: "PROVIDER_URL_REJECTED" };
+  if (request.awb || request.waybill || request.awbNumber) return { ok: false, code: "CLIENT_AWB_REJECTED" };
+  if (!shipment || !Number(shipment.id)) return { ok: false, code: "SHIPMENT_NOT_FOUND" };
+  if (request.orderId != null && Number(request.orderId) !== Number(shipment.orderId)) return { ok: false, code: "SHIPMENT_ORDER_MISMATCH" };
+  if (request.confirm !== true) return { ok: false, code: "CANCELLATION_CONFIRMATION_REQUIRED" };
+  const awb = cleanText(shipment.awbNumber);
+  if (!awb) return { ok: false, code: "AWB_MISSING" };
+  if (cleanText(shipment.bookingStatus) === "cancelled") return { ok: false, code: "CANCELLATION_DUPLICATE" };
+  if (cleanText(shipment.bookingStatus) === "reconciliation_required" || cleanText(shipment.bookingStatus) === "booking_pending") {
+    return { ok: false, code: "CANCELLATION_OPERATION_UNRESOLVED" };
+  }
+  if (cleanText(shipment.bookingStatus) !== "booked") return { ok: false, code: "CANCELLATION_STATE_INVALID" };
+  const shipmentType = cleanText(shipment.shipmentType || shipment.shipment_type).toLowerCase();
+  if (shipmentType && shipmentType !== "forward") return { ok: false, code: "CANCELLATION_SHIPMENT_TYPE_UNSUPPORTED" };
+  const providerStatus = cleanText(shipment.providerStatus).toUpperCase();
+  const rawStatus = cleanText(shipment.rawStatus || shipment.providerRawStatus);
+  if (providerStatus === "DL" || rawStatus.toLowerCase() === "delivered") return { ok: false, code: "CANCELLATION_DELIVERED" };
+  if (UNSUPPORTED_CANCEL_TYPES.has(providerStatus) && rawStatus.toLowerCase() !== "manifested") {
+    return { ok: false, code: "CANCELLATION_STATE_UNSUPPORTED" };
+  }
+  if (rawStatus && rawStatus.toLowerCase() !== "manifested") return { ok: false, code: "CANCELLATION_STATE_UNSUPPORTED" };
+  if (!rawStatus) return { ok: false, code: "CANCELLATION_STATE_UNRESOLVED" };
+  return { ok: true, code: "", awb, mock: isMockAwb(awb), rawStatus, providerStatus };
+}
+
+const CANCELLATION_SIDE_EFFECTS = Object.freeze({
+  changesOrder: false,
+  refundsPayment: false,
+  restoresStock: false,
+  busyChanged: false,
+  notificationSent: false,
+  paymentChanged: false,
+});
+
+function cancellationClosed(shipment, prerequisites, code) {
+  return {
+    ok: false,
+    code,
+    providerRequest: false,
+    cancelled: false,
+    retried: false,
+    outcome: "unavailable",
+    bookingStatus: shipment.bookingStatus,
+    awbNumber: prerequisites.awb,
+    bookingReference: cleanText(shipment.bookingReference),
+    requestContractVerified: DELHIVERY_CANCELLATION_REQUEST_CONTRACT_VERIFIED === true,
+    responseContractVerified: DELHIVERY_CANCELLATION_RESPONSE_CONTRACT_VERIFIED === true,
+    executionEnabled: DELHIVERY_CANCELLATION_EXECUTION_ENABLED === true,
+    durableDuplicateProtection: false,
+    reservationWritten: false,
+    credentialResolved: false,
+    ...CANCELLATION_SIDE_EFFECTS,
+  };
+}
+
+function positiveAdminId(value) {
+  const id = Number(value);
+  return Number.isInteger(id) && id > 0 ? id : 0;
+}
+
+function isDuplicateKeyError(error) {
+  return Boolean(error && (error.code === "ER_DUP_ENTRY" || error.errno === 1062));
+}
+
+function cancellationBinding(operation, shipment, ownerAdminId) {
+  return {
+    operationId: Number(operation?.id || operation?.operationId || 0),
+    shipmentId: Number(shipment?.id || 0),
+    awb: cleanText(shipment?.awbNumber || shipment?.awb_number),
+    bookingReference: cleanText(shipment?.bookingReference || shipment?.booking_reference),
+    ownerAdminId: positiveAdminId(ownerAdminId),
+  };
+}
+
+function operationMatchesBinding(row, binding, expectedStatus) {
+  if (!row) return false;
+  if (Number(row.id) !== Number(binding.operationId)) return false;
+  if (Number(row.shipment_id) !== Number(binding.shipmentId)) return false;
+  if (cleanText(row.awb_number) !== binding.awb) return false;
+  if (cleanText(row.booking_reference) !== binding.bookingReference) return false;
+  if (Number(row.owner_admin_id) !== Number(binding.ownerAdminId)) return false;
+  if (expectedStatus && cleanText(row.operation_status) !== expectedStatus) return false;
+  return true;
+}
+
+function publicOperation(row, viewerAdminId) {
+  if (!row) return null;
+  const sameOwner = Number(row.owner_admin_id) === Number(viewerAdminId);
+  return {
+    operationId: sameOwner ? Number(row.id) : null,
+    operationStatus: cleanText(row.operation_status),
+    ownerMatched: sameOwner,
+  };
+}
+
+function classifyCancellationFinalization(request = {}) {
+  const trusted = request.syntheticTrustedResult;
+  const fakeOnly = request.injectedTestExecution === true
+    && request.fetchImpl
+    && request.fetchImpl !== globalThis.fetch
+    && trusted
+    && trusted.source === "fake-only";
+  if (fakeOnly && trusted.confirmed === true && DELHIVERY_CANCELLATION_RESPONSE_CONTRACT_VERIFIED !== true) {
+    return {
+      operationStatus: "confirmed",
+      code: "CANCELLATION_SYNTHETIC_CONFIRMED",
+      confirmed: true,
+      cancelled: false,
+      outcome: "confirmed",
+    };
+  }
+  if (fakeOnly && trusted.definitiveRejection === true) {
+    return {
+      operationStatus: "rejected",
+      code: "CANCELLATION_SYNTHETIC_REJECTED",
+      confirmed: false,
+      cancelled: false,
+      outcome: "rejected",
+    };
+  }
+  return {
+    operationStatus: "reconciliation_required",
+    code: "CANCELLATION_RESPONSE_CONTRACT_UNVERIFIED",
+    confirmed: false,
+    cancelled: false,
+    outcome: "reconciliation_required",
+  };
+}
+
+function persistenceFailure(error, fallbackCode) {
+  const indeterminate = error?.persistenceIndeterminate === true
+    || error?.commitAmbiguous === true
+    || error?.rollbackFailed === true
+    || error?.connectionUnreleased === true;
+  return {
+    ok: false,
+    code: indeterminate ? "CANCELLATION_PERSISTENCE_INDETERMINATE" : (cleanText(error?.code) || fallbackCode),
+    persistenceIndeterminate: indeterminate,
+    commitAmbiguous: error?.commitAmbiguous === true,
+    rollbackConfirmed: error?.rollbackConfirmed === true,
+    providerRequest: false,
+    cancelled: false,
+    retried: false,
+    reservationWritten: false,
+    credentialResolved: false,
+    durableDuplicateProtection: indeterminate,
+    outcome: indeterminate ? "reconciliation_required" : "unavailable",
+    ...CANCELLATION_SIDE_EFFECTS,
+  };
+}
+
+async function withCancellationTransaction(persistence, work) {
+  if (!persistence || typeof persistence.getConnection !== "function") {
+    const error = new Error("Cancellation persistence is required.");
+    error.code = "CANCELLATION_PERSISTENCE_REQUIRED";
+    throw error;
+  }
+  return runMysqlStyleTransaction(persistence.getConnection, work);
+}
+
+export async function reserveDurableCancellation(shipment, request = {}, persistence) {
+  const ownerAdminId = positiveAdminId(request.adminId ?? request.ownerAdminId);
+  if (!ownerAdminId) return { ok: false, code: "CANCELLATION_OWNER_INVALID", reservationWritten: false, providerRequest: false, ...CANCELLATION_SIDE_EFFECTS };
+  if (request.confirm !== true) return { ok: false, code: "CANCELLATION_CONFIRMATION_REQUIRED", reservationWritten: false, providerRequest: false, ...CANCELLATION_SIDE_EFFECTS };
+  try {
+    const reserved = await withCancellationTransaction(persistence, async (connection) => {
+      const shipmentId = Number(request.shipmentId || shipment?.id);
+      if (!Number.isInteger(shipmentId) || shipmentId <= 0) {
+        const error = new Error("Shipment identity is invalid.");
+        error.code = "SHIPMENT_NOT_FOUND";
+        throw error;
+      }
+      const rows = await query(
+        connection,
+        `SELECT id, order_id, awb_number, booking_reference, booking_status, provider_status, shipment_type
+           FROM delhivery_shipments WHERE id = ? FOR UPDATE`,
+        [shipmentId]
+      );
+      const row = rows[0];
+      if (!row) {
+        const error = new Error("Shipment was not found.");
+        error.code = "SHIPMENT_NOT_FOUND";
+        throw error;
+      }
+      const authoritative = {
+        id: Number(row.id),
+        orderId: Number(row.order_id),
+        awbNumber: cleanText(row.awb_number),
+        bookingReference: cleanText(row.booking_reference),
+        bookingStatus: cleanText(row.booking_status),
+        providerStatus: cleanText(row.provider_status),
+        rawStatus: cleanText(shipment?.rawStatus || shipment?.providerRawStatus || row.provider_status),
+        shipmentType: cleanText(row.shipment_type),
+      };
+      if (request.shipmentId != null && Number(request.shipmentId) !== authoritative.id) {
+        const error = new Error("Shipment identity does not match.");
+        error.code = "CANCELLATION_SHIPMENT_MISMATCH";
+        throw error;
+      }
+      if (request.orderId != null && Number(request.orderId) !== authoritative.orderId) {
+        const error = new Error("Shipment order does not match.");
+        error.code = "SHIPMENT_ORDER_MISMATCH";
+        throw error;
+      }
+      if (!authoritative.awbNumber || isMockAwb(authoritative.awbNumber)) {
+        const error = new Error("Stored non-mock AWB is required.");
+        error.code = isMockAwb(authoritative.awbNumber) ? "MOCK_AWB_PROVIDER_CANCELLATION_REJECTED" : "AWB_MISSING";
+        throw error;
+      }
+      if (shipment?.awbNumber && cleanText(shipment.awbNumber) !== authoritative.awbNumber) {
+        const error = new Error("Stored AWB does not match.");
+        error.code = "CANCELLATION_AWB_MISMATCH";
+        throw error;
+      }
+      if (!authoritative.bookingReference) {
+        const error = new Error("Original booking reference is required.");
+        error.code = "CANCELLATION_BOOKING_REFERENCE_MISSING";
+        throw error;
+      }
+      if (shipment?.bookingReference && cleanText(shipment.bookingReference) !== authoritative.bookingReference) {
+        const error = new Error("Booking reference does not match.");
+        error.code = "CANCELLATION_BOOKING_REFERENCE_MISMATCH";
+        throw error;
+      }
+      const prerequisites = evaluateCancellationPrerequisites(authoritative, { confirm: true, orderId: request.orderId });
+      if (!prerequisites.ok) {
+        const error = new Error("Cancellation prerequisites failed.");
+        error.code = prerequisites.code;
+        throw error;
+      }
+      if (cleanText(authoritative.rawStatus).toLowerCase() !== "manifested") {
+        const error = new Error("Pre-pickup evidence is missing.");
+        error.code = "CANCELLATION_PREPICKUP_EVIDENCE_MISSING";
+        throw error;
+      }
+      const attempts = await query(
+        connection,
+        `SELECT id, attempt_status FROM delhivery_booking_attempts WHERE shipment_id = ? FOR UPDATE`,
+        [authoritative.id]
+      );
+      const unresolvedBooking = (attempts || []).some((attempt) => UNRESOLVED_BOOKING_ATTEMPTS.has(cleanText(attempt.attempt_status)) || cleanText(attempt.attempt_status) === "in_flight");
+      if (unresolvedBooking || authoritative.bookingStatus === "booking_pending" || authoritative.bookingStatus === "reconciliation_required") {
+        const error = new Error("An unresolved booking operation exists.");
+        error.code = "CANCELLATION_BOOKING_UNRESOLVED";
+        throw error;
+      }
+      const existing = await query(
+        connection,
+        `SELECT id, shipment_id, awb_number, booking_reference, owner_admin_id, operation_status
+           FROM delhivery_cancellation_operations
+          WHERE shipment_id = ? AND operation_status IN ('reserved', 'confirmed', 'reconciliation_required')
+          FOR UPDATE`,
+        [authoritative.id]
+      );
+      if (existing[0]) {
+        const conflict = new Error("An active cancellation operation already exists.");
+        conflict.code = Number(existing[0].owner_admin_id) === ownerAdminId
+          && cleanText(existing[0].awb_number) === authoritative.awbNumber
+          && cleanText(existing[0].booking_reference) === authoritative.bookingReference
+          ? "CANCELLATION_OPERATION_EXISTS"
+          : "CANCELLATION_RESERVATION_CONFLICT";
+        conflict.existingOperation = publicOperation(existing[0], ownerAdminId);
+        throw conflict;
+      }
+      let inserted;
+      try {
+        inserted = await query(
+          connection,
+          `INSERT INTO delhivery_cancellation_operations
+            (shipment_id, awb_number, booking_reference, owner_admin_id, operation_status, provider_outcome, error_code)
+           VALUES (?, ?, ?, ?, 'reserved', NULL, NULL)`,
+          [authoritative.id, authoritative.awbNumber, authoritative.bookingReference, ownerAdminId]
+        );
+      } catch (insertError) {
+        if (!isDuplicateKeyError(insertError)) throw insertError;
+        const raced = await query(
+          connection,
+          `SELECT id, shipment_id, awb_number, booking_reference, owner_admin_id, operation_status
+             FROM delhivery_cancellation_operations
+            WHERE shipment_id = ? AND operation_status IN ('reserved', 'confirmed', 'reconciliation_required')
+            LIMIT 1`,
+          [authoritative.id]
+        );
+        const conflict = new Error("Cancellation reservation lost the uniqueness race.");
+        conflict.code = raced[0] && Number(raced[0].owner_admin_id) === ownerAdminId
+          ? "CANCELLATION_OPERATION_EXISTS"
+          : "CANCELLATION_RESERVATION_CONFLICT";
+        conflict.existingOperation = publicOperation(raced[0], ownerAdminId);
+        throw conflict;
+      }
+      if (!inserted || Number(inserted.affectedRows) !== 1 || !Number(inserted.insertId)) {
+        const error = new Error("Cancellation reservation did not affect exactly one row.");
+        error.code = "CANCELLATION_RESERVATION_AFFECTED_ROWS";
+        throw error;
+      }
+      return {
+        ok: true,
+        code: "CANCELLATION_RESERVED",
+        operationId: Number(inserted.insertId),
+        operationStatus: "reserved",
+        shipmentId: authoritative.id,
+        orderId: authoritative.orderId,
+        awbNumber: authoritative.awbNumber,
+        bookingReference: authoritative.bookingReference,
+        ownerAdminId,
+        reservationWritten: true,
+        providerRequest: false,
+        cancelled: false,
+        durableDuplicateProtection: true,
+        ...CANCELLATION_SIDE_EFFECTS,
+      };
+    });
+    if (reserved?.cleanupFailed === true && reserved.ok === true) {
+      return { ...reserved, cleanupFailed: true };
+    }
+    return reserved;
+  } catch (error) {
+    if (error?.code === "CANCELLATION_OPERATION_EXISTS" || error?.code === "CANCELLATION_RESERVATION_CONFLICT") {
+      return {
+        ok: false,
+        code: error.code,
+        existingOperation: error.existingOperation || null,
+        reservationWritten: false,
+        providerRequest: false,
+        cancelled: false,
+        durableDuplicateProtection: true,
+        outcome: cleanText(error.existingOperation?.operationStatus) || "unavailable",
+        ...CANCELLATION_SIDE_EFFECTS,
+      };
+    }
+    if (error?.code && !error.persistenceIndeterminate && !error.commitAmbiguous && error.rollbackConfirmed !== false) {
+      return {
+        ok: false,
+        code: error.code,
+        reservationWritten: false,
+        providerRequest: false,
+        cancelled: false,
+        durableDuplicateProtection: false,
+        ...CANCELLATION_SIDE_EFFECTS,
+      };
+    }
+    return persistenceFailure(error, "CANCELLATION_RESERVATION_FAILED");
+  }
+}
+
+export async function finalizeDurableCancellation(binding, nextStatus, request = {}, persistence) {
+  const ownerAdminId = positiveAdminId(binding?.ownerAdminId);
+  if (!ownerAdminId) return { ok: false, code: "CANCELLATION_OWNER_INVALID", providerRequest: false, ...CANCELLATION_SIDE_EFFECTS };
+  if (!ACTIVE_CANCELLATION_STATUSES.has(cleanText(binding?.expectedStatus)) && cleanText(binding?.expectedStatus) !== "reserved") {
+    return { ok: false, code: "CANCELLATION_PRIOR_STATE_INVALID", providerRequest: false, ...CANCELLATION_SIDE_EFFECTS };
+  }
+  if (!["confirmed", "rejected", "reconciliation_required"].includes(nextStatus)) {
+    return { ok: false, code: "CANCELLATION_PRIOR_STATE_INVALID", providerRequest: false, ...CANCELLATION_SIDE_EFFECTS };
+  }
+  if (nextStatus === "confirmed" && request.syntheticTrustedResult?.source !== "fake-only") {
+    return {
+      ok: false,
+      code: "CANCELLATION_RESPONSE_CONTRACT_UNVERIFIED",
+      confirmed: false,
+      cancelled: false,
+      providerRequest: false,
+      ...CANCELLATION_SIDE_EFFECTS,
+    };
+  }
+  if (nextStatus === "rejected" && request.syntheticTrustedResult?.definitiveRejection !== true) {
+    return {
+      ok: false,
+      code: "CANCELLATION_REJECTION_UNVERIFIED",
+      providerRequest: false,
+      durableDuplicateProtection: true,
+      ...CANCELLATION_SIDE_EFFECTS,
+    };
+  }
+  try {
+    return await withCancellationTransaction(persistence, async (connection) => {
+      const rows = await query(
+        connection,
+        `SELECT id, shipment_id, awb_number, booking_reference, owner_admin_id, operation_status
+           FROM delhivery_cancellation_operations WHERE id = ? FOR UPDATE`,
+        [Number(binding.operationId)]
+      );
+      const row = rows[0];
+      if (!operationMatchesBinding(row, { ...binding, ownerAdminId }, cleanText(binding.expectedStatus))) {
+        const code = !row
+          ? "CANCELLATION_OPERATION_MISSING"
+          : Number(row.owner_admin_id) !== ownerAdminId
+            ? "CANCELLATION_OWNER_MISMATCH"
+            : Number(row.shipment_id) !== Number(binding.shipmentId)
+              ? "CANCELLATION_SHIPMENT_MISMATCH"
+              : cleanText(row.awb_number) !== cleanText(binding.awb)
+                ? "CANCELLATION_AWB_MISMATCH"
+                : cleanText(row.booking_reference) !== cleanText(binding.bookingReference)
+                  ? "CANCELLATION_BOOKING_REFERENCE_MISMATCH"
+                  : "CANCELLATION_PRIOR_STATE_INVALID";
+        const error = new Error("Cancellation finalization binding failed.");
+        error.code = code;
+        throw error;
+      }
+      const updated = await query(
+        connection,
+        `UPDATE delhivery_cancellation_operations
+            SET operation_status = ?, provider_outcome = ?, error_code = ?, resolved_at = CURRENT_TIMESTAMP
+          WHERE id = ? AND shipment_id = ? AND awb_number = ? AND booking_reference = ? AND owner_admin_id = ? AND operation_status = ?`,
+        [
+          nextStatus,
+          cleanText(request.providerOutcome) || nextStatus,
+          cleanText(request.errorCode) || null,
+          Number(binding.operationId),
+          Number(binding.shipmentId),
+          cleanText(binding.awb),
+          cleanText(binding.bookingReference),
+          ownerAdminId,
+          cleanText(binding.expectedStatus),
+        ]
+      );
+      if (!updated || Number(updated.affectedRows) !== 1) {
+        const error = new Error("Cancellation finalization did not affect exactly one row.");
+        error.code = "CANCELLATION_FINALIZATION_AFFECTED_ROWS";
+        throw error;
+      }
+      return {
+        ok: nextStatus !== "reconciliation_required",
+        code: nextStatus === "confirmed"
+          ? "CANCELLATION_SYNTHETIC_CONFIRMED"
+          : nextStatus === "rejected"
+            ? "CANCELLATION_SYNTHETIC_REJECTED"
+            : "CANCELLATION_RECONCILIATION_REQUIRED",
+        operationId: Number(binding.operationId),
+        operationStatus: nextStatus,
+        confirmed: nextStatus === "confirmed",
+        cancelled: false,
+        providerRequest: false,
+        retried: false,
+        durableDuplicateProtection: nextStatus !== "rejected",
+        activeKeyRetained: nextStatus !== "rejected",
+        awbNumber: cleanText(binding.awb),
+        bookingReference: cleanText(binding.bookingReference),
+        ...CANCELLATION_SIDE_EFFECTS,
+      };
+    });
+  } catch (error) {
+    if (error?.persistenceIndeterminate || error?.commitAmbiguous || error?.rollbackFailed) {
+      return persistenceFailure(error, "CANCELLATION_FINALIZATION_FAILED");
+    }
+    if (error?.code) {
+      return { ok: false, code: error.code, providerRequest: false, cancelled: false, retried: false, durableDuplicateProtection: true, ...CANCELLATION_SIDE_EFFECTS };
+    }
+    return persistenceFailure(error, "CANCELLATION_FINALIZATION_FAILED");
+  }
+}
+
+export async function inspectCancellationRecovery(persistence, filter = {}) {
+  if (!persistence || typeof persistence.read !== "function") {
+    return { ok: false, code: "CANCELLATION_PERSISTENCE_REQUIRED", autoRelease: false, autoResend: false, providerRequest: false };
+  }
+  const shipmentId = Number(filter.shipmentId || 0);
+  const rows = await persistence.read(
+    `SELECT id, shipment_id, awb_number, booking_reference, owner_admin_id, operation_status, created_at
+       FROM delhivery_cancellation_operations
+      WHERE (? = 0 OR shipment_id = ?)
+        AND operation_status IN ('reserved', 'confirmed', 'reconciliation_required')`,
+    [shipmentId, shipmentId]
+  );
+  return {
+    ok: true,
+    readOnly: true,
+    autoRelease: false,
+    autoResend: false,
+    ageBasedRelease: false,
+    operations: (rows || []).map((row) => ({
+      operationId: Number(row.id),
+      shipmentId: Number(row.shipment_id),
+      operationStatus: cleanText(row.operation_status),
+      dispatchAssumedAbsent: false,
+      protected: ACTIVE_CANCELLATION_STATUSES.has(cleanText(row.operation_status)),
+    })),
+    providerRequest: false,
+    ...CANCELLATION_SIDE_EFFECTS,
+  };
+}
+
+export async function reconcileReservedCancellationAfterRestart(binding, persistence) {
+  return finalizeDurableCancellation(
+    { ...binding, expectedStatus: "reserved" },
+    "reconciliation_required",
+    { providerOutcome: "restart_unknown", errorCode: "CANCELLATION_RESTART_UNRESOLVED" },
+    persistence
+  );
+}
+
+export function interpretCancellationResponse(status, body, awb) {
+  void status;
+  void body;
+  void awb;
+  return {
+    ok: false,
+    confirmed: false,
+    cancelled: false,
+    code: "CANCELLATION_OUTCOME_UNCONFIRMED",
+    outcome: "reconciliation_required",
+    responseContractVerified: false,
+  };
+}
+
+async function dispatchInjectedCancellation(shipment, prerequisites, request) {
+  if (typeof request.fetchImpl !== "function" || request.fetchImpl === globalThis.fetch) {
+    return cancellationClosed(shipment, prerequisites, "TRANSPORT_INVALID");
+  }
+  let calls = 0;
+  try {
+    const response = await delhiveryRequest({
+      env: request.env,
+      path: CANCELLATION_PATH,
+      method: "POST",
+      body: { waybill: prerequisites.awb, cancellation: "true" },
+      retry: false,
+      fetchImpl: async (url, init = {}) => {
+        calls += 1;
+        const target = new URL(String(url));
+        if (target.origin !== DELHIVERY_PRODUCTION_ORIGIN && target.origin !== DELHIVERY_STAGING_ORIGIN) {
+          const error = new Error("Delhivery cancellation destination is not approved.");
+          error.code = "DELHIVERY_HOST_INVALID";
+          throw error;
+        }
+        return request.fetchImpl(url, { ...init, method: "POST", redirect: "error" });
+      },
+    });
+    const interpreted = interpretCancellationResponse(response.status, response.body, prerequisites.awb);
+    return {
+      ...cancellationClosed(shipment, prerequisites, interpreted.code),
+      providerRequest: calls === 1,
+      requestCount: calls,
+      outcome: "reconciliation_required",
+      httpStatus: response.status,
+      responseBody: response.body,
+    };
+  } catch (error) {
+    return {
+      ...cancellationClosed(shipment, prerequisites, cleanText(error?.code) === "DELHIVERY_TIMEOUT" ? "CANCELLATION_OUTCOME_UNRESOLVED" : "CANCELLATION_OUTCOME_UNCONFIRMED"),
+      providerRequest: calls > 0,
+      requestCount: calls,
+      outcome: "reconciliation_required",
+    };
+  }
+}
+
+export async function requestProviderCancellation(shipment, request = {}) {
+  const prerequisites = evaluateCancellationPrerequisites(shipment, request);
+  if (!prerequisites.ok) {
+    return { ...prerequisites, providerRequest: false, cancelled: false, retried: false, outcome: "unavailable", durableDuplicateProtection: false, reservationWritten: false, credentialResolved: false };
+  }
+  if (prerequisites.mock) {
+    return cancellationClosed(shipment, prerequisites, "MOCK_AWB_PROVIDER_CANCELLATION_REJECTED");
+  }
+  if (shipment.cancellationInFlight === true) {
+    return cancellationClosed(shipment, prerequisites, "CANCELLATION_DUPLICATE");
+  }
+  if (DELHIVERY_CANCELLATION_EXECUTION_ENABLED !== true && request.injectedTestExecution !== true) {
+    return cancellationClosed(shipment, prerequisites, "CANCELLATION_EXECUTION_DISABLED");
+  }
+  if (request.persistence) {
+    return runDurableProviderCancellation(shipment, request);
+  }
+  return dispatchInjectedCancellation(shipment, prerequisites, request);
+}
+
+export async function runDurableProviderCancellation(shipment, request = {}) {
+  const prerequisites = evaluateCancellationPrerequisites(shipment, request);
+  if (!prerequisites.ok) {
+    return { ...prerequisites, providerRequest: false, cancelled: false, retried: false, outcome: "unavailable", reservationWritten: false, credentialResolved: false, ...CANCELLATION_SIDE_EFFECTS };
+  }
+  if (DELHIVERY_CANCELLATION_EXECUTION_ENABLED !== true && request.injectedTestExecution !== true) {
+    return cancellationClosed(shipment, prerequisites, "CANCELLATION_EXECUTION_DISABLED");
+  }
+  if (prerequisites.mock) {
+    return cancellationClosed(shipment, prerequisites, "MOCK_AWB_PROVIDER_CANCELLATION_REJECTED");
+  }
+  const reservation = await reserveDurableCancellation(shipment, request, request.persistence);
+  if (!reservation.ok) {
+    return {
+      ...reservation,
+      awbNumber: prerequisites.awb,
+      bookingReference: cleanText(shipment.bookingReference),
+      credentialResolved: false,
+      requestContractVerified: true,
+      responseContractVerified: false,
+      executionEnabled: DELHIVERY_CANCELLATION_EXECUTION_ENABLED === true,
+    };
+  }
+  if (reservation.cleanupFailed === true && reservation.commitConfirmed !== true && reservation.ok !== true) {
+    return {
+      ...reservation,
+      code: "CANCELLATION_PERSISTENCE_INDETERMINATE",
+      providerRequest: false,
+      credentialResolved: false,
+    };
+  }
+  const dispatched = await dispatchInjectedCancellation(shipment, prerequisites, request);
+  const classification = classifyCancellationFinalization({
+    ...request,
+    transportCode: dispatched.code,
+  });
+  const ambiguous = dispatched.outcome === "reconciliation_required" && classification.operationStatus === "reconciliation_required";
+  const nextStatus = ambiguous && classification.operationStatus !== "confirmed" && classification.operationStatus !== "rejected"
+    ? "reconciliation_required"
+    : classification.operationStatus;
+  const binding = {
+    operationId: reservation.operationId,
+    shipmentId: reservation.shipmentId,
+    awb: reservation.awbNumber,
+    bookingReference: reservation.bookingReference,
+    ownerAdminId: reservation.ownerAdminId,
+    expectedStatus: "reserved",
+  };
+  const finalized = await finalizeDurableCancellation(binding, nextStatus, {
+    ...request,
+    providerOutcome: nextStatus,
+    errorCode: dispatched.code,
+  }, request.persistence);
+  if (finalized.persistenceIndeterminate) {
+    return {
+      ...finalized,
+      operationId: reservation.operationId,
+      operationStatus: "reserved",
+      providerRequest: dispatched.providerRequest === true,
+      requestCount: dispatched.requestCount || 0,
+      credentialResolved: dispatched.providerRequest === true,
+      reservationWritten: true,
+      durableDuplicateProtection: true,
+      retried: false,
+      cancelled: false,
+      confirmed: false,
+    };
+  }
+  return {
+    ...finalized,
+    providerRequest: dispatched.providerRequest === true,
+    requestCount: dispatched.requestCount || 0,
+    credentialResolved: dispatched.providerRequest === true,
+    reservationWritten: true,
+    httpStatus: dispatched.httpStatus,
+    retried: false,
+    cancelled: false,
+    confirmed: finalized.confirmed === true && request.syntheticTrustedResult?.source === "fake-only",
+    requestContractVerified: true,
+    responseContractVerified: false,
+    executionEnabled: DELHIVERY_CANCELLATION_EXECUTION_ENABLED === true,
+    awbNumber: reservation.awbNumber,
+    bookingReference: reservation.bookingReference,
+  };
 }

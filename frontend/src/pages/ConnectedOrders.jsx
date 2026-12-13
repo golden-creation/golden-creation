@@ -217,7 +217,8 @@ function ConnectedOrders() {
                     Download PDF Invoice
                   </button>
                   {order.status === "Delivered" && <button onClick={() => setReturnTarget(order)} className="rounded-md border border-[#C2863F] px-3 py-1.5 text-xs font-medium text-[#C2863F]">Return / Replace</button>}
-                  {order.trackingUrl && <a href={order.trackingUrl} target="_blank" rel="noreferrer" className="rounded-md bg-[#404C31] px-3 py-1.5 text-xs font-medium text-white">Provider tracking</a>}
+                  {order.shipment?.realShipment && order.shipment.trackingUrl ? <a href={order.shipment.trackingUrl} target="_blank" rel="noreferrer" className="rounded-md bg-[#404C31] px-3 py-1.5 text-xs font-medium text-white">Provider tracking</a> : null}
+                  {!order.shipment?.realShipment && order.trackingUrl && !String(order.trackingUrl).includes("MOCK-") ? <a href={order.trackingUrl} target="_blank" rel="noreferrer" className="rounded-md bg-[#404C31] px-3 py-1.5 text-xs font-medium text-white">Provider tracking</a> : null}
                   {order.status === "Delivered" ? (
                     <span className="rounded-md bg-green-50 px-3 py-1.5 text-xs text-green-700">
                       Ratings and reviews are available for this order
@@ -236,7 +237,11 @@ function ConnectedOrders() {
                       {order.items.length > 1 ? ` and ${order.items.length - 1} more item(s)` : ""}
                     </p>
                     <p className="mt-1 text-xs text-gray-500">
-                      Shipment will be updated as the order progresses.
+                      {order.shipment?.testOnly
+                        ? "TEST ONLY shipment data is not shown as a real customer shipment."
+                        : order.shipment?.realShipment
+                          ? `Shipment ${order.shipment.shipmentStatus}. AWB ${order.shipment.awb || "unavailable"}. Updated ${order.shipment.lastUpdated || "unavailable"}.`
+                          : "Shipment will be updated as the order progresses."}
                     </p>
                   </div>
 

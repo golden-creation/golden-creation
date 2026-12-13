@@ -1,6 +1,6 @@
 import db from "../config/db.js";
-import { describeDelhiveryConfig, readDelhiveryConfig } from "../services/delhivery-client.js";
-import { checkDelhiveryServiceability } from "../services/delhivery-serviceability.js";
+import { approvedDelhiveryUrl, DELHIVERY_PRODUCTION_ORIGIN, DELHIVERY_STAGING_ORIGIN, describeDelhiveryConfig, readDelhiveryConfig } from "../services/delhivery-client.js";
+import { checkDelhiveryServiceability, clearDelhiveryServiceabilityCache, registeredPickupFacilityMatches } from "../services/delhivery-serviceability.js";
 import { quoteDelhiveryShipping } from "../services/delhivery-shipping-cost.js";
 import { calculateParcelWeight, readVolumetricDivisor } from "../services/shipping-weight.js";
 import { auditCsv, buildAuditRows, filterAuditRows } from "../services/shipping-data-audit.js";
@@ -12,9 +12,51 @@ import { buildNdrAction, classifyRto, returnExpense, reverseEligibility } from "
 import { codReceivable, courierExpense, previewSettlementImport, settlementCsv } from "../services/delhivery-accounts.js";
 import { lifecyclePreview, notificationPreview } from "../services/delhivery-lifecycle.js";
 import { checkoutEnabled, customerShippingOffer, stateExpenseReport } from "../services/delhivery-shipping-policy.js";
-import { classifyMockBooking, finishShipmentBooking, reserveShipmentBooking } from "../services/delhivery-booking-save.js";
-import { cancelShipment, reviewReconciliation, saveMockTracking } from "../services/delhivery-shipment-lifecycle.js";
-import { renderMockLabelPdf } from "../services/delhivery-label.js";
+import { finishShipmentBooking, reserveShipmentBooking } from "../services/delhivery-booking-save.js";
+import mysql from "mysql2";
+import {
+  buildServerMockServiceabilityEvidence,
+  finalizeShipmentBookingWithGuards,
+  resolveLiveServerServiceability,
+  runAdminDelhiveryBooking,
+  runMysqlStyleTransaction,
+  assertServerOwnedServiceability,
+  createProductionOnlyTransport,
+  createStagingOnlyTransport,
+  evaluateProductionPilotServiceability,
+  evaluateDocumentedPinServiceability,
+  mapDelhiveryServiceabilityRowToEvidence,
+} from "../services/delhivery-admin-booking-flow.js";
+import {
+  attemptDelhiveryBooking,
+  DELHIVERY_LIVE_BOOKING_ENABLED,
+  DELHIVERY_PRODUCTION_PILOT_ENABLED,
+  DELHIVERY_STAGING_BOOKING_ENABLED,
+  PRODUCTION_PILOT_ORDER_NUMBER,
+  assertProductionPilotApproved,
+  dispatchPreparedProductionPilot,
+  dispatchPreparedStagingBooking,
+} from "../services/delhivery-live-booking-adapter.js";
+import {
+  cancelShipment,
+  reviewReconciliation,
+  saveMockTracking,
+  evaluateLabelPrerequisites,
+  requestProviderPdfLabel,
+  evaluateTrackingPrerequisites,
+  requestProviderTracking,
+  evaluateCancellationPrerequisites,
+  requestProviderCancellation,
+  runDurableProviderCancellation,
+  DELHIVERY_LABEL_EXECUTION_ENABLED,
+  DELHIVERY_TRACKING_EXECUTION_ENABLED,
+  DELHIVERY_CANCELLATION_CONTRACT_VERIFIED,
+  DELHIVERY_CANCELLATION_REQUEST_CONTRACT_VERIFIED,
+  DELHIVERY_CANCELLATION_RESPONSE_CONTRACT_VERIFIED,
+  DELHIVERY_CANCELLATION_EXECUTION_ENABLED,
+  describeDocumentedTrackingStatus,
+} from "../services/delhivery-shipment-lifecycle.js";
+import { mapOfficialLabelSize, renderMockLabelPdf, safeOfficialLabelFilename } from "../services/delhivery-label.js";
 import { readOrderPacking, saveOrderPacking } from "../services/order-packing.js";
 import { listManifests, manifestDocument, renderManifestPdf, saveInternalManifest } from "../services/delhivery-manifest.js";
 import { filterCourierExpenses, insertCourierExpense, mapExpenseRow, expenseReportRows, updateCourierExpense } from "../services/courier-expenses.js";
@@ -69,9 +111,19 @@ function safeStatus(env = process.env) {
     environment: described.environment,
     tokenConfigured: described.tokenConfigured,
     pickupConfigured: described.pickupConfigured,
+    pickupFacilityMatched: registeredPickupFacilityMatches(config.pickupLocation),
     volumetricDivisorConfigured: surface.ok && express.ok,
     credentialsEditable: false,
     trackingEnabled: ["1", "true", "yes", "on"].includes(String(env.DELHIVERY_TRACKING_ENABLED || "").trim().toLowerCase()),
+    bookingExecutionEnabled: DELHIVERY_LIVE_BOOKING_ENABLED === true,
+    labelExecutionEnabled: DELHIVERY_LABEL_EXECUTION_ENABLED === true,
+    trackingExecutionEnabled: DELHIVERY_TRACKING_EXECUTION_ENABLED === true,
+    cancellationContractVerified: DELHIVERY_CANCELLATION_CONTRACT_VERIFIED === true,
+    cancellationRequestContractVerified: DELHIVERY_CANCELLATION_REQUEST_CONTRACT_VERIFIED === true,
+    cancellationResponseContractVerified: DELHIVERY_CANCELLATION_RESPONSE_CONTRACT_VERIFIED === true,
+    cancellationExecutionEnabled: DELHIVERY_CANCELLATION_EXECUTION_ENABLED === true,
+    documentedPinServiceabilitySeparated: true,
+    productionBookingClosed: DELHIVERY_LIVE_BOOKING_ENABLED !== true && DELHIVERY_PRODUCTION_PILOT_ENABLED !== true,
     estimate: false,
     futureModules: FUTURE_MODULES.map((name) => ({ name, status: "pending" })),
   };
@@ -87,6 +139,1126 @@ function defaultQuery(sql, params) {
   });
 }
 
+async function loadShipmentIdentity(query, shipmentId) {
+  const rows = await query(
+    `SELECT s.id, s.order_id AS orderId, s.order_number AS orderNumber, s.awb_number AS awbNumber,
+            s.booking_reference AS bookingReference, s.booking_status AS bookingStatus,
+            s.provider_status AS providerStatus, s.provider_status AS rawStatus, s.updated_at AS lastUpdate
+       FROM delhivery_shipments s WHERE s.id = ? LIMIT 1`,
+    [shipmentId]
+  );
+  return rows[0] || null;
+}
+
+function cancellationClosedResponse(result) {
+  return {
+    ...result,
+    cancellationRequestContractVerified: DELHIVERY_CANCELLATION_REQUEST_CONTRACT_VERIFIED === true,
+    cancellationResponseContractVerified: false,
+    cancellationExecutionEnabled: false,
+    reservationWritten: result?.reservationWritten === true,
+    credentialResolved: false,
+    providerRequest: result?.providerRequest === true,
+    cancelled: false,
+    retried: false,
+    paymentChanged: false,
+    refundsPayment: false,
+    restoresStock: false,
+    busyChanged: false,
+    notificationSent: false,
+  };
+}
+
+function cancellationStatusCode(result) {
+  if (result?.code === "CANCELLATION_EXECUTION_DISABLED") return 409;
+  if (result?.code === "CANCELLATION_RESERVATION_CONFLICT" || result?.code === "CANCELLATION_OPERATION_EXISTS") return 409;
+  if (result?.code === "CANCELLATION_RECONCILIATION_REQUIRED" || result?.code === "CANCELLATION_RESPONSE_CONTRACT_UNVERIFIED") return 409;
+  if (result?.code === "CANCELLATION_PERSISTENCE_INDETERMINATE") return 503;
+  if (result?.code === "SHIPMENT_NOT_FOUND") return 404;
+  return result?.ok ? 200 : 409;
+}
+
+export const DELHIVERY_STAGING_CONNECTION_VERIFY_ENABLED = false;
+export const DELHIVERY_STAGING_PACKING_ENABLED = false;
+export const DELHIVERY_STAGING_READONLY_EXECUTION_ENABLED = false;
+export const STAGING_DATABASE_HOST = "127.0.0.1";
+export const STAGING_DATABASE_PORT = 3306;
+export const STAGING_DATABASE_NAME = "goldencreation_delhivery_staging";
+export const STAGING_DATABASE_USER = "gc_delhivery_staging_user";
+export const STAGING_DATABASE_AUTHENTICATED_USER = "gc_delhivery_staging_user@127.0.0.1";
+export const STAGING_DATABASE_PASSWORD_ENV = "DELHIVERY_STAGING_DB_PASSWORD";
+
+function stagingPassword(provider) {
+  if (typeof provider === "function") return String(provider() || "");
+  return "";
+}
+
+function openStagingConnection(passwordProvider) {
+  const password = stagingPassword(passwordProvider);
+  if (!password) {
+    const error = new Error("Staging database password is required.");
+    error.code = "STAGING_DB_PASSWORD_REQUIRED";
+    return Promise.reject(error);
+  }
+  return new Promise((resolve, reject) => {
+    const connection = mysql.createConnection({
+      host: STAGING_DATABASE_HOST,
+      port: STAGING_DATABASE_PORT,
+      database: STAGING_DATABASE_NAME,
+      user: STAGING_DATABASE_USER,
+      password,
+    });
+    connection.connect((error) => {
+      if (error) {
+        connection.destroy();
+        reject(error);
+        return;
+      }
+      resolve(connection);
+    });
+  });
+}
+
+function queryStaging(connection, sql, params = []) {
+  return new Promise((resolve, reject) => {
+    connection.query(sql, params, (error, rows) => (error ? reject(error) : resolve(rows)));
+  });
+}
+
+export async function verifyStagingDatabaseIdentity(connection, config = {}) {
+  if (!connection || typeof connection.query !== "function") {
+    return { ok: false, code: "STAGING_DATABASE_IDENTITY_REQUIRED", verified: false };
+  }
+  if (
+    config.host !== STAGING_DATABASE_HOST
+    || Number(config.port) !== STAGING_DATABASE_PORT
+    || config.database !== STAGING_DATABASE_NAME
+    || config.user !== STAGING_DATABASE_USER
+  ) {
+    return { ok: false, code: "STAGING_DATABASE_IDENTITY_MISMATCH", verified: false };
+  }
+  const rows = await queryStaging(
+    connection,
+    "SELECT DATABASE() AS databaseName, CURRENT_USER() AS authenticatedUser, @@port AS serverPort"
+  );
+  const row = rows?.[0] || {};
+  const identity = {
+    verified: true,
+    databaseName: row.databaseName,
+    authenticatedUser: row.authenticatedUser,
+    host: config.host,
+    port: Number(config.port),
+    serverPort: Number(row.serverPort),
+    connectionId: String(connection.threadId || ""),
+    production: false,
+  };
+  if (
+    identity.databaseName !== STAGING_DATABASE_NAME
+    || identity.authenticatedUser !== STAGING_DATABASE_AUTHENTICATED_USER
+    || identity.serverPort !== STAGING_DATABASE_PORT
+    || !identity.connectionId
+  ) {
+    return { ok: false, code: "STAGING_DATABASE_IDENTITY_MISMATCH", verified: false };
+  }
+  return { ok: true, ...identity };
+}
+
+function stagingConnectionConfig() {
+  return {
+    host: STAGING_DATABASE_HOST,
+    port: STAGING_DATABASE_PORT,
+    database: STAGING_DATABASE_NAME,
+    user: STAGING_DATABASE_USER,
+  };
+}
+
+async function stagingTransaction(work, connection, expectedConnectionId) {
+  if (DELHIVERY_STAGING_BOOKING_ENABLED !== true) {
+    const error = new Error("Staging booking connection is closed.");
+    error.code = "DELHIVERY_STAGING_BOOKING_DISABLED";
+    throw error;
+  }
+  if (!connection || typeof work !== "function") {
+    const error = new Error("Staging booking requires the verified staging transaction connection.");
+    error.code = "STAGING_TRANSACTION_REQUIRED";
+    throw error;
+  }
+  const before = await verifyStagingDatabaseIdentity(connection, stagingConnectionConfig());
+  if (!before.ok || (expectedConnectionId && before.connectionId !== expectedConnectionId)) {
+    const error = new Error("Staging database identity was rejected.");
+    error.code = before.ok ? "STAGING_DATABASE_IDENTITY_DETACHED" : before.code;
+    throw error;
+  }
+  return runMysqlStyleTransaction(
+    (callback) => callback(null, connection),
+    async (activeConnection) => {
+      const during = await verifyStagingDatabaseIdentity(activeConnection, stagingConnectionConfig());
+      if (!during.ok || during.connectionId !== before.connectionId) {
+        const error = new Error("Staging database identity was rejected.");
+        error.code = during.ok ? "STAGING_DATABASE_IDENTITY_DETACHED" : during.code;
+        throw error;
+      }
+      return work((sql, params) => queryStaging(activeConnection, sql, params));
+    }
+  );
+}
+
+function stagingBookingQuery(connection) {
+  return {
+    loadOrder: async (orderNumber) => {
+      const orders = await queryStaging(
+        connection,
+        `SELECT id, order_number, customer_name, customer_phone, customer_email, street_address, city, state, zip_code,
+                payment_method, payment_status, amount_paid, cod_due, order_status, delivery_method, subtotal, total_amount
+           FROM orders WHERE order_number = ? LIMIT 1`,
+        [String(orderNumber || "")]
+      );
+      const order = orders[0];
+      if (!order) return null;
+      const items = await queryStaging(
+        connection,
+        "SELECT product_name, quantity FROM order_items WHERE order_id = ?",
+        [order.id]
+      );
+      return { ...order, items: Array.isArray(items) ? items : [] };
+    },
+    loadPacking: async (orderId) => {
+      const packing = await queryStaging(
+        connection,
+        "SELECT packed_weight_grams, length_cm, width_cm, height_cm FROM delhivery_shipments WHERE order_id = ? AND booking_status = 'packing_saved' LIMIT 1",
+        [orderId]
+      );
+      return packing[0] || null;
+    },
+    loadBookings: async (orderId) => queryStaging(
+      connection,
+      "SELECT parcel_reference, booking_status FROM delhivery_shipments WHERE order_id = ? AND booking_status <> 'packing_saved'",
+      [orderId]
+    ),
+    loadAttempts: async (orderId) => queryStaging(
+      connection,
+      "SELECT a.attempt_status FROM delhivery_booking_attempts a JOIN delhivery_shipments s ON s.id = a.shipment_id WHERE s.order_id = ? AND a.attempt_status IN ('reconciliation_required','in_flight')",
+      [orderId]
+    ),
+    loadEligiblePins: async () => {
+      const settings = await queryStaging(connection, "SELECT eligible_pins FROM payment_settings WHERE id = 1");
+      return settings[0]?.eligible_pins;
+    },
+  };
+}
+
+export async function verifyIsolatedStagingConnection({ passwordProvider } = {}) {
+  if (DELHIVERY_STAGING_CONNECTION_VERIFY_ENABLED !== true) {
+    return { ok: false, code: "STAGING_CONNECTION_VERIFY_DISABLED", connected: false };
+  }
+  const connection = await openStagingConnection(passwordProvider);
+  try {
+    return await verifyStagingDatabaseIdentity(connection, {
+      host: STAGING_DATABASE_HOST,
+      port: STAGING_DATABASE_PORT,
+      database: STAGING_DATABASE_NAME,
+      user: STAGING_DATABASE_USER,
+    });
+  } finally {
+    connection.end();
+  }
+}
+
+const STAGING_PACKING_INPUT = Object.freeze({
+  packedWeightGrams: 500,
+  lengthCm: 40,
+  widthCm: 30,
+  heightCm: 20,
+});
+
+function stagingPackingFailure(code, extra = {}) {
+  return {
+    ok: false,
+    code,
+    reservationCreated: false,
+    bookingAttemptCreated: false,
+    providerRequest: false,
+    awbNumber: null,
+    retried: false,
+    ...extra,
+  };
+}
+
+function sameMoney(value, expected) {
+  return Number(value) === expected;
+}
+
+async function readStagingPackingFixture(query, { lock = false } = {}) {
+  const lockSql = lock ? " FOR UPDATE" : "";
+  const orders = await query(
+    `SELECT id, order_number, payment_method, payment_status, amount_paid, cod_due, total_amount FROM orders WHERE id = ? AND order_number = ? LIMIT 1${lockSql}`,
+    [3, "GC-STG-B33-001"]
+  );
+  const items = await query(
+    `SELECT id, order_id FROM order_items WHERE order_id = ?${lockSql}`,
+    [3]
+  );
+  const shipments = await query(
+    `SELECT id, order_id, order_number, booking_reference, booking_status, packed_weight_grams, length_cm, width_cm, height_cm, awb_number FROM delhivery_shipments WHERE order_id = ?${lockSql}`,
+    [3]
+  );
+  const attempts = await query(
+    `SELECT a.id FROM delhivery_booking_attempts a JOIN delhivery_shipments s ON s.id = a.shipment_id WHERE s.order_id = ?${lockSql}`,
+    [3]
+  );
+  const settings = await query(
+    `SELECT full_online_enabled FROM payment_settings WHERE id = 1${lockSql}`
+  );
+  return {
+    order: orders[0] || null,
+    items: Array.isArray(items) ? items : [],
+    shipments: Array.isArray(shipments) ? shipments : [],
+    attempts: Array.isArray(attempts) ? attempts : [],
+    fullOnlineEnabled: settings[0]?.full_online_enabled,
+  };
+}
+
+function assertStagingPackingFixture(fixture, { requireEmptyShipments }) {
+  const order = fixture.order;
+  if (!order || Number(order.id) !== 3 || order.order_number !== "GC-STG-B33-001") {
+    return stagingPackingFailure("STAGING_ORDER_NOT_APPROVED");
+  }
+  if (order.payment_method !== "Full Online" || order.payment_status !== "Paid") {
+    return stagingPackingFailure("STAGING_PAYMENT_MISMATCH");
+  }
+  if (!sameMoney(order.total_amount, 500) || !sameMoney(order.amount_paid, 500) || !sameMoney(order.cod_due, 0)) {
+    return stagingPackingFailure("STAGING_PAYMENT_MISMATCH");
+  }
+  if (fixture.items.length !== 1 || !fixture.items[0]?.id) {
+    return stagingPackingFailure("STAGING_ORDER_ITEM_MISMATCH");
+  }
+  if (requireEmptyShipments && fixture.shipments.length !== 0) {
+    return stagingPackingFailure("STAGING_SHIPMENT_STATE_MISMATCH");
+  }
+  if (fixture.attempts.length !== 0) {
+    return stagingPackingFailure("STAGING_BOOKING_ATTEMPT_MISMATCH");
+  }
+  if (Number(fixture.fullOnlineEnabled) !== 0) {
+    return stagingPackingFailure("STAGING_PAYMENT_SETTING_MISMATCH");
+  }
+  const blocked = fixture.shipments.filter((row) => ["booking_pending", "booked", "reconciliation_required"].includes(String(row.booking_status)));
+  if (blocked.length) {
+    return stagingPackingFailure("STAGING_PACKING_BLOCKED_BY_BOOKING");
+  }
+  return { ok: true, orderItemId: Number(fixture.items[0].id) };
+}
+
+function assertPersistedStagingPacking(fixture, orderItemId) {
+  const base = assertStagingPackingFixture(fixture, { requireEmptyShipments: false });
+  if (!base.ok) return base;
+  if (base.orderItemId !== orderItemId) return stagingPackingFailure("STAGING_ORDER_ITEM_MISMATCH");
+  const packingRows = fixture.shipments.filter((row) => row.booking_status === "packing_saved");
+  if (fixture.shipments.length !== 1 || packingRows.length !== 1) {
+    return stagingPackingFailure("STAGING_PACKING_PERSISTENCE_MISMATCH");
+  }
+  const row = packingRows[0];
+  if (
+    Number(row.order_id) !== 3
+    || row.order_number !== "GC-STG-B33-001"
+    || row.booking_reference !== "packing-3"
+    || Number(row.packed_weight_grams) !== 500
+    || Number(row.length_cm) !== 40
+    || Number(row.width_cm) !== 30
+    || Number(row.height_cm) !== 20
+    || row.awb_number
+  ) {
+    return stagingPackingFailure("STAGING_PACKING_PERSISTENCE_MISMATCH");
+  }
+  return {
+    ok: true,
+    packingRecordId: Number(row.id),
+    packingStatus: "packing_saved",
+    orderItemId,
+    packedWeightGrams: 500,
+    lengthCm: 40,
+    widthCm: 30,
+    heightCm: 20,
+    shipmentRows: fixture.shipments.length,
+    packingRows: packingRows.length,
+    bookingAttempts: fixture.attempts.length,
+    awbNumber: null,
+    reservationCreated: false,
+    providerBookingReference: null,
+    packingOnly: true,
+  };
+}
+
+export async function saveIsolatedStagingPacking({
+  passwordProvider,
+  orderId,
+  orderNumber,
+  packing,
+  adminId,
+  connectionFactory,
+  injectedTestExecution = false,
+} = {}) {
+  const injected = injectedTestExecution === true && typeof connectionFactory === "function";
+  if (!injected && (DELHIVERY_STAGING_PACKING_ENABLED !== true || DELHIVERY_STAGING_BOOKING_ENABLED === true)) {
+    return stagingPackingFailure("STAGING_PACKING_DISABLED");
+  }
+  if (injected && DELHIVERY_STAGING_BOOKING_ENABLED === true) {
+    return stagingPackingFailure("STAGING_PACKING_DISABLED");
+  }
+  if (Number(orderId) !== 3 || String(orderNumber) !== "GC-STG-B33-001") {
+    return stagingPackingFailure("STAGING_ORDER_NOT_APPROVED");
+  }
+  if (packing && (
+    Number(packing.packedWeightGrams ?? packing.packed_weight_grams) !== 500
+    || Number(packing.lengthCm ?? packing.length_cm) !== 40
+    || Number(packing.widthCm ?? packing.width_cm) !== 30
+    || Number(packing.heightCm ?? packing.height_cm) !== 20
+  )) {
+    return stagingPackingFailure("STAGING_PACKING_MISMATCH");
+  }
+
+  let connection = null;
+  let closed = false;
+  const closeConnection = () => {
+    if (!connection || closed) return;
+    closed = true;
+    if (typeof connection.end === "function") connection.end();
+    else if (typeof connection.destroy === "function") connection.destroy();
+  };
+
+  try {
+    connection = injected
+      ? await connectionFactory()
+      : await openStagingConnection(passwordProvider);
+    const identity = await verifyStagingDatabaseIdentity(connection, stagingConnectionConfig());
+    if (!identity.ok) return stagingPackingFailure(identity.code, { connectionClosed: false });
+
+    const committed = await runMysqlStyleTransaction(
+      (callback) => callback(null, connection),
+      async (activeConnection) => {
+        const during = await verifyStagingDatabaseIdentity(activeConnection, stagingConnectionConfig());
+        if (!during.ok || during.connectionId !== identity.connectionId) {
+          const error = new Error("Staging database identity was rejected.");
+          error.code = during.ok ? "STAGING_DATABASE_IDENTITY_DETACHED" : during.code;
+          throw error;
+        }
+        const query = (sql, params) => queryStaging(activeConnection, sql, params);
+        const before = await readStagingPackingFixture(query, { lock: true });
+        const prerequisite = assertStagingPackingFixture(before, { requireEmptyShipments: true });
+        if (!prerequisite.ok) {
+          const error = new Error("Staging packing prerequisite failed.");
+          error.code = prerequisite.code;
+          error.packingBlocked = true;
+          throw error;
+        }
+        const bookings = await query(
+          "SELECT id, booking_status FROM delhivery_shipments WHERE order_id = ? AND booking_status IN ('booking_pending', 'booked', 'reconciliation_required') FOR UPDATE",
+          [3]
+        );
+        if (bookings.length) {
+          const error = new Error("Staging packing is blocked by an existing booking.");
+          error.code = "STAGING_PACKING_BLOCKED_BY_BOOKING";
+          throw error;
+        }
+        const saved = await saveOrderPacking(query, 3, STAGING_PACKING_INPUT, adminId);
+        if (saved?.status !== 200) {
+          const error = new Error("Staging packing save failed.");
+          error.code = "STAGING_PACKING_SAVE_FAILED";
+          throw error;
+        }
+        const after = await readStagingPackingFixture(query, { lock: false });
+        const persisted = assertPersistedStagingPacking(after, prerequisite.orderItemId);
+        if (!persisted.ok) {
+          const error = new Error("Staging packing persistence verification failed.");
+          error.code = persisted.code;
+          throw error;
+        }
+        return {
+          ok: true,
+          status: 200,
+          orderId: 3,
+          orderNumber: "GC-STG-B33-001",
+          orderItemId: persisted.orderItemId,
+          packingRecordId: persisted.packingRecordId,
+          packingStatus: persisted.packingStatus,
+          packing: {
+            packedWeightGrams: persisted.packedWeightGrams,
+            lengthCm: persisted.lengthCm,
+            widthCm: persisted.widthCm,
+            heightCm: persisted.heightCm,
+          },
+          shipmentRows: persisted.shipmentRows,
+          packingRows: persisted.packingRows,
+          bookingAttempts: 0,
+          fullOnlineEnabled: 0,
+          paymentUnchanged: true,
+          reservationCreated: false,
+          bookingAttemptCreated: false,
+          providerRequest: false,
+          providerBookingReference: null,
+          packingOnly: true,
+          awbNumber: null,
+          retried: false,
+          connectionId: identity.connectionId,
+          databaseName: identity.databaseName,
+          authenticatedUser: identity.authenticatedUser,
+          host: identity.host,
+          port: identity.port,
+          serverPort: identity.serverPort,
+        };
+      }
+    );
+    return { ...committed, connectionClosed: true };
+  } catch (error) {
+    if (error?.commitAmbiguous === true || error?.persistenceIndeterminate === true) {
+      return stagingPackingFailure(error.commitAmbiguous === true ? "COMMIT_AMBIGUOUS" : "PERSISTENCE_INDETERMINATE", {
+        persistenceUncertain: true,
+        connectionClosed: true,
+      });
+    }
+    return stagingPackingFailure(error?.code || "STAGING_PACKING_FAILED", {
+      rollbackConfirmed: error?.rollbackConfirmed === true,
+      connectionClosed: true,
+    });
+  } finally {
+    closeConnection();
+  }
+}
+
+function readonlyFailure(code, extra = {}) {
+  return {
+    ok: false,
+    code,
+    writes: 0,
+    providerRequest: false,
+    reservationCreated: false,
+    bookingAttemptCreated: false,
+    awbNumber: null,
+    authorizesShipment: false,
+    routeVerified: false,
+    ...extra,
+  };
+}
+
+function readonlyGateOpen(injected) {
+  if (DELHIVERY_STAGING_BOOKING_ENABLED === true || DELHIVERY_LIVE_BOOKING_ENABLED === true) return false;
+  if (injected) return true;
+  return DELHIVERY_STAGING_READONLY_EXECUTION_ENABLED === true;
+}
+
+function readOnlyConnection(connection) {
+  return {
+    threadId: connection.threadId,
+    query: (...args) => connection.query(...args),
+    beginTransaction(callback) {
+      connection.query("START TRANSACTION READ ONLY", (error) => callback(error));
+    },
+    commit(callback) {
+      connection.commit(callback);
+    },
+    rollback(callback) {
+      connection.rollback(callback);
+    },
+    destroy() {
+      if (typeof connection.destroy === "function") connection.destroy();
+    },
+  };
+}
+
+async function readStagingServiceabilityFixture(query) {
+  const orders = await query(
+    "SELECT id, order_number, zip_code, payment_method, payment_status, amount_paid, cod_due, total_amount FROM orders WHERE id = ? AND order_number = ? LIMIT 1",
+    [3, "GC-STG-B33-001"]
+  );
+  const items = await query("SELECT id, order_id FROM order_items WHERE order_id = ?", [3]);
+  const shipments = await query(
+    "SELECT id, order_id, order_number, booking_reference, booking_status, packed_weight_grams, length_cm, width_cm, height_cm, awb_number FROM delhivery_shipments WHERE order_id = ?",
+    [3]
+  );
+  const attempts = await query(
+    "SELECT a.id FROM delhivery_booking_attempts a JOIN delhivery_shipments s ON s.id = a.shipment_id WHERE s.order_id = ?",
+    [3]
+  );
+  const settings = await query("SELECT full_online_enabled FROM payment_settings WHERE id = 1");
+  return {
+    order: orders[0] || null,
+    items: Array.isArray(items) ? items : [],
+    shipments: Array.isArray(shipments) ? shipments : [],
+    attempts: Array.isArray(attempts) ? attempts : [],
+    fullOnlineEnabled: settings[0]?.full_online_enabled,
+  };
+}
+
+function assertStagingServiceabilityFixture(fixture) {
+  const order = fixture.order;
+  if (!order || Number(order.id) !== 3 || order.order_number !== "GC-STG-B33-001") {
+    return readonlyFailure("STAGING_ORDER_NOT_APPROVED");
+  }
+  if (order.payment_method !== "Full Online" || order.payment_status !== "Paid") {
+    return readonlyFailure("STAGING_PAYMENT_MISMATCH");
+  }
+  if (Number(order.total_amount) !== 500 || Number(order.amount_paid) !== 500 || Number(order.cod_due) !== 0) {
+    return readonlyFailure("STAGING_PAYMENT_MISMATCH");
+  }
+  if (fixture.items.length !== 1 || Number(fixture.items[0]?.id) !== 3) {
+    return readonlyFailure("STAGING_ORDER_ITEM_MISMATCH");
+  }
+  const destinationPin = String(order.zip_code || "").trim();
+  if (!/^[1-9][0-9]{5}$/.test(destinationPin)) {
+    return readonlyFailure("STAGING_DESTINATION_PIN_INVALID");
+  }
+  if (fixture.shipments.length !== 1) return readonlyFailure("STAGING_PACKING_FIXTURE_MISMATCH");
+  const packing = fixture.shipments[0];
+  if (
+    Number(packing.id) !== 4
+    || Number(packing.order_id) !== 3
+    || packing.order_number !== "GC-STG-B33-001"
+    || packing.booking_status !== "packing_saved"
+    || packing.booking_reference !== "packing-3"
+    || Number(packing.packed_weight_grams) !== 500
+    || Number(packing.length_cm) !== 40
+    || Number(packing.width_cm) !== 30
+    || Number(packing.height_cm) !== 20
+    || packing.awb_number
+  ) {
+    return readonlyFailure("STAGING_PACKING_FIXTURE_MISMATCH");
+  }
+  if (fixture.shipments.some((row) => ["booking_pending", "booked", "reconciliation_required"].includes(String(row.booking_status)))) {
+    return readonlyFailure("STAGING_ACTIVE_RESERVATION_PRESENT");
+  }
+  if (fixture.attempts.length !== 0) return readonlyFailure("STAGING_BOOKING_ATTEMPT_MISMATCH");
+  if (Number(fixture.fullOnlineEnabled) !== 0) return readonlyFailure("STAGING_PAYMENT_SETTING_MISMATCH");
+  return {
+    ok: true,
+    orderId: 3,
+    orderNumber: "GC-STG-B33-001",
+    orderItemId: 3,
+    packingRecordId: 4,
+    packingStatus: "packing_saved",
+    packingReference: "packing-3",
+    destinationPin,
+    packedWeightGrams: 500,
+    lengthCm: 40,
+    widthCm: 30,
+    heightCm: 20,
+    shipmentRows: 1,
+    bookingAttempts: 0,
+    awbNumber: null,
+    activeReservation: false,
+    fullOnlineEnabled: 0,
+    paymentMethod: "Full Online",
+    paymentStatus: "Paid",
+    amountPaid: 500,
+    codDue: 0,
+    totalAmount: 500,
+  };
+}
+
+export async function readIsolatedStagingFixture({
+  passwordProvider,
+  connectionFactory,
+  injectedTestExecution = false,
+} = {}) {
+  const injected = injectedTestExecution === true && typeof connectionFactory === "function";
+  if (!readonlyGateOpen(injected)) {
+    return readonlyFailure("STAGING_READONLY_DISABLED", { connected: false });
+  }
+  let connection = null;
+  let closed = false;
+  const closeConnection = () => {
+    if (!connection || closed) return;
+    closed = true;
+    if (typeof connection.end === "function") connection.end();
+    else if (typeof connection.destroy === "function") connection.destroy();
+  };
+  try {
+    connection = injected ? await connectionFactory() : await openStagingConnection(passwordProvider);
+    const identity = await verifyStagingDatabaseIdentity(connection, stagingConnectionConfig());
+    if (!identity.ok) return readonlyFailure(identity.code, { connectionClosed: true });
+    const verified = await runMysqlStyleTransaction(
+      (callback) => callback(null, readOnlyConnection(connection)),
+      async (activeConnection) => {
+        const during = await verifyStagingDatabaseIdentity(activeConnection, stagingConnectionConfig());
+        if (!during.ok || during.connectionId !== identity.connectionId) {
+          const error = new Error("Staging database identity was rejected.");
+          error.code = during.ok ? "STAGING_DATABASE_IDENTITY_DETACHED" : during.code;
+          throw error;
+        }
+        const fixture = await readStagingServiceabilityFixture((sql, params) => queryStaging(activeConnection, sql, params));
+        const approved = assertStagingServiceabilityFixture(fixture);
+        if (!approved.ok) {
+          const error = new Error("Staging fixture verification failed.");
+          error.code = approved.code;
+          throw error;
+        }
+        return {
+          ...approved,
+          databaseName: identity.databaseName,
+          authenticatedUser: identity.authenticatedUser,
+          host: identity.host,
+          port: identity.port,
+          serverPort: identity.serverPort,
+          connectionId: identity.connectionId,
+          writes: 0,
+        };
+      }
+    );
+    return { ...verified, connectionClosed: true };
+  } catch (error) {
+    return readonlyFailure(error?.code || "STAGING_FIXTURE_READ_FAILED", {
+      connectionClosed: true,
+      rollbackConfirmed: error?.rollbackConfirmed === true,
+    });
+  } finally {
+    closeConnection();
+  }
+}
+
+function getOnlyStagingFetch(fetchImpl, attempts) {
+  return async (url, options = {}) => {
+    const method = String(options.method || "GET").toUpperCase();
+    if (method !== "GET") {
+      const error = new Error("Only staging serviceability GET requests are permitted.");
+      error.code = "DELHIVERY_METHOD_INVALID";
+      throw error;
+    }
+    attempts.count += 1;
+    return fetchImpl(url, { ...options, method: "GET", redirect: "error" });
+  };
+}
+
+export async function verifyIsolatedStagingServiceability({
+  passwordProvider,
+  executionConfig,
+  connectionFactory,
+  fetchImpl,
+  injectedTestExecution = false,
+  now = () => Date.now(),
+} = {}) {
+  const injected = injectedTestExecution === true && typeof connectionFactory === "function" && typeof fetchImpl === "function";
+  if (!readonlyGateOpen(injected)) {
+    return readonlyFailure("STAGING_READONLY_DISABLED", { connected: false, getAttempts: 0 });
+  }
+  const fixture = await readIsolatedStagingFixture({
+    passwordProvider,
+    connectionFactory,
+    injectedTestExecution: injected,
+  });
+  if (!fixture.ok) return { ...fixture, getAttempts: 0 };
+
+  const env = executionConfig && typeof executionConfig === "object" ? executionConfig : {};
+  const staging = assertStagingOnlyConfig(env);
+  if (!staging.ok) return readonlyFailure(staging.code, { getAttempts: 0, fixture });
+  let config;
+  try {
+    config = readDelhiveryConfig(env);
+    const origin = approvedDelhiveryUrl(config);
+    if (origin.origin !== DELHIVERY_STAGING_ORIGIN) return readonlyFailure("DELHIVERY_HOST_INVALID", { getAttempts: 0, fixture });
+  } catch (error) {
+    return readonlyFailure(error?.code || "DELHIVERY_HOST_INVALID", { getAttempts: 0, fixture });
+  }
+  if (!config.enabled) return readonlyFailure("DELHIVERY_DISABLED", { getAttempts: 0, fixture });
+  if (!config.originPin) return readonlyFailure("SERVICEABILITY_ORIGIN_PIN_REQUIRED", { getAttempts: 0, fixture });
+  if (!config.pickupLocation) return readonlyFailure("SERVICEABILITY_PICKUP_REQUIRED", { getAttempts: 0, fixture });
+
+  const attempts = { count: 0, status: 0 };
+  const baseFetch = typeof fetchImpl === "function" ? fetchImpl : globalThis.fetch;
+  const counted = getOnlyStagingFetch(async (url, options) => {
+    const response = await baseFetch(url, options);
+    attempts.status = Number(response?.status) || 0;
+    return response;
+  }, attempts);
+  let transport;
+  try {
+    transport = createStagingOnlyTransport(counted, env);
+  } catch (error) {
+    return readonlyFailure(error?.code || "DELHIVERY_HOST_INVALID", { getAttempts: attempts.count, fixture });
+  }
+
+  clearDelhiveryServiceabilityCache();
+  const checked = await checkDelhiveryServiceability(fixture.destinationPin, {
+    env,
+    fetchImpl: transport,
+    fresh: true,
+    now,
+  });
+  const row = checked?.results?.[0] || null;
+  const mapped = mapDelhiveryServiceabilityRowToEvidence(row, {
+    destinationPin: fixture.destinationPin,
+    originPin: config.originPin,
+    pickupLocation: config.pickupLocation,
+    paymentMode: "prepaid",
+  });
+  const trusted = mapped.ok
+    ? assertServerOwnedServiceability(mapped.evidence, {
+      bookingMode: "live",
+      nowMs: now(),
+      destinationPin: fixture.destinationPin,
+      originPin: config.originPin,
+    })
+    : { ok: false, code: mapped.code };
+  const missingFields = [];
+  if (!row || row.embargo === "unknown") missingFields.push("embargo");
+  if (!row || row.temporaryRestriction === "unknown") missingFields.push("temporaryRestriction");
+  if (!row || row.prepaid === "unknown") missingFields.push("prepaid");
+  return {
+    ok: trusted.ok === true && row?.fromCache !== true,
+    code: trusted.ok === true && row?.fromCache !== true ? "" : (trusted.code || mapped.code || "SERVICEABILITY_UNAVAILABLE"),
+    fixture,
+    destinationPin: fixture.destinationPin,
+    originPin: config.originPin,
+    pickupConfigured: true,
+    origin: staging.origin,
+    getAttempts: attempts.count,
+    httpStatus: attempts.status,
+    returnedPin: row?.found === true ? (row.pin || "") : "",
+    pinMatch: row?.found === true && row?.pin === fixture.destinationPin,
+    prepaid: row?.prepaid ?? "unknown",
+    cod: row?.cod ?? "unknown",
+    pickup: row?.pickup ?? "unknown",
+    embargo: row?.embargo ?? "unknown",
+    temporaryRestriction: row?.temporaryRestriction ?? "unknown",
+    checkedAt: row?.checkedAt || checked?.checkedAt || "",
+    fromCache: row?.fromCache === true,
+    missingFields,
+    eligibilityOk: trusted.ok === true,
+    eligibilityCode: trusted.ok === true ? "" : (trusted.code || mapped.code || ""),
+    authorizesShipment: false,
+    routeVerified: false,
+    providerRequest: attempts.count > 0,
+    writes: 0,
+    reservationCreated: false,
+    bookingAttemptCreated: false,
+    awbNumber: null,
+    bookingOnly: {
+      surfaceVolumetricDivisorConfigured: Boolean(String(env.DELHIVERY_STAGING_SURFACE_VOLUMETRIC_DIVISOR || "").trim()),
+      expressVolumetricDivisorConfigured: Boolean(String(env.DELHIVERY_STAGING_EXPRESS_VOLUMETRIC_DIVISOR || "").trim()),
+    },
+  };
+}
+
+function queryStagingResult(connection, sql, params = []) {
+  return new Promise((resolve, reject) => {
+    connection.query(sql, params, (error, result) => (error ? reject(error) : resolve(result)));
+  });
+}
+
+function pilotFailure(code, extra = {}) {
+  return {
+    ok: false,
+    code,
+    providerRequest: false,
+    reservationCreated: false,
+    bookingAttemptCreated: false,
+    awbNumber: null,
+    postCount: 0,
+    writes: 0,
+    authorizesShipment: false,
+    routeVerified: false,
+    ...extra,
+  };
+}
+
+function pilotGateOpen(injected) {
+  if (DELHIVERY_LIVE_BOOKING_ENABLED === true || DELHIVERY_STAGING_BOOKING_ENABLED === true) return false;
+  if (injected) return true;
+  return DELHIVERY_PRODUCTION_PILOT_ENABLED === true;
+}
+
+export async function runIsolatedProductionPilot({
+  orderNumber,
+  orderId,
+  orderItemId,
+  adminId,
+  shippingMode = "surface",
+  sender,
+  recipient,
+  passwordProvider,
+  executionConfig,
+  connectionFactory,
+  fetchImpl,
+  injectedTestExecution = false,
+  now = () => Date.now(),
+} = {}) {
+  const injected = injectedTestExecution === true
+    && typeof connectionFactory === "function"
+    && typeof fetchImpl === "function"
+    && fetchImpl !== globalThis.fetch;
+  if (!pilotGateOpen(injected)) {
+    return pilotFailure("DELHIVERY_PRODUCTION_PILOT_DISABLED", { connected: false });
+  }
+  const gate = assertProductionPilotApproved({
+    pilotEnabled: executionConfig?.DELHIVERY_PRODUCTION_PILOT_ENABLED,
+    liveEnabled: executionConfig?.DELHIVERY_LIVE_BOOKING_ENABLED,
+    env: executionConfig,
+  });
+  if (!gate.approved && !injected) return pilotFailure(gate.code, { connected: false });
+  if (String(orderNumber || "") !== PRODUCTION_PILOT_ORDER_NUMBER || String(orderNumber || "") === "GC-STG-B33-001") {
+    return pilotFailure("PRODUCTION_PILOT_ORDER_NOT_APPROVED", { connected: false });
+  }
+  if (!Number.isInteger(Number(orderId)) || Number(orderId) <= 0 || !Number.isInteger(Number(orderItemId)) || Number(orderItemId) <= 0) {
+    return pilotFailure("PRODUCTION_PILOT_ORDER_IDENTITY_REQUIRED", { connected: false });
+  }
+  if (adminId == null || !Number.isFinite(Number(adminId)) || Number(adminId) <= 0) {
+    return pilotFailure("OWNER_REQUIRED", { connected: false });
+  }
+  if (!sender || typeof sender !== "object" || !recipient || typeof recipient !== "object") {
+    return pilotFailure("PRODUCTION_PILOT_PARTY_REQUIRED", { connected: false });
+  }
+  if (![sender.name, sender.phone, sender.address, sender.pin].every((value) => String(value || "").trim())) {
+    return pilotFailure("PRODUCTION_PILOT_SENDER_REQUIRED", { connected: false });
+  }
+  if (shippingMode !== "surface" && shippingMode !== "express") {
+    return pilotFailure("MODE_INVALID", { connected: false });
+  }
+  const earlyEnv = executionConfig && typeof executionConfig === "object" ? executionConfig : {};
+  const earlyOrigin = String(earlyEnv.DELHIVERY_ORIGIN_PIN || "").trim();
+  const earlyPickup = String(earlyEnv.DELHIVERY_PICKUP_LOCATION || "").trim();
+  if (!/^[1-9][0-9]{5}$/.test(earlyOrigin) || !earlyPickup) {
+    return pilotFailure("PRODUCTION_PILOT_PICKUP_REQUIRED", { connected: false });
+  }
+  if (!registeredPickupFacilityMatches(earlyPickup)) {
+    return pilotFailure("PRODUCTION_PILOT_PICKUP_MISMATCH", { connected: false });
+  }
+
+  let connection = null;
+  let closed = false;
+  const closeConnection = () => {
+    if (!connection || closed) return;
+    closed = true;
+    if (typeof connection.end === "function") connection.end();
+    else if (typeof connection.destroy === "function") connection.destroy();
+  };
+  try {
+    connection = injected ? await connectionFactory() : await openStagingConnection(passwordProvider);
+    const identity = await verifyStagingDatabaseIdentity(connection, stagingConnectionConfig());
+    if (!identity.ok) return pilotFailure(identity.code, { connectionClosed: true });
+
+    const orders = await queryStaging(
+      connection,
+      `SELECT id, order_number, customer_name, customer_phone, customer_email, street_address, city, state, zip_code,
+              payment_method, payment_status, amount_paid, cod_due, order_status, delivery_method, subtotal, total_amount
+         FROM orders WHERE id = ? AND order_number = ? LIMIT 1`,
+      [Number(orderId), PRODUCTION_PILOT_ORDER_NUMBER]
+    );
+    const order = orders[0];
+    if (!order || Number(order.id) !== Number(orderId) || order.order_number !== PRODUCTION_PILOT_ORDER_NUMBER) {
+      return pilotFailure("PRODUCTION_PILOT_ORDER_NOT_APPROVED", { connectionClosed: true });
+    }
+    if (
+      String(recipient.name || "") !== String(order.customer_name || "")
+      || String(recipient.phone || "") !== String(order.customer_phone || "")
+      || String(recipient.address || "") !== String(order.street_address || "")
+      || String(recipient.city || "") !== String(order.city || "")
+      || String(recipient.state || "") !== String(order.state || "")
+      || String(recipient.pin || "") !== String(order.zip_code || "")
+    ) {
+      return pilotFailure("PRODUCTION_PILOT_RECIPIENT_MISMATCH", { connectionClosed: true });
+    }
+    const items = await queryStaging(connection, "SELECT id, order_id, product_name, quantity FROM order_items WHERE order_id = ?", [order.id]);
+    if (!Array.isArray(items) || items.length !== 1 || Number(items[0].id) !== Number(orderItemId)) {
+      return pilotFailure("PRODUCTION_PILOT_ORDER_ITEM_MISMATCH", { connectionClosed: true });
+    }
+    const packingRows = await queryStaging(
+      connection,
+      "SELECT id, order_id, booking_status, packed_weight_grams, length_cm, width_cm, height_cm, awb_number FROM delhivery_shipments WHERE order_id = ? AND booking_status = 'packing_saved'",
+      [order.id]
+    );
+    if (!Array.isArray(packingRows) || packingRows.length !== 1) {
+      return pilotFailure("PRODUCTION_PILOT_PACKING_REQUIRED", { connectionClosed: true });
+    }
+    const packing = packingRows[0];
+    const existing = await queryStaging(
+      connection,
+      "SELECT id, booking_reference, booking_status, awb_number, created_by FROM delhivery_shipments WHERE order_id = ? AND booking_status <> 'packing_saved'",
+      [order.id]
+    );
+    if (existing.some((row) => row.booking_status === "booked" && row.awb_number)) {
+      return {
+        ok: true,
+        code: "",
+        idempotent: true,
+        providerRequest: false,
+        reservationCreated: false,
+        bookingAttemptCreated: false,
+        awbNumber: existing.find((row) => row.booking_status === "booked").awb_number,
+        postCount: 0,
+        writes: 0,
+        authorizesShipment: false,
+        connectionClosed: true,
+      };
+    }
+    if (existing.length > 0) return pilotFailure("DUPLICATE_BOOKING", { connectionClosed: true });
+
+    const env = executionConfig && typeof executionConfig === "object" ? { ...executionConfig } : {};
+    const originPin = String(env.DELHIVERY_ORIGIN_PIN || "").trim();
+    const pickupLocation = String(env.DELHIVERY_PICKUP_LOCATION || "").trim();
+    if (!/^[1-9][0-9]{5}$/.test(originPin) || !pickupLocation) {
+      return pilotFailure("PRODUCTION_PILOT_PICKUP_REQUIRED", { connectionClosed: true });
+    }
+    if (!registeredPickupFacilityMatches(pickupLocation)) {
+      return pilotFailure("PRODUCTION_PILOT_PICKUP_MISMATCH", { connectionClosed: true });
+    }
+    const surfaceDivisor = readVolumetricDivisor({ ...env, DELHIVERY_ENV: "production" }, "surface");
+    const expressDivisor = readVolumetricDivisor({ ...env, DELHIVERY_ENV: "production" }, "express");
+    if (!surfaceDivisor.ok || surfaceDivisor.divisor !== 5000 || !expressDivisor.ok || expressDivisor.divisor !== 5000) {
+      return pilotFailure("VOLUMETRIC_DIVISOR_INVALID", { connectionClosed: true });
+    }
+
+    let transport;
+    try {
+      const pilotFetch = injected
+        ? fetchImpl
+        : (DELHIVERY_PRODUCTION_PILOT_ENABLED === true
+          ? (url, options) => globalThis.fetch(url, options)
+          : null);
+      transport = createProductionOnlyTransport(pilotFetch, env);
+    } catch (error) {
+      return pilotFailure(error?.code || "DELHIVERY_HOST_INVALID", { connectionClosed: true });
+    }
+    clearDelhiveryServiceabilityCache();
+    const checked = await checkDelhiveryServiceability(order.zip_code, {
+      env,
+      fetchImpl: transport,
+      fresh: true,
+      now,
+    });
+    const row = checked?.results?.[0] || null;
+    const paymentMode = String(order.payment_method) === "Full Online" ? "prepaid" : "";
+    const eligibility = evaluateProductionPilotServiceability(row, {
+      destinationPin: order.zip_code,
+      originPin,
+      pickupLocation,
+      paymentMode,
+      nowMs: now(),
+    });
+    if (!eligibility.ok) {
+      return pilotFailure(eligibility.code || "SERVICEABILITY_UNAVAILABLE", {
+        connectionClosed: true,
+        remarksState: row?.remarksState || "missing",
+        temporaryRestriction: row?.temporaryRestriction ?? "unknown",
+        embargo: row?.embargo ?? "unknown",
+        providerRequest: checked?.results?.length ? true : false,
+      });
+    }
+
+    const runTransaction = (work) => runMysqlStyleTransaction(
+      (callback) => callback(null, connection),
+      async (active) => work((sql, params = []) => queryStagingResult(active, sql, params))
+    );
+    const reserved = await reserveShipmentBooking({
+      order: {
+        ...order,
+        items,
+        requestedMode: shippingMode,
+        serviceability: eligibility.evidence,
+        eligiblePins: "",
+      },
+      packing,
+      bookings: [],
+      attempts: [],
+      pickupLocation,
+      originPin,
+      adminId,
+      runTransaction,
+    });
+    if (reserved.status !== 201) {
+      return pilotFailure(reserved.code || "RESERVATION_FAILED", { connectionClosed: true, reservationCreated: false });
+    }
+
+    let postCount = 0;
+    const countedFetch = async (url, options = {}) => {
+      const method = String(options.method || "GET").toUpperCase();
+      if (method !== "POST") {
+        const error = new Error("Production pilot shipment dispatch permits one POST.");
+        error.code = "DELHIVERY_METHOD_INVALID";
+        throw error;
+      }
+      postCount += 1;
+      if (postCount > 1) {
+        const error = new Error("Production pilot refuses a second shipment POST.");
+        error.code = "PRODUCTION_PILOT_POST_LIMIT";
+        throw error;
+      }
+      return transport(url, { ...options, method: "POST", redirect: "error" });
+    };
+    const dispatched = await dispatchPreparedProductionPilot({
+      injectedTestDispatch: injected || DELHIVERY_PRODUCTION_PILOT_ENABLED === true,
+      fetchImpl: countedFetch,
+      env,
+      credentialLoader: typeof passwordProvider === "function" ? () => env.DELHIVERY_PRODUCTION_API_TOKEN : undefined,
+      mappingInput: {
+        order: { ...order, items },
+        packing,
+        pickupLocation,
+        shippingMode,
+        eligibility: { paymentMode: reserved.decision?.paymentMode, codAmount: reserved.decision?.codAmount },
+        bookingReference: reserved.bookingReference,
+      },
+    });
+    const classified = {
+      outcome: dispatched.outcome || "reconciliation_required",
+      awbs: Array.isArray(dispatched.awbs) ? [...dispatched.awbs] : [],
+      errorCode: dispatched.errorCode || dispatched.code || "",
+    };
+    const finished = await finalizeShipmentBookingWithGuards({
+      shipmentId: reserved.shipmentId,
+      classified,
+      adminId,
+      expectedOwnerId: reserved.ownerId,
+      expectedOrderId: reserved.orderId,
+      expectedOrderNumber: reserved.orderNumber,
+      expectedBookingReference: reserved.bookingReference,
+      expectedAttemptId: reserved.attemptId,
+      mockBooking: false,
+      dispatchOccurred: postCount === 1,
+      runTransaction,
+    });
+    return {
+      ok: finished?.ok === true && finished?.bookingStatus === "booked" && finished?.awbNumber && !String(finished.awbNumber).startsWith("MOCK-"),
+      code: finished?.code || dispatched.code || "",
+      shipmentId: reserved.shipmentId,
+      attemptId: reserved.attemptId,
+      bookingReference: reserved.bookingReference,
+      ownerId: reserved.ownerId,
+      orderId: reserved.orderId,
+      orderNumber: reserved.orderNumber,
+      bookingStatus: finished?.bookingStatus || "",
+      awbNumber: finished?.awbNumber || null,
+      persistenceOutcome: finished?.persistenceOutcome || "",
+      reservationCreated: true,
+      bookingAttemptCreated: true,
+      providerRequest: postCount > 0,
+      postCount,
+      retried: false,
+      writes: 1,
+      authorizesShipment: false,
+      routeVerified: false,
+      connectionClosed: true,
+      databaseName: identity.databaseName,
+      authenticatedUser: identity.authenticatedUser,
+      recipientBound: Boolean(recipient.name && recipient.phone && recipient.address),
+      senderBound: Boolean(sender.name && sender.phone && sender.address),
+    };
+  } catch (error) {
+    return pilotFailure(error?.code || "PRODUCTION_PILOT_FAILED", {
+      connectionClosed: true,
+      persistenceIndeterminate: error?.persistenceIndeterminate === true || error?.commitAmbiguous === true,
+      rollbackConfirmed: error?.rollbackConfirmed === true,
+    });
+  } finally {
+    closeConnection();
+  }
+}
+
+function assertStagingOnlyConfig(env) {
+  const environment = String(env?.DELHIVERY_ENV || "").trim().toLowerCase();
+  if (environment !== "staging") return { ok: false, code: environment ? "DELHIVERY_STAGING_REQUIRED" : "DELHIVERY_ENV_INVALID" };
+  if (!String(env?.DELHIVERY_STAGING_API_TOKEN || "").trim()) return { ok: false, code: "DELHIVERY_STAGING_TOKEN_MISSING" };
+  const baseUrl = String(env?.DELHIVERY_STAGING_BASE_URL || "").trim();
+  if (baseUrl && baseUrl.replace(/\/$/, "") !== DELHIVERY_STAGING_ORIGIN) return { ok: false, code: "DELHIVERY_HOST_INVALID" };
+  return { ok: true, origin: DELHIVERY_STAGING_ORIGIN };
+}
+
 export async function getOrderPacking(req, res) {
   try {
     const result = await readOrderPacking(defaultQuery, req.params.id);
@@ -98,7 +1270,15 @@ export async function getOrderPacking(req, res) {
 
 export async function putOrderPacking(req, res) {
   try {
-    const result = await saveOrderPacking(defaultQuery, req.params.id, req.body || {}, req.admin?.id);
+    const result = await runMysqlStyleTransaction(
+      (callback) => db.getConnection(callback),
+      async (connection) => {
+        const query = (sql, params = []) => new Promise((resolve, reject) => {
+          connection.query(sql, params, (error, rows) => (error ? reject(error) : resolve(rows)));
+        });
+        return saveOrderPacking(query, req.params.id, req.body || {}, req.admin?.id);
+      }
+    );
     res.status(result.status).json(result);
   } catch {
     res.status(500).json({ message: "Unable to save packing details" });
@@ -166,47 +1346,128 @@ export async function postInternalManifest(req, res) {
 
 export async function postBookShipment(req, res) {
   try {
-    if (req.body?.providerUrl || req.body?.url) return res.status(400).json({ message: "A provider URL is not accepted" });
+    // Outer production hard-block preserved (B24 decision 6). Not bypassed for gated live requests.
+    // Staging booking stays closed unless the independent source gate is explicitly true.
+    void DELHIVERY_STAGING_BOOKING_ENABLED;
     if (String(process.env.NODE_ENV || "").toLowerCase() === "production" || String(process.env.DELHIVERY_ENV || "").toLowerCase() === "production") {
       return res.status(403).json({ message: "Mock booking is disabled in production.", providerRequest: false });
     }
-    const mode = String(req.body?.mode || "").toLowerCase();
-    const orders = await defaultQuery(
-      `SELECT id, order_number, customer_name, customer_phone, customer_email, street_address, city, state, zip_code,
-              payment_method, payment_status, amount_paid, cod_due, order_status, delivery_method
-         FROM orders WHERE order_number = ? LIMIT 1`,
-      [String(req.body?.orderNumber || "")]
-    );
-    const order = orders[0];
-    if (!order) return res.status(404).json({ message: "Order not found", providerRequest: false });
-    const packing = await defaultQuery("SELECT packed_weight_grams, length_cm, width_cm, height_cm FROM delhivery_shipments WHERE order_id = ? AND booking_status = 'packing_saved' LIMIT 1", [order.id]);
-    const bookings = await defaultQuery("SELECT parcel_reference, booking_status FROM delhivery_shipments WHERE order_id = ? AND booking_status <> 'packing_saved'", [order.id]);
-    const attempts = await defaultQuery("SELECT a.attempt_status FROM delhivery_booking_attempts a JOIN delhivery_shipments s ON s.id = a.shipment_id WHERE s.order_id = ? AND a.attempt_status IN ('reconciliation_required','in_flight')", [order.id]);
-    const settings = await defaultQuery("SELECT eligible_pins FROM payment_settings WHERE id = 1");
-    const reserved = await reserveShipmentBooking({
-      order: { ...order, requestedMode: mode, eligiblePins: settings[0]?.eligible_pins, serviceability: req.body?.serviceability },
-      packing: packing[0],
-      bookings,
-      attempts,
-      pickupLocation: readDelhiveryConfig().pickupLocation,
-      originPin: readDelhiveryConfig().originPin,
-      adminId: req.admin?.id,
-    });
-    if (reserved.status !== 201) return res.status(reserved.status).json({ ...reserved, providerRequest: false, changesOrder: false });
-    const classified = req.body?.mock?.local === true
-      ? { outcome: "booked", awbs: [`MOCK-${reserved.shipmentId}`], errorCode: "" }
-      : req.body?.mock ? classifyMockBooking(req.body.mock) : { outcome: "not_sent", awbs: [], errorCode: "DELHIVERY_LIVE_BLOCKED" };
-    const finished = await finishShipmentBooking(reserved.shipmentId, classified, req.admin?.id);
-    res.status(finished.bookingStatus === "booked" ? 201 : 422).json({
-      shipmentId: reserved.shipmentId,
-      ...finished,
-      paymentMode: reserved.decision.paymentMode,
-      codAmount: reserved.decision.codAmount,
-      packedWeightGrams: packing[0].packed_weight_grams,
-      pickupVerified: false,
-      mock: true,
-      changesOrder: false,
-    });
+    const bookingDeps = {
+      loadOrder: async (orderNumber) => {
+        const orders = await defaultQuery(
+          `SELECT id, order_number, customer_name, customer_phone, customer_email, street_address, city, state, zip_code,
+                  payment_method, payment_status, amount_paid, cod_due, order_status, delivery_method, subtotal, total_amount
+             FROM orders WHERE order_number = ? LIMIT 1`,
+          [String(orderNumber || "")]
+        );
+        const order = orders[0];
+        if (!order) return null;
+        const items = await defaultQuery(
+          "SELECT product_name, quantity FROM order_items WHERE order_id = ?",
+          [order.id]
+        );
+        return { ...order, items: Array.isArray(items) ? items : [] };
+      },
+      loadPacking: async (orderId) => {
+        const packing = await defaultQuery(
+          "SELECT packed_weight_grams, length_cm, width_cm, height_cm FROM delhivery_shipments WHERE order_id = ? AND booking_status = 'packing_saved' LIMIT 1",
+          [orderId]
+        );
+        return packing[0] || null;
+      },
+      loadBookings: async (orderId) => defaultQuery(
+        "SELECT parcel_reference, booking_status FROM delhivery_shipments WHERE order_id = ? AND booking_status <> 'packing_saved'",
+        [orderId]
+      ),
+      loadAttempts: async (orderId) => defaultQuery(
+        "SELECT a.attempt_status FROM delhivery_booking_attempts a JOIN delhivery_shipments s ON s.id = a.shipment_id WHERE s.order_id = ? AND a.attempt_status IN ('reconciliation_required','in_flight')",
+        [orderId]
+      ),
+      loadEligiblePins: async () => {
+        const settings = await defaultQuery("SELECT eligible_pins FROM payment_settings WHERE id = 1");
+        return settings[0]?.eligible_pins;
+      },
+      readConfig: () => readDelhiveryConfig(),
+      resolveServerServiceability: async ({ bookingMode, order, originPin, destinationPin, nowMs }) => {
+        if (bookingMode === "mock") {
+          return buildServerMockServiceabilityEvidence({ nowMs, destinationPin, originPin });
+        }
+        // Live gate remains FALSE. Do not resolve credentials or invoke provider transport.
+        if (DELHIVERY_LIVE_BOOKING_ENABLED !== true) {
+          return resolveLiveServerServiceability({
+            bookingMode,
+            order,
+            originPin,
+            destinationPin,
+            nowMs,
+            allowInjectedServiceability: false,
+          });
+        }
+        return resolveLiveServerServiceability({
+          bookingMode,
+          order,
+          originPin,
+          destinationPin,
+          pickupLocation: readDelhiveryConfig().pickupLocation,
+          nowMs,
+          env: process.env,
+          allowInjectedServiceability: false,
+        });
+      },
+      reserve: (args) => reserveShipmentBooking(args),
+      finishWithGuards: async (args) => {
+        if (typeof args?.runTransaction === "function") {
+          return finalizeShipmentBookingWithGuards(args);
+        }
+        return finishShipmentBooking(args.shipmentId, args.classified, args.adminId, {
+          expectedOwnerId: args.expectedOwnerId,
+          expectedOrderId: args.expectedOrderId,
+          expectedOrderNumber: args.expectedOrderNumber,
+          expectedBookingReference: args.expectedBookingReference,
+          expectedAttemptId: args.expectedAttemptId,
+          mockBooking: args.mockBooking === true,
+          dispatchOccurred: args.dispatchOccurred === true,
+        });
+      },
+      attemptLiveBooking: attemptDelhiveryBooking,
+      stagingBookingRequest: DELHIVERY_STAGING_BOOKING_ENABLED === true,
+      allowInjectedStagingDispatch: false,
+      dispatchStagingBooking: dispatchPreparedStagingBooking,
+      stagingDatabaseIdentity: null,
+      stagingConnectionId: null,
+      runTransaction: undefined,
+    };
+    let stagingConnection = null;
+    try {
+      if (bookingDeps.stagingBookingRequest === true) {
+        stagingConnection = await openStagingConnection(() => process.env[STAGING_DATABASE_PASSWORD_ENV]);
+        const identity = await verifyStagingDatabaseIdentity(stagingConnection, stagingConnectionConfig());
+        if (!identity.ok) {
+          return res.status(403).json({
+            message: "Staging database identity was rejected.",
+            code: identity.code,
+            providerRequest: false,
+            reservationCreated: false,
+          });
+        }
+        const stagingQuery = stagingBookingQuery(stagingConnection);
+        const boundTransaction = (work) => stagingTransaction(work, stagingConnection, identity.connectionId);
+        Object.assign(bookingDeps, stagingQuery, {
+          reserve: (args) => reserveShipmentBooking({ ...args, runTransaction: boundTransaction }),
+          stagingBookingRequest: true,
+          stagingDatabaseIdentity: identity,
+          stagingConnectionId: identity.connectionId,
+          runTransaction: boundTransaction,
+        });
+      }
+      const result = await runAdminDelhiveryBooking(
+        { body: req.body || {}, admin: req.admin, env: process.env },
+        bookingDeps
+      );
+      return res.status(result.httpStatus).json(result.body);
+    } finally {
+      if (stagingConnection) stagingConnection.end();
+    }
   } catch (error) {
     res.status(500).json({ message: "Unable to book the shipment" });
   }
@@ -214,11 +1475,37 @@ export async function postBookShipment(req, res) {
 
 export async function postCancelShipment(req, res) {
   try {
-    if (String(process.env.NODE_ENV || "").toLowerCase() === "production") return res.status(403).json({ message: "Mock cancellation is disabled in production.", providerRequest: false });
-    const result = await cancelShipment(Number(req.params.id), req.body?.mock, req.admin?.id);
-    res.status(result.status).json(result);
+    if (rejectInjectedUrl(req.body)) return res.status(400).json({ message: "A provider URL is not accepted", code: "PROVIDER_URL_REJECTED", providerRequest: false });
+    const shipment = await loadShipmentIdentity(defaultQuery, Number(req.params.id));
+    const prerequisites = evaluateCancellationPrerequisites(shipment, { confirm: req.body?.confirm === true, orderId: req.body?.orderId });
+    if (!prerequisites.ok) {
+      const status = prerequisites.code === "SHIPMENT_NOT_FOUND" ? 404 : prerequisites.code === "CANCELLATION_DUPLICATE" ? 409 : 422;
+      return res.status(status).json({ message: "Cancellation is unavailable for this shipment.", ...prerequisites, providerRequest: false, cancelled: false, retried: false });
+    }
+    if (req.body?.mock && typeof req.body.mock === "object") {
+      if (String(process.env.NODE_ENV || "").toLowerCase() === "production") {
+        return res.status(403).json({ message: "Mock cancellation is disabled in production.", code: "MOCK_CANCELLATION_DISABLED", providerRequest: false, cancelled: false });
+      }
+      const result = await cancelShipment(Number(req.params.id), req.body.mock, req.admin?.id);
+      return res.status(result.status).json({ ...result, mock: true, testOnly: true });
+    }
+    if (DELHIVERY_CANCELLATION_EXECUTION_ENABLED !== true) {
+      const blocked = await requestProviderCancellation(shipment, { confirm: true, orderId: req.body?.orderId });
+      return res.status(409).json({
+        message: "Cancellation execution is disabled. Confirmation remains unavailable while the success response contract is unverified.",
+        ...cancellationClosedResponse(blocked),
+      });
+    }
+    if (String(process.env.NODE_ENV || "").toLowerCase() === "production" || String(process.env.DELHIVERY_ENV || "").toLowerCase() === "production") {
+      return res.status(403).json(cancellationClosedResponse({
+        code: "CANCELLATION_EXECUTION_DISABLED",
+        message: "Cancellation remains closed by the production hard-block.",
+      }));
+    }
+    const blocked = await requestProviderCancellation(shipment, { confirm: true, orderId: req.body?.orderId });
+    return res.status(cancellationStatusCode(blocked)).json(cancellationClosedResponse(blocked));
   } catch (error) {
-    res.status(500).json({ message: "Unable to cancel the shipment" });
+    res.status(500).json({ message: "Unable to cancel the shipment", providerRequest: false });
   }
 }
 
@@ -248,13 +1535,44 @@ export async function postMockTracking(req, res) {
 
 export async function getMockTracking(req, res) {
   try {
-    const rows = await defaultQuery("SELECT order_number AS orderNumber, awb_number AS awbNumber, provider_status AS currentStatus, updated_at AS lastUpdate FROM delhivery_shipments WHERE id = ? LIMIT 1", [Number(req.params.id)]);
-    if (!rows[0]) return res.status(404).json({ message: "Shipment was not found." });
-    const events = await defaultQuery("SELECT raw_status AS status, status_type AS statusType, scanned_at AS scannedAt, location FROM delhivery_tracking_events WHERE awb_number = ? ORDER BY scanned_at", [rows[0].awbNumber]);
-    res.json({ orderNumber: rows[0].orderNumber, awb: rows[0].awbNumber, currentStatus: rows[0].currentStatus, lastUpdate: rows[0].lastUpdate, timeline: events, ndr: events.some((event) => event.status === "NDR"), rto: events.some((event) => event.statusType === "RTO"), providerRequest: false });
+    if (rejectInjectedUrl(req.query) || req.query?.awb || req.query?.url) {
+      return res.status(400).json({ message: "A client AWB or provider URL is not accepted.", code: "CLIENT_AWB_REJECTED", providerRequest: false });
+    }
+    const shipment = await loadShipmentIdentity(defaultQuery, Number(req.params.id));
+    if (!shipment) return res.status(404).json({ message: "Shipment was not found.", code: "SHIPMENT_NOT_FOUND" });
+    const awb = String(shipment.awbNumber || "");
+    if (awb.startsWith("MOCK-")) {
+      const events = await defaultQuery("SELECT raw_status AS status, status_type AS statusType, scanned_at AS scannedAt, location FROM delhivery_tracking_events WHERE awb_number = ? ORDER BY scanned_at", [awb]);
+      const described = describeDocumentedTrackingStatus(shipment.rawStatus || "", shipment.providerStatus);
+      return res.json({ orderNumber: shipment.orderNumber, awb, currentStatus: shipment.providerStatus, statusType: shipment.providerStatus, displayStatus: described.displayStatus, returnInProgress: described.returnInProgress, cancellationConfirmed: false, lastUpdate: shipment.lastUpdate, timeline: events, ndr: events.some((event) => event.status === "NDR"), rto: events.some((event) => event.statusType === "RTO"), mock: true, testOnly: true, providerRequest: false });
+    }
+    const prerequisites = evaluateTrackingPrerequisites(shipment, {});
+    if (!prerequisites.ok) return res.status(422).json({ message: "Tracking is unavailable.", ...prerequisites, providerRequest: false, trackingAvailable: false });
+    let events = [];
+    try {
+      events = await defaultQuery("SELECT raw_status AS status, status_type AS statusType, scanned_at AS scannedAt, location FROM delhivery_tracking_events WHERE awb_number = ? ORDER BY scanned_at", [awb]);
+    } catch (error) {
+      if (error?.code !== "ER_NO_SUCH_TABLE") throw error;
+    }
+    const described = describeDocumentedTrackingStatus(shipment.rawStatus || "", shipment.providerStatus);
+    const disabled = await requestProviderTracking(shipment, {});
+    return res.status(409).json({
+      message: "Provider tracking execution is disabled.",
+      ...disabled,
+      orderNumber: shipment.orderNumber,
+      awb,
+      currentStatus: shipment.providerStatus || "",
+      statusType: shipment.providerStatus || "",
+      displayStatus: described.displayStatus,
+      lastUpdate: shipment.lastUpdate || "",
+      timeline: events,
+      storedTracking: true,
+      providerRefresh: false,
+      preserved: true,
+    });
   } catch (error) {
     if (error?.code === "ER_NO_SUCH_TABLE") return res.status(503).json({ message: "Tracking storage is not installed.", providerRequest: false });
-    res.status(500).json({ message: "Unable to load tracking" });
+    res.status(500).json({ message: "Unable to load tracking", providerRequest: false });
   }
 }
 
@@ -278,22 +1596,145 @@ export async function postReviewReconciliation(req, res) {
   }
 }
 
-export async function downloadMockLabel(req, res) {
+const labelDownloads = new Set();
+
+function sanitizedLabelMessage(code) {
+  const messages = {
+    LABEL_EXECUTION_DISABLED: "Provider label execution is disabled.",
+    LABEL_PDF_CONTRACT_UNVERIFIED: "The official PDF response contract is not verified.",
+    LABEL_STORAGE_HOST_UNVERIFIED: "The official PDF storage host is not verified.",
+    LABEL_SIZE_INVALID: "Label size must be A4 or 4x6.",
+    LABEL_PDF_URL_MISSING: "The provider PDF link is missing.",
+    LABEL_INVALID: "The provider label response is invalid.",
+    LABEL_AWB_MISMATCH: "The provider label does not match the stored AWB.",
+    LABEL_URL_REJECTED: "The provider PDF destination is not approved.",
+    LABEL_REDIRECT_REJECTED: "The provider PDF redirect was rejected.",
+    LABEL_PDF_INVALID: "The provider PDF response is invalid.",
+    LABEL_CONTENT_TYPE_MISMATCH: "The provider PDF content type is not approved.",
+    LABEL_SIGNATURE_MISMATCH: "The provider PDF signature is invalid.",
+    LABEL_PDF_ENGINE_INVALID: "The provider PDF could not be validated.",
+    LABEL_PDF_PARSER_UNAVAILABLE: "The provider PDF parser is unavailable.",
+    LABEL_TOO_LARGE: "The provider PDF is too large.",
+    LABEL_DOWNLOAD_TIMEOUT: "The provider PDF download timed out.",
+    LABEL_DOWNLOAD_FAILED: "The provider PDF could not be downloaded.",
+    MOCK_AWB_REAL_LABEL_REJECTED: "A mock AWB cannot use the official Delhivery label path.",
+    SHIPMENT_ORDER_MISMATCH: "The shipment does not belong to the requested order.",
+    LABEL_BOOKING_REQUIRED: "A confirmed booking is required.",
+    AWB_MISSING: "A confirmed AWB is required.",
+    AWB_MALFORMED: "The stored AWB is invalid.",
+    TRANSPORT_INVALID: "Provider label transport is unavailable.",
+    LABEL_STORAGE_DNS_FAILED: "The provider PDF host could not be resolved.",
+    LABEL_STORAGE_DOWNLOAD_DISABLED: "Official PDF storage download is disabled.",
+    LABEL_REMOTE_ADDRESS_MISMATCH: "The provider PDF connection was rejected.",
+    LABEL_PDF_INCOMPLETE: "The provider PDF response was incomplete.",
+    LABEL_URL_AMBIGUOUS: "The provider PDF response was ambiguous.",
+    LABEL_PACKAGES_AMBIGUOUS: "The provider PDF response was ambiguous.",
+    LABEL_HTTP_ERROR: "The provider label response is invalid.",
+    LABEL_UNAVAILABLE: "The shipping label is unavailable.",
+  };
+  return messages[code] || "The shipping label is unavailable.";
+}
+
+function rejectBrowserLabelInput(req) {
+  const source = { ...(req.query || {}), ...(req.body || {}) };
+  return ["url", "baseUrl", "providerUrl", "pdfUrl", "awb", "awbNumber", "waybill"].some((key) => Object.prototype.hasOwnProperty.call(source, key));
+}
+
+async function downloadLabelWithQuery(query, req, res, options = {}) {
+  const lockKey = `${req.admin?.id || "anon"}:${req.params.id}`;
+  if (labelDownloads.has(lockKey)) {
+    return res.status(429).json({ message: "A label download is already in progress.", code: "LABEL_DOWNLOAD_IN_PROGRESS", providerRequest: false });
+  }
+  labelDownloads.add(lockKey);
   try {
-    const rows = await defaultQuery(
-      `SELECT s.order_number AS orderNumber, s.awb_number AS awbNumber, s.booking_status AS bookingStatus, s.payment_mode AS paymentMode,
+    const rows = await query(
+      `SELECT s.id, s.order_id AS orderId, s.order_number AS orderNumber, s.awb_number AS awbNumber, s.booking_status AS bookingStatus, s.payment_mode AS paymentMode,
               s.cod_amount AS codAmount, s.pickup_location AS pickupLocation, s.packed_weight_grams AS packedWeightGrams,
               o.customer_name AS customerName, o.customer_phone AS mobile, o.street_address AS address, o.city, o.state, o.zip_code AS pin
          FROM delhivery_shipments s JOIN orders o ON o.id = s.order_id WHERE s.id = ? LIMIT 1`,
       [Number(req.params.id)]
     );
-    if (!rows[0]) return res.status(404).json({ message: "Shipment was not found." });
-    const pdf = await renderMockLabelPdf(rows[0]);
+    if (!rows[0]) return res.status(404).json({ message: "Shipment was not found.", code: "SHIPMENT_NOT_FOUND", providerRequest: false });
+    if (rejectBrowserLabelInput(req)) return res.status(400).json({ message: "A provider URL is not accepted.", code: "PROVIDER_URL_REJECTED", providerRequest: false });
+    const action = String(req.query?.action || "download").trim().toLowerCase();
+    if (!["download", "print", "reprint", "mock"].includes(action)) {
+      return res.status(422).json({ message: "The label action is not supported.", code: "LABEL_ACTION_INVALID", providerRequest: false });
+    }
+    const prerequisites = evaluateLabelPrerequisites({
+      id: Number(req.params.id),
+      orderId: rows[0].orderId,
+      bookingStatus: rows[0].bookingStatus,
+      awbNumber: rows[0].awbNumber,
+    }, { orderId: req.query?.orderId });
+    if (!prerequisites.ok) return res.status(422).json({ message: sanitizedLabelMessage(prerequisites.code), ...prerequisites, providerRequest: false });
+    if (prerequisites.mock) {
+      if (action !== "mock" && (req.query?.size || req.query?.pdfSize || req.query?.action)) {
+        return res.status(422).json({ message: sanitizedLabelMessage("MOCK_AWB_REAL_LABEL_REJECTED"), code: "MOCK_AWB_REAL_LABEL_REJECTED", providerRequest: false, mock: true });
+      }
+      const pdf = await renderMockLabelPdf(rows[0]);
+      res.setHeader("Content-Type", "application/pdf");
+      res.setHeader("Cache-Control", "private, no-store");
+      res.setHeader("Content-Disposition", `inline; filename=mock-label-${Number(req.params.id)}.pdf`);
+      res.setHeader("X-Delhivery-Label", "MOCK-TEST-ONLY");
+      return res.send(pdf);
+    }
+    const requestedSize = req.query?.size != null && String(req.query.size).trim() !== "" ? req.query.size : req.query?.pdfSize;
+    if (req.query?.size != null && req.query?.pdfSize != null && String(req.query.size).trim() && String(req.query.pdfSize).trim()) {
+      const sizeMapped = mapOfficialLabelSize(req.query.size);
+      const pdfSizeMapped = mapOfficialLabelSize(req.query.pdfSize);
+      if (!sizeMapped.ok || !pdfSizeMapped.ok || sizeMapped.pdfSize !== pdfSizeMapped.pdfSize) {
+        return res.status(422).json({ message: sanitizedLabelMessage("LABEL_SIZE_INVALID"), code: "LABEL_SIZE_INVALID", providerRequest: false });
+      }
+    }
+    const mapped = mapOfficialLabelSize(requestedSize);
+    if (!mapped.ok) return res.status(422).json({ message: sanitizedLabelMessage(mapped.code), code: mapped.code, providerRequest: false });
+    const official = await requestProviderPdfLabel({
+      id: Number(req.params.id),
+      orderId: rows[0].orderId,
+      bookingStatus: rows[0].bookingStatus,
+      awbNumber: rows[0].awbNumber,
+    }, {
+      orderId: req.query?.orderId,
+      size: mapped.pdfSize,
+      pdfSize: mapped.pdfSize,
+      env: options.env,
+      fetchImpl: options.fetchImpl,
+      injectedTestExecution: options.labelTestExecution === true,
+      pdfContract: options.labelTestExecution === true ? options.labelPdfContract : null,
+      storageAllowlist: options.labelTestExecution === true ? options.labelStorageAllowlist : [],
+      storageHostsVerified: false,
+      lookup: options.labelLookup,
+      storageConnectImpl: options.labelConnectImpl,
+      timeoutMs: options.labelTimeoutMs,
+    });
+    if (!official.ok || !official.pdf || official.pdfSize !== mapped.pdfSize) {
+      const code = official.ok && official.pdfSize !== mapped.pdfSize ? "LABEL_PDF_ENGINE_INVALID" : official.code;
+      const status = code === "LABEL_EXECUTION_DISABLED" ? 409 : 422;
+      return res.status(status).json({
+        message: sanitizedLabelMessage(code),
+        code,
+        providerRequest: official.providerRequest === true,
+        requestCount: official.requestCount || 0,
+        mock: false,
+        changesOrder: false,
+        bookingCreated: false,
+        shipmentMutated: false,
+      });
+    }
     res.setHeader("Content-Type", "application/pdf");
-    res.send(pdf);
+    res.setHeader("Cache-Control", "private, no-store");
+    res.setHeader("Content-Disposition", `${action === "download" ? "attachment" : "inline"}; filename=${safeOfficialLabelFilename(req.params.id, official.pdfSize)}`);
+    res.setHeader("X-Delhivery-Label", "OFFICIAL-PROVIDER-PDF");
+    return res.send(official.pdf);
   } catch (error) {
-    res.status(422).json({ message: error.message, code: error.code });
+    res.status(422).json({ message: sanitizedLabelMessage(error?.code), code: error?.code || "LABEL_UNAVAILABLE", providerRequest: false });
+  } finally {
+    labelDownloads.delete(lockKey);
   }
+}
+
+export async function downloadMockLabel(req, res) {
+  return downloadLabelWithQuery(defaultQuery, req, res);
 }
 
 export async function getManifestHistory(req, res) {
@@ -339,7 +1780,19 @@ export async function exportCourierExpenses(req, res) {
   }
 }
 
-export function createDelhiveryAdminHandlers({ query = defaultQuery, fetchImpl, env = process.env } = {}) {
+export function createDelhiveryAdminHandlers({
+  query = defaultQuery,
+  fetchImpl,
+  env = process.env,
+  cancellationPersistence,
+  cancellationTestExecution = false,
+  labelTestExecution = false,
+  labelPdfContract = null,
+  labelStorageAllowlist = [],
+  labelLookup,
+  labelConnectImpl,
+  labelTimeoutMs,
+} = {}) {
   return {
     status(req, res) {
       res.json(safeStatus(env));
@@ -348,7 +1801,19 @@ export function createDelhiveryAdminHandlers({ query = defaultQuery, fetchImpl, 
       if (rejectInjectedUrl(req.body)) return res.status(400).json({ message: "A provider URL is not accepted" });
       try {
         const result = await checkDelhiveryServiceability(req.body?.pins ?? req.body?.pin, { env, fetchImpl });
-        res.json({ ...result, estimate: Boolean(result.results?.every((row) => row.ok)), mock: Boolean(fetchImpl), providerResponse: undefined });
+        const rows = (result.results || []).map((row) => {
+          const pin = evaluateDocumentedPinServiceability(row, { destinationPin: row.pin, paymentMode: req.body?.paymentMode || "" });
+          return {
+            ...row,
+            documentedPinServiceable: row.documentedPinServiceable === true,
+            paymentModeSupported: pin.paymentModeSupported ?? "unknown",
+            restrictionMetadataUnresolved: row.restrictionMetadataUnresolved === true || row.covidZone === "G",
+            routeVerified: false,
+            authorizesShipment: false,
+            bookingAuthorized: false,
+          };
+        });
+        res.json({ ...result, results: rows, estimate: Boolean(rows.every((row) => row.ok)), mock: Boolean(fetchImpl), providerResponse: undefined });
       } catch (error) {
         res.status(400).json({ message: error.message || "PIN code could not be checked" });
       }
@@ -374,7 +1839,7 @@ export function createDelhiveryAdminHandlers({ query = defaultQuery, fetchImpl, 
     async preview(req, res) {
       const orderNumber = String(req.query.orderNumber || "").trim();
       const orders = await query(
-        `SELECT id, order_number, customer_name, customer_phone, street_address, city, state, zip_code,
+        `SELECT id, order_number, customer_name, customer_phone, customer_email, street_address, city, state, zip_code,
                 payment_method, payment_status, amount_paid, cod_due, order_status, delivery_method
            FROM orders WHERE order_number = ? LIMIT 1`,
         [orderNumber]
@@ -383,24 +1848,55 @@ export function createDelhiveryAdminHandlers({ query = defaultQuery, fetchImpl, 
       if (!order) return res.status(404).json({ message: "Order not found", bookingEnabled: false });
       const settings = await query("SELECT eligible_pins FROM payment_settings WHERE id = 1");
       let serviceability = { ok: false };
-      try {
-        const checked = await checkDelhiveryServiceability(order.zip_code, { env, fetchImpl });
-        const row = checked.results?.[0];
-        if (row && row.ok !== false && !row.errorCode) {
-          serviceability = {
-            ok: true,
-            checkedAt: row.checkedAt,
-            prepaid: row.prepaid === true,
-            cod: row.cod === true,
-            embargo: row.embargo === true,
-            temporaryRestriction: row.temporaryRestriction === true,
-          };
+      const providerDisabled = readDelhiveryConfig(env).enabled !== true;
+      if (providerDisabled) {
+        serviceability = {
+          ...buildServerMockServiceabilityEvidence({
+            destinationPin: order.zip_code,
+            originPin: readDelhiveryConfig(env).originPin,
+          }),
+          documentedPinServiceable: false,
+          paymentModeSupported: false,
+          restrictionMetadataUnresolved: false,
+          covidZone: null,
+        };
+      } else {
+        try {
+          const checked = await checkDelhiveryServiceability(order.zip_code, { env, fetchImpl });
+          const row = checked.results?.[0];
+          if (row && row.ok !== false && !row.errorCode) {
+            const pinDecision = evaluateDocumentedPinServiceability(row, {
+              destinationPin: order.zip_code,
+              paymentMode: order.payment_method === "Full Online" ? "prepaid" : "cod",
+            });
+            serviceability = {
+              ok: true,
+              checkedAt: row.checkedAt,
+              prepaid: row.prepaid === true,
+              cod: row.cod === true,
+              embargo: row.embargo === true,
+              temporaryRestriction: row.temporaryRestriction === true,
+              documentedPinServiceable: row.documentedPinServiceable === true,
+              paymentModeSupported: pinDecision.paymentModeSupported === true,
+              restrictionMetadataUnresolved: row.restrictionMetadataUnresolved === true || row.covidZone === "G",
+              covidZone: row.covidZone,
+              routeVerified: false,
+              authorizesShipment: false,
+            };
+          }
+        } catch {
+          serviceability = { ok: false };
         }
-      } catch {
-        serviceability = { ok: false };
       }
       const bookings = await query(
         `SELECT parcel_reference, booking_status FROM delhivery_shipments WHERE order_id = ? AND booking_status <> 'packing_saved'`,
+        [order.id]
+      ).catch((error) => {
+        if (error?.code === "ER_NO_SUCH_TABLE") return [];
+        throw error;
+      });
+      const attempts = await query(
+        "SELECT a.attempt_status FROM delhivery_booking_attempts a JOIN delhivery_shipments s ON s.id = a.shipment_id WHERE s.order_id = ? AND a.attempt_status IN ('reconciliation_required','in_flight')",
         [order.id]
       ).catch((error) => {
         if (error?.code === "ER_NO_SUCH_TABLE") return [];
@@ -422,7 +1918,7 @@ export function createDelhiveryAdminHandlers({ query = defaultQuery, fetchImpl, 
         eligiblePins: settings[0]?.eligible_pins,
         serviceability,
         bookings,
-        attempts: [],
+        attempts,
         requestedCodAmount: req.query.codAmount,
       });
       res.json({
@@ -434,7 +1930,23 @@ export function createDelhiveryAdminHandlers({ query = defaultQuery, fetchImpl, 
         paymentMethod: order.payment_method,
         codAmount: decision.codAmount,
         parcel,
-        serviceability: serviceability.ok ? "Fresh" : "Unavailable",
+        serviceability: serviceability.mock === true ? "TEST ONLY" : (serviceability.ok ? "Fresh" : "Unavailable"),
+        documentedPinServiceable: serviceability.documentedPinServiceable === true,
+        paymentModeSupported: serviceability.paymentModeSupported === true,
+        restrictionMetadataUnresolved: serviceability.restrictionMetadataUnresolved === true,
+        covidZone: serviceability.covidZone || null,
+        routeVerified: false,
+        deliveryPolicy: {
+          geographicPayment: {
+            ncrCodEligible: String(order.payment_method || "").includes("COD") ? decision.blocks.every((item) => item.code !== "NCR_COD_REJECTED") : true,
+            outsideNcr: String(order.payment_method || "").includes("COD") ? "cod-eligible-only-in-ncr" : "prepaid-only-outside-ncr",
+          },
+          providerDestinationServiceability: serviceability.mock === true ? "TEST ONLY" : (serviceability.documentedPinServiceable === true ? "documented" : "unresolved"),
+          routeEligibility: "unverified",
+          shippingRateAvailability: "A shipping quote does not prove serviceability.",
+          covidZoneUnrestricted: false,
+        },
+        bookingAuthorized: false,
         estimatedCourierCost: null,
         estimate: false,
         warnings: decision.blocks.map((item) => item.message),
@@ -474,14 +1986,17 @@ export function createDelhiveryAdminHandlers({ query = defaultQuery, fetchImpl, 
     async shipments(req, res) {
       if (rejectInjectedUrl(req.query)) return res.status(400).json({ message: "A provider URL is not accepted" });
       const rows = await query(
-        `SELECT id, order_number AS orderNumber, parcel_reference AS parcelReference, awb_number AS awbNumber,
-                booking_status AS bookingStatus, payment_mode AS paymentMode, cod_amount AS codAmount,
-                shipping_mode AS shippingMode, pickup_location AS pickupLocation, packed_weight_grams AS packedWeightGrams
-           FROM delhivery_shipments
-          WHERE (? = '' OR order_number LIKE ? OR awb_number LIKE ?)
-            AND (? = '' OR booking_status = ?)
-            AND booking_status <> 'packing_saved'
-          ORDER BY id DESC LIMIT 50`,
+        `SELECT s.id, s.order_id AS orderId, s.order_number AS orderNumber, s.parcel_reference AS parcelReference, s.awb_number AS awbNumber,
+                s.booking_status AS bookingStatus, s.payment_mode AS paymentMode, s.cod_amount AS codAmount,
+                s.shipping_mode AS shippingMode, s.pickup_location AS pickupLocation, s.packed_weight_grams AS packedWeightGrams,
+                s.length_cm AS lengthCm, s.width_cm AS widthCm, s.height_cm AS heightCm, s.provider_status AS currentStatus,
+                s.updated_at AS lastUpdate, o.customer_name AS customerName, o.zip_code AS destinationPin
+           FROM delhivery_shipments s
+           JOIN orders o ON o.id = s.order_id
+          WHERE (? = '' OR s.order_number LIKE ? OR s.awb_number LIKE ?)
+            AND (? = '' OR s.booking_status = ?)
+            AND s.booking_status <> 'packing_saved'
+          ORDER BY s.id DESC LIMIT 50`,
         [String(req.query.q || ""), `%${req.query.q || ""}%`, `%${req.query.q || ""}%`, String(req.query.status || ""), String(req.query.status || "")]
       );
       res.json({ rows, providerEnabled: false });
@@ -554,6 +2069,89 @@ export function createDelhiveryAdminHandlers({ query = defaultQuery, fetchImpl, 
     accountsCsv(req, res) {
       res.setHeader("Content-Type", "text/csv; charset=utf-8");
       res.send(settlementCsv(Array.isArray(req.body?.rows) ? req.body.rows : []));
+    },
+    async label(req, res) {
+      return downloadLabelWithQuery(query, req, res, {
+        env,
+        fetchImpl,
+        labelTestExecution,
+        labelPdfContract,
+        labelStorageAllowlist,
+        labelLookup,
+        labelConnectImpl,
+        labelTimeoutMs,
+      });
+    },
+    async tracking(req, res) {
+      if (rejectInjectedUrl(req.query) || req.query?.awb) return res.status(400).json({ message: "A client AWB or provider URL is not accepted.", code: "CLIENT_AWB_REJECTED", providerRequest: false });
+      const shipment = await loadShipmentIdentity(query, Number(req.params.id));
+      if (!shipment) return res.status(404).json({ message: "Shipment was not found.", code: "SHIPMENT_NOT_FOUND", providerRequest: false });
+      if (String(shipment.awbNumber || "").startsWith("MOCK-")) {
+        return res.json({ orderNumber: shipment.orderNumber, awb: shipment.awbNumber, currentStatus: shipment.providerStatus, lastUpdate: shipment.lastUpdate, timeline: [], mock: true, testOnly: true, providerRequest: false });
+      }
+      const result = await requestProviderTracking(shipment, {
+        injectedTestExecution: env.DELHIVERY_TRACKING_TEST === "1",
+        fetchImpl,
+        env,
+        previous: { statusType: shipment.providerStatus, scannedAt: shipment.lastUpdate, currentStatus: shipment.providerStatus },
+      });
+      const status = result.ok ? 200 : result.code === "TRACKING_EXECUTION_DISABLED" ? 409 : 422;
+      const described = describeDocumentedTrackingStatus(result.rawStatus || shipment.rawStatus || "", result.statusType || shipment.providerStatus);
+      let timeline = Array.isArray(result.events) ? result.events : [];
+      if (!result.ok && typeof query === "function") {
+        try {
+          timeline = await query("SELECT raw_status AS status, status_type AS statusType, scanned_at AS scannedAt, location FROM delhivery_tracking_events WHERE awb_number = ? ORDER BY scanned_at", [shipment.awbNumber]);
+        } catch {
+          timeline = [];
+        }
+      }
+      return res.status(status).json({
+        ...result,
+        orderNumber: shipment.orderNumber,
+        awb: shipment.awbNumber,
+        currentStatus: result.rawStatus || shipment.providerStatus || "",
+        statusType: result.statusType || shipment.providerStatus || "",
+        displayStatus: result.displayStatus || described.displayStatus,
+        cancellationConfirmed: false,
+        returnCompleted: false,
+        lastUpdate: result.scannedAt || shipment.lastUpdate || "",
+        timeline,
+        storedTracking: result.ok !== true,
+        providerRefresh: result.ok === true,
+      });
+    },
+    async cancel(req, res) {
+      if (rejectInjectedUrl(req.body)) return res.status(400).json({ message: "A provider URL is not accepted", code: "PROVIDER_URL_REJECTED", providerRequest: false });
+      const shipment = await loadShipmentIdentity(query, Number(req.params.id));
+      const prerequisites = evaluateCancellationPrerequisites(shipment, { confirm: req.body?.confirm === true, orderId: req.body?.orderId });
+      if (!prerequisites.ok) return res.status(prerequisites.code === "SHIPMENT_NOT_FOUND" ? 404 : 422).json({ ...prerequisites, providerRequest: false, cancelled: false, retried: false });
+      if (req.body?.mock && typeof req.body.mock === "object") {
+        return res.status(403).json({ code: "MOCK_CANCELLATION_TEST_ONLY", providerRequest: false, cancelled: false, message: "Mock cancellation stays on the existing test-only route." });
+      }
+      if (DELHIVERY_CANCELLATION_EXECUTION_ENABLED !== true && cancellationTestExecution !== true) {
+        const blocked = await requestProviderCancellation(shipment, { confirm: true, orderId: req.body?.orderId });
+        return res.status(409).json(cancellationClosedResponse(blocked));
+      }
+      if (String(env.NODE_ENV || "").toLowerCase() === "production" || String(env.DELHIVERY_ENV || "").toLowerCase() === "production") {
+        return res.status(403).json(cancellationClosedResponse({
+          code: "CANCELLATION_EXECUTION_DISABLED",
+          message: "Cancellation remains closed by the production hard-block.",
+        }));
+      }
+      const durable = cancellationTestExecution === true && cancellationPersistence
+        ? await runDurableProviderCancellation(shipment, {
+          confirm: true,
+          orderId: req.body?.orderId,
+          adminId: req.admin?.id,
+          shipmentId: Number(req.params.id),
+          injectedTestExecution: true,
+          persistence: cancellationPersistence,
+          fetchImpl,
+          env,
+          syntheticTrustedResult: req.body?.syntheticTrustedResult?.source === "fake-only" ? req.body.syntheticTrustedResult : undefined,
+        })
+        : await requestProviderCancellation(shipment, { confirm: true, fetchImpl, env, injectedTestExecution: cancellationTestExecution === true });
+      return res.status(cancellationStatusCode(durable)).json(cancellationClosedResponse(durable));
     },
     async returnsPreview(req, res) {
       if (rejectInjectedUrl(req.body)) return res.status(400).json({ message: "A provider URL is not accepted" });

@@ -69,7 +69,30 @@ function failedQuote(input, code) {
   };
 }
 
-const CHARGE_KEYS = ["charge_DL", "charge_COD", "charge_CCOD", "charge_RTO", "charge_DTO", "charge_FSC", "charge_LM", "charge_PEAK"];
+export const KNOWN_CHARGE_KEYS = Object.freeze([
+  "charge_DL",
+  "charge_COD",
+  "charge_CCOD",
+  "charge_RTO",
+  "charge_DTO",
+  "charge_FSC",
+  "charge_LM",
+  "charge_PEAK",
+  "charge_DPH",
+]);
+
+const CHARGE_KEYS = KNOWN_CHARGE_KEYS;
+
+/**
+ * Return charge_* keys present on a provider record that are not in the known allow-list.
+ * Does not invent amounts or labels for those keys.
+ */
+export function listUnmappedChargeKeys(record) {
+  if (!record || typeof record !== "object") return [];
+  return Object.keys(record)
+    .filter((key) => /^charge_/i.test(key) && !KNOWN_CHARGE_KEYS.includes(key))
+    .sort();
+}
 
 export function normalizeShippingCharge(record, input) {
   const total = amount(record?.total_amount);
@@ -106,6 +129,8 @@ export function normalizeShippingCharge(record, input) {
     fuelSurcharge: charges.charge_FSC.amount,
     lmSurcharge: charges.charge_LM.amount,
     peakSurcharge: charges.charge_PEAK.amount,
+    dphCharge: charges.charge_DPH.amount,
+    dphChargeState: charges.charge_DPH.state,
     otherCharges: "unknown",
     gst,
     gstState: tax.state,

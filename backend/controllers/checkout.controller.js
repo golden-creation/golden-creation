@@ -19,6 +19,7 @@ import {
 } from "../services/email.service.js";
 import { razorpayAmountPaise } from "../services/checkout-totals.js";
 import { applyCapturedPayment } from "../services/payment-finalizer.js";
+import { assessRazorpayCheckoutVerifyStatus } from "../services/razorpay-verify-status.js";
 import { sendIncompletePaymentReminders } from "../services/payment-reminder.service.js";
 import { buildPaymentPlan } from "../services/payment-policy.js";
 import { normalizeCartItems } from "../services/commerce.service.js";
@@ -41,6 +42,88 @@ import {
   recoverWebhookEvent,
   webhookEventDecision,
 } from "../services/payment-webhook-recovery.js";
+import {
+  assertCheckoutShippingPaymentAllowed,
+  checkoutEnabled,
+} from "../services/delhivery-shipping-policy.js";
+import {
+  assertCheckoutPaymentReconciliation,
+  readCheckoutQuoteTransport,
+  verifyCheckoutShippingQuote,
+} from "../services/delhivery-checkout-quote.js";
+import { productionRazorpayFetch, requestRazorpayOrder } from "../services/razorpay-checkout-transport.js";
+import { assertTrustedPackagingForPayment } from "../services/checkout-parcel.js";
+import { revalidateServerPackagingAssignment } from "../services/packaging-eligibility.js";
+import { createMysqlPackagingRepository } from "../services/packaging-master-repository.js";
+
+function checkoutQuoteOptions() {
+  const transport = readCheckoutQuoteTransport();
+  return {
+    quoteProvider: transport.quoteProvider || undefined,
+    fetchImpl: transport.fetchImpl || undefined,
+    env: transport.env,
+    packagingRepository: transport.packagingRepository,
+    now: transport.now,
+    volumetricDivisor: transport.volumetricDivisor,
+    packagingTrustMode: transport.packagingTrustMode,
+    trustedPackaging: transport.trustedPackaging,
+  };
+}
+
+async function assertShippingReadyForPayment(quote, context = {}) {
+  const env = context.env || process.env;
+  assertCheckoutShippingPaymentAllowed(quote, env);
+  if (checkoutEnabled(env) && quote.deliveryMethod !== "Porter") {
+    let packagingCheck;
+    if (context.packagingTrustMode === "staff" && context.trustedPackaging) {
+      packagingCheck = assertTrustedPackagingForPayment({
+        packagingId: quote.packagingId || context.packagingId,
+        expectedMeasurementVersion:
+          quote.measurementVersion ?? context.measurementVersion ?? null,
+        packagingCatalog: context.packagingCatalog || [],
+        trustMode: context.packagingTrustMode,
+        trustedPackaging: context.trustedPackaging,
+      });
+    } else {
+      const packagingRepository =
+        context.packagingRepository ||
+        createMysqlPackagingRepository({
+          query: (sql, values = []) => dbQuery(sql, values),
+        });
+      packagingCheck = await revalidateServerPackagingAssignment({
+        items: context.cartItems || quote.items || [],
+        repository: packagingRepository,
+        expectedPackagingId: quote.packagingId || context.packagingId || null,
+        expectedMeasurementVersion:
+          quote.measurementVersion ?? context.measurementVersion ?? null,
+      });
+    }
+    if (!packagingCheck.ok) {
+      const error = new Error("Shipping charges are being verified. Please try again.");
+      error.statusCode = 422;
+      error.code = "SHIPPING_QUOTE_REQUIRED";
+      error.shippingStatus = packagingCheck.reason || "packaging_untrusted";
+      throw error;
+    }
+  }
+  const verified = verifyCheckoutShippingQuote(quote, context);
+  if (!verified.ok) {
+    const error = new Error("Shipping charges are being verified. Please try again.");
+    error.statusCode = 422;
+    error.code = "SHIPPING_QUOTE_REQUIRED";
+    error.shippingStatus = verified.reason || "stale_quote";
+    throw error;
+  }
+  assertCheckoutPaymentReconciliation(quote, {
+    paymentMethod: context.paymentMode,
+    clientSnapshot: context.clientSnapshot ?? null,
+    clientQuoteSnapshot: context.clientQuoteSnapshot ?? null,
+    clientCodAllowed: context.clientCodAllowed === true,
+    amount: context.paymentAmount,
+    amountOnline: context.amountOnline,
+  }, env);
+  return verified;
+}
 
 function cleanString(value) {
   return String(value || "").trim();
@@ -65,22 +148,24 @@ function razorpayConfigured() {
 }
 
 async function callRazorpay(path, options = {}) {
-  const authorization = Buffer.from(
-    `${process.env.RAZORPAY_KEY_ID}:${process.env.RAZORPAY_KEY_SECRET}`
-  ).toString("base64");
-  const response = await fetch(`https://api.razorpay.com/v1${path}`, {
-    ...options,
-    headers: {
-      Authorization: `Basic ${authorization}`,
-      "Content-Type": "application/json",
-      ...(options.headers || {}),
-    },
-  });
-  const payload = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    throw new Error(payload?.error?.description || "Razorpay request failed");
+  let expectedAmountPaise = null;
+  if (path === "/orders" && options.body) {
+    try {
+      const parsed = JSON.parse(options.body);
+      if (parsed.amount != null) expectedAmountPaise = Number(parsed.amount);
+    } catch {
+      expectedAmountPaise = null;
+    }
   }
-  return payload;
+  return requestRazorpayOrder({
+    fetchImpl: productionRazorpayFetch,
+    path,
+    method: options.method || "GET",
+    body: options.body,
+    keyId: process.env.RAZORPAY_KEY_ID,
+    keySecret: process.env.RAZORPAY_KEY_SECRET,
+    expectedAmountPaise,
+  });
 }
 
 async function notifyOrder(order) {
@@ -142,12 +227,24 @@ function publicQuote(quote) {
     paymentOptions: quote.paymentOptions,
     deliveryMethod: quote.deliveryMethod || "Standard",
     delivery: quote.delivery || null,
+    courierCharge: quote.courierCharge ?? null,
+    gcContribution: quote.gcContribution ?? null,
+    customerShipping: quote.customerShipping ?? null,
+    shippingQuoteRequired: Boolean(quote.shippingQuoteRequired),
+    shippingVerified: quote.shippingVerified === true,
+    shippingStatus: quote.shippingStatus || null,
+    shippingVerificationMessage: quote.shippingVerificationMessage || null,
+    shippingMode: quote.shippingMode || quote.delivery?.shippingMode || null,
+    shippingQuoteExpiresAt: quote.shippingQuoteExpiresAt || null,
+    chargeableWeightGrams: quote.chargeableWeightGrams ?? null,
+    packagingId: quote.packagingId || null,
+    measurementVersion: quote.measurementVersion ?? null,
   };
 }
 
 export async function createCheckoutQuote(req, res) {
   try {
-    const quote = await buildCheckoutQuote(req.body || {});
+    const quote = await buildCheckoutQuote(req.body || {}, null, checkoutQuoteOptions());
     res.json({ quote: publicQuote(quote) });
   } catch (error) {
     res.status(error.statusCode || 400).json({
@@ -170,7 +267,20 @@ export async function createCodOrder(payload) {
     query: dbQuery,
     attemptId: started.attemptId,
     buildQuote: async () => {
-      const quoted = await buildCheckoutQuote(payload);
+      const quoted = await buildCheckoutQuote(payload, null, checkoutQuoteOptions());
+      await assertShippingReadyForPayment(quoted, {
+        cartItems: quoted.items,
+        merchandise: quoted.discountedSubtotal,
+        discountAmount: quoted.discountAmount,
+        destinationPin: payload.customer?.zipCode || payload.customer?.zip_code || payload.zipCode,
+        mode: quoted.shippingMode,
+        chargeableWeightGrams: quoted.chargeableWeightGrams,
+        providerTotal: quoted.providerTotal || quoted.courierCharge,
+        customerCharge: quoted.customerShipping,
+        paymentMode: "Full COD",
+        packagingId: quoted.packagingId,
+        measurementVersion: quoted.measurementVersion,
+      });
       if (!quoted.paymentOptions.fullCod.enabled) {
         const error = new Error("Cash on Delivery is currently unavailable");
         error.statusCode = 422;
@@ -182,6 +292,19 @@ export async function createCodOrder(payload) {
   let connection;
   let commitConfirmed = false;
   try {
+    await assertShippingReadyForPayment(quote, {
+      cartItems: quote.items,
+      merchandise: quote.discountedSubtotal,
+      discountAmount: quote.discountAmount,
+      destinationPin: payload.customer?.zipCode || payload.customer?.zip_code || payload.zipCode,
+      mode: quote.shippingMode,
+      chargeableWeightGrams: quote.chargeableWeightGrams,
+      providerTotal: quote.providerTotal || quote.courierCharge,
+      customerCharge: quote.customerShipping,
+      paymentMode: "Full COD",
+      packagingId: quote.packagingId,
+      measurementVersion: quote.measurementVersion,
+    });
     connection = await getConnection();
     await beginTransaction(connection);
     const created = await insertQuotedOrder(connection, {
@@ -344,7 +467,20 @@ export async function createRazorpayOrder(req, res) {
       rollback,
       release: (active) => active.release(),
       prepare: async () => {
-        const quote = await buildCheckoutQuote(body, connection);
+        const quote = await buildCheckoutQuote(body, connection, checkoutQuoteOptions());
+        await assertShippingReadyForPayment(quote, {
+          cartItems: quote.items,
+          merchandise: quote.discountedSubtotal,
+          discountAmount: quote.discountAmount,
+          destinationPin: body.customer?.zipCode || body.customer?.zip_code || body.zipCode,
+          mode: quote.shippingMode,
+          chargeableWeightGrams: quote.chargeableWeightGrams,
+          providerTotal: quote.providerTotal || quote.courierCharge,
+          customerCharge: quote.customerShipping,
+          paymentMode: mode,
+          packagingId: quote.packagingId,
+          measurementVersion: quote.measurementVersion,
+        });
         const option = mode === "Partial COD" ? quote.paymentOptions.partialCod : quote.paymentOptions.fullOnline;
         if (!option.enabled) {
           throw Object.assign(new Error(`${mode} is unavailable for this cart`), { statusCode: 422 });
@@ -359,6 +495,19 @@ export async function createRazorpayOrder(req, res) {
         };
       },
       work: async ({ quote, option, expiresAt, replayOrderId }) => {
+        await assertShippingReadyForPayment(quote, {
+          cartItems: quote.items,
+          merchandise: quote.discountedSubtotal,
+          discountAmount: quote.discountAmount,
+          destinationPin: body.customer?.zipCode || body.customer?.zip_code || body.zipCode,
+          mode: quote.shippingMode,
+          chargeableWeightGrams: quote.chargeableWeightGrams,
+          providerTotal: quote.providerTotal || quote.courierCharge,
+          customerCharge: quote.customerShipping,
+          paymentMode: mode,
+          packagingId: quote.packagingId,
+          measurementVersion: quote.measurementVersion,
+        });
         if (replayOrderId) {
           const rows = await connectionQuery(connection, "SELECT id, order_number FROM orders WHERE id = ? FOR UPDATE", [replayOrderId]);
           return { orderId: rows[0].id, orderNumber: rows[0].order_number, quote, option, expiresAt };
@@ -535,8 +684,13 @@ export async function verifyRazorpayPayment(req, res) {
     if (payment.order_id !== providerOrderId) {
       return res.status(400).json({ message: "Payment does not belong to this order" });
     }
-    if (!["authorized", "captured"].includes(payment.status)) {
-      return res.status(409).json({ message: "Payment is not authorized" });
+    const statusGate = assessRazorpayCheckoutVerifyStatus(payment.status);
+    if (!statusGate.finalize) {
+      return res.status(statusGate.httpStatus).json({
+        message: statusGate.message,
+        code: statusGate.code,
+        providerStatus: statusGate.providerStatus || null,
+      });
     }
     const order = await finalizePayment({
       providerOrderId,

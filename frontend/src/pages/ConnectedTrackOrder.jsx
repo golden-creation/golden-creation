@@ -163,7 +163,20 @@ function ConnectedTrackOrder() {
                 </div>
                 <p className="text-sm text-gray-600">Placed on {formatDate(selectedOrder.createdAt)}</p>
                 {selectedOrder.logisticsProvider && <p className="mt-2 text-sm text-gray-600">Provider: {selectedOrder.logisticsProvider}</p>}
-                {selectedOrder.trackingUrl && <a href={selectedOrder.trackingUrl} target="_blank" rel="noreferrer" className="mt-3 inline-block rounded bg-[#404C31] px-3 py-2 text-xs text-white">Open provider tracking</a>}
+                {selectedOrder.shipment?.testOnly ? <p className="mt-2 text-sm text-amber-800">TEST ONLY shipment data is not a real customer shipment.</p> : null}
+                {selectedOrder.shipment?.realShipment ? (
+                  <div className="mt-2 space-y-1 text-sm text-gray-600">
+                    <p>Order {selectedOrder.orderNumber || selectedOrder.id}</p>
+                    <p>Shipment {selectedOrder.shipment.shipmentStatus}</p>
+                    <p>AWB {selectedOrder.shipment.awb || "Unavailable"}</p>
+                    <p>Updated {selectedOrder.shipment.lastUpdated || "Unavailable"}</p>
+                    {(selectedOrder.shipment.scans || []).map((scan) => (
+                      <p key={`${scan.scannedAt}-${scan.status}`}>{scan.scannedAt} {scan.status} {scan.location}</p>
+                    ))}
+                  </div>
+                ) : null}
+                {selectedOrder.shipment?.realShipment && selectedOrder.shipment.trackingUrl ? <a href={selectedOrder.shipment.trackingUrl} target="_blank" rel="noreferrer" className="mt-3 inline-block rounded bg-[#404C31] px-3 py-2 text-xs text-white">Open provider tracking</a> : null}
+                {!selectedOrder.shipment?.realShipment && selectedOrder.trackingUrl && !String(selectedOrder.trackingUrl).includes("MOCK-") ? <a href={selectedOrder.trackingUrl} target="_blank" rel="noreferrer" className="mt-3 inline-block rounded bg-[#404C31] px-3 py-2 text-xs text-white">Open provider tracking</a> : null}
               </div>
 
               <div className="rounded-xl border bg-white p-4">

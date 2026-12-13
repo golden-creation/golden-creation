@@ -14,28 +14,73 @@ export function normalizeStatusType(value) {
   return DOCUMENTED_TYPES.has(type) ? type : "unknown";
 }
 
+export function providerTimestampHasOffset(value) {
+  return /(?:Z|[+-]\d{2}:\d{2})$/.test(clean(value));
+}
+
+export function validProviderTimestamp(value) {
+  return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?$/.test(clean(value));
+}
+
+export function latestTrackingEvent(events = []) {
+  const valid = events.filter((event) => validProviderTimestamp(event.scannedAt));
+  if (!valid.length) return null;
+  return valid.reduce((latest, event) => (event.scannedAt > latest.scannedAt ? event : latest));
+}
+
 export function parseTrackingResponse(body) {
   const rows = Array.isArray(body?.ShipmentData) ? body.ShipmentData : null;
   if (!rows) throw Object.assign(new Error("Delhivery returned an invalid tracking response."), { code: "TRACKING_INVALID" });
   return rows.map((row) => {
     const shipment = row?.Shipment || {};
-    const scans = Array.isArray(shipment.Scans) ? shipment.Scans : [];
-    const events = scans.map((scan) => {
+    if (!shipment.Status || typeof shipment.Status !== "object" || Array.isArray(shipment.Status)) {
+      throw Object.assign(new Error("Delhivery returned an invalid tracking response."), { code: "TRACKING_INVALID" });
+    }
+    if (!Array.isArray(shipment.Scans)) {
+      throw Object.assign(new Error("Delhivery returned an invalid tracking response."), { code: "TRACKING_INVALID" });
+    }
+    const events = shipment.Scans.map((scan) => {
       const detail = scan?.ScanDetail || {};
+      const scannedAt = clean(detail.ScanDateTime || detail.StatusDateTime);
+      if (!scannedAt || !validProviderTimestamp(scannedAt)) {
+        throw Object.assign(new Error("Delhivery returned an invalid tracking response."), { code: "TRACKING_TIMESTAMP_INVALID" });
+      }
       return {
         awb: clean(shipment.AWB),
         rawStatus: clean(detail.Scan),
         statusType: normalizeStatusType(detail.ScanType),
-        scannedAt: clean(detail.ScanDateTime || detail.StatusDateTime),
+        rawStatusType: clean(detail.ScanType),
+        scannedAt,
+        timezoneResolved: providerTimestampHasOffset(scannedAt),
         location: clean(detail.ScannedLocation),
       };
-    }).filter((event) => event.awb && event.scannedAt);
+    }).filter((event) => event.awb);
+    const latest = latestTrackingEvent(events);
+    const statusDateTime = clean(shipment.Status?.StatusDateTime);
+    if (statusDateTime && !validProviderTimestamp(statusDateTime)) {
+      throw Object.assign(new Error("Delhivery returned an invalid tracking response."), { code: "TRACKING_TIMESTAMP_INVALID" });
+    }
     return {
       awb: clean(shipment.AWB),
       rawStatus: clean(shipment.Status?.Status),
       statusType: normalizeStatusType(shipment.Status?.StatusType),
+      rawStatusType: clean(shipment.Status?.StatusType),
+      statusCode: clean(shipment.Status?.StatusCode),
+      statusDateTime,
+      timezoneResolved: providerTimestampHasOffset(statusDateTime),
+      deliveryDate: clean(shipment.DeliveryDate),
       expectedDeliveryDate: clean(shipment.ExpectedDeliveryDate),
+      promisedDeliveryDate: clean(shipment.PromisedDeliveryDate),
+      pickUpDate: clean(shipment.PickUpDate),
+      orderType: clean(shipment.OrderType),
+      codAmount: shipment.CODAmount,
+      chargedWeight: shipment.ChargedWeight,
+      origin: clean(shipment.Origin),
+      destination: clean(shipment.Destination),
+      referenceNo: clean(shipment.ReferenceNo),
+      pickupLocation: clean(shipment.PickupLocation),
       returnedDate: clean(shipment.ReturnedDate),
+      latestScan: latest,
       events,
     };
   });

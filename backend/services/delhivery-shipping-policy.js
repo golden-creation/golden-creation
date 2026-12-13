@@ -37,6 +37,121 @@ export function checkoutEnabled(env = process.env) {
   return ["1", "true", "yes", "on"].includes(String(env.DELHIVERY_CHECKOUT_ENABLED || "").trim().toLowerCase());
 }
 
+export const SHIPPING_VERIFICATION_MESSAGE =
+  "Shipping charges are being verified. Please try again.";
+
+/**
+ * Fail-closed shipping verification for checkout payment/order creation.
+ * When DELHIVERY_CHECKOUT_ENABLED is ON, missing/stale/unverified commercial
+ * quotes must never become free shipping or allow payment.
+ */
+export function describeCheckoutShippingVerification(quote = {}, env = process.env, nowMs = Date.now()) {
+  const deliveryMethod = String(quote.deliveryMethod || "Standard");
+  if (deliveryMethod === "Porter") {
+    return {
+      shippingQuoteRequired: false,
+      shippingVerified: true,
+      shippingStatus: "porter_buyer_pays",
+      shippingVerificationMessage: null,
+      paymentAllowed: true,
+    };
+  }
+
+  if (!checkoutEnabled(env)) {
+    return {
+      shippingQuoteRequired: false,
+      shippingVerified: true,
+      shippingStatus: "legacy_flat",
+      shippingVerificationMessage: null,
+      paymentAllowed: true,
+    };
+  }
+
+  const expired =
+    quote.shippingQuoteExpiresAt &&
+    Number.isFinite(new Date(quote.shippingQuoteExpiresAt).getTime()) &&
+    nowMs > new Date(quote.shippingQuoteExpiresAt).getTime();
+
+  const fingerprintOk =
+    !expired &&
+    quote.shippingFingerprintAccepted !== false &&
+    (quote.shippingFingerprint == null ||
+      quote.shippingFingerprintAccepted === true ||
+      (quote.storedShippingFingerprint != null &&
+        acceptQuote(quote.storedShippingFingerprint, {
+          cart: quote.shippingFingerprintCart || "",
+          merchandise: quote.shippingFingerprintMerchandise || "",
+          discount: quote.shippingFingerprintDiscount || "",
+          pin: quote.shippingFingerprintPin || "",
+          parcels: quote.shippingFingerprintParcels || "",
+          paymentMode: quote.shippingFingerprintPaymentMode || "",
+          mode: quote.shippingFingerprintMode || "surface",
+          customerCharge: quote.shippingFingerprintCustomerCharge || "",
+          providerTotal: quote.shippingFingerprintProviderTotal || "",
+          expiresAt: quote.shippingFingerprintExpiresAt || quote.shippingQuoteExpiresAt || "",
+        }).accepted));
+
+  const serviceabilityFailed = quote.shippingServiceable === false || quote.shippingStatus === "unserviceable";
+  const measurementPending = quote.shippingStatus === "pending_measurement";
+  const hasVerifiedCommercial =
+    quote.shippingVerified === true &&
+    quote.shippingQuoteRequired !== true &&
+    quote.courierCharge != null &&
+    quote.customerShipping != null &&
+    fingerprintOk &&
+    !serviceabilityFailed &&
+    !measurementPending;
+
+  if (hasVerifiedCommercial) {
+    return {
+      shippingQuoteRequired: false,
+      shippingVerified: true,
+      shippingStatus: quote.shippingStatus || "verified",
+      shippingVerificationMessage: null,
+      paymentAllowed: true,
+    };
+  }
+
+  let shippingStatus = "pending_verification";
+  if (serviceabilityFailed) shippingStatus = "unserviceable";
+  else if (measurementPending) shippingStatus = "pending_measurement";
+  else if (expired || quote.shippingFingerprintAccepted === false) shippingStatus = "stale_quote";
+  else if (quote.shippingQuoteRequired === true || quote.courierCharge == null) {
+    shippingStatus = quote.shippingStatus || "pending_verification";
+  }
+
+  return {
+    shippingQuoteRequired: true,
+    shippingVerified: false,
+    shippingStatus,
+    shippingVerificationMessage: SHIPPING_VERIFICATION_MESSAGE,
+    paymentAllowed: false,
+  };
+}
+
+export function assertCheckoutShippingPaymentAllowed(quote = {}, env = process.env, nowMs = Date.now()) {
+  const status = describeCheckoutShippingVerification(quote, env, nowMs);
+  if (!status.paymentAllowed) {
+    const error = new Error(status.shippingVerificationMessage || SHIPPING_VERIFICATION_MESSAGE);
+    error.statusCode = 422;
+    error.code = "SHIPPING_QUOTE_REQUIRED";
+    error.shippingStatus = status.shippingStatus;
+    throw error;
+  }
+  return status;
+}
+
+export function attachCheckoutShippingVerification(quote = {}, env = process.env, nowMs = Date.now()) {
+  const status = describeCheckoutShippingVerification(quote, env, nowMs);
+  return {
+    ...quote,
+    shippingQuoteRequired: status.shippingQuoteRequired,
+    shippingVerified: status.shippingVerified,
+    shippingStatus: status.shippingStatus,
+    shippingVerificationMessage: status.shippingVerificationMessage,
+  };
+}
+
 export function customerShippingOffer(input = {}, env = process.env) {
   const subtotal = money(input.subtotal || 0);
   const offer = input.courierCharge == null ? null : applyShippingContribution({ merchandise: rupees(subtotal), courierCharge: input.courierCharge, couponShippingOff: input.couponFreeShipping, settings: resolveShippingSettings(input.settings) });
@@ -83,11 +198,15 @@ export function customerShippingOffer(input = {}, env = process.env) {
 export function quoteFingerprint(input = {}) {
   return JSON.stringify({
     cart: input.cart || "",
+    merchandise: input.merchandise || "",
+    discount: input.discount || "",
     pin: input.pin || "",
     parcels: input.parcels || "",
     paymentMode: input.paymentMode || "",
     mode: input.mode || "surface",
     customerCharge: input.customerCharge || "",
+    providerTotal: input.providerTotal || "",
+    expiresAt: input.expiresAt || "",
   });
 }
 

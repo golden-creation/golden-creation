@@ -5,6 +5,17 @@ import { expirePendingPayments } from "./controllers/checkout.controller.js";
 import { releaseEligibleCommissions } from "./services/referral-affiliate.service.js";
 import { listenHost, startupJobsEnabled } from "./config/runtime-safety.js";
 import { startAuditOutboxWorker } from "./services/admin-audit-worker.js";
+import { createCheckoutDelhiveryFetch } from "./services/checkout-delhivery-fetch.js";
+import { prepareProductionCheckoutStartup } from "./services/checkout-production-startup.js";
+
+// Checkout courier registration stays withheld unless the owner later sets
+// DELHIVERY_CHECKOUT_ACTIVATE together with both courier flags. Default is off.
+const checkoutActivate = ["1", "true", "yes", "on"].includes(String(process.env.DELHIVERY_CHECKOUT_ACTIVATE || "").trim().toLowerCase());
+prepareProductionCheckoutStartup({
+  env: process.env,
+  activate: checkoutActivate,
+  fetchImpl: createCheckoutDelhiveryFetch(),
+});
 
 const PORT = Number(process.env.PORT) || 5000;
 

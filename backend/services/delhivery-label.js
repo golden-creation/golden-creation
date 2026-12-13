@@ -1,9 +1,19 @@
 import PDFDocument from "pdfkit";
+import { PDFDocument as OfficialPdfDocument } from "pdf-lib";
+import { lookup as dnsLookup } from "node:dns/promises";
 import { delhiveryRequest } from "./delhivery-client.js";
 
 export const PACKING_SLIP_PATH = "/api/p/packing_slip";
 export const MAX_LABEL_BYTES = 1_000_000;
+export const OFFICIAL_PDF_MAX_BYTES = 10 * 1024 * 1024;
 export const PRINT_SIZES = new Set(["A4", "4x6"]);
+export const OFFICIAL_PDF_RESPONSE_CONTRACT_OBSERVED = true;
+export const OFFICIAL_PDF_RESPONSE_CONTRACT_VERIFIED = false;
+export const OFFICIAL_PDF_STORAGE_HOST_OBSERVED = "express-hq-prod.s3.ap-south-1.amazonaws.com";
+export const OFFICIAL_PDF_STORAGE_HOSTS_VERIFIED = true;
+export const OFFICIAL_PDF_ABSENT_CONTENT_TYPE_OBSERVED = true;
+export const OFFICIAL_PDF_STORAGE_DOWNLOAD_ENABLED = false;
+export const VERIFIED_OFFICIAL_PDF_STORAGE_HOSTS = Object.freeze([OFFICIAL_PDF_STORAGE_HOST_OBSERVED]);
 
 function clean(value) {
   return String(value ?? "").trim();
@@ -67,6 +77,338 @@ export function renderMockLabelPdf(shipment) {
     doc.text(`Packed weight: ${shipment.packedWeightGrams} g`);
     doc.end();
   });
+}
+
+export function mapOfficialLabelSize(size) {
+  const value = clean(size).toUpperCase().replace("×", "X");
+  if (!value) return { ok: false, code: "LABEL_SIZE_INVALID" };
+  if (value === "A4") {
+    return { ok: true, code: "", pdfSize: "A4", printSize: "A4", documentedProviderSize: "8x11", pageDimensionsVerified: false };
+  }
+  if (value === "4R" || value === "4X6") {
+    return { ok: true, code: "", pdfSize: "4R", printSize: "4x6", documentedProviderSize: "4x6", pageDimensionsVerified: false };
+  }
+  return { ok: false, code: "LABEL_SIZE_INVALID" };
+}
+
+export function officialPdfRequestQuery(awb, size) {
+  const mapped = mapOfficialLabelSize(size);
+  if (!mapped.ok) return mapped;
+  const waybill = clean(awb);
+  if (!waybill) return { ok: false, code: "AWB_MISSING" };
+  return {
+    ok: true,
+    code: "",
+    query: { wbns: waybill, pdf: "true", pdf_size: mapped.pdfSize },
+    pdfSize: mapped.pdfSize,
+    printSize: mapped.printSize,
+    pageDimensionsVerified: false,
+  };
+}
+
+function httpsUrlsIn(value, found = []) {
+  if (typeof value === "string" && /^https:\/\//i.test(value.trim())) found.push(value.trim());
+  else if (Array.isArray(value)) value.forEach((item) => httpsUrlsIn(item, found));
+  else if (value && typeof value === "object") Object.values(value).forEach((item) => httpsUrlsIn(item, found));
+  return found;
+}
+
+export function parseOfficialPdfLabelResponse(body, awb, options = {}) {
+  if (options.status != null && (Number(options.status) < 200 || Number(options.status) >= 300)) {
+    return { ok: false, code: "LABEL_HTTP_ERROR", providerUrl: "" };
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return { ok: false, code: "LABEL_INVALID", providerUrl: "" };
+  }
+  if (OFFICIAL_PDF_RESPONSE_CONTRACT_OBSERVED !== true) {
+    return { ok: false, code: "LABEL_PDF_CONTRACT_UNVERIFIED", providerUrl: "" };
+  }
+  const waybill = clean(awb);
+  if (!waybill) return { ok: false, code: "AWB_MISSING", providerUrl: "" };
+  if (waybill.startsWith("MOCK-")) return { ok: false, code: "MOCK_AWB_REAL_LABEL_REJECTED", providerUrl: "" };
+  if (!Array.isArray(body.packages)) return { ok: false, code: "LABEL_INVALID", providerUrl: "" };
+  if (Number(body.packages_found) !== 1 || body.packages.length !== 1) {
+    return { ok: false, code: body.packages.length > 1 ? "LABEL_PACKAGES_AMBIGUOUS" : "LABEL_PDF_URL_MISSING", providerUrl: "" };
+  }
+  const match = body.packages[0];
+  if (!match || typeof match !== "object" || Array.isArray(match)) return { ok: false, code: "LABEL_INVALID", providerUrl: "" };
+  const observedAwb = clean(match.wbn);
+  if (!observedAwb) return { ok: false, code: "LABEL_AWB_MISMATCH", providerUrl: "" };
+  if (observedAwb !== waybill) return { ok: false, code: "LABEL_AWB_MISMATCH", providerUrl: "" };
+  const providerUrl = clean(match.pdf_download_link);
+  if (!providerUrl) return { ok: false, code: "LABEL_PDF_URL_MISSING", providerUrl: "" };
+  let parsed;
+  try {
+    parsed = new URL(providerUrl);
+  } catch {
+    return { ok: false, code: "LABEL_URL_REJECTED", providerUrl: "" };
+  }
+  if (parsed.protocol !== "https:") return { ok: false, code: "LABEL_URL_REJECTED", providerUrl: "" };
+  const candidates = [...new Set(httpsUrlsIn(body))];
+  if (candidates.length !== 1 || candidates[0] !== providerUrl) {
+    return { ok: false, code: "LABEL_URL_AMBIGUOUS", providerUrl: "" };
+  }
+  return {
+    ok: true,
+    code: "",
+    providerUrl,
+    waybill,
+    packagesFound: 1,
+    pdfEncoding: match.pdf_encoding === undefined ? "" : match.pdf_encoding,
+    pdfEncodingAuthorizesLabel: false,
+    observedContract: true,
+    universalContractVerified: OFFICIAL_PDF_RESPONSE_CONTRACT_VERIFIED === true,
+  };
+}
+
+function ipv4Parts(value) {
+  const parts = String(value || "").split(".");
+  if (parts.length !== 4) return null;
+  const numbers = parts.map((part) => Number(part));
+  if (numbers.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) return null;
+  return numbers;
+}
+
+export function normalizeNetworkAddress(value) {
+  const host = clean(value).toLowerCase().replace(/^\[|\]$/g, "");
+  const mapped = host.match(/^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/);
+  return mapped ? mapped[1] : host;
+}
+
+export function isUnsafeNetworkAddress(value) {
+  const host = normalizeNetworkAddress(value);
+  if (!host || host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host === "metadata.google.internal") return true;
+  const ipv4 = ipv4Parts(host);
+  if (ipv4) {
+    const [a, b, c] = ipv4;
+    if (a === 0 || a === 10 || a === 127 || a >= 224) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    if (a === 192 && b === 0 && (c === 0 || c === 2)) return true;
+    if (a === 198 && (b === 18 || b === 19 || b === 51)) return true;
+    if (a === 203 && b === 0 && c === 113) return true;
+    return false;
+  }
+  if (host === "::1" || host === "::") return true;
+  if (host.startsWith("fc") || host.startsWith("fd") || host.startsWith("fe80:") || host.startsWith("ff")) return true;
+  if (host.startsWith("2001:db8:") || host.startsWith("2001:db8")) return true;
+  return false;
+}
+
+export function observedOfficialPdfPath(awb) {
+  return `/packing-slip/${clean(awb)}.pdf`;
+}
+
+function rawPathname(value) {
+  const text = clean(value);
+  const scheme = text.indexOf("://");
+  if (scheme < 0) return "";
+  const start = text.indexOf("/", scheme + 3);
+  if (start < 0) return "/";
+  const endCandidates = [text.indexOf("?", start), text.indexOf("#", start)].filter((index) => index >= 0);
+  const end = endCandidates.length ? Math.min(...endCandidates) : text.length;
+  return text.slice(start, end);
+}
+
+function hostAllowed(hostname, allowlist) {
+  const host = clean(hostname).toLowerCase();
+  return allowlist.some((entry) => {
+    const allowed = typeof entry === "string" ? { hostname: entry } : entry || {};
+    return clean(allowed.hostname).toLowerCase() === host;
+  });
+}
+
+function pathAllowed(pathname, hostname, allowlist) {
+  const host = clean(hostname).toLowerCase();
+  const entry = allowlist.find((item) => clean((typeof item === "string" ? { hostname: item } : item || {}).hostname).toLowerCase() === host);
+  const prefix = clean(typeof entry === "object" ? entry.pathPrefix : "");
+  return !prefix || clean(pathname).startsWith(prefix);
+}
+
+export async function approveOfficialPdfUrl(value, options = {}) {
+  const awb = clean(options.awb);
+  if (!awb || awb.startsWith("MOCK-")) return { ok: false, code: awb.startsWith("MOCK-") ? "MOCK_AWB_REAL_LABEL_REJECTED" : "AWB_MISSING" };
+  const original = clean(value);
+  let url;
+  try {
+    url = new URL(original);
+  } catch {
+    return { ok: false, code: "LABEL_URL_REJECTED" };
+  }
+  if (url.protocol !== "https:" || url.username || url.password || url.hash) {
+    return { ok: false, code: "LABEL_URL_REJECTED" };
+  }
+  if (url.port && url.port !== "443") return { ok: false, code: "LABEL_URL_REJECTED" };
+  if (url.hostname !== OFFICIAL_PDF_STORAGE_HOST_OBSERVED) return { ok: false, code: "LABEL_URL_REJECTED" };
+  const rawPath = rawPathname(original);
+  const expectedPath = observedOfficialPdfPath(awb);
+  if (rawPath !== expectedPath || url.pathname !== expectedPath) return { ok: false, code: "LABEL_URL_REJECTED" };
+  if (rawPath.includes("..") || rawPath.includes("//") || /%2e|%2f|%5c/i.test(rawPath)) {
+    return { ok: false, code: "LABEL_URL_REJECTED" };
+  }
+  if (isUnsafeNetworkAddress(url.hostname)) return { ok: false, code: "LABEL_URL_REJECTED" };
+  const resolver = typeof options.lookup === "function" ? options.lookup : (host) => dnsLookup(host, { all: true });
+  let records;
+  try {
+    records = await resolver(url.hostname);
+  } catch {
+    return { ok: false, code: "LABEL_STORAGE_DNS_FAILED" };
+  }
+  const addresses = (Array.isArray(records) ? records : [records]).map((item) => normalizeNetworkAddress(item?.address || item)).filter(Boolean);
+  if (!addresses.length || addresses.some((address) => isUnsafeNetworkAddress(address))) {
+    return { ok: false, code: "LABEL_URL_REJECTED" };
+  }
+  const queryIndex = original.indexOf("?");
+  const preserved = queryIndex >= 0
+    ? `https://${OFFICIAL_PDF_STORAGE_HOST_OBSERVED}${expectedPath}${original.slice(queryIndex)}`
+    : `https://${OFFICIAL_PDF_STORAGE_HOST_OBSERVED}${expectedPath}`;
+  return {
+    ok: true,
+    code: "",
+    url: preserved,
+    hostname: OFFICIAL_PDF_STORAGE_HOST_OBSERVED,
+    pathname: expectedPath,
+    addresses,
+    pinnedAddress: addresses[0],
+    storageDownloadEnabled: OFFICIAL_PDF_STORAGE_DOWNLOAD_ENABLED === true,
+  };
+}
+
+export function officialPdfContentTypeState(contentType) {
+  const type = clean(contentType).toLowerCase();
+  if (!type) return "absent";
+  if (/^application\/pdf(?:\s*;.*)?$/.test(type)) return "application/pdf";
+  return "unexpected";
+}
+
+export function validateOfficialPdfBytes(bytes, contentType, maxBytes = OFFICIAL_PDF_MAX_BYTES, expectedLength = 0, options = {}) {
+  const buffer = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes || []);
+  if (buffer.length > maxBytes) return { ok: false, code: "LABEL_TOO_LARGE" };
+  if (buffer.length < 5) return { ok: false, code: "LABEL_PDF_INCOMPLETE" };
+  if (expectedLength > 0 && buffer.length !== expectedLength) return { ok: false, code: "LABEL_PDF_INCOMPLETE" };
+  const contentTypeState = officialPdfContentTypeState(contentType);
+  if (contentTypeState === "unexpected") return { ok: false, code: "LABEL_CONTENT_TYPE_MISMATCH" };
+  if (contentTypeState === "absent" && options.allowAbsentOfficialContentType !== true) {
+    return { ok: false, code: "LABEL_CONTENT_TYPE_MISMATCH" };
+  }
+  if (buffer.subarray(0, 5).toString("utf8") !== "%PDF-") {
+    return { ok: false, code: "LABEL_SIGNATURE_MISMATCH" };
+  }
+  return {
+    ok: true,
+    code: "",
+    bytes: buffer,
+    contentTypeAbsent: contentTypeState === "absent",
+    signatureOnly: true,
+    completePdfVerified: false,
+  };
+}
+
+const OFFICIAL_PDF_PAGE_ROTATIONS = new Set([0, 90, 180, 270]);
+const OFFICIAL_THERMAL_4R_POINTS = Object.freeze({ width: 288, height: 432, tolerance: 1 });
+const OFFICIAL_A4_POINTS = Object.freeze({ width: 595.28, height: 841.89, tolerance: 1.5 });
+
+function finitePositive(value) {
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0;
+}
+
+function nearPoints(actual, expected, tolerance) {
+  return Math.abs(Number(actual) - expected) <= tolerance;
+}
+
+function dimensionsMatchOfficialSize(width, height, spec) {
+  return nearPoints(width, spec.width, spec.tolerance) && nearPoints(height, spec.height, spec.tolerance);
+}
+
+function requestedOfficialPdfSize(pdfSize) {
+  const mapped = mapOfficialLabelSize(pdfSize);
+  if (!mapped.ok) return null;
+  if (mapped.pdfSize === "4R") return OFFICIAL_THERMAL_4R_POINTS;
+  if (mapped.pdfSize === "A4") return OFFICIAL_A4_POINTS;
+  return null;
+}
+
+function pageMatchesOfficialPdfSize(page, requested) {
+  return dimensionsMatchOfficialSize(page.mediaWidthPoints, page.mediaHeightPoints, requested)
+    && dimensionsMatchOfficialSize(page.cropWidthPoints, page.cropHeightPoints, requested);
+}
+
+export async function inspectOfficialPdfEngine(bytes, options = {}) {
+  const buffer = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes || []);
+  if (buffer.length < 5 || buffer.subarray(0, 5).toString("utf8") !== "%PDF-") {
+    return { ok: false, code: "LABEL_PDF_ENGINE_INVALID" };
+  }
+  const settings = options && typeof options === "object" ? options : {};
+  const requested = requestedOfficialPdfSize(settings.pdfSize);
+  if (!requested) return { ok: false, code: "LABEL_SIZE_INVALID" };
+  let document;
+  try {
+    document = await OfficialPdfDocument.load(buffer, { ignoreEncryption: false, updateMetadata: false });
+  } catch (error) {
+    const name = error && error.name ? String(error.name) : "";
+    const message = error && error.message ? String(error.message) : "";
+    if (name === "EncryptedPDFError" || /encrypted/i.test(message)) {
+      return { ok: false, code: "LABEL_PDF_ENCRYPTED" };
+    }
+    return { ok: false, code: "LABEL_PDF_ENGINE_INVALID" };
+  }
+  if (document.isEncrypted) return { ok: false, code: "LABEL_PDF_ENCRYPTED" };
+  let pageCount = 0;
+  const pages = [];
+  try {
+    pageCount = document.getPageCount();
+    if (!Number.isInteger(pageCount) || pageCount < 1) return { ok: false, code: "LABEL_PDF_ENGINE_INVALID" };
+    for (let index = 0; index < pageCount; index += 1) {
+      const page = document.getPage(index);
+      const media = page.getMediaBox();
+      const crop = page.getCropBox();
+      const rotation = ((Math.round(Number(page.getRotation()?.angle || 0)) % 360) + 360) % 360;
+      const entry = {
+        page: index + 1,
+        rotationDegrees: rotation,
+        mediaWidthPoints: Number(media.width),
+        mediaHeightPoints: Number(media.height),
+        cropWidthPoints: Number(crop.width),
+        cropHeightPoints: Number(crop.height),
+      };
+      if (
+        !OFFICIAL_PDF_PAGE_ROTATIONS.has(rotation)
+        || !finitePositive(entry.mediaWidthPoints)
+        || !finitePositive(entry.mediaHeightPoints)
+        || !finitePositive(entry.cropWidthPoints)
+        || !finitePositive(entry.cropHeightPoints)
+        || entry.cropWidthPoints - entry.mediaWidthPoints > 0.01
+        || entry.cropHeightPoints - entry.mediaHeightPoints > 0.01
+        || !pageMatchesOfficialPdfSize(entry, requested)
+      ) {
+        return { ok: false, code: "LABEL_PDF_ENGINE_INVALID" };
+      }
+      pages.push(entry);
+    }
+  } catch {
+    return { ok: false, code: "LABEL_PDF_ENGINE_INVALID" };
+  }
+  if (pages.length !== pageCount) return { ok: false, code: "LABEL_PDF_ENGINE_INVALID" };
+  return {
+    ok: true,
+    code: "",
+    pageCount,
+    pages,
+    pageDimensionsVerified: true,
+    completePdfVerified: true,
+    barcodeVerified: false,
+    brandingVerified: false,
+  };
+}
+
+export function safeOfficialLabelFilename(shipmentId, pdfSize) {
+  const id = String(shipmentId || "").replace(/[^A-Za-z0-9_-]/g, "");
+  const mapped = mapOfficialLabelSize(pdfSize);
+  const size = mapped.ok ? mapped.pdfSize : "INVALID";
+  return `delhivery-label-${id || "shipment"}-${size}.pdf`;
 }
 
 export async function fetchPackingSlip(awb, options = {}) {
