@@ -37,6 +37,7 @@ import {
 import { expectedPreviewRow, lockProductImportState, signImportPreview, writeGuardedImportRow } from "../services/import-preview-guard.js";
 import { additionalTaxTotal, splitInvoiceTax } from "../services/invoice-tax-display.js";
 import { confirmedOrderPredicate } from "../services/payment-policy.js";
+import { assertCanAssignPackagingVerifyPermission } from "../services/packaging-master-permissions.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const INVOICE_LOGO_PATH = path.join(__dirname, "..", "assets", "golden-creation-official-logo.png");
@@ -88,6 +89,7 @@ const permissionCatalog = [
   { key: "contact_enquiries", label: "Enquiry Management", group: "Website Management" },
   { key: "newsletter", label: "Newsletter Subscribers", group: "Website Management" },
   { key: "shipping", label: "Shipping", group: "Website Management" },
+  { key: "packaging_verify", label: "Packaging verification", group: "Website Management" },
   { key: "payments", label: "Payment Management", group: "Website Management" },
   { key: "discounts", label: "Discount Management", group: "Website Management" },
   { key: "referral_affiliate", label: "Referral & Affiliate", group: "Website Management" },
@@ -142,6 +144,15 @@ function normalizePermissions(permissions) {
   }
 
   return permissionKeys.filter((key) => expanded.has(key));
+}
+
+/** Exported for source-only RBAC tests. */
+export function normalizeAdminPermissions(permissions) {
+  return normalizePermissions(permissions);
+}
+
+export function getAdminPermissionCatalog() {
+  return permissionCatalog.slice();
 }
 
 async function ensureDefaultRoleSeeds() {
@@ -750,6 +761,15 @@ export async function createAdminRole(req, res) {
   }
 
   try {
+    assertCanAssignPackagingVerifyPermission(req.admin || {}, [], permissions);
+  } catch (error) {
+    return res.status(403).json({
+      message: error.message || "Not allowed to assign packaging_verify",
+      code: error.code || "PACKAGING_VERIFY_ASSIGN_DENIED",
+    });
+  }
+
+  try {
     const result = await dbQuery(
       `
         INSERT INTO roles (name, description, permissions, status)
@@ -842,6 +862,15 @@ export async function createAdminStaff(req, res) {
   }
 
   try {
+    assertCanAssignPackagingVerifyPermission(req.admin || {}, [], permissions);
+  } catch (error) {
+    return res.status(403).json({
+      message: error.message || "Not allowed to assign packaging_verify",
+      code: error.code || "PACKAGING_VERIFY_ASSIGN_DENIED",
+    });
+  }
+
+  try {
     const passwordHash = await bcrypt.hash(password, 10);
     const result = await dbQuery(
       `
@@ -899,6 +928,19 @@ export async function updateAdminStaff(req, res) {
     try {
       await new Promise((resolve, reject) => connection.beginTransaction((error) => (error ? reject(error) : resolve())));
       const beforeRows = await queryOn("SELECT id, name, role, status, permissions FROM admins WHERE id = ? FOR UPDATE", [id]);
+      if (permissions) {
+        const previousPermissions = normalizePermissions(parseJson(beforeRows?.[0]?.permissions));
+        try {
+          assertCanAssignPackagingVerifyPermission(req.admin || {}, previousPermissions, permissions);
+        } catch (error) {
+          await new Promise((resolve) => connection.rollback(() => resolve()));
+          connection.release();
+          return res.status(403).json({
+            message: error.message || "Not allowed to assign packaging_verify",
+            code: error.code || "PACKAGING_VERIFY_ASSIGN_DENIED",
+          });
+        }
+      }
       await queryOn(
         `
         UPDATE admins

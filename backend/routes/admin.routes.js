@@ -1234,6 +1234,46 @@ import {
   requireShippingAccess,
 } from "../controllers/delhivery-admin.controller.js";
 
+import {
+  bulkAssignPackagingEligibility,
+  deactivatePackagingEligibility,
+  deactivatePackagingMaster,
+  getPackagingMaster,
+  getPackagingReadinessReport,
+  listPackagingAuditLog,
+  listPackagingEligibility,
+  listPackagingMaster,
+  listPackagingMeasurementHistory,
+  removePackagingMaster,
+  requirePackagingManageAccess,
+  requirePackagingReadAccess,
+  requirePackagingVerifyAccess,
+  revokePackagingVerification,
+  savePackagingMaster,
+  submitPackagingMeasurements,
+  upsertPackagingEligibility,
+  verifyPackagingMeasurements,
+  activatePackagingMaster,
+} from "../controllers/packaging-master.controller.js";
+
+router.get("/packaging/reports/readiness", requirePackagingReadAccess, getPackagingReadinessReport);
+router.post("/packaging/eligibility/bulk", requirePackagingManageAccess, bulkAssignPackagingEligibility);
+router.get("/packaging", requirePackagingReadAccess, listPackagingMaster);
+router.get("/packaging/:id", requirePackagingReadAccess, getPackagingMaster);
+router.post("/packaging", requirePackagingManageAccess, savePackagingMaster);
+router.put("/packaging/:id", requirePackagingManageAccess, savePackagingMaster);
+router.delete("/packaging/:id", requirePackagingManageAccess, removePackagingMaster);
+router.post("/packaging/:id/measurements", requirePackagingManageAccess, submitPackagingMeasurements);
+router.post("/packaging/:id/verify", requirePackagingVerifyAccess, verifyPackagingMeasurements);
+router.post("/packaging/:id/unverify", requirePackagingVerifyAccess, revokePackagingVerification);
+router.post("/packaging/:id/activate", requirePackagingManageAccess, activatePackagingMaster);
+router.post("/packaging/:id/deactivate", requirePackagingManageAccess, deactivatePackagingMaster);
+router.get("/packaging/:id/eligibility", requirePackagingManageAccess, listPackagingEligibility);
+router.put("/packaging/:id/eligibility", requirePackagingManageAccess, upsertPackagingEligibility);
+router.delete("/packaging/eligibility/:eligibilityId", requirePackagingManageAccess, deactivatePackagingEligibility);
+router.get("/packaging/:id/history", requirePackagingReadAccess, listPackagingMeasurementHistory);
+router.get("/packaging/:id/audit", requirePackagingReadAccess, listPackagingAuditLog);
+
 router.get("/delhivery/status", requireShippingAccess, getDelhiveryStatus);
 router.post("/delhivery/serviceability", requireShippingAccess, checkAdminServiceability);
 router.post("/delhivery/weight", requireShippingAccess, calculateAdminWeight);

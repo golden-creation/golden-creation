@@ -1997,3 +1997,90 @@ export async function getSeoAudit() {
 export async function getSeoFeedStatus() {
   return apiRequest("/admin/seo/feed-status");
 }
+
+export async function listPackagingMaster() {
+  return apiRequest("/admin/packaging");
+}
+
+export async function getPackagingMaster(id) {
+  return apiRequest(`/admin/packaging/${encodeURIComponent(id)}`);
+}
+
+export async function savePackagingMaster(payload) {
+  return apiRequest("/admin/packaging", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function removePackagingMaster(id) {
+  return apiRequest(`/admin/packaging/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+export async function submitPackagingMeasurements(id, payload) {
+  return apiRequest(`/admin/packaging/${encodeURIComponent(id)}/measurements`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function verifyPackagingMeasurements(id, payload) {
+  return apiRequest(`/admin/packaging/${encodeURIComponent(id)}/verify`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function unverifyPackagingMeasurements(id, payload) {
+  return apiRequest(`/admin/packaging/${encodeURIComponent(id)}/unverify`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function activatePackagingMaster(id, payload) {
+  return apiRequest(`/admin/packaging/${encodeURIComponent(id)}/activate`, {
+    method: "POST",
+    body: JSON.stringify(payload || {}),
+  });
+}
+
+export async function deactivatePackagingMaster(id, payload) {
+  return apiRequest(`/admin/packaging/${encodeURIComponent(id)}/deactivate`, {
+    method: "POST",
+    body: JSON.stringify(payload || {}),
+  });
+}
+
+export async function listPackagingEligibility(id) {
+  return apiRequest(`/admin/packaging/${encodeURIComponent(id)}/eligibility`);
+}
+
+export async function upsertPackagingEligibility(id, payload) {
+  return apiRequest(`/admin/packaging/${encodeURIComponent(id)}/eligibility`, {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deactivatePackagingEligibility(eligibilityId) {
+  return apiRequest(`/admin/packaging/eligibility/${encodeURIComponent(eligibilityId)}`, {
+    method: "DELETE",
+  });
+}
+
+export async function listPackagingMeasurementHistory(id) {
+  return apiRequest(`/admin/packaging/${encodeURIComponent(id)}/history`);
+}
+
+export async function listPackagingAuditLog(id) {
+  return apiRequest(`/admin/packaging/${encodeURIComponent(id)}/audit`);
+}
+
+export async function getPackagingReadinessReport() {
+  return apiRequest("/admin/packaging/reports/readiness");
+}
+
+export async function bulkAssignPackagingEligibility(payload) {
+  return apiRequest("/admin/packaging/eligibility/bulk", {
+    method: "POST",
+    body: JSON.stringify(payload || {}),
+  });
+}
