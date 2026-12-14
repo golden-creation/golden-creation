@@ -58,6 +58,7 @@ import {
   DELHIVERY_CANCELLATION_RESPONSE_CONTRACT_VERIFIED,
   DELHIVERY_CANCELLATION_EXECUTION_ENABLED,
   describeDocumentedTrackingStatus,
+  describeAdminShipmentWorkflow,
 } from "../services/delhivery-shipment-lifecycle.js";
 import { mapOfficialLabelSize, renderMockLabelPdf, safeOfficialLabelFilename } from "../services/delhivery-label.js";
 import { readOrderPacking, saveOrderPacking } from "../services/order-packing.js";
@@ -127,6 +128,7 @@ function safeStatus(env = process.env) {
     cancellationExecutionEnabled: DELHIVERY_CANCELLATION_EXECUTION_ENABLED === true,
     documentedPinServiceabilitySeparated: true,
     productionBookingClosed: DELHIVERY_LIVE_BOOKING_ENABLED !== true && DELHIVERY_PRODUCTION_PILOT_ENABLED !== true,
+    adminWorkflow: describeAdminShipmentWorkflow(),
     estimate: false,
     futureModules: FUTURE_MODULES.map((name) => ({ name, status: "pending" })),
   };
@@ -1628,7 +1630,7 @@ function sanitizedLabelMessage(code) {
     LABEL_EXECUTION_DISABLED: "Provider label execution is disabled.",
     LABEL_PDF_CONTRACT_UNVERIFIED: "The official PDF response contract is not verified.",
     LABEL_STORAGE_HOST_UNVERIFIED: "The official PDF storage host is not verified.",
-    LABEL_SIZE_INVALID: "Label size must be A4 or 4x6.",
+    LABEL_SIZE_INVALID: "Label size must be A4 or Thermal 4R.",
     LABEL_PDF_URL_MISSING: "The provider PDF link is missing.",
     LABEL_INVALID: "The provider label response is invalid.",
     LABEL_AWB_MISMATCH: "The provider label does not match the stored AWB.",
@@ -1682,7 +1684,7 @@ async function downloadLabelWithQuery(query, req, res, options = {}) {
     if (!rows[0]) return res.status(404).json({ message: "Shipment was not found.", code: "SHIPMENT_NOT_FOUND", providerRequest: false });
     if (rejectBrowserLabelInput(req)) return res.status(400).json({ message: "A provider URL is not accepted.", code: "PROVIDER_URL_REJECTED", providerRequest: false });
     const action = String(req.query?.action || "download").trim().toLowerCase();
-    if (!["download", "print", "reprint", "mock"].includes(action)) {
+    if (!["download", "preview", "print", "reprint", "mock"].includes(action)) {
       return res.status(422).json({ message: "The label action is not supported.", code: "LABEL_ACTION_INVALID", providerRequest: false });
     }
     const prerequisites = evaluateLabelPrerequisites({

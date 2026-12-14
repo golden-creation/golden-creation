@@ -1161,7 +1161,7 @@ export async function cancelMockDelhiveryShipment(id) {
 }
 
 const OFFICIAL_LABEL_SIZES = new Set(["A4", "4R", "4x6"]);
-const OFFICIAL_LABEL_ACTIONS = new Set(["download", "print", "reprint"]);
+const OFFICIAL_LABEL_ACTIONS = new Set(["download", "preview", "print", "reprint"]);
 const labelRequests = new Map();
 
 export async function downloadDelhiveryLabel(id, options = {}) {

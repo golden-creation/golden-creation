@@ -13,7 +13,7 @@ import {
   OFFICIAL_PDF_STORAGE_HOST_OBSERVED,
   OFFICIAL_PDF_STORAGE_HOSTS_VERIFIED,
 } from "./delhivery-label.js";
-import { isMockAwb } from "./delhivery-live-booking-adapter.js";
+import { DELHIVERY_LIVE_BOOKING_ENABLED, isMockAwb } from "./delhivery-live-booking-adapter.js";
 import { runMysqlStyleTransaction } from "./delhivery-admin-booking-flow.js";
 
 export const DELHIVERY_LABEL_EXECUTION_ENABLED = false;
@@ -22,6 +22,95 @@ export const DELHIVERY_CANCELLATION_CONTRACT_VERIFIED = false;
 export const DELHIVERY_CANCELLATION_REQUEST_CONTRACT_VERIFIED = true;
 export const DELHIVERY_CANCELLATION_RESPONSE_CONTRACT_VERIFIED = false;
 export const DELHIVERY_CANCELLATION_EXECUTION_ENABLED = false;
+
+/**
+ * Admin shipment steps. Execution gates stay closed. Packaging Master assignment
+ * is not required for a manually measured parcel.
+ */
+export function describeAdminShipmentWorkflow(context = {}) {
+  const mode = cleanText(context.shippingMode).toLowerCase();
+  const modeSelected = mode === "surface" || mode === "express";
+  const packingSaved = context.packingSaved === true;
+  const awb = cleanText(context.awbNumber);
+  const mockAwb = awb.startsWith("MOCK-");
+  const realAwb = Boolean(awb) && !mockAwb && cleanText(context.bookingStatus) === "booked";
+  const bookingReady = false;
+  return {
+    packagingAssignmentRequired: false,
+    checkoutEnabled: false,
+    automaticBooking: false,
+    cancellationExecutionEnabled: DELHIVERY_CANCELLATION_EXECUTION_ENABLED === true,
+    returnsEnabled: false,
+    routeVerified: false,
+    authorizesShipment: false,
+    labelExecutionEnabled: DELHIVERY_LABEL_EXECUTION_ENABLED === true,
+    trackingExecutionEnabled: DELHIVERY_TRACKING_EXECUTION_ENABLED === true,
+    bookingExecutionEnabled: DELHIVERY_LIVE_BOOKING_ENABLED === true,
+    steps: [
+      {
+        id: "order_received",
+        label: "Order received",
+        available: context.orderReceived === true,
+        reason: context.orderReceived === true ? "" : "Select a received order before packing.",
+      },
+      {
+        id: "packing_saved",
+        label: "Parcel measurements saved",
+        available: packingSaved,
+        packagingAssignmentRequired: false,
+        reason: packingSaved
+          ? "Saved packed weight and dimensions are used. Packaging Master assignment is not required."
+          : "Save packed weight, length, width, and height before booking.",
+      },
+      {
+        id: "mode_selected",
+        label: "Surface or Express selected",
+        available: modeSelected,
+        reason: modeSelected ? "" : "Select Surface or Express before booking.",
+      },
+      {
+        id: "booking",
+        label: "Controlled shipment booking",
+        available: bookingReady,
+        reason: DELHIVERY_LIVE_BOOKING_ENABLED !== true
+          ? "Live booking is disabled. Route authorization is still unresolved, so a booking gate alone cannot authorize this order."
+          : "Provider route authorization is still unresolved. PIN serviceability and a rate quote do not authorize a shipment.",
+      },
+      {
+        id: "awb_persisted",
+        label: "AWB persistence",
+        available: realAwb,
+        reason: realAwb ? "" : mockAwb ? "A mock AWB cannot be used for an official shipment." : "A persisted real AWB is required after a confirmed booking.",
+      },
+      {
+        id: "official_label",
+        label: "Official label download and print",
+        available: DELHIVERY_LABEL_EXECUTION_ENABLED === true && realAwb,
+        sizes: ["4R", "A4"],
+        actions: ["download", "preview", "print", "reprint"],
+        reason: DELHIVERY_LABEL_EXECUTION_ENABLED !== true
+          ? "Official label execution is disabled. Thermal 4R and A4 download, preview, print, and reprint stay unavailable."
+          : realAwb ? "" : "An authoritative persisted real AWB is required before an official label.",
+      },
+      {
+        id: "dispatch_preparation",
+        label: "Dispatch preparation",
+        available: realAwb,
+        reason: realAwb
+          ? "Internal dispatch preparation does not submit the shipment to Delhivery."
+          : "Dispatch preparation waits for a persisted real AWB.",
+      },
+      {
+        id: "tracking",
+        label: "Shipment tracking",
+        available: DELHIVERY_TRACKING_EXECUTION_ENABLED === true && realAwb,
+        reason: DELHIVERY_TRACKING_EXECUTION_ENABLED !== true
+          ? "Provider tracking execution is disabled. Stored status can be viewed without a provider refresh."
+          : realAwb ? "" : "Tracking requires a persisted real AWB.",
+      },
+    ],
+  };
+}
 export const CANCELLATION_PATH = "/api/p/edit";
 const TERMINAL_PROVIDER_TYPES = new Set(["DL", "RT", "RTO", "CN"]);
 const DOCUMENTED_TRACKING_TYPES = new Set(["UD", "DL", "RT", "RTO", "PP", "CN"]);
@@ -446,6 +535,15 @@ export function interpretProviderTracking(body, awb, previous = null) {
   const match = rows.find((row) => row.awb === cleanText(awb));
   if (!match) return { ok: false, code: "TRACKING_AWB_MISMATCH" };
   const applied = applyTrackingEvents([], match.events);
+  const eventIdentity = (event) => `${cleanText(event.awb)}|${cleanText(event.scannedAt)}|${cleanText(event.rawStatus)}|${cleanText(event.location)}`;
+  const seenEvents = new Set((Array.isArray(previous?.events) ? previous.events : []).map(eventIdentity));
+  const mergedEvents = [...(Array.isArray(previous?.events) ? previous.events : [])];
+  for (const event of match.events) {
+    const key = eventIdentity(event);
+    if (seenEvents.has(key)) continue;
+    seenEvents.add(key);
+    mergedEvents.push(event);
+  }
   const described = describeDocumentedTrackingStatus(match.rawStatus, match.statusType);
   const latest = match.latestScan || applied.current;
   const incomingAt = cleanText(latest.scannedAt || match.statusDateTime);
@@ -468,7 +566,7 @@ export function interpretProviderTracking(body, awb, previous = null) {
       returnInProgress: previousType === "RT" || previousType === "RTO",
     };
   }
-  if (TERMINAL_PROVIDER_TYPES.has(previousType) && match.statusType !== previousType && (!incomingAt || incomingAt <= previousAt)) {
+  if (TERMINAL_PROVIDER_TYPES.has(previousType) && match.statusType !== previousType) {
     return {
       ok: true,
       code: "TRACKING_TERMINAL_PRESERVED",
@@ -502,7 +600,7 @@ export function interpretProviderTracking(body, awb, previous = null) {
     scannedAt: incomingAt,
     timezoneResolved: match.timezoneResolved === true,
     expectedDeliveryDate: match.expectedDeliveryDate,
-    events: match.events.map((event) => ({
+    events: mergedEvents.map((event) => ({
       awb: event.awb,
       rawStatus: event.rawStatus,
       statusType: event.statusType,

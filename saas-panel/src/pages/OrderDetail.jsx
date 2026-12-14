@@ -41,6 +41,7 @@ function OrderDetail() {
   const [trackingView, setTrackingView] = useState(null);
   const [shippingMode, setShippingMode] = useState("surface");
   const [labelExecutionEnabled, setLabelExecutionEnabled] = useState(false);
+  const [trackingExecutionEnabled, setTrackingExecutionEnabled] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -77,7 +78,10 @@ function OrderDetail() {
             }
             try {
               const deliveryStatus = await getDelhiveryStatus();
-              if (!cancelled) setLabelExecutionEnabled(deliveryStatus?.labelExecutionEnabled === true);
+              if (!cancelled) {
+                setLabelExecutionEnabled(deliveryStatus?.labelExecutionEnabled === true);
+                setTrackingExecutionEnabled(deliveryStatus?.trackingExecutionEnabled === true);
+              }
             } catch {
               if (!cancelled) setLabelExecutionEnabled(false);
             }
@@ -178,6 +182,17 @@ function OrderDetail() {
   if (!order) {
     return <div className="p-6 text-sm text-gray-500">{message || "Order not found."}</div>;
   }
+
+  const officialLabelReason = labelExecutionEnabled !== true
+    ? "Official label execution is disabled. Thermal 4R and A4 download, preview, print, and reprint stay unavailable."
+    : String(shipment?.awbNumber || "").startsWith("MOCK-")
+      ? "A mock AWB cannot use the official Delhivery label path."
+      : shipment?.bookingStatus !== "booked"
+        ? "A confirmed booking with a persisted real AWB is required."
+        : "";
+  const trackingReason = trackingExecutionEnabled === true
+    ? ""
+    : "Provider tracking execution is disabled. Stored status can be viewed without a provider refresh.";
 
   return (
     <div className="min-h-screen bg-[#F8F6F2] p-4 md:p-6">
@@ -439,10 +454,10 @@ function OrderDetail() {
                   setDeliveryBusy("");
                 }
               }}>Download Shipping Label – PDF</button>
-              <button type="button" disabled={Boolean(deliveryBusy) || labelExecutionEnabled !== true || shipment?.bookingStatus !== "booked" || String(shipment?.awbNumber || "").startsWith("MOCK-") || !shipment?.id} className="rounded border px-3 py-2 text-sm disabled:opacity-50" onClick={async () => {
+              <button type="button" title={officialLabelReason} disabled={Boolean(deliveryBusy) || labelExecutionEnabled !== true || shipment?.bookingStatus !== "booked" || String(shipment?.awbNumber || "").startsWith("MOCK-") || !shipment?.id} className="rounded border px-3 py-2 text-sm disabled:opacity-50" onClick={async () => {
                 setDeliveryBusy("official-thermal");
                 try {
-                  await openOfficialLabel(shipment.id, "4x6", "print");
+                  await openOfficialLabel(shipment.id, "4R", "print");
                   setDeliveryState("Official Delhivery thermal PDF opened for print. No new AWB was created.");
                 } catch (error) {
                   setDeliveryState(error.code ? `${error.code}: ${error.message || "Label unavailable."}` : (error.message || "Label unavailable."));
@@ -461,10 +476,10 @@ function OrderDetail() {
                   setDeliveryBusy("");
                 }
               }}>Print A4 Label</button>
-              <button type="button" disabled={Boolean(deliveryBusy) || labelExecutionEnabled !== true || shipment?.bookingStatus !== "booked" || String(shipment?.awbNumber || "").startsWith("MOCK-") || !shipment?.id} className="rounded border px-3 py-2 text-sm disabled:opacity-50" onClick={async () => {
+              <button type="button" title={officialLabelReason} disabled={Boolean(deliveryBusy) || labelExecutionEnabled !== true || shipment?.bookingStatus !== "booked" || String(shipment?.awbNumber || "").startsWith("MOCK-") || !shipment?.id} className="rounded border px-3 py-2 text-sm disabled:opacity-50" onClick={async () => {
                 setDeliveryBusy("official-reprint");
                 try {
-                  await openOfficialLabel(shipment.id, "4x6", "reprint");
+                  await openOfficialLabel(shipment.id, "4R", "reprint");
                   setDeliveryState("Official Delhivery PDF label reopened. No new AWB was created.");
                 } catch (error) {
                   setDeliveryState(error.code ? `${error.code}: ${error.message || "Label unavailable."}` : (error.message || "Label unavailable."));
@@ -483,11 +498,13 @@ function OrderDetail() {
                 } finally {
                   setDeliveryBusy("");
                 }
-              }}>Track shipment</button>
+              }}>View stored tracking</button>
             </div>
             {bookingPreview ? <p className="mt-2 text-xs">Review: {bookingPreview.paymentMethod || order.payment_method}. COD {bookingPreview.codAmount ?? order.cod_due}. Eligible {bookingPreview.eligible ? "yes" : "no"}.</p> : null}
             {shipment ? <p className="mt-2 text-xs">Shipment {shipment.bookingStatus || "unavailable"}. AWB {shipment.awbNumber || "none"}. {String(shipment.awbNumber || "").startsWith("MOCK-") ? "TEST ONLY mock shipment." : "Stored shipment."} {shipment.bookingStatus === "reconciliation_required" ? "Reconciliation is required." : ""}</p> : null}
             {trackingView ? <p className="mt-2 text-xs">Tracking {trackingView.displayStatus || trackingView.currentStatus || "Unavailable"}. Updated {trackingView.lastUpdate || "Unavailable"}.</p> : null}
+            {officialLabelReason ? <p className="mt-2 text-xs text-amber-800">{officialLabelReason}</p> : null}
+            {trackingReason ? <p className="mt-2 text-xs text-amber-800">{trackingReason}</p> : null}
             <p className="mt-2 text-xs text-amber-800">Automatic shipment cancellation is not available in Phase 1. Cancellation and return automation stay disabled.</p>
           </section>
         </aside>
