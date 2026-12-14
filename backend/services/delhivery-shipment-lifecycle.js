@@ -14,7 +14,7 @@ import {
   OFFICIAL_PDF_STORAGE_HOSTS_VERIFIED,
 } from "./delhivery-label.js";
 import { DELHIVERY_LIVE_BOOKING_ENABLED, isMockAwb } from "./delhivery-live-booking-adapter.js";
-import { runMysqlStyleTransaction } from "./delhivery-admin-booking-flow.js";
+import { createServerOwnedProductionFetch, runMysqlStyleTransaction } from "./delhivery-admin-booking-flow.js";
 
 export const DELHIVERY_LABEL_EXECUTION_ENABLED = false;
 export const DELHIVERY_TRACKING_EXECUTION_ENABLED = false;
@@ -300,9 +300,22 @@ export async function requestProviderPdfLabel(shipment, options = {}) {
   return withOfficialLabelSequence(prerequisites.awb, () => executeProviderPdfLabel(prerequisites, mapped, options));
 }
 
+function officialExecutionFetch(fetchImpl, env) {
+  if (typeof fetchImpl === "function" && fetchImpl !== globalThis.fetch) return fetchImpl;
+  return createServerOwnedProductionFetch(env);
+}
+
 async function executeProviderPdfLabel(prerequisites, mapped, options = {}) {
-  if (typeof options.fetchImpl !== "function" || options.fetchImpl === globalThis.fetch) {
-    return { ok: false, code: "TRANSPORT_INVALID", providerRequest: false, labelAvailable: false, pdf: null };
+  let labelFetch = options.fetchImpl;
+  if (typeof labelFetch !== "function" || labelFetch === globalThis.fetch) {
+    if (DELHIVERY_LABEL_EXECUTION_ENABLED !== true) {
+      return { ok: false, code: "TRANSPORT_INVALID", providerRequest: false, labelAvailable: false, pdf: null };
+    }
+    try {
+      labelFetch = officialExecutionFetch(null, options.env);
+    } catch (error) {
+      return { ok: false, code: cleanText(error?.code) || "DELHIVERY_PRODUCTION_TOKEN_MISSING", providerRequest: false, labelAvailable: false, pdf: null };
+    }
   }
   let calls = 0;
   const fetchImpl = async (url, init = {}) => {
@@ -313,7 +326,7 @@ async function executeProviderPdfLabel(prerequisites, mapped, options = {}) {
       error.code = "LABEL_URL_REJECTED";
       throw error;
     }
-    const response = await options.fetchImpl(url, { ...init, method: "GET", redirect: "error" });
+    const response = await labelFetch(url, { ...init, method: "GET", redirect: "error" });
     if (response?.url) {
       const finalUrl = new URL(String(response.url));
       if (finalUrl.origin !== target.origin) {
@@ -351,7 +364,8 @@ async function executeProviderPdfLabel(prerequisites, mapped, options = {}) {
       maxBytes: OFFICIAL_PDF_MAX_BYTES,
       lookup: options.lookup,
       pinnedAddress: approved.pinnedAddress,
-      downloadEnabled: options.injectedTestExecution === true && typeof options.storageConnectImpl === "function",
+      downloadEnabled: DELHIVERY_LABEL_EXECUTION_ENABLED === true
+        || (options.injectedTestExecution === true && typeof options.storageConnectImpl === "function"),
     });
     const officialStorageContract = OFFICIAL_PDF_STORAGE_HOSTS_VERIFIED === true
       && approved.hostname === OFFICIAL_PDF_STORAGE_HOST_OBSERVED
@@ -617,8 +631,16 @@ export async function requestProviderTracking(shipment, options = {}) {
   if (DELHIVERY_TRACKING_EXECUTION_ENABLED !== true && options.injectedTestExecution !== true) {
     return { ok: false, code: "TRACKING_EXECUTION_DISABLED", providerRequest: false, trackingAvailable: false };
   }
-  if (typeof options.fetchImpl !== "function" || options.fetchImpl === globalThis.fetch) {
-    return { ok: false, code: "TRANSPORT_INVALID", providerRequest: false, trackingAvailable: false };
+  let trackingFetch = options.fetchImpl;
+  if (typeof trackingFetch !== "function" || trackingFetch === globalThis.fetch) {
+    if (DELHIVERY_TRACKING_EXECUTION_ENABLED !== true) {
+      return { ok: false, code: "TRANSPORT_INVALID", providerRequest: false, trackingAvailable: false };
+    }
+    try {
+      trackingFetch = officialExecutionFetch(null, options.env);
+    } catch (error) {
+      return { ok: false, code: cleanText(error?.code) || "DELHIVERY_PRODUCTION_TOKEN_MISSING", providerRequest: false, trackingAvailable: false };
+    }
   }
   let calls = 0;
   try {
@@ -630,7 +652,7 @@ export async function requestProviderTracking(shipment, options = {}) {
       retry: false,
       fetchImpl: async (url, init = {}) => {
         calls += 1;
-        return options.fetchImpl(url, { ...init, method: "GET", redirect: "error" });
+        return trackingFetch(url, { ...init, method: "GET", redirect: "error" });
       },
     });
     const interpreted = interpretProviderTracking(response.body, prerequisites.awb, options.previous || null);

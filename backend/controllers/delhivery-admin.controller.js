@@ -2117,7 +2117,7 @@ export function createDelhiveryAdminHandlers({
         return res.json({ orderNumber: shipment.orderNumber, awb: shipment.awbNumber, currentStatus: shipment.providerStatus, lastUpdate: shipment.lastUpdate, timeline: [], mock: true, testOnly: true, providerRequest: false });
       }
       const result = await requestProviderTracking(shipment, {
-        injectedTestExecution: env.DELHIVERY_TRACKING_TEST === "1",
+        injectedTestExecution: false,
         fetchImpl,
         env,
         previous: { statusType: shipment.providerStatus, scannedAt: shipment.lastUpdate, currentStatus: shipment.providerStatus },

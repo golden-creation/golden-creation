@@ -14,6 +14,7 @@ import {
   DELHIVERY_STAGING_BOOKING_ENABLED,
   attemptDelhiveryBooking,
   assertControlledProductionOrder,
+  assertProviderRouteAuthorization,
   consumeDispatchGrant,
   dispatchPreparedLiveBooking,
   ISOLATED_FAKE_BOOKING,
@@ -28,6 +29,7 @@ import {
   createServerOwnedProductionFetch,
   claimReservationDispatch,
   finalizeShipmentBookingWithGuards,
+  mapDelhiveryServiceabilityRowToEvidence,
   runAdminDelhiveryBooking,
 } from "../services/delhivery-admin-booking-flow.js";
 import { evaluatePackingMutation } from "../services/order-packing.js";
@@ -422,6 +424,107 @@ test("unresolved serviceability is rejected", async () => {
   });
   assert.equal(result.body.code, "SERVICEABILITY_UNAVAILABLE");
   assert.equal(posts.length, 0);
+});
+
+function observedProductionPin(extra = {}) {
+  return evidence({
+    source: "delhivery-pin-api",
+    paymentMode: "prepaid",
+    pickupLocation: PICKUP,
+    prepaid: true,
+    cod: true,
+    embargo: "unknown",
+    embargoState: "missing",
+    remarks: "",
+    remarksState: "blank",
+    remarksIndicateServiceable: true,
+    remarksIndicateEmbargo: false,
+    temporaryRestriction: "G",
+    covidZone: "G",
+    ...extra,
+  });
+}
+
+test("the observed production PIN response authorizes one controlled booking", async () => {
+  const mapped = mapDelhiveryServiceabilityRowToEvidence({
+    ok: true,
+    found: true,
+    serviceable: true,
+    pin: "110001",
+    prepaid: true,
+    cod: true,
+    pickup: true,
+    embargo: "unknown",
+    embargoState: "missing",
+    remarks: "",
+    remarksState: "blank",
+    remarksIndicateServiceable: true,
+    remarksIndicateEmbargo: false,
+    temporaryRestriction: "G",
+    covidZone: "G",
+    documentedPinDecision: "serviceable",
+    checkedAt: new Date(NOW - 60_000).toISOString(),
+  }, {
+    destinationPin: "110001",
+    originPin: "122011",
+    pickupLocation: PICKUP,
+    paymentMode: "prepaid",
+  });
+  assert.equal(mapped.ok, true);
+  assert.equal(mapped.evidence.embargo, "missing");
+  assert.notEqual(mapped.evidence.embargo, false);
+  assert.equal(mapped.evidence.covidZone, "G");
+  assert.equal(mapped.evidence.covidZoneUnrestricted, false);
+  assert.equal(mapped.evidence.routeVerified, false);
+  assert.equal(mapped.evidence.authorizesShipment, false);
+  const decision = assertProviderRouteAuthorization(mapped.evidence);
+  assert.equal(decision.ok, true);
+  assert.equal(decision.routeVerified, false);
+  assert.equal(decision.authorizesShipment, false);
+  assert.equal(decision.covidZoneUnrestricted, false);
+  const { result, posts, reserveCalls } = await book({ serviceability: mapped.evidence });
+  assert.equal(reserveCalls, 1);
+  assert.equal(posts.length, 1);
+  assert.equal(result.httpStatus, 201);
+  assert.equal(result.body.awbNumber, "123456789012");
+  assert.equal(result.body.retried, false);
+});
+
+test("explicit embargo, nonblank remarks, and missing remarks do not authorize booking", async () => {
+  assert.equal(assertProviderRouteAuthorization(observedProductionPin({ embargo: true })).code, "SERVICEABILITY_EMBARGO");
+  const embargo = await book({ serviceability: observedProductionPin({ embargo: true }) });
+  assert.equal(embargo.result.body.code, "RESTRICTION");
+  assert.equal(embargo.posts.length, 0);
+  assert.equal(embargo.reserveCalls, 0);
+  assert.equal(assertProviderRouteAuthorization(observedProductionPin({ covidZone: "RED", temporaryRestriction: "RED" })).code, "SERVICEABILITY_RESTRICTION");
+  const nonblank = await book({
+    serviceability: observedProductionPin({
+      remarks: "Delayed",
+      remarksState: "nonblank",
+      remarksIndicateServiceable: false,
+    }),
+  });
+  assert.equal(nonblank.result.body.code, "SERVICEABILITY_REMARKS_NONBLANK");
+  assert.equal(nonblank.posts.length, 0);
+  const missing = await book({
+    serviceability: observedProductionPin({
+      remarks: "",
+      remarksState: "missing",
+      remarksIndicateServiceable: false,
+      embargo: "unknown",
+    }),
+  });
+  assert.equal(missing.result.body.code, "SERVICEABILITY_REMARKS_MISSING");
+  assert.equal(missing.posts.length, 0);
+});
+
+test("a destination PIN that does not match the order is rejected", async () => {
+  const { result, posts, reserveCalls } = await book({
+    serviceability: observedProductionPin({ destinationPin: "560001" }),
+  });
+  assert.equal(result.body.code, "SERVICEABILITY_MISMATCH");
+  assert.equal(posts.length, 0);
+  assert.equal(reserveCalls, 0);
 });
 
 test("PIN serviceability and a rate quote do not authorize a route", async () => {

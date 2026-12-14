@@ -434,12 +434,110 @@ export function assertControlledProductionOrder({
   return freezeResult({ ok: true, code: "", message: "", orderNumber: expected });
 }
 
+function documentedPinBookingDecision(evidence, paymentConfirmed) {
+  if (!paymentConfirmed) {
+    return {
+      ok: false,
+      code: "SERVICEABILITY_FLAG_AMBIGUOUS",
+      message: "Explicit prepaid or COD serviceability is required.",
+    };
+  }
+  const remarksState = clean(evidence?.remarksState).toLowerCase();
+  const remarks = clean(evidence?.remarks);
+  const embargoText = evidence?.remarksIndicateEmbargo === true || /embargo/i.test(remarks);
+  if (evidence?.embargo === true || embargoText) {
+    return { ok: false, code: "SERVICEABILITY_EMBARGO", message: "An explicit embargo prevents booking." };
+  }
+  if (!remarksState || remarksState === "missing") {
+    return { ok: false, code: "SERVICEABILITY_REMARKS_MISSING", message: "Documented PIN remarks are required." };
+  }
+  if (remarksState === "null") {
+    return { ok: false, code: "SERVICEABILITY_REMARKS_NULL", message: "Documented PIN remarks are required." };
+  }
+  if (remarksState === "malformed") {
+    return { ok: false, code: "SERVICEABILITY_REMARKS_MALFORMED", message: "Documented PIN remarks are required." };
+  }
+  if (remarksState !== "blank" || evidence?.remarksIndicateServiceable !== true) {
+    return { ok: false, code: "SERVICEABILITY_REMARKS_NONBLANK", message: "Nonblank PIN remarks do not establish serviceability." };
+  }
+  const zone = clean(evidence?.covidZone ?? evidence?.temporaryRestriction).toUpperCase();
+  const explicitBlock = evidence?.temporaryRestriction === true
+    || zone === "Y"
+    || zone === "YES"
+    || zone === "RED"
+    || zone === "CONTAINMENT";
+  if (explicitBlock) {
+    return { ok: false, code: "SERVICEABILITY_RESTRICTION", message: "An explicit temporary restriction prevents booking." };
+  }
+  const explicitClear = evidence?.temporaryRestriction === false || zone === "N" || zone === "NO" || zone === "FALSE";
+  const omittedOrObservedG = zone === "" || zone === "UNKNOWN" || zone === "MISSING" || zone === "G";
+  if (!explicitClear && !omittedOrObservedG) {
+    return {
+      ok: false,
+      code: "SERVICEABILITY_RESTRICTION_UNRESOLVED",
+      message: "Unresolved PIN serviceability does not authorize booking.",
+    };
+  }
+  return { ok: true, code: "", message: "" };
+}
+
 export function assertProviderRouteAuthorization(evidence = {}) {
-  const source = clean(evidence?.routeAuthorizationSource).toLowerCase();
+  const declared = clean(evidence?.routeAuthorizationSource).toLowerCase();
+  const source = clean(evidence?.source).toLowerCase();
+  if (declared === "rate_quote" || source === "rate_quote") {
+    return freezeResult({
+      ok: false,
+      code: "ROUTE_AUTHORIZATION_MISSING",
+      message: "A rate quote does not authorize a shipment.",
+      missing: Object.freeze(["provider_route_confirmation", "shipment_authorization", "route_authorization_source"]),
+      routeVerified: false,
+      authorizesShipment: false,
+    });
+  }
+  const paymentMode = clean(evidence?.paymentMode).toLowerCase();
+  const paymentConfirmed = paymentMode === "prepaid"
+    ? evidence?.prepaid === true
+    : paymentMode === "cod"
+      ? evidence?.cod === true
+      : false;
+  const pinEvidence = source === "delhivery-pin-api"
+    && evidence?.serverOwned === true
+    && evidence?.mock !== true
+    && evidence?.ok === true
+    && clean(evidence?.checkedAt)
+    && clean(evidence?.destinationPin)
+    && clean(evidence?.originPin)
+    && clean(evidence?.pickupLocation);
+  if (pinEvidence) {
+    const decision = documentedPinBookingDecision(evidence, paymentConfirmed);
+    if (decision.ok) {
+      return freezeResult({
+        ok: true,
+        code: "",
+        message: "",
+        missing: Object.freeze([]),
+        routeVerified: false,
+        authorizesShipment: false,
+        documentedPinServiceable: true,
+        covidZoneDocumented: false,
+        covidZoneUnrestricted: false,
+      });
+    }
+    return freezeResult({
+      ok: false,
+      code: decision.code,
+      message: decision.message,
+      missing: Object.freeze([]),
+      routeVerified: false,
+      authorizesShipment: false,
+      covidZoneDocumented: false,
+      covidZoneUnrestricted: false,
+    });
+  }
   const missing = [];
   if (evidence?.routeVerified !== true) missing.push("provider_route_confirmation");
   if (evidence?.authorizesShipment !== true) missing.push("shipment_authorization");
-  if (!source || source === "pin_serviceability" || source === "rate_quote") missing.push("route_authorization_source");
+  if (!declared || declared === "pin_serviceability") missing.push("route_authorization_source");
   if (missing.length) {
     return freezeResult({
       ok: false,
