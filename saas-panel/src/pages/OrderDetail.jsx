@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
+  bookDelhiveryShipment,
   bookMockDelhiveryShipment,
   downloadDelhiveryLabel,
   openOfficialLabelBlob,
@@ -40,6 +41,8 @@ function OrderDetail() {
   const [bookingPreview, setBookingPreview] = useState(null);
   const [trackingView, setTrackingView] = useState(null);
   const [shippingMode, setShippingMode] = useState("surface");
+  const [bookingExecutionEnabled, setBookingExecutionEnabled] = useState(false);
+  const [authorizedBookingOrderNumber, setAuthorizedBookingOrderNumber] = useState("");
   const [labelExecutionEnabled, setLabelExecutionEnabled] = useState(false);
   const [trackingExecutionEnabled, setTrackingExecutionEnabled] = useState(false);
 
@@ -79,6 +82,8 @@ function OrderDetail() {
             try {
               const deliveryStatus = await getDelhiveryStatus();
               if (!cancelled) {
+                setBookingExecutionEnabled(deliveryStatus?.bookingExecutionEnabled === true);
+                setAuthorizedBookingOrderNumber(String(deliveryStatus?.authorizedBookingOrderNumber || ""));
                 setLabelExecutionEnabled(deliveryStatus?.labelExecutionEnabled === true);
                 setTrackingExecutionEnabled(deliveryStatus?.trackingExecutionEnabled === true);
               }
@@ -428,6 +433,24 @@ function OrderDetail() {
                   setDeliveryBusy("");
                 }
               }}>Book mock shipment</button>
+              <button type="button" title={String(order.order_number) === authorizedBookingOrderNumber ? "Books only the one authorized production order." : "This order is not the authorized production booking."} disabled={Boolean(deliveryBusy) || bookingExecutionEnabled !== true || String(order.order_number) !== authorizedBookingOrderNumber || !shippingMode} className="rounded border px-3 py-2 text-sm disabled:opacity-50" onClick={async () => {
+                setDeliveryBusy("live-book");
+                try {
+                  const booked = await bookDelhiveryShipment(order.order_number, shippingMode);
+                  if (booked.bookingStatus !== "booked" || !booked.awbNumber || String(booked.awbNumber).startsWith("MOCK-")) {
+                    setDeliveryState(booked.code || booked.message || "Booking was not confirmed.");
+                    return;
+                  }
+                  setShipment({ ...booked, orderNumber: order.order_number, awbNumber: booked.awbNumber, bookingStatus: booked.bookingStatus });
+                  setPackingFrozen(true);
+                  setPackingLockMessage("Packing is read-only after an active booking.");
+                  setDeliveryState(`Booking confirmed. AWB ${booked.awbNumber}.`);
+                } catch (error) {
+                  setDeliveryState(error.message || "Controlled booking failed.");
+                } finally {
+                  setDeliveryBusy("");
+                }
+              }}>Book shipment</button>
               <button type="button" disabled={Boolean(deliveryBusy) || !String(shipment?.awbNumber || "").startsWith("MOCK-")} className="rounded border px-3 py-2 text-sm disabled:opacity-50" onClick={async () => {
                 setDeliveryBusy("label");
                 try {

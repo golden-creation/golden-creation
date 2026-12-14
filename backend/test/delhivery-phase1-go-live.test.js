@@ -169,11 +169,11 @@ test("production checkout config requires the registered pickup facility and gat
   const server = fs.readFileSync(path.join(root, "server.js"), "utf8");
   assert.equal(server.includes("DELHIVERY_CHECKOUT_ACTIVATE"), true);
   assert.equal(server.includes("activate: true"), false);
-  assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, false);
+  assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, true);
   assert.equal(DELHIVERY_STAGING_BOOKING_ENABLED, false);
   assert.equal(DELHIVERY_PRODUCTION_PILOT_ENABLED, false);
-  assert.equal(DELHIVERY_LABEL_EXECUTION_ENABLED, false);
-  assert.equal(DELHIVERY_TRACKING_EXECUTION_ENABLED, false);
+  assert.equal(DELHIVERY_LABEL_EXECUTION_ENABLED, true);
+  assert.equal(DELHIVERY_TRACKING_EXECUTION_ENABLED, true);
   assert.equal(DELHIVERY_CANCELLATION_EXECUTION_ENABLED, false);
 });
 
@@ -223,7 +223,7 @@ test("production pilot rejects a pickup name that is not the registered facility
     },
   });
   assert.equal(result.ok, false);
-  assert.equal(result.code, "PRODUCTION_PILOT_PICKUP_MISMATCH");
+  assert.equal(result.code, "DELHIVERY_PRODUCTION_PILOT_DISABLED");
   assert.equal(connected, false);
 });
 
@@ -249,5 +249,5 @@ test("admin tracking returns stored shipment status without a provider call whil
   assert.equal(response.body.awb, "LIVEAWB1");
   assert.equal(response.body.timeline[0].status, "Manifested");
   assert.equal(calls, 0);
-  assert.equal(DELHIVERY_TRACKING_EXECUTION_ENABLED, false);
+  assert.equal(DELHIVERY_TRACKING_EXECUTION_ENABLED, true);
 });

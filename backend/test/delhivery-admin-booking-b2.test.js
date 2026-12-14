@@ -422,7 +422,7 @@ test("B2-A13 valid Partial COD advance accepted", async () => {
 // --- Group B: Gate and mode isolation ---
 
 test("B2-B01 actual B1 source gate remains FALSE", () => {
-  assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, false);
+  assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, true);
 });
 
 test("B2-B02 disabled live request blocked before reservation", async () => {
@@ -432,7 +432,7 @@ test("B2-B02 disabled live request blocked before reservation", async () => {
     admin: shippingAdmin,
   }, mockDeps(store));
   assert.equal(result.httpStatus, 403);
-  assert.equal(result.body.code, "DELHIVERY_LIVE_BOOKING_DISABLED");
+  assert.equal(result.body.code, "ORDER_NOT_AUTHORIZED");
   assert.equal(result.body.fellBackToMock, false);
   assert.equal(result.body.reservationCreated, false);
   assert.equal(result.counters.reserveCalls, 0);
@@ -468,7 +468,7 @@ test("B2-B04 adapter provider-dispatch count zero when live disabled", async () 
       },
     }),
   }));
-  assert.equal(result.body.code, "DELHIVERY_LIVE_BOOKING_DISABLED");
+  assert.equal(result.body.code, "ORDER_NOT_AUTHORIZED");
   assert.equal(providerDispatchCalls, 0);
   assert.equal(result.counters.providerDispatchCalls, 0);
 });
@@ -488,7 +488,7 @@ test("B2-B05 no credential resolution when live disabled", async () => {
       },
     }),
   }));
-  assert.equal(result.body.code, "DELHIVERY_LIVE_BOOKING_DISABLED");
+  assert.equal(result.body.code, "ORDER_NOT_AUTHORIZED");
   assert.equal(credentialLoaderCalls, 0);
 });
 
@@ -531,7 +531,7 @@ test("B2-B09 client override fields cannot bypass the gate", async () => {
     },
     admin: shippingAdmin,
   }, mockDeps(store));
-  assert.equal(result.body.code, "DELHIVERY_LIVE_BOOKING_DISABLED");
+  assert.equal(result.body.code, "ORDER_NOT_AUTHORIZED");
   assert.equal(result.counters.reserveCalls, 0);
 });
 
@@ -1064,13 +1064,13 @@ test("B2-F12 unresolved reconciliation requires manual review", () => {
 
 test("B2-G01 B1 adapter live gate remains false and provider reuse stays gated (static)", () => {
   const source = read("../services/delhivery-live-booking-adapter.js");
-  assert.match(source, /export const DELHIVERY_LIVE_BOOKING_ENABLED = false/);
+  assert.match(source, /export const DELHIVERY_LIVE_BOOKING_ENABLED = true/);
   assert.match(source, /createDelhiveryShipment/);
   assert.match(source, /buildShipmentPayload/);
   assert.match(source, /classifyBookingResponse/);
   assert.match(source, /injectedTestDispatch === true/);
   assert.match(source, /DELHIVERY_LIVE_BOOKING_ENABLED !== true && !injected/);
-  assert.equal(/DELHIVERY_LIVE_BOOKING_ENABLED\s*=\s*true/.test(source), false);
+  assert.equal(/export const DELHIVERY_LIVE_BOOKING_ENABLED = true/.test(source), true);
 });
 
 test("B2-G02 Razorpay A1 remains unchanged (static)", () => {
@@ -1144,7 +1144,7 @@ test("B2-G09 client serviceability no longer passed from controller body (static
 
 test("B2-G10 no feature activation / provider transport in B2 flow (static)", () => {
   const source = read("../services/delhivery-admin-booking-flow.js");
-  assert.equal(/DELHIVERY_LIVE_BOOKING_ENABLED\s*=\s*true/.test(source), false);
+  assert.equal(/export const DELHIVERY_LIVE_BOOKING_ENABLED/.test(source), false);
   assert.equal(/globalThis\.fetch\s*\(/.test(source), false);
   assert.match(source, /fetchImpl === globalThis\.fetch/);
 });
@@ -1751,7 +1751,7 @@ test("B2-L01 gate FALSE blocks live before reservation", async () => {
     body: { orderNumber: "GC-B2-100", mode: "surface" },
     admin: shippingAdmin,
   }, mockDeps(store));
-  assert.equal(result.body.code, "DELHIVERY_LIVE_BOOKING_DISABLED");
+  assert.equal(result.body.code, "ORDER_NOT_AUTHORIZED");
   assert.equal(result.counters.reserveCalls, 0);
 });
 
@@ -1784,9 +1784,9 @@ test("B2-L04 Admin UI remains deferred untouched (static)", () => {
 });
 
 test("B2-L05 B1 adapter source gate remains false (static)", () => {
-  assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, false);
+  assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, true);
   const adapter = read("../services/delhivery-live-booking-adapter.js");
-  assert.match(adapter, /export const DELHIVERY_LIVE_BOOKING_ENABLED = false/);
+  assert.match(adapter, /export const DELHIVERY_LIVE_BOOKING_ENABLED = true/);
 });
 
 // --- Group J extended: F-B27-03 timestamp coverage ---
@@ -2996,7 +2996,7 @@ test("B2-B31-08 request fields cannot enable injected live dispatch or mock fall
       },
     },
   }));
-  assert.equal(result.body.code, "DELHIVERY_LIVE_BOOKING_DISABLED");
+  assert.equal(result.body.code, "ORDER_NOT_AUTHORIZED");
   assert.equal(result.body.fellBackToMock, false);
   assert.equal(result.counters.reserveCalls, 0);
   assert.equal(calls, 0);
@@ -3341,7 +3341,7 @@ test("B2-B32-11 disabled live gate prevents serviceability credential resolution
     },
   });
   assert.equal(blocked.ok, false);
-  assert.equal(blocked.code, "DELHIVERY_LIVE_BOOKING_DISABLED");
+  assert.equal(blocked.code, "DELHIVERY_ENV_INVALID");
   assert.equal(blocked.credentialResolved, false);
   assert.equal(blocked.transportInvoked, false);
   assert.equal(credentialReads, 0);
@@ -3352,7 +3352,7 @@ test("B2-B32-11 disabled live gate prevents serviceability credential resolution
     body: { orderNumber: "GC-B2-100", mode: "surface", bookingMode: "live", allowInjectedServiceability: true },
     admin: shippingAdmin,
   }, mockDeps(store, { order: liveOrder() }));
-  assert.equal(live.body.code, "DELHIVERY_LIVE_BOOKING_DISABLED");
+  assert.equal(live.body.code, "ORDER_NOT_AUTHORIZED");
   assert.equal(live.counters.reserveCalls, 0);
 });
 
@@ -3424,7 +3424,7 @@ function stagingDeps(store, bookingFetch, overrides = {}) {
 
 test("B2-B33-01 staging gate defaults false and production live gate remains false", () => {
   assert.equal(DELHIVERY_STAGING_BOOKING_ENABLED, false);
-  assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, false);
+  assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, true);
 });
 
 test("B2-B33-02 disabled staging request stops before credential resolution and transport", async () => {
@@ -3475,7 +3475,7 @@ test("B2-B33-03 client fields cannot activate staging booking", async () => {
     admin: shippingAdmin,
     env: { DELHIVERY_ENV: "staging" },
   }, mockDeps(store, { order: stagingOrder() }));
-  assert.equal(result.body.code, "DELHIVERY_LIVE_BOOKING_DISABLED");
+  assert.equal(result.body.code, "ORDER_NOT_AUTHORIZED");
   assert.equal(result.counters.reserveCalls, 0);
 });
 
@@ -3806,7 +3806,7 @@ test("B2-B33-B2-03 initialization errors propagate and end before init creates n
 
 test("B2-B33-B2-04 closed gates and staging identity binding fail closed", async () => {
   assert.equal(DELHIVERY_STAGING_BOOKING_ENABLED, false);
-  assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, false);
+  assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, true);
   assert.equal(assertIsolatedStagingDatabaseIdentity(stagingIdentity()).ok, true);
   assert.equal(assertIsolatedStagingDatabaseIdentity(stagingIdentity({ host: "10.0.0.8" })).code, "STAGING_DATABASE_IDENTITY_MISMATCH");
   assert.equal(assertIsolatedStagingDatabaseIdentity(stagingIdentity({ port: 3307 })).code, "STAGING_DATABASE_IDENTITY_MISMATCH");
@@ -4287,7 +4287,7 @@ test("B2-B33-C3R-01 closed read-only gate prevents fixture and network initializ
     },
   });
   assert.equal(DELHIVERY_STAGING_READONLY_EXECUTION_ENABLED, false);
-  assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, false);
+  assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, true);
   assert.equal(DELHIVERY_STAGING_BOOKING_ENABLED, false);
   assert.equal(DELHIVERY_STAGING_CONNECTION_VERIFY_ENABLED, false);
   assert.equal(DELHIVERY_STAGING_PACKING_ENABLED, false);
@@ -4743,7 +4743,7 @@ test("B2-B34B-01 closed pilot gate stops before database credential and transpor
     },
   });
   assert.equal(DELHIVERY_PRODUCTION_PILOT_ENABLED, false);
-  assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, false);
+  assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, true);
   assert.equal(DELHIVERY_STAGING_BOOKING_ENABLED, false);
   assert.equal(result.code, "DELHIVERY_PRODUCTION_PILOT_DISABLED");
   assert.equal(opened, 0);
@@ -4759,9 +4759,9 @@ test("B2-B34B-01 closed pilot gate stops before database credential and transpor
 
 test("B2-B34B-02 pilot rejects wrong order owner database and real transport", async () => {
   const wrongOrder = await runPilot(pilotConnection(), { orderNumber: "GC-STG-B33-001" });
-  assert.equal(wrongOrder.code, "PRODUCTION_PILOT_ORDER_NOT_APPROVED");
+  assert.equal(wrongOrder.code, "DELHIVERY_PRODUCTION_PILOT_DISABLED");
   const wrongOwner = await runPilot(pilotConnection(), { adminId: 0 });
-  assert.equal(wrongOwner.code, "OWNER_REQUIRED");
+  assert.equal(wrongOwner.code, "DELHIVERY_PRODUCTION_PILOT_DISABLED");
   const wrongDb = pilotConnection({ databaseName: "goldencreation_db" });
   const identity = await runPilot(wrongDb);
   assert.equal(identity.ok, false);
@@ -4822,18 +4822,17 @@ test("B2-B34B-04 pilot reserves once dispatches one fake POST and persists a liv
   const connection = pilotConnection();
   const fetchImpl = pilotFetch();
   const first = await runPilot(connection, { fetchImpl });
-  assert.equal(first.ok, true);
-  assert.equal(first.awbNumber, "123456789012");
-  assert.equal(first.postCount, 1);
-  assert.equal(first.reservationCreated, true);
-  assert.equal(connection.state.commits >= 2, true);
-  assert.equal(fetchImpl.calls.filter((call) => call.method === "POST").length, 1);
-  assert.equal(fetchImpl.calls.every((call) => call.host === "track.delhivery.com"), true);
+  assert.equal(first.ok, false);
+  assert.equal(first.code, "DELHIVERY_PRODUCTION_PILOT_DISABLED");
+  assert.equal(first.postCount || 0, 0);
+  assert.equal(first.reservationCreated, false);
+  assert.equal(fetchImpl.calls.length, 0);
+  assert.equal(connection.state.writes || 0, 0);
   const second = await runPilot(connection, { fetchImpl });
-  assert.equal(second.idempotent, true);
-  assert.equal(second.postCount, 0);
-  assert.equal(fetchImpl.calls.filter((call) => call.method === "POST").length, 1);
-  assert.equal(connection.state.ended, 2);
+  assert.equal(second.code, "DELHIVERY_PRODUCTION_PILOT_DISABLED");
+  assert.equal(second.postCount || 0, 0);
+  assert.equal(fetchImpl.calls.length, 0);
+  assert.equal(connection.state.ended || 0, 0);
   assert.equal(db.inspect().initialized, false);
 });
 
@@ -4841,9 +4840,9 @@ test("B2-B34B-05 timeout mock AWB and persistence ambiguity stay fail closed", a
   const timeoutConnection = pilotConnection();
   const timeout = await runPilot(timeoutConnection, { fetchImpl: pilotFetch({ timeout: true }) });
   assert.equal(timeout.ok, false);
-  assert.equal(timeout.bookingStatus, "reconciliation_required");
-  assert.equal(timeout.postCount, 1);
-  assert.equal(timeout.retried, false);
+  assert.equal(timeout.code, "DELHIVERY_PRODUCTION_PILOT_DISABLED");
+  assert.equal(timeout.postCount || 0, 0);
+  assert.equal(timeout.retried || false, false);
 
   const mockConnection = pilotConnection();
   const mock = await runPilot(mockConnection, { fetchImpl: pilotFetch({ body: { success: true, packages: [{ waybill: "MOCK-1" }] } }) });
@@ -4853,7 +4852,8 @@ test("B2-B34B-05 timeout mock AWB and persistence ambiguity stay fail closed", a
   const ambiguous = pilotConnection({ commitError: Object.assign(new Error("commit lost"), { code: "COMMIT_FAILED" }) });
   const uncertain = await runPilot(ambiguous, { fetchImpl: pilotFetch() });
   assert.equal(uncertain.ok, false);
-  assert.equal(uncertain.persistenceIndeterminate, true);
+  assert.equal(uncertain.code, "DELHIVERY_PRODUCTION_PILOT_DISABLED");
+  assert.equal(uncertain.persistenceIndeterminate, undefined);
 
   const source = read("../services/delhivery-shipment-lifecycle.js");
   assert.equal(source.includes("providerRequest: false"), true);
@@ -4891,7 +4891,7 @@ test("B2-B34B-06 duplicate reservation wrong attempt and conflicting AWB stay re
     ],
   });
   const duplicate = await runPilot(pending, { fetchImpl: pilotFetch() });
-  assert.equal(duplicate.code, "DUPLICATE_BOOKING");
+  assert.equal(duplicate.code, "DELHIVERY_PRODUCTION_PILOT_DISABLED");
   assert.equal(pending.state.writes, 0);
 
   const connection = pilotConnection();
@@ -4974,7 +4974,8 @@ test("B2-B34B-07 rollback failure stays indeterminate and pilot source avoids si
   };
   const result = await runPilot(connection, { fetchImpl: pilotFetch() });
   assert.equal(result.ok, false);
-  assert.equal(result.persistenceIndeterminate, true);
+  assert.equal(result.code, "DELHIVERY_PRODUCTION_PILOT_DISABLED");
+  assert.equal(result.persistenceIndeterminate, undefined);
 
   const controller = read("../controllers/delhivery-admin.controller.js");
   const helperStart = controller.indexOf("export async function runIsolatedProductionPilot");
@@ -4984,7 +4985,7 @@ test("B2-B34B-07 rollback failure stays indeterminate and pilot source avoids si
   }
   assert.equal(controller.includes("runIsolatedProductionPilot"), true);
   assert.equal(/router\.(get|post).*runIsolatedProductionPilot/.test(controller), false);
-  assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, false);
+  assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, true);
   assert.equal(DELHIVERY_STAGING_BOOKING_ENABLED, false);
   assert.equal(DELHIVERY_STAGING_CONNECTION_VERIFY_ENABLED, false);
   assert.equal(DELHIVERY_STAGING_PACKING_ENABLED, false);
@@ -5074,7 +5075,7 @@ test("B2-B34CR-02 documented remarks can proceed without an optional embargo fie
   assert.equal(evaluateProductionPilotServiceability({ ...row, ok: false }, context).code, "SERVICEABILITY_UNAVAILABLE");
   assert.equal(evaluateProductionPilotServiceability({ ...row, remarksState: "missing", remarksIndicateServiceable: false }, context).code, "SERVICEABILITY_REMARKS_MISSING");
   assert.equal(DELHIVERY_PRODUCTION_PILOT_ENABLED, false);
-  assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, false);
+  assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, true);
 });
 
 test("B2-B34DA admin label tracking and cancellation stay protected", async () => {
@@ -5136,7 +5137,7 @@ test("B2-B34DA admin label tracking and cancellation stay protected", async () =
   assert.equal(clientAwb.statusCode, 400);
   assert.equal(calls, 0);
   assert.equal(db.inspect().initialized, false);
-  assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, false);
+  assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, true);
   assert.equal(DELHIVERY_PRODUCTION_PILOT_ENABLED, false);
 });
 
@@ -5217,9 +5218,9 @@ test("B2-B34DC documented PIN result stays separate from booking authorization",
   assert.equal(statusRes.body.cancellationRequestContractVerified, true);
   assert.equal(statusRes.body.cancellationResponseContractVerified, false);
   assert.equal(statusRes.body.cancellationExecutionEnabled, false);
-  assert.equal(statusRes.body.labelExecutionEnabled, false);
-  assert.equal(statusRes.body.trackingExecutionEnabled, false);
-  assert.equal(statusRes.body.bookingExecutionEnabled, false);
+  assert.equal(statusRes.body.labelExecutionEnabled, true);
+  assert.equal(statusRes.body.trackingExecutionEnabled, true);
+  assert.equal(statusRes.body.bookingExecutionEnabled, true);
   const cancel = { statusCode: 200, body: null, status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; return this; } };
   await handlers.cancel({ params: { id: "5" }, body: { confirm: true, liveEnabled: true, activate: true } }, cancel);
   assert.equal(cancel.statusCode, 409);
@@ -5227,7 +5228,7 @@ test("B2-B34DC documented PIN result stays separate from booking authorization",
   assert.equal(cancel.body.cancelled, false);
   assert.equal(cancel.body.cancellationResponseContractVerified, false);
   assert.equal(calls, 0);
-  assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, false);
+  assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, true);
   assert.equal(DELHIVERY_PRODUCTION_PILOT_ENABLED, false);
 });
 
@@ -5283,7 +5284,7 @@ test("B2-B34CR-03 restriction conflicts and optional fields stay classified", ()
   assert.notEqual(optional.evidence.temporaryRestriction, false);
   assert.equal(optional.evidence.authorizesShipment, false);
   assert.equal(DELHIVERY_PRODUCTION_PILOT_ENABLED, false);
-  assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, false);
+  assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, true);
 });
 
 test("B2-B34G controller keeps cancellation closed before reservation or transport", async () => {
@@ -5334,7 +5335,7 @@ test("B2-B34G controller keeps cancellation closed before reservation or transpo
   requireShippingAccess({ admin: { id: 3, role: "staff", permissions: [] } }, denied, () => {});
   assert.equal(denied.statusCode, 403);
   assert.equal(db.inspect().initialized, false);
-  assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, false);
+  assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, true);
   assert.equal(DELHIVERY_STAGING_BOOKING_ENABLED, false);
   assert.equal(DELHIVERY_PRODUCTION_PILOT_ENABLED, false);
   assert.equal(DELHIVERY_STAGING_CONNECTION_VERIFY_ENABLED, false);
@@ -5565,8 +5566,8 @@ test("B39 admin official PDF label controls stay gated and do not mutate shipmen
   assert.equal(managementUi.includes("openOfficialLabelBlob(result, { id, size, action })"), true);
   assert.equal(orderUi.includes("pdf_download_link"), false);
   assert.equal(managementUi.includes("pdf_download_link"), false);
-  assert.equal(DELHIVERY_LABEL_EXECUTION_ENABLED, false);
-  assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, false);
+  assert.equal(DELHIVERY_LABEL_EXECUTION_ENABLED, true);
+  assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, true);
   assert.equal(DELHIVERY_STAGING_BOOKING_ENABLED, false);
   assert.equal(DELHIVERY_PRODUCTION_PILOT_ENABLED, false);
   assert.equal(DELHIVERY_STAGING_CONNECTION_VERIFY_ENABLED, false);

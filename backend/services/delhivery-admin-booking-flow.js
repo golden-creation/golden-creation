@@ -1685,10 +1685,9 @@ export async function runAdminDelhiveryBooking(request = {}, deps = {}) {
   const productionEnv = clean(request.env?.NODE_ENV).toLowerCase() === "production"
     || clean(request.env?.DELHIVERY_ENV).toLowerCase() === "production";
   const mockRequested = request.body?.mock != null && typeof request.body.mock === "object";
-  const controlledEntry = mockRequested !== true && (
-    deps.controlledProductionBooking === true
-    || DELHIVERY_LIVE_BOOKING_ENABLED === true
-  );
+  const controlledEntry = mockRequested !== true
+    && deps.controlledProductionBooking === true
+    && DELHIVERY_LIVE_BOOKING_ENABLED === true;
   if (productionEnv && !controlledEntry) {
     return {
       httpStatus: 403,
@@ -1958,6 +1957,7 @@ export async function runAdminDelhiveryBooking(request = {}, deps = {}) {
           changesOrder: false,
           category: "BLOCKED",
           mock: false,
+          fellBackToMock: false,
           reservationCreated: false,
           liveGateAloneAuthorizes: false,
         },

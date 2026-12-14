@@ -73,6 +73,11 @@ function privileged(admin) {
   return ["super admin", "technical developer"].includes(String(admin?.role || "").trim().toLowerCase());
 }
 
+function shippingAdministrator(admin) {
+  const permissions = Array.isArray(admin?.permissions) ? admin.permissions : [];
+  return Number(admin?.id) > 0 && (privileged(admin) || permissions.includes("shipping"));
+}
+
 export function requireShippingAccess(req, res, next) {
   if (!req.admin) return res.status(401).json({ message: "Admin login required" });
   const permissions = Array.isArray(req.admin.permissions) ? req.admin.permissions : [];
@@ -120,6 +125,8 @@ function safeStatus(env = process.env) {
     credentialsEditable: false,
     trackingEnabled: ["1", "true", "yes", "on"].includes(String(env.DELHIVERY_TRACKING_ENABLED || "").trim().toLowerCase()),
     bookingExecutionEnabled: DELHIVERY_LIVE_BOOKING_ENABLED === true,
+    singleOrderBookingEnabled: DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED === true,
+    authorizedBookingOrderNumber: DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER,
     labelExecutionEnabled: DELHIVERY_LABEL_EXECUTION_ENABLED === true,
     trackingExecutionEnabled: DELHIVERY_TRACKING_EXECUTION_ENABLED === true,
     cancellationContractVerified: DELHIVERY_CANCELLATION_CONTRACT_VERIFIED === true,
@@ -645,8 +652,8 @@ function readonlyFailure(code, extra = {}) {
 }
 
 function readonlyGateOpen(injected) {
-  if (DELHIVERY_STAGING_BOOKING_ENABLED === true || DELHIVERY_LIVE_BOOKING_ENABLED === true) return false;
   if (injected) return true;
+  if (DELHIVERY_STAGING_BOOKING_ENABLED === true || DELHIVERY_LIVE_BOOKING_ENABLED === true) return false;
   return DELHIVERY_STAGING_READONLY_EXECUTION_ENABLED === true;
 }
 
@@ -1582,9 +1589,27 @@ export async function getMockTracking(req, res) {
       if (error?.code !== "ER_NO_SUCH_TABLE") throw error;
     }
     const described = describeDocumentedTrackingStatus(shipment.rawStatus || "", shipment.providerStatus);
-    const disabled = await requestProviderTracking(shipment, {});
-    return res.status(409).json({
-      message: "Provider tracking execution is disabled.",
+    const authorizedExecution = shippingAdministrator(req.admin) && DELHIVERY_TRACKING_EXECUTION_ENABLED === true;
+    const tracked = await requestProviderTracking(shipment, { authorizedExecution });
+    if (tracked.ok) {
+      return res.json({
+        orderNumber: shipment.orderNumber,
+        awb,
+        currentStatus: tracked.rawStatus || shipment.providerStatus || "",
+        statusType: tracked.statusType || shipment.providerStatus || "",
+        displayStatus: describeDocumentedTrackingStatus(tracked.rawStatus || shipment.rawStatus || "", tracked.statusType || shipment.providerStatus).displayStatus,
+        lastUpdate: tracked.scannedAt || shipment.lastUpdate || "",
+        timeline: Array.isArray(tracked.events) && tracked.events.length ? tracked.events : events,
+        storedTracking: true,
+        providerRefresh: tracked.providerRequest === true,
+        providerRequest: tracked.providerRequest === true,
+        mock: false,
+      });
+    }
+    const disabled = tracked;
+    const unavailable = disabled.code !== "TRACKING_EXECUTION_DISABLED";
+    return res.status(unavailable ? 422 : 409).json({
+      message: unavailable ? "Provider tracking is unavailable." : "Provider tracking execution is disabled.",
       ...disabled,
       orderNumber: shipment.orderNumber,
       awb,
@@ -1726,6 +1751,7 @@ async function downloadLabelWithQuery(query, req, res, options = {}) {
       pdfSize: mapped.pdfSize,
       env: options.env,
       fetchImpl: options.fetchImpl,
+      authorizedExecution: shippingAdministrator(req.admin) && DELHIVERY_LABEL_EXECUTION_ENABLED === true,
       injectedTestExecution: options.labelTestExecution === true,
       pdfContract: options.labelTestExecution === true ? options.labelPdfContract : null,
       storageAllowlist: options.labelTestExecution === true ? options.labelStorageAllowlist : [],
@@ -2118,6 +2144,7 @@ export function createDelhiveryAdminHandlers({
       }
       const result = await requestProviderTracking(shipment, {
         injectedTestExecution: false,
+        authorizedExecution: shippingAdministrator(req.admin) && DELHIVERY_TRACKING_EXECUTION_ENABLED === true,
         fetchImpl,
         env,
         previous: { statusType: shipment.providerStatus, scannedAt: shipment.lastUpdate, currentStatus: shipment.providerStatus },

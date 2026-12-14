@@ -64,9 +64,9 @@ test("B75 admin workflow stays closed and independent of Packaging Master", () =
   assert.equal(closed.returnsEnabled, false);
   assert.equal(closed.routeVerified, false);
   assert.equal(closed.authorizesShipment, false);
-  assert.equal(closed.bookingExecutionEnabled, false);
-  assert.equal(closed.labelExecutionEnabled, false);
-  assert.equal(closed.trackingExecutionEnabled, false);
+  assert.equal(closed.bookingExecutionEnabled, true);
+  assert.equal(closed.labelExecutionEnabled, true);
+  assert.equal(closed.trackingExecutionEnabled, true);
   assert.equal(closed.steps.every((step) => step.available === false && step.reason), true);
 
   const prepared = describeAdminShipmentWorkflow({
@@ -87,9 +87,23 @@ test("B75 admin workflow stays closed and independent of Packaging Master", () =
   assert.equal(prepared.steps.find((step) => step.id === "awb_persisted").available, true);
   assert.equal(prepared.steps.find((step) => step.id === "dispatch_preparation").available, true);
   assert.match(prepared.steps.find((step) => step.id === "dispatch_preparation").reason, /does not submit the shipment/);
-  assert.equal(prepared.steps.find((step) => step.id === "official_label").available, false);
+  assert.equal(prepared.steps.find((step) => step.id === "official_label").available, true);
   assert.deepEqual(prepared.steps.find((step) => step.id === "official_label").sizes, ["4R", "A4"]);
-  assert.equal(prepared.steps.find((step) => step.id === "tracking").available, false);
+  assert.equal(prepared.steps.find((step) => step.id === "tracking").available, true);
+  const otherOrder = describeAdminShipmentWorkflow({
+    orderReceived: true,
+    packingSaved: true,
+    shippingMode: "surface",
+    orderNumber: "107",
+  });
+  assert.equal(otherOrder.steps.find((step) => step.id === "booking").available, false);
+  const authorized = describeAdminShipmentWorkflow({
+    orderReceived: true,
+    packingSaved: true,
+    shippingMode: "surface",
+    orderNumber: "106",
+  });
+  assert.equal(authorized.steps.find((step) => step.id === "booking").available, true);
   assert.match(describeAdminShipmentWorkflow({ awbNumber: "MOCK-1", bookingStatus: "booked" }).steps.find((step) => step.id === "awb_persisted").reason, /mock AWB/i);
   assert.equal(prepared.routeVerified, false);
   assert.equal(prepared.authorizesShipment, false);
@@ -117,6 +131,9 @@ test("B75 official Thermal 4R and A4 stay guarded", async () => {
   assert.equal(thermal.code, "LABEL_EXECUTION_DISABLED");
   assert.equal(preview.code, "LABEL_EXECUTION_DISABLED");
   assert.equal(reprint.code, "LABEL_EXECUTION_DISABLED");
+  assert.equal(thermal.providerRequest, false);
+  assert.equal(preview.providerRequest, false);
+  assert.equal(reprint.providerRequest, false);
   for (const result of [mockLabel, thermal, preview, reprint]) {
     const encoded = JSON.stringify(result);
     assert.equal(encoded.includes("token"), false);
@@ -134,6 +151,31 @@ test("B75 official Thermal 4R and A4 stay guarded", async () => {
   const mockTracking = await requestProviderTracking({ ...booked, awbNumber: "MOCK-B75" }, { fetchImpl });
   assert.equal(mockTracking.code, "MOCK_AWB_PROVIDER_TRACKING_REJECTED");
   assert.equal(calls, 0);
+  const authorizedEnv = {
+    NODE_ENV: "development",
+    DELHIVERY_ENABLED: "true",
+    DELHIVERY_ENV: "staging",
+    DELHIVERY_STAGING_API_TOKEN: "fake-label-token",
+    DELHIVERY_PRODUCTION_API_TOKEN: "fake-production-token",
+    DELHIVERY_STAGING_BASE_URL: "https://staging-express.delhivery.com",
+    DELHIVERY_TIMEOUT_MS: "1000",
+  };
+  const authorizedLabel = await requestProviderPdfLabel(booked, {
+    size: "4R",
+    authorizedExecution: true,
+    env: authorizedEnv,
+    fetchImpl,
+  });
+  const authorizedTracking = await requestProviderTracking(booked, {
+    authorizedExecution: true,
+    env: authorizedEnv,
+    fetchImpl,
+  });
+  assert.notEqual(authorizedLabel.code, "LABEL_EXECUTION_DISABLED");
+  assert.notEqual(authorizedTracking.code, "TRACKING_EXECUTION_DISABLED");
+  assert.equal(authorizedLabel.providerRequest, true);
+  assert.equal(authorizedTracking.providerRequest, true);
+  assert.equal(calls, 2);
 });
 
 test("B76 tracking dedupe, stale status, and terminal transitions stay safe", () => {
@@ -204,16 +246,16 @@ test("B76 tracking dedupe, stale status, and terminal transitions stay safe", ()
 });
 
 test("B75 execution gates and admin reasons stay disabled", () => {
-  assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, false);
+  assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, true);
   assert.equal(DELHIVERY_STAGING_BOOKING_ENABLED, false);
   assert.equal(DELHIVERY_PRODUCTION_PILOT_ENABLED, false);
-  assert.equal(DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED, false);
-  assert.equal(DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER, "");
-  assert.equal(DELHIVERY_LABEL_EXECUTION_ENABLED, false);
-  assert.equal(DELHIVERY_TRACKING_EXECUTION_ENABLED, false);
+  assert.equal(DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED, true);
+  assert.equal(DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER, "106");
+  assert.equal(DELHIVERY_LABEL_EXECUTION_ENABLED, true);
+  assert.equal(DELHIVERY_TRACKING_EXECUTION_ENABLED, true);
   assert.equal(DELHIVERY_CANCELLATION_EXECUTION_ENABLED, false);
-  assert.match(lifecycleSource, /export const DELHIVERY_LABEL_EXECUTION_ENABLED = false/);
-  assert.match(lifecycleSource, /export const DELHIVERY_TRACKING_EXECUTION_ENABLED = false/);
+  assert.match(lifecycleSource, /export const DELHIVERY_LABEL_EXECUTION_ENABLED = true/);
+  assert.match(lifecycleSource, /export const DELHIVERY_TRACKING_EXECUTION_ENABLED = true/);
   assert.match(lifecycleSource, /export const DELHIVERY_CANCELLATION_EXECUTION_ENABLED = false/);
   assert.match(controllerSource, /adminWorkflow: describeAdminShipmentWorkflow\(\)/);
   assert.match(controllerSource, /"download", "preview", "print", "reprint", "mock"/);

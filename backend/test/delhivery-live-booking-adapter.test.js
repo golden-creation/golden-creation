@@ -25,36 +25,37 @@ import {
   validateBookingMode,
 } from "../services/delhivery-live-booking-adapter.js";
 
-test("B1-T01 live gate default false", () => {
-  assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, false);
-  assert.equal(assertLiveBookingApproved().approved, false);
-  assert.equal(assertLiveBookingApproved().code, "DELHIVERY_LIVE_BOOKING_DISABLED");
+test("B1-T01 live gate authorizes controlled booking only", () => {
+  assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, true);
+  assert.equal(assertLiveBookingApproved().approved, true);
+  assert.equal(assertLiveBookingApproved().code, "");
 });
 
-test("B1-T02 live request blocked while gate false", () => {
-  const result = attemptDelhiveryBooking({ mode: "live" });
+test("B1-T02 live request without a dispatch grant performs zero posts", async () => {
+  const result = await attemptDelhiveryBooking({ mode: "live" });
   assert.equal(result.category, "BLOCKED");
-  assert.equal(result.code, "DELHIVERY_LIVE_BOOKING_DISABLED");
-  assert.equal(result.liveRequested, true);
+  assert.equal(result.errorCode, "RESERVATION_OWNERSHIP_REQUIRED");
+  assert.equal(result.fetchCalls, 0);
+  assert.equal(result.awbs.length, 0);
 });
 
-test("B1-T03 no fetch call when live blocked", () => {
+test("B1-T03 no fetch call when live has no grant", async () => {
   let transportCalls = 0;
-  const result = attemptDelhiveryBooking({
+  const result = await attemptDelhiveryBooking({
     mode: "live",
     providerTransport: async () => {
       transportCalls += 1;
       return { success: true, packages: [{ waybill: "REAL-SHOULD-NOT-RUN" }] };
     },
   });
-  assert.equal(result.providerTransportCalls, 0);
+  assert.equal(result.fetchCalls, 0);
   assert.equal(transportCalls, 0);
   assert.equal(result.category, "BLOCKED");
 });
 
-test("B1-T04 no credential loader call when live blocked", () => {
+test("B1-T04 no credential loader call when live has no grant", async () => {
   let loaderCalls = 0;
-  const result = attemptDelhiveryBooking({
+  const result = await attemptDelhiveryBooking({
     mode: "live",
     credentialLoader: () => {
       loaderCalls += 1;
@@ -65,35 +66,38 @@ test("B1-T04 no credential loader call when live blocked", () => {
   assert.equal(loaderCalls, 0);
 });
 
-test("B1-T05 no real AWB produced while live blocked", () => {
-  const result = attemptDelhiveryBooking({ mode: "live" });
+test("B1-T05 no real AWB produced without a dispatch grant", async () => {
+  const result = await attemptDelhiveryBooking({ mode: "live" });
   assert.equal(result.awbs.length, 0);
   assert.equal(result.mock, false);
 });
 
-test("B1-T06 caller liveEnabled=true cannot bypass gate", () => {
-  const result = attemptDelhiveryBooking({ mode: "live", liveEnabled: true });
+test("B1-T06 caller liveEnabled=true cannot bypass reservation ownership", async () => {
+  const result = await attemptDelhiveryBooking({ mode: "live", liveEnabled: true });
   assert.equal(result.category, "BLOCKED");
-  assert.equal(result.code, "DELHIVERY_LIVE_BOOKING_DISABLED");
-  assert.equal(result.overrideIgnored, true);
+  assert.equal(result.errorCode, "RESERVATION_OWNERSHIP_REQUIRED");
+  assert.equal(result.fetchCalls, 0);
 });
 
-test("B1-T07 caller activate=true cannot bypass gate", () => {
-  const result = attemptDelhiveryBooking({ mode: "live", activate: true, forceLive: true });
+test("B1-T07 caller activate=true cannot bypass reservation ownership", async () => {
+  const result = await attemptDelhiveryBooking({ mode: "live", activate: true, forceLive: true });
   assert.equal(result.category, "BLOCKED");
-  assert.equal(result.code, "DELHIVERY_LIVE_BOOKING_DISABLED");
+  assert.equal(result.errorCode, "RESERVATION_OWNERSHIP_REQUIRED");
+  assert.equal(result.fetchCalls, 0);
 });
 
-test("B1-T08 NODE_ENV=production does not activate live mode", () => {
-  const result = attemptDelhiveryBooking({
+test("B1-T08 NODE_ENV=production does not create a shipment", async () => {
+  const result = await attemptDelhiveryBooking({
     mode: "live",
     NODE_ENV: "production",
     processEnv: { DELHIVERY_LIVE_BOOKING_ENABLED: "true", NODE_ENV: "production" },
     env: { DELHIVERY_LIVE_BOOKING_ENABLED: "true" },
   });
-  assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, false);
+  assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, true);
   assert.equal(result.category, "BLOCKED");
-  assert.equal(result.code, "DELHIVERY_LIVE_BOOKING_DISABLED");
+  assert.equal(result.errorCode, "RESERVATION_OWNERSHIP_REQUIRED");
+  assert.equal(result.fetchCalls, 0);
+  assert.equal(result.awbs.length, 0);
 });
 
 test("B1-T09 mock mode uses only synthetic result", () => {
@@ -162,12 +166,13 @@ test("B1-T13 mock failure does not fall back to live", () => {
   assert.equal(liveTransport, 0);
 });
 
-test("B1-T14 live disabled does not fall back to mock success", () => {
-  const result = attemptDelhiveryBooking({
+test("B1-T14 live request does not fall back to mock success", async () => {
+  const result = await attemptDelhiveryBooking({
     mode: "live",
     mock: { shipmentId: "would-be-mock" },
   });
   assert.equal(result.category, "BLOCKED");
+  assert.equal(result.errorCode, "RESERVATION_OWNERSHIP_REQUIRED");
   assert.equal(result.fellBackToMock, false);
   assert.equal(result.awbs.length, 0);
   assert.equal(result.mock, false);
@@ -251,7 +256,7 @@ test("B1-T22 no INSERT/UPDATE/DELETE or DB import in B1 adapter", () => {
 });
 
 test("B1-T23 no provider import-time side effect beyond module load", () => {
-  assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, false);
+  assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, true);
   assert.equal(typeof attemptDelhiveryBooking, "function");
 });
 
@@ -273,8 +278,8 @@ test("B1-T25 existing Notification Outbox gates remain false", () => {
   assert.equal(fs.existsSync(fileURLToPath(new URL("../services/notification-isolated-readonly-probe.js", import.meta.url))), false);
 });
 
-test("B1-T26 B2 wiring preserves live-gate and production hard-block safety", () => {
-  assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, false);
+test("B1-T26 B2 wiring preserves live-gate and production hard-block safety", async () => {
+  assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, true);
 
   const adminController = fs.readFileSync(
     fileURLToPath(new URL("../controllers/delhivery-admin.controller.js", import.meta.url)),
@@ -298,7 +303,7 @@ test("B1-T26 B2 wiring preserves live-gate and production hard-block safety", ()
   assert.match(flow, /reservationCreated:\s*false/);
   assert.equal(/createDelhiveryShipment\s*\(/.test(flow), false);
 
-  const gated = attemptDelhiveryBooking({
+  const gated = await attemptDelhiveryBooking({
     mode: "live",
     liveEnabled: true,
     activate: true,
@@ -311,10 +316,10 @@ test("B1-T26 B2 wiring preserves live-gate and production hard-block safety", ()
     },
   });
   assert.equal(gated.category, "BLOCKED");
-  assert.equal(gated.code, "DELHIVERY_LIVE_BOOKING_DISABLED");
+  assert.equal(gated.errorCode, "RESERVATION_OWNERSHIP_REQUIRED");
   assert.equal(gated.fellBackToMock, false);
   assert.equal(gated.credentialLoaderCalls, 0);
-  assert.equal(gated.providerTransportCalls, 0);
+  assert.equal(gated.fetchCalls, 0);
   assert.equal(gated.awbs.length, 0);
 
   const a1 = fs.readFileSync(
@@ -619,9 +624,9 @@ test("B1-B31-12 disabled gate prevents credential resolution and transport", asy
       return jsonResponse({ success: true, packages: [{ waybill: "NOPE" }] });
     },
   });
-  assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, false);
+  assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, true);
   assert.equal(blocked.category, "BLOCKED");
-  assert.equal(blocked.code, "DELHIVERY_LIVE_BOOKING_DISABLED");
+  assert.equal(blocked.code, "RESERVATION_OWNERSHIP_REQUIRED");
   assert.equal(credentialCalls, 0);
   assert.equal(fetchCalls, 0);
   assert.equal(blocked.fellBackToMock, false);
@@ -629,7 +634,7 @@ test("B1-B31-12 disabled gate prevents credential resolution and transport", asy
 
 test("B1-B33-01 staging gate defaults to false and stays independent of the live gate", () => {
   assert.equal(DELHIVERY_STAGING_BOOKING_ENABLED, false);
-  assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, false);
+  assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, true);
   assert.equal(assertStagingBookingApproved().approved, false);
   assert.equal(assertStagingBookingApproved().code, "DELHIVERY_STAGING_BOOKING_DISABLED");
   assert.equal(STAGING_TEST_ORDER_NUMBER, "GC-STG-B33-001");

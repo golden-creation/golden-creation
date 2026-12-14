@@ -2,8 +2,8 @@
  * Delhivery B1 live-booking gate + injectable booking adapter.
  * Importing this module does not open sockets, load credentials, or call Delhivery.
  *
- * DELHIVERY_LIVE_BOOKING_ENABLED is a source constant and stays false.
- * Caller options, request bodies, NODE_ENV, and process.env cannot enable live booking.
+ * DELHIVERY_LIVE_BOOKING_ENABLED authorizes controlled booking for one order only.
+ * Caller options, request bodies, NODE_ENV, and process.env cannot change the authorized order.
  */
 
 import {
@@ -12,8 +12,8 @@ import {
   createDelhiveryShipment,
 } from "./delhivery-booking.js";
 
-/** Independent live-booking gate. Must remain false until a later owner approval. */
-export const DELHIVERY_LIVE_BOOKING_ENABLED = false;
+/** Controlled live booking for the single authorized production order. */
+export const DELHIVERY_LIVE_BOOKING_ENABLED = true;
 
 /** Independent staging-booking gate. Must remain false until a later owner approval. */
 export const DELHIVERY_STAGING_BOOKING_ENABLED = false;
@@ -22,12 +22,11 @@ export const DELHIVERY_STAGING_BOOKING_ENABLED = false;
 export const DELHIVERY_PRODUCTION_PILOT_ENABLED = false;
 
 /**
- * Single-order production booking. Disabled and blank by default.
- * A general live-booking gate does not authorize every production order.
- * Request bodies cannot supply this order number.
+ * Single-order production booking. Only this exact order number can be booked.
+ * Request bodies cannot supply a different order number.
  */
-export const DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED = false;
-export const DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER = "";
+export const DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED = true;
+export const DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER = "106";
 export const PRODUCTION_PILOT_ORDER_NUMBER = "GC-PROD-PILOT-B34-001";
 
 /** Explicit fake-only marker. A request body cannot contain this symbol. */

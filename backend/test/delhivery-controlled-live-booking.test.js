@@ -290,26 +290,29 @@ async function book(options = {}) {
   return { result, posts, reserveCalls };
 }
 
-test("production booking stays disabled by default", async () => {
-  assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, false);
-  assert.equal(DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED, false);
-  assert.equal(DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER, "");
-  const direct = attemptDelhiveryBooking({ mode: "live", liveEnabled: true, activate: true, NODE_ENV: "production" });
-  assert.equal(direct.code, "DELHIVERY_LIVE_BOOKING_DISABLED");
+test("only order 106 is authorized for controlled production booking", async () => {
+  assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, true);
+  assert.equal(DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED, true);
+  assert.equal(DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER, "106");
+  assert.equal(assertControlledProductionOrder({ orderNumber: "106", admin: admin() }).ok, true);
+  assert.equal(assertControlledProductionOrder({ orderNumber: "23", admin: admin() }).code, "ORDER_NOT_AUTHORIZED");
+  const direct = await attemptDelhiveryBooking({ mode: "live", liveEnabled: true, activate: true, NODE_ENV: "production" });
+  assert.equal(direct.errorCode, "RESERVATION_OWNERSHIP_REQUIRED");
+  assert.equal(direct.fetchCalls, 0);
+  assert.equal(direct.credentialLoaderCalls, 0);
   const result = await runAdminDelhiveryBooking({
     admin: admin(),
-    body: { bookingMode: "live", orderNumber: ORDER_NUMBER, liveEnabled: true, activate: true },
+    body: { bookingMode: "live", orderNumber: "107", liveEnabled: true, activate: true },
   }, {
     now: () => NOW,
-    loadOrder: async () => {
-      throw new Error("order loader must not run while the live gate is closed");
-    },
+    loadOrder: async () => orderRow("107"),
     providerTransport: () => {
-      throw new Error("provider transport must not run while the live gate is closed");
+      throw new Error("provider transport must not run for an unauthorized order");
     },
   });
   assert.equal(result.httpStatus, 403);
-  assert.equal(result.body.code, "DELHIVERY_LIVE_BOOKING_DISABLED");
+  assert.equal(result.body.code, "ORDER_NOT_AUTHORIZED");
+  assert.equal(result.body.liveGateAloneAuthorizes, false);
   assert.equal(result.counters.providerDispatchCalls, 0);
   assert.equal(result.counters.reserveCalls, 0);
 });
@@ -589,12 +592,13 @@ test("checkout and the other live gates stay closed", () => {
   assert.equal(checkoutEnabled({}), false);
   const checkout = prepareProductionCheckoutStartup({});
   assert.equal(checkout.registered, false);
-  assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, false);
-  assert.equal(DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED, false);
+  assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, true);
+  assert.equal(DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED, true);
+  assert.equal(DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER, "106");
   assert.equal(DELHIVERY_STAGING_BOOKING_ENABLED, false);
   assert.equal(DELHIVERY_PRODUCTION_PILOT_ENABLED, false);
-  assert.equal(DELHIVERY_LABEL_EXECUTION_ENABLED, false);
-  assert.equal(DELHIVERY_TRACKING_EXECUTION_ENABLED, false);
+  assert.equal(DELHIVERY_LABEL_EXECUTION_ENABLED, true);
+  assert.equal(DELHIVERY_TRACKING_EXECUTION_ENABLED, true);
   assert.equal(DELHIVERY_CANCELLATION_EXECUTION_ENABLED, false);
   assert.equal(assertProductionOnlyDelhiveryConfig(productionEnv()).ok, true);
   assert.equal(assertProductionOnlyDelhiveryConfig(productionEnv()).origin, "https://track.delhivery.com");
@@ -662,7 +666,7 @@ test("a wrong booking reference performs zero posts", async () => {
 
 test("a caller boolean alone performs zero posts", async () => {
   let posts = 0;
-  const direct = attemptDelhiveryBooking({
+  const direct = await attemptDelhiveryBooking({
     mode: "live",
     reservationCommitted: true,
     injectedTestDispatch: true,
@@ -672,13 +676,15 @@ test("a caller boolean alone performs zero posts", async () => {
       return { ok: true, status: 200, text: async () => "{}" };
     },
   });
-  assert.equal(direct.code, "DELHIVERY_LIVE_BOOKING_DISABLED");
+  assert.equal(direct.errorCode, "RESERVATION_OWNERSHIP_REQUIRED");
   assert.equal(posts, 0);
   const flow = await book({
     isolated: false,
     allowInjected: false,
+    orderNumber: "107",
     body: { reservationCommitted: true, injectedTestDispatch: true },
   });
+  assert.equal(flow.result.body.code, "ORDER_NOT_AUTHORIZED");
   assert.equal(flow.posts.length, 0);
   assert.equal(flow.reserveCalls, 0);
   assert.equal(flow.result.body.providerRequest, false);

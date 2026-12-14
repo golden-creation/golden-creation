@@ -146,11 +146,11 @@ test("missing and incompatible order shipping columns are reported together", ()
   assert.equal(result.stdout.includes("shipping_contribution"), false);
   assert.match(deploy, /preflight_order_shipping_columns=ok/);
   assert.match(deploy, /STOP: order shipping columns are missing or incompatible/);
-  assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, false);
+  assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, true);
   assert.equal(DELHIVERY_PRODUCTION_PILOT_ENABLED, false);
-  assert.equal(DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED, false);
-  assert.equal(DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER, "");
-  assert.equal(DELHIVERY_LABEL_EXECUTION_ENABLED, false);
-  assert.equal(DELHIVERY_TRACKING_EXECUTION_ENABLED, false);
+  assert.equal(DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED, true);
+  assert.equal(DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER, "106");
+  assert.equal(DELHIVERY_LABEL_EXECUTION_ENABLED, true);
+  assert.equal(DELHIVERY_TRACKING_EXECUTION_ENABLED, true);
   assert.equal(DELHIVERY_CANCELLATION_EXECUTION_ENABLED, false);
 });

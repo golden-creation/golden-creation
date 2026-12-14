@@ -316,8 +316,8 @@ test("B34DA label tracking and cancellation contracts stay fail closed", async (
   } = await import("../services/delhivery-shipment-lifecycle.js");
   const shipment = { id: 9, orderId: 4, bookingStatus: "booked", awbNumber: "LIVEAWB1" };
   const env = stagingEnv();
-  assert.equal(DELHIVERY_LABEL_EXECUTION_ENABLED, false);
-  assert.equal(DELHIVERY_TRACKING_EXECUTION_ENABLED, false);
+  assert.equal(DELHIVERY_LABEL_EXECUTION_ENABLED, true);
+  assert.equal(DELHIVERY_TRACKING_EXECUTION_ENABLED, true);
   assert.equal(DELHIVERY_CANCELLATION_CONTRACT_VERIFIED, false);
   assert.equal(evaluateLabelPrerequisites({ ...shipment, awbNumber: "" }).code, "AWB_MISSING");
   assert.equal(evaluateLabelPrerequisites({ ...shipment, awbNumber: "MOCK-1" }).mock, true);
@@ -934,9 +934,9 @@ test("B34G closed cancellation does not reserve, resolve credentials, or call a 
   assert.equal(interpreted.cancelled, false);
   assert.equal(lifecycle.DELHIVERY_CANCELLATION_EXECUTION_ENABLED, false);
   assert.equal(lifecycle.DELHIVERY_CANCELLATION_RESPONSE_CONTRACT_VERIFIED, false);
-  assert.equal(lifecycle.DELHIVERY_LABEL_EXECUTION_ENABLED, false);
-  assert.equal(lifecycle.DELHIVERY_TRACKING_EXECUTION_ENABLED, false);
-  assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, false);
+  assert.equal(lifecycle.DELHIVERY_LABEL_EXECUTION_ENABLED, true);
+  assert.equal(lifecycle.DELHIVERY_TRACKING_EXECUTION_ENABLED, true);
+  assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, true);
   assert.equal(DELHIVERY_STAGING_BOOKING_ENABLED, false);
   assert.equal(DELHIVERY_PRODUCTION_PILOT_ENABLED, false);
   const source = fs.readFileSync(fileURLToPath(new URL("../controllers/delhivery-admin.controller.js", import.meta.url)), "utf8");
@@ -1120,8 +1120,8 @@ test("B39 official PDF label path stays fail closed and retrieves only a trusted
       redirected: extra.redirected === true,
     };
   };
-  assert.equal(DELHIVERY_LABEL_EXECUTION_ENABLED, false);
-  assert.equal(DELHIVERY_TRACKING_EXECUTION_ENABLED, false);
+  assert.equal(DELHIVERY_LABEL_EXECUTION_ENABLED, true);
+  assert.equal(DELHIVERY_TRACKING_EXECUTION_ENABLED, true);
   assert.equal(OFFICIAL_PDF_RESPONSE_CONTRACT_OBSERVED, true);
   assert.equal(OFFICIAL_PDF_RESPONSE_CONTRACT_VERIFIED, false);
   assert.equal(OFFICIAL_PDF_STORAGE_DOWNLOAD_ENABLED, false);
@@ -1573,6 +1573,6 @@ test("B39 official PDF label path stays fail closed and retrieves only a trusted
   });
   assert.equal(mockPdf.subarray(0, 5).toString("utf8"), "%PDF-");
   assert.equal(fs.readFileSync(fileURLToPath(new URL("../services/delhivery-label.js", import.meta.url)), "utf8").includes("TEST ONLY"), true);
-  assert.equal(DELHIVERY_LABEL_EXECUTION_ENABLED, false);
-  assert.equal(DELHIVERY_TRACKING_EXECUTION_ENABLED, false);
+  assert.equal(DELHIVERY_LABEL_EXECUTION_ENABLED, true);
+  assert.equal(DELHIVERY_TRACKING_EXECUTION_ENABLED, true);
 });

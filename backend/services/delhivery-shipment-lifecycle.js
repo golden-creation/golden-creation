@@ -13,11 +13,16 @@ import {
   OFFICIAL_PDF_STORAGE_HOST_OBSERVED,
   OFFICIAL_PDF_STORAGE_HOSTS_VERIFIED,
 } from "./delhivery-label.js";
-import { DELHIVERY_LIVE_BOOKING_ENABLED, isMockAwb } from "./delhivery-live-booking-adapter.js";
+import {
+  DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER,
+  DELHIVERY_LIVE_BOOKING_ENABLED,
+  DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED,
+  isMockAwb,
+} from "./delhivery-live-booking-adapter.js";
 import { createServerOwnedProductionFetch, runMysqlStyleTransaction } from "./delhivery-admin-booking-flow.js";
 
-export const DELHIVERY_LABEL_EXECUTION_ENABLED = false;
-export const DELHIVERY_TRACKING_EXECUTION_ENABLED = false;
+export const DELHIVERY_LABEL_EXECUTION_ENABLED = true;
+export const DELHIVERY_TRACKING_EXECUTION_ENABLED = true;
 export const DELHIVERY_CANCELLATION_CONTRACT_VERIFIED = false;
 export const DELHIVERY_CANCELLATION_REQUEST_CONTRACT_VERIFIED = true;
 export const DELHIVERY_CANCELLATION_RESPONSE_CONTRACT_VERIFIED = false;
@@ -34,7 +39,10 @@ export function describeAdminShipmentWorkflow(context = {}) {
   const awb = cleanText(context.awbNumber);
   const mockAwb = awb.startsWith("MOCK-");
   const realAwb = Boolean(awb) && !mockAwb && cleanText(context.bookingStatus) === "booked";
-  const bookingReady = false;
+  const authorizedThisOrder = DELHIVERY_LIVE_BOOKING_ENABLED === true
+    && DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED === true
+    && cleanText(context.orderNumber) === DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER;
+  const bookingReady = authorizedThisOrder && packingSaved && modeSelected;
   return {
     packagingAssignmentRequired: false,
     checkoutEnabled: false,
@@ -72,9 +80,9 @@ export function describeAdminShipmentWorkflow(context = {}) {
         id: "booking",
         label: "Controlled shipment booking",
         available: bookingReady,
-        reason: DELHIVERY_LIVE_BOOKING_ENABLED !== true
-          ? "Live booking is disabled. Route authorization is still unresolved, so a booking gate alone cannot authorize this order."
-          : "Provider route authorization is still unresolved. PIN serviceability and a rate quote do not authorize a shipment.",
+        reason: bookingReady
+          ? ""
+          : "Live booking is limited to order 106. Route authorization is still unresolved for every other order, so a booking gate alone cannot authorize this order.",
       },
       {
         id: "awb_persisted",
@@ -230,6 +238,11 @@ function cleanText(value) {
   return String(value ?? "").trim();
 }
 
+function providerExecutionAuthorized(enabled, options = {}) {
+  return options.injectedTestExecution === true
+    || (enabled === true && options.authorizedExecution === true);
+}
+
 function approvedLabelOrigin(value) {
   try {
     const url = new URL(value);
@@ -294,7 +307,7 @@ export async function requestProviderPdfLabel(shipment, options = {}) {
   }
   const mapped = officialPdfRequestQuery(prerequisites.awb, requestedSize);
   if (!mapped.ok) return { ok: false, code: mapped.code, providerRequest: false, labelAvailable: false, pdf: null };
-  if (DELHIVERY_LABEL_EXECUTION_ENABLED !== true && options.injectedTestExecution !== true) {
+  if (!providerExecutionAuthorized(DELHIVERY_LABEL_EXECUTION_ENABLED, options)) {
     return { ok: false, code: "LABEL_EXECUTION_DISABLED", providerRequest: false, labelAvailable: false, pdf: null, mock: false };
   }
   return withOfficialLabelSequence(prerequisites.awb, () => executeProviderPdfLabel(prerequisites, mapped, options));
@@ -424,7 +437,7 @@ export async function requestProviderLabel(shipment, options = {}) {
   const prerequisites = evaluateLabelPrerequisites(shipment, options);
   if (!prerequisites.ok) return { ...prerequisites, providerRequest: false, mock: false };
   if (prerequisites.mock) return { ok: false, code: "MOCK_LABEL_ONLY", providerRequest: false, mock: true, labelAvailable: true };
-  if (DELHIVERY_LABEL_EXECUTION_ENABLED !== true && options.injectedTestExecution !== true) {
+  if (!providerExecutionAuthorized(DELHIVERY_LABEL_EXECUTION_ENABLED, options)) {
     return { ok: false, code: "LABEL_EXECUTION_DISABLED", providerRequest: false, labelAvailable: false };
   }
   if (typeof options.fetchImpl !== "function" || options.fetchImpl === globalThis.fetch) {
@@ -628,7 +641,7 @@ export function interpretProviderTracking(body, awb, previous = null) {
 export async function requestProviderTracking(shipment, options = {}) {
   const prerequisites = evaluateTrackingPrerequisites(shipment, options);
   if (!prerequisites.ok) return { ...prerequisites, providerRequest: false, trackingAvailable: false };
-  if (DELHIVERY_TRACKING_EXECUTION_ENABLED !== true && options.injectedTestExecution !== true) {
+  if (!providerExecutionAuthorized(DELHIVERY_TRACKING_EXECUTION_ENABLED, options)) {
     return { ok: false, code: "TRACKING_EXECUTION_DISABLED", providerRequest: false, trackingAvailable: false };
   }
   let trackingFetch = options.fetchImpl;
