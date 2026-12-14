@@ -168,3 +168,97 @@ test("bulk assignment preview does not write and confirm assigns only fit-gated 
   assert.equal(writes[0].productId, 11);
   assert.equal(writes[0].packagingId, "BOX-S");
 });
+
+test("stored breadth measurements classify as complete and keep variant fallback", () => {
+  const products = [
+    { id: 98, name: "Box 98", status: "Active", weight: 70, weight_unit: "g", dimensions: { length: 21, breadth: 10, height: 4, unit: "cm" } },
+    { id: 99, name: "Box 99", status: "Active", weight: 5, weight_unit: "g", dimensions: { length: 3.3, breadth: 1, height: 1, unit: "cm" } },
+    { id: 100, name: "Box 100", status: "Active", weight: 5, weight_unit: "g", dimensions: JSON.stringify({ length: 7.5, breadth: 0.7, height: 0.7, unit: "cm" }) },
+  ];
+  for (const product of products) {
+    const measurement = resolveStoredScopeMeasurement(product, null);
+    assert.equal(measurement.ok, true, `product ${product.id} should parse`);
+    assert.equal(measurement.dimensionSource, "product");
+  }
+
+  const tooLong = itemFitsVerifiedPackaging(products[0].dimensions, VERIFIED_BOX);
+  assert.equal(tooLong.fits, false);
+  assert.equal(tooLong.reason, "physical_fit_failed");
+  const small = itemFitsVerifiedPackaging(products[1].dimensions, VERIFIED_BOX);
+  assert.equal(small.fits, true);
+  assert.ok(small.maxQuantity >= 1);
+
+  const inherited = resolveStoredScopeMeasurement(products[1], {
+    id: 501,
+    product_id: 99,
+    status: "Active",
+    weight: null,
+    dimensions: null,
+  });
+  assert.equal(inherited.ok, true);
+  assert.equal(inherited.dimensionSource, "product");
+  assert.equal(inherited.weightSource, "product");
+
+  const variantBreadth = resolveStoredScopeMeasurement(
+    { id: 104, name: "No product dims", status: "Active", weight: 20, weight_unit: "g", dimensions: null },
+    { id: 502, product_id: 104, status: "Active", weight: null, dimensions: { length: 4, breadth: 2, height: 1, unit: "cm" } }
+  );
+  assert.equal(variantBreadth.ok, true);
+  assert.equal(variantBreadth.dimensionSource, "variant");
+  assert.equal(variantBreadth.dimensions.widthCm, 2);
+
+  const conflictFailsClosed = resolveStoredScopeMeasurement(products[1], {
+    id: 503,
+    product_id: 99,
+    status: "Active",
+    weight: 5,
+    weight_unit: "g",
+    dimensions: { length: 3.3, width: 2, breadth: 9, height: 1, unit: "cm" },
+  });
+  assert.equal(conflictFailsClosed.ok, false);
+  assert.deepEqual(conflictFailsClosed.missing, ["dimensions_conflict"]);
+  assert.equal(conflictFailsClosed.dimensions, null);
+  assert.equal(conflictFailsClosed.dimensionSource, null);
+
+  const invalidFailsClosed = resolveStoredScopeMeasurement(products[1], {
+    id: 504,
+    product_id: 99,
+    status: "Active",
+    weight: 5,
+    weight_unit: "g",
+    dimensions: { length: 3.3, width: 0, height: 1, unit: "cm" },
+  });
+  assert.equal(invalidFailsClosed.ok, false);
+  assert.deepEqual(invalidFailsClosed.missing, ["dimensions_invalid"]);
+  assert.equal(invalidFailsClosed.dimensionSource, null);
+
+  const guarded = buildPackagingReadinessReport({
+    products: [products[1]],
+    variants: [{
+      id: 503,
+      product_id: 99,
+      sku: "CONFLICT",
+      status: "Active",
+      weight: 5,
+      weight_unit: "g",
+      dimensions: { length: 3.3, width: 2, breadth: 9, height: 1, unit: "cm" },
+    }],
+    packaging: [VERIFIED_BOX],
+    assignments: [],
+  });
+  assert.equal(guarded.missingMeasurements.length, 1);
+  assert.equal(guarded.missingMeasurements[0].variantId, 503);
+  assert.deepEqual(guarded.missingMeasurements[0].missing, ["dimensions_conflict"]);
+  assert.equal(guarded.bulkEligible.length, 0);
+  assert.equal(itemFitsVerifiedPackaging(conflictFailsClosed.dimensions, VERIFIED_BOX).fits, false);
+
+  const report = buildPackagingReadinessReport({
+    products,
+    variants: [],
+    packaging: [VERIFIED_BOX],
+    assignments: [],
+  });
+  assert.deepEqual(report.missingMeasurements.map((row) => row.productId), []);
+  assert.deepEqual(report.missingAssignments.map((row) => row.productId), [98, 99, 100]);
+  assert.deepEqual(report.bulkEligible.map((row) => row.productId), [99, 100]);
+});

@@ -4,7 +4,7 @@
  * Never invents weights, dimensions, or default assignments.
  */
 
-import { parseCatalogDimensions } from "./checkout-parcel.js";
+import { catalogDimensionsAreAbsent, parseCatalogDimensions } from "./checkout-parcel.js";
 import { packagingAllowsCheckoutQuote } from "./packaging-master.js";
 import { dimensionToCentimetres, weightToGrams } from "./shipping-weight.js";
 
@@ -112,10 +112,14 @@ export function resolveStoredScopeMeasurement(product = {}, variant = null) {
     : clean(product.weight_unit || product.weightUnit || "g") || "g";
   const grams = weight ? weightToGrams(weight, weightUnit) : null;
 
-  const variantDimensions = variant ? parseCatalogDimensions(variant.dimensions) : { ok: false, reason: "dimensions_missing" };
   const productDimensions = parseCatalogDimensions(product.dimensions);
-  const dimensions = variantDimensions.ok ? variantDimensions : productDimensions;
-  const dimensionSource = variantDimensions.ok ? "variant" : productDimensions.ok ? "product" : null;
+  const variantPresent = Boolean(variant) && !catalogDimensionsAreAbsent(variant.dimensions);
+  const variantDimensions = variantPresent ? parseCatalogDimensions(variant.dimensions) : null;
+  // Absent variant measurements inherit the product. A stored conflict or invalid value does not.
+  const dimensions = variantPresent ? variantDimensions : productDimensions;
+  const dimensionSource = variantPresent
+    ? (variantDimensions.ok ? "variant" : null)
+    : (productDimensions.ok ? "product" : null);
   const weightSource = variantWeight ? "variant" : productWeight ? "product" : null;
 
   const missing = [];

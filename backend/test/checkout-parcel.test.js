@@ -54,6 +54,147 @@ test("catalog dimensions parse mixed unit shapes", () => {
   assert.equal(parseCatalogDimensions({ length: 0, width: 10, height: 10, unit: "cm" }).ok, false);
 });
 
+test("catalog breadth is a width alias and conflicts are rejected", () => {
+  const production = [
+    { length: 21, breadth: 10, height: 4, unit: "cm", widthCm: 10, lengthCm: 21 },
+    { length: 3.3, breadth: 1, height: 1, unit: "cm", widthCm: 1, lengthCm: 3.3 },
+    { length: 7.5, breadth: 0.7, height: 0.7, unit: "cm", widthCm: 0.7, lengthCm: 7.5 },
+  ];
+  for (const sample of production) {
+    const parsed = parseCatalogDimensions(sample);
+    assert.equal(parsed.ok, true);
+    assert.equal(parsed.dimensions.width, sample.breadth);
+    assert.equal(parsed.dimensions.widthCm, sample.widthCm);
+    assert.equal(parsed.dimensions.lengthCm, sample.lengthCm);
+    const asJson = parseCatalogDimensions(JSON.stringify(sample));
+    assert.equal(asJson.ok, true);
+    assert.equal(asJson.dimensions.widthCm, sample.widthCm);
+  }
+
+  const breadthOnly = parseCatalogDimensions({ length: 12, Breadth: 8, height: 4, unit: "mm" });
+  assert.equal(breadthOnly.ok, true);
+  assert.equal(breadthOnly.dimensions.widthCm, 0.8);
+
+  const matching = parseCatalogDimensions({ length: 12, width: "8.0", breadth: 8, height: 4, unit: "cm" });
+  assert.equal(matching.ok, true);
+  assert.equal(matching.dimensions.width, 8);
+
+  const conflict = parseCatalogDimensions({ length: 12, width: 8, breadth: 9, height: 4, unit: "cm" });
+  assert.equal(conflict.ok, false);
+  assert.equal(conflict.reason, "dimensions_conflict");
+
+  const invalidWidth = parseCatalogDimensions({ length: 12, width: 0, breadth: 9, height: 4, unit: "cm" });
+  assert.equal(invalidWidth.ok, false);
+  assert.equal(invalidWidth.reason, "dimensions_conflict");
+
+  assert.equal(parseCatalogDimensions({ length: 12, width: -1, height: 4, unit: "cm" }).reason, "dimensions_invalid");
+  assert.equal(parseCatalogDimensions({ length: 12, breadth: -1, height: 4, unit: "cm" }).reason, "dimensions_invalid");
+  assert.equal(parseCatalogDimensions({ length: 12, height: 4, unit: "cm" }).reason, "dimensions_invalid");
+  assert.equal(parseCatalogDimensions("{").reason, "dimensions_missing");
+  assert.equal(parseCatalogDimensions({ length: 12, breadth: 8, height: 4, unit: "inch" }).reason, "dimensions_invalid");
+  for (const unit of ["cm", "mm", "m", "in"]) {
+    assert.equal(parseCatalogDimensions({ length: 1, breadth: 1, height: 1, unit }).ok, true);
+  }
+});
+
+test("checkout accepts stored breadth measurements and still rejects unverified packaging", () => {
+  const parcel = buildCheckoutParcelFromCatalog({
+    items: [{
+      productId: 98,
+      quantity: 1,
+      weight: 70,
+      weightUnit: "g",
+      dimensions: { length: 21, breadth: 10, height: 4, unit: "cm" },
+    }],
+    packagingId: "BOX-S",
+    packagingCatalog: CATALOG,
+    mode: "surface",
+    env: ENV,
+  });
+  assert.equal(parcel.ok, true);
+  assert.equal(parcel.lineMeasurements[0].dimensionsOk, true);
+  assert.equal(parcel.lineMeasurements[0].weightItem.catalogDimensions.widthCm, 10);
+
+  const unverified = buildCheckoutParcelFromCatalog({
+    items: [{
+      productId: 99,
+      quantity: 1,
+      weight: 5,
+      weightUnit: "g",
+      dimensions: { length: 3.3, breadth: 1, height: 1, unit: "cm" },
+    }],
+    packagingId: "BOX-S",
+    packagingCatalog: [{ ...VERIFIED_BOX, measurementStatus: "unverified" }],
+    mode: "surface",
+    env: ENV,
+  });
+  assert.equal(unverified.ok, false);
+  assert.equal(unverified.status, PENDING_MEASUREMENT);
+  assert.equal(unverified.chargeableWeightGrams, null);
+});
+
+test("conflicting variant dimensions do not inherit product measurements for checkout", () => {
+  const blocked = buildCheckoutParcelFromCatalog({
+    items: [{
+      productId: 99,
+      variantId: 503,
+      quantity: 1,
+      weight: 5,
+      weightUnit: "g",
+      dimensions: { length: 3.3, breadth: 1, height: 1, unit: "cm" },
+      variantDimensions: { length: 3.3, width: 2, breadth: 9, height: 1, unit: "cm" },
+    }],
+    packagingId: "BOX-S",
+    packagingCatalog: CATALOG,
+    mode: "surface",
+    env: ENV,
+  });
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.status, PENDING_MEASUREMENT);
+  assert.equal(blocked.reason, "dimensions_conflict");
+  assert.equal(blocked.chargeableWeightGrams, null);
+  assert.equal(blocked.lineMeasurements[0].dimensionsOk, false);
+  assert.equal(blocked.lineMeasurements[0].weightItem.catalogDimensions, null);
+
+  const invalidVariant = buildCheckoutParcelFromCatalog({
+    items: [{
+      productId: 99,
+      variantId: 504,
+      quantity: 1,
+      variantWeight: 5,
+      variantWeightUnit: "g",
+      dimensions: { length: 3.3, breadth: 1, height: 1, unit: "cm" },
+      variantDimensions: { length: 3.3, width: 0, height: 1, unit: "cm" },
+    }],
+    packagingId: "BOX-S",
+    packagingCatalog: CATALOG,
+    mode: "surface",
+    env: ENV,
+  });
+  assert.equal(invalidVariant.ok, false);
+  assert.equal(invalidVariant.reason, "dimensions_invalid");
+  assert.equal(invalidVariant.chargeableWeightGrams, null);
+
+  const inherited = buildCheckoutParcelFromCatalog({
+    items: [{
+      productId: 99,
+      variantId: 501,
+      quantity: 1,
+      weight: 5,
+      weightUnit: "g",
+      dimensions: { length: 3.3, breadth: 1, height: 1, unit: "cm" },
+      variantDimensions: null,
+    }],
+    packagingId: "BOX-S",
+    packagingCatalog: CATALOG,
+    mode: "surface",
+    env: ENV,
+  });
+  assert.equal(inherited.ok, true);
+  assert.equal(inherited.lineMeasurements[0].dimensionsOk, true);
+  assert.equal(inherited.lineMeasurements[0].weightItem.catalogDimensions.widthCm, 1);
+});
+
 test("single product aggregates quantity and packaging into chargeable weight", () => {
   const parcel = buildCheckoutParcelFromCatalog({
     items: [{ productId: 1, quantity: 2, weight: 100, weightUnit: "g", dimensions: { length: 5, width: 5, height: 5, unit: "cm" } }],

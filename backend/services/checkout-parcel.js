@@ -29,8 +29,31 @@ function parseJson(value, fallback = null) {
   }
 }
 
+const WIDTH_KEYS = ["width", "w", "Width", "W"];
+const BREADTH_KEYS = ["breadth", "Breadth"];
+
+function ownedAlias(source, keys) {
+  let present = false;
+  let value;
+  for (const key of keys) {
+    if (!Object.prototype.hasOwnProperty.call(source, key)) continue;
+    present = true;
+    if (value == null) value = source[key];
+  }
+  return { present, value };
+}
+
+function finiteMeasurement(value) {
+  if (value == null || String(value).trim() === "") return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
 /**
- * Accept catalog dimension shapes: {length,width,height,unit}, {l,w,h}, or nested size.
+ * Accept catalog dimension shapes: {length,width,height,unit}, {l,w,h},
+ * stored {length,breadth,height,unit}, or nested size.
+ * Breadth is the width alias used by the product importer.
+ * An explicit width is never replaced by a different breadth.
  */
 export function parseCatalogDimensions(raw) {
   const parsed = parseJson(raw, raw);
@@ -39,7 +62,16 @@ export function parseCatalogDimensions(raw) {
   }
   const source = parsed.size && typeof parsed.size === "object" ? parsed.size : parsed;
   const length = source.length ?? source.l ?? source.Length ?? source.L;
-  const width = source.width ?? source.w ?? source.Width ?? source.W;
+  const widthAlias = ownedAlias(source, WIDTH_KEYS);
+  const breadthAlias = ownedAlias(source, BREADTH_KEYS);
+  if (widthAlias.present && breadthAlias.present) {
+    const widthNumber = finiteMeasurement(widthAlias.value);
+    const breadthNumber = finiteMeasurement(breadthAlias.value);
+    if (widthNumber == null || breadthNumber == null || widthNumber !== breadthNumber) {
+      return { ok: false, reason: "dimensions_conflict", dimensions: null };
+    }
+  }
+  const width = widthAlias.present ? widthAlias.value : breadthAlias.value;
   const height = source.height ?? source.h ?? source.Height ?? source.H;
   const unit = clean(source.unit || source.dimensionUnit || source.u || "cm") || "cm";
   const lengthCm = dimensionToCentimetres(length, unit);
@@ -61,6 +93,21 @@ export function parseCatalogDimensions(raw) {
       heightCm,
     },
   };
+}
+
+/** Null, blank, and JSON null are absent. A stored object or malformed value is present. */
+export function catalogDimensionsAreAbsent(raw) {
+  if (raw == null || raw === "") return true;
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.toLowerCase() === "null") return true;
+    try {
+      return JSON.parse(trimmed) == null;
+    } catch {
+      return false;
+    }
+  }
+  return false;
 }
 
 export function resolveLineCatalogMeasurement(line = {}) {
@@ -87,20 +134,28 @@ export function resolveLineCatalogMeasurement(line = {}) {
   const grams = weightToGrams(weight, weightUnit);
   if (!grams) errors.push("weight_missing_or_invalid");
 
-  const dimSource =
-    (hasVariantWeight || line.variantId || line.variant_id
-      ? line.variantDimensions ?? line.variant_dimensions ?? line.dimensions
-      : line.dimensions ?? line.productDimensions ?? line.product_dimensions) ??
-    line.dimensions;
+  const hasVariantScope = Boolean(hasVariantWeight || line.variantId || line.variant_id);
+  const variantRaw = Object.prototype.hasOwnProperty.call(line, "variantDimensions")
+    ? line.variantDimensions
+    : line.variant_dimensions;
+  const variantPresent = hasVariantScope && !catalogDimensionsAreAbsent(variantRaw);
+  const productRaw = line.dimensions ?? line.productDimensions ?? line.product_dimensions;
+  const dimSource = variantPresent ? variantRaw : productRaw;
   const dims = parseCatalogDimensions(dimSource);
-  // Item dimensions are informational for multi-item; outer pack dims come from packaging.
-  // Still record per-line completeness for diagnostics.
+  // Present variant conflicts and invalid measurements must not inherit product dimensions.
+  // Absent variant measurements may inherit. Product-only missing dimensions stay informational.
   if (!dims.ok) errors.push(dims.reason || "dimensions_missing");
+  const dimensionBlock = variantPresent && !dims.ok
+    ? (dims.reason || "dimensions_invalid")
+    : dims.reason === "dimensions_conflict"
+      ? "dimensions_conflict"
+      : null;
 
   return {
-    ok: errors.length === 0 || (grams && quantity >= 1), // weight+qty required; item dims optional for outer pack path
+    ok: dimensionBlock ? false : errors.length === 0 || (grams && quantity >= 1),
     weightOk: Boolean(grams) && quantity >= 1,
     dimensionsOk: dims.ok,
+    dimensionBlock,
     errors,
     weightItem: {
       productId: Number(line.productId || line.product_id) || 0,
@@ -232,6 +287,23 @@ export function buildCheckoutParcelFromCatalog({
       status: PENDING_MEASUREMENT,
       reason: "catalog_weight_incomplete",
       errors: [...new Set(weightErrors)],
+      shippingStatus: PENDING_MEASUREMENT,
+      weightItems: measured.map((row) => row.weightItem),
+      parcel: null,
+      chargeableWeightGrams: null,
+      actualWeightGrams: null,
+      volumetricWeightGrams: null,
+      lineMeasurements: measured,
+    };
+  }
+
+  const dimensionErrors = [...new Set(measured.map((row) => row.dimensionBlock).filter(Boolean))];
+  if (dimensionErrors.length) {
+    return {
+      ok: false,
+      status: PENDING_MEASUREMENT,
+      reason: dimensionErrors[0],
+      errors: dimensionErrors,
       shippingStatus: PENDING_MEASUREMENT,
       weightItems: measured.map((row) => row.weightItem),
       parcel: null,
