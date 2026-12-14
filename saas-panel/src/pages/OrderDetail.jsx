@@ -45,6 +45,11 @@ function OrderDetail() {
   const [authorizedBookingOrderNumber, setAuthorizedBookingOrderNumber] = useState("");
   const [labelExecutionEnabled, setLabelExecutionEnabled] = useState(false);
   const [trackingExecutionEnabled, setTrackingExecutionEnabled] = useState(false);
+  const [mockControlsVisible, setMockControlsVisible] = useState(false);
+
+  useEffect(() => {
+    setBookingPreview(null);
+  }, [shippingMode, packing.packedWeightGrams, packing.lengthCm, packing.widthCm, packing.heightCm, order?.zip_code, order?.payment_method, order?.payment_status, order?.cod_due, order?.shipping_fee]);
 
   useEffect(() => {
     let cancelled = false;
@@ -86,6 +91,7 @@ function OrderDetail() {
                 setAuthorizedBookingOrderNumber(String(deliveryStatus?.authorizedBookingOrderNumber || ""));
                 setLabelExecutionEnabled(deliveryStatus?.labelExecutionEnabled === true);
                 setTrackingExecutionEnabled(deliveryStatus?.trackingExecutionEnabled === true);
+                setMockControlsVisible(deliveryStatus?.mockControlsVisible === true);
               }
             } catch {
               if (!cancelled) setLabelExecutionEnabled(false);
@@ -384,7 +390,7 @@ function OrderDetail() {
 
           <section className="rounded-xl bg-white p-5 shadow">
             <h2 className="text-lg font-semibold">Delivery workflow</h2>
-            <p className="mt-1 text-xs text-gray-500">Save packing, review shipping, book a mock shipment, then open the TEST ONLY label and tracking. Real provider booking, labels, and tracking stay disabled.</p>
+            <p className="mt-1 text-xs text-gray-500">Save packing, review serviceability and shipping charges, book the shipment, generate the AWB, print the shipping label, then track the shipment. Real booking is currently restricted to order number {authorizedBookingOrderNumber || "106"}.</p>
             <div className="mt-3 space-y-2 text-sm">
               <Detail label="Payment" value={order.payment_method || "-"} />
               <Detail label="Payment status" value={order.payment_status || "Pending"} />
@@ -407,15 +413,19 @@ function OrderDetail() {
                 setDeliveryBusy("preview");
                 try {
                   const preview = await previewDelhiveryBooking(order.order_number, { parcel: "1", mode: shippingMode, weightGrams: packing.packedWeightGrams, lengthCm: packing.lengthCm, widthCm: packing.widthCm, heightCm: packing.heightCm });
-                  setBookingPreview(preview);
-                  setDeliveryState(preview.eligible ? "Shipping review complete. Booking is not confirmed." : (preview.message || "Shipping review blocked booking."));
+                  setBookingPreview({
+                    ...preview,
+                    reviewFingerprint: [order.order_number, order.zip_code, order.payment_method, order.payment_status, order.cod_due, order.shipping_fee, shippingMode, packing.packedWeightGrams, packing.lengthCm, packing.widthCm, packing.heightCm].join("|"),
+                  });
+                  setDeliveryState(preview.reviewComplete ? "Shipping review complete. Booking is not confirmed." : (preview.reviewMessage || preview.reviewError || "Shipping review failed."));
                 } catch (error) {
+                  setBookingPreview(null);
                   setDeliveryState(error.message || "Shipping review failed.");
                 } finally {
                   setDeliveryBusy("");
                 }
               }}>Review shipping charges</button>
-              <button type="button" disabled={Boolean(deliveryBusy) || packingFrozen} className="rounded bg-black px-3 py-2 text-sm text-white disabled:opacity-50" onClick={async () => {
+              {mockControlsVisible ? <button type="button" disabled={Boolean(deliveryBusy) || packingFrozen} className="rounded bg-black px-3 py-2 text-sm text-white disabled:opacity-50" onClick={async () => {
                 setDeliveryBusy("book");
                 try {
                   const booked = await bookMockDelhiveryShipment(order.order_number, shippingMode);
@@ -432,7 +442,7 @@ function OrderDetail() {
                 } finally {
                   setDeliveryBusy("");
                 }
-              }}>Book mock shipment</button>
+              }}>Book mock shipment</button> : null}
               <button type="button" title={String(order.order_number) === authorizedBookingOrderNumber ? "Books only the one authorized production order." : "This order is not the authorized production booking."} disabled={Boolean(deliveryBusy) || bookingExecutionEnabled !== true || String(order.order_number) !== authorizedBookingOrderNumber || !shippingMode} className="rounded border px-3 py-2 text-sm disabled:opacity-50" onClick={async () => {
                 setDeliveryBusy("live-book");
                 try {
@@ -451,7 +461,7 @@ function OrderDetail() {
                   setDeliveryBusy("");
                 }
               }}>Book shipment</button>
-              <button type="button" disabled={Boolean(deliveryBusy) || !String(shipment?.awbNumber || "").startsWith("MOCK-")} className="rounded border px-3 py-2 text-sm disabled:opacity-50" onClick={async () => {
+              {mockControlsVisible ? <button type="button" disabled={Boolean(deliveryBusy) || !String(shipment?.awbNumber || "").startsWith("MOCK-")} className="rounded border px-3 py-2 text-sm disabled:opacity-50" onClick={async () => {
                 setDeliveryBusy("label");
                 try {
                   const label = await downloadDelhiveryLabel(shipment.id);
@@ -465,7 +475,7 @@ function OrderDetail() {
                 } finally {
                   setDeliveryBusy("");
                 }
-              }}>Open TEST ONLY label</button>
+              }}>Open TEST ONLY label</button> : null}
               <button type="button" disabled={Boolean(deliveryBusy) || labelExecutionEnabled !== true || shipment?.bookingStatus !== "booked" || String(shipment?.awbNumber || "").startsWith("MOCK-") || !shipment?.id} className="rounded border px-3 py-2 text-sm disabled:opacity-50" onClick={async () => {
                 setDeliveryBusy("official-download");
                 try {
@@ -523,7 +533,30 @@ function OrderDetail() {
                 }
               }}>View stored tracking</button>
             </div>
-            {bookingPreview ? <p className="mt-2 text-xs">Review: {bookingPreview.paymentMethod || order.payment_method}. COD {bookingPreview.codAmount ?? order.cod_due}. Eligible {bookingPreview.eligible ? "yes" : "no"}.</p> : null}
+            {bookingPreview ? (
+              <div className="mt-3 space-y-1 text-xs">
+                <p>Shipping review</p>
+                <p>Origin PIN {bookingPreview.originPin || "Unavailable"}</p>
+                <p>Destination PIN {bookingPreview.destinationPin || "Unavailable"}</p>
+                <p>PIN serviceability {bookingPreview.serviceability || "Unavailable"}</p>
+                <p>Payment eligibility {bookingPreview.paymentMode === "cod" ? (bookingPreview.codEligible ? "COD eligible" : "COD not eligible") : (bookingPreview.prepaidEligible ? "Prepaid eligible" : "Prepaid not eligible")}</p>
+                <p>Shipping mode {bookingPreview.shippingMode || "Unavailable"}</p>
+                <p>Actual packed weight {bookingPreview.actualPackedWeightGrams ?? "Unavailable"} g</p>
+                <p>Volumetric weight {bookingPreview.volumetricWeightGrams ?? "Unavailable"} g</p>
+                <p>Chargeable weight {bookingPreview.chargeableWeightGrams ?? "Unavailable"} g</p>
+                <p>Estimated Delhivery courier charge {typeof bookingPreview.estimatedCourierCharge === "number" ? `INR ${bookingPreview.estimatedCourierCharge}` : "Unavailable"}</p>
+                <p>GST {typeof bookingPreview.gst === "number" ? `INR ${bookingPreview.gst}` : "Unavailable"}</p>
+                <p>Customer shipping collected {typeof bookingPreview.customerShippingCollected === "number" ? `INR ${bookingPreview.customerShippingCollected}` : "Unavailable"}</p>
+                <p>Estimated Golden Creation shipping expense {typeof bookingPreview.estimatedShippingExpense === "number" ? `INR ${bookingPreview.estimatedShippingExpense}` : "Unavailable"}</p>
+                <p>Final billed courier expense Unavailable</p>
+                <p>Quote time {bookingPreview.quotedAt || "Unavailable"}</p>
+                <p>Booking readiness {bookingPreview.bookingReadiness || "blocked"}</p>
+                {(bookingPreview.blockingReasons || []).map((reason) => <p key={reason}>{reason}</p>)}
+                {bookingPreview.reviewError ? <p>{bookingPreview.reviewError}</p> : null}
+                <p>This estimated courier charge is separate from the final billed courier expense. Booking is not authorized.</p>
+              </div>
+            ) : null}
+            {String(order.order_number) === authorizedBookingOrderNumber ? null : <p className="mt-2 text-xs">Book shipment is unavailable for this order. Real booking is restricted to order number {authorizedBookingOrderNumber || "106"}.</p>}
             {shipment ? <p className="mt-2 text-xs">Shipment {shipment.bookingStatus || "unavailable"}. AWB {shipment.awbNumber || "none"}. {String(shipment.awbNumber || "").startsWith("MOCK-") ? "TEST ONLY mock shipment." : "Stored shipment."} {shipment.bookingStatus === "reconciliation_required" ? "Reconciliation is required." : ""}</p> : null}
             {trackingView ? <p className="mt-2 text-xs">Tracking {trackingView.displayStatus || trackingView.currentStatus || "Unavailable"}. Updated {trackingView.lastUpdate || "Unavailable"}.</p> : null}
             {officialLabelReason ? <p className="mt-2 text-xs text-amber-800">{officialLabelReason}</p> : null}

@@ -227,6 +227,54 @@ export async function quoteDelhiveryShipping(input, { env = process.env, fetchIm
   }
 }
 
+/**
+ * Chargeable weight for one saved carton. The stored weight is already the
+ * packed weight, so it is not added to a second packaging allowance.
+ * Volumetric grams use the same divisor rule as calculateParcelWeight.
+ */
+export function packedCartonChargeableWeight({ weightGrams, lengthCm, widthCm, heightCm, divisor } = {}) {
+  const actual = Math.round(Number(weightGrams) * 1000) / 1000;
+  const length = Number(lengthCm);
+  const width = Number(widthCm);
+  const height = Number(heightCm);
+  const divisorValue = Number(divisor);
+  if (!(actual > 0) || !(length > 0) || !(width > 0) || !(height > 0) || !(divisorValue > 0)) {
+    return {
+      ok: false,
+      code: "DELHIVERY_WEIGHT_INVALID",
+      actualWeightGrams: null,
+      volumetricWeightGrams: null,
+      chargeableWeightGrams: null,
+    };
+  }
+  const volumetric = Math.round(((length * width * height) / divisorValue) * 1000 * 1000) / 1000;
+  return {
+    ok: true,
+    code: "",
+    actualWeightGrams: actual,
+    volumetricWeightGrams: volumetric,
+    chargeableWeightGrams: Math.max(actual, volumetric),
+  };
+}
+
+export function shippingQuoteMatches(quote, expected = {}) {
+  if (!quote || quote.ok !== true) {
+    return { ok: false, code: quote?.errorCode || "DELHIVERY_QUOTE_FAILED" };
+  }
+  if (quote.authorizesShipment === true) {
+    return { ok: false, code: "QUOTE_AUTHORIZATION_REJECTED" };
+  }
+  if (clean(quote.mode) !== clean(expected.mode)) return { ok: false, code: "QUOTE_MODE_MISMATCH" };
+  if (clean(quote.originPin) !== clean(expected.originPin)) return { ok: false, code: "QUOTE_ORIGIN_MISMATCH" };
+  if (clean(quote.destinationPin) !== clean(expected.destinationPin)) return { ok: false, code: "QUOTE_DESTINATION_MISMATCH" };
+  if (clean(quote.paymentMode) !== clean(expected.paymentMode)) return { ok: false, code: "QUOTE_PAYMENT_MISMATCH" };
+  if (Number(quote.requestedChargeableWeightGrams) !== Number(expected.chargeableWeightGrams)) {
+    return { ok: false, code: "QUOTE_WEIGHT_MISMATCH" };
+  }
+  if (typeof quote.totalAmount !== "number") return { ok: false, code: "DELHIVERY_AMOUNT_INVALID" };
+  return { ok: true, code: "" };
+}
+
 export async function quoteDelhiveryParcels(parcels, options) {
   const quotes = [];
   for (const parcel of parcels) quotes.push(await quoteDelhiveryShipping(parcel, options));

@@ -37,6 +37,8 @@ import {
   registeredPickupFacilityMatches,
 } from "./delhivery-serviceability.js";
 import { SERVICEABILITY_MAX_AGE_MS, shipmentEligibility } from "./shipment-eligibility.js";
+import { packedCartonChargeableWeight, quoteDelhiveryShipping, shippingQuoteMatches } from "./delhivery-shipping-cost.js";
+import { readVolumetricDivisor } from "./shipping-weight.js";
 import { assertSavedManualPacking } from "./order-packing.js";
 import https from "node:https";
 
@@ -2170,6 +2172,83 @@ export async function runAdminDelhiveryBooking(request = {}, deps = {}) {
           changesOrder: false,
           category: "BLOCKED",
           reservationCreated: false,
+        },
+        counters,
+      };
+    }
+    const quoteEnv = deps.providerEnv || request.env || {};
+    const quoteDivisor = readVolumetricDivisor(quoteEnv, shippingMode);
+    const quoteWeight = packedCartonChargeableWeight({
+      weightGrams: packing?.packed_weight_grams,
+      lengthCm: packing?.length_cm,
+      widthCm: packing?.width_cm,
+      heightCm: packing?.height_cm,
+      divisor: quoteDivisor.ok ? quoteDivisor.divisor : null,
+    });
+    const quoteFetch = deps.providerTransport;
+    if (!quoteDivisor.ok || !quoteWeight.ok || typeof quoteFetch !== "function" || quoteFetch === globalThis.fetch) {
+      return {
+        httpStatus: 422,
+        body: {
+          message: "A shipping quote could not be prepared from the saved parcel.",
+          code: !quoteDivisor.ok ? quoteDivisor.code : !quoteWeight.ok ? quoteWeight.code : "QUOTE_TRANSPORT_REQUIRED",
+          providerRequest: false,
+          changesOrder: false,
+          category: "BLOCKED",
+          mock: false,
+          reservationCreated: false,
+          bookingAuthorized: false,
+        },
+        counters,
+      };
+    }
+    const quoted = typeof deps.quoteLiveShipping === "function"
+      ? await deps.quoteLiveShipping({
+        mode: shippingMode,
+        paymentMode: eligibility.paymentMode,
+        codDue: eligibility.codAmount,
+        originPin: config.originPin,
+        destinationPin: order.zip_code || order.zipCode || order.pin,
+        chargeableWeightGrams: quoteWeight.chargeableWeightGrams,
+      })
+      : await quoteDelhiveryShipping({
+        mode: shippingMode,
+        shipmentType: "forward",
+        paymentMode: eligibility.paymentMode,
+        codDue: eligibility.codAmount,
+        destinationPin: order.zip_code || order.zipCode || order.pin,
+        destinationState: order.state,
+        customerShippingCharge: order.shipping_fee,
+        chargeableWeightGrams: quoteWeight.chargeableWeightGrams,
+        parcel: {
+          packedDimensions: {
+            length: packing?.length_cm,
+            width: packing?.width_cm,
+            height: packing?.height_cm,
+            unit: "cm",
+          },
+        },
+      }, { env: quoteEnv, fetchImpl: quoteFetch });
+    const quoteMatch = shippingQuoteMatches(quoted, {
+      mode: shippingMode,
+      originPin: config.originPin,
+      destinationPin: order.zip_code || order.zipCode || order.pin,
+      paymentMode: eligibility.paymentMode,
+      chargeableWeightGrams: quoteWeight.chargeableWeightGrams,
+    });
+    if (!quoteMatch.ok) {
+      return {
+        httpStatus: 422,
+        body: {
+          message: "The shipping quote does not match this parcel, so booking was not started.",
+          code: quoteMatch.code,
+          providerRequest: false,
+          changesOrder: false,
+          category: "BLOCKED",
+          mock: false,
+          reservationCreated: false,
+          bookingAuthorized: false,
+          estimatedCourierCharge: null,
         },
         counters,
       };

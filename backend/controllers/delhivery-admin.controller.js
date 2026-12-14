@@ -1,7 +1,7 @@
 import db from "../config/db.js";
 import { approvedDelhiveryUrl, DELHIVERY_PRODUCTION_ORIGIN, DELHIVERY_STAGING_ORIGIN, describeDelhiveryConfig, readDelhiveryConfig } from "../services/delhivery-client.js";
 import { checkDelhiveryServiceability, clearDelhiveryServiceabilityCache, registeredPickupFacilityMatches } from "../services/delhivery-serviceability.js";
-import { quoteDelhiveryShipping } from "../services/delhivery-shipping-cost.js";
+import { packedCartonChargeableWeight, quoteDelhiveryShipping, shippingQuoteMatches } from "../services/delhivery-shipping-cost.js";
 import { calculateParcelWeight, readVolumetricDivisor } from "../services/shipping-weight.js";
 import { auditCsv, buildAuditRows, filterAuditRows } from "../services/shipping-data-audit.js";
 import { shipmentEligibility } from "../services/shipment-eligibility.js";
@@ -135,6 +135,8 @@ function safeStatus(env = process.env) {
     cancellationExecutionEnabled: DELHIVERY_CANCELLATION_EXECUTION_ENABLED === true,
     documentedPinServiceabilitySeparated: true,
     productionBookingClosed: DELHIVERY_LIVE_BOOKING_ENABLED !== true && DELHIVERY_PRODUCTION_PILOT_ENABLED !== true,
+    mockControlsVisible: String(env.NODE_ENV || "").trim().toLowerCase() !== "production"
+      && String(env.DELHIVERY_ENV || "").trim().toLowerCase() !== "production",
     adminWorkflow: describeAdminShipmentWorkflow(),
     estimate: false,
     futureModules: FUTURE_MODULES.map((name) => ({ name, status: "pending" })),
@@ -1845,6 +1847,7 @@ export function createDelhiveryAdminHandlers({
   labelLookup,
   labelConnectImpl,
   labelTimeoutMs,
+  serviceabilityNow,
 } = {}) {
   return {
     status(req, res) {
@@ -1893,7 +1896,7 @@ export function createDelhiveryAdminHandlers({
       const orderNumber = String(req.query.orderNumber || "").trim();
       const orders = await query(
         `SELECT id, order_number, customer_name, customer_phone, customer_email, street_address, city, state, zip_code,
-                payment_method, payment_status, amount_paid, cod_due, order_status, delivery_method
+                payment_method, payment_status, amount_paid, cod_due, shipping_fee, order_status, delivery_method
            FROM orders WHERE order_number = ? LIMIT 1`,
         [orderNumber]
       );
@@ -1915,7 +1918,7 @@ export function createDelhiveryAdminHandlers({
         };
       } else {
         try {
-          const checked = await checkDelhiveryServiceability(order.zip_code, { env, fetchImpl });
+          const checked = await checkDelhiveryServiceability(order.zip_code, { env, fetchImpl, fresh: true, now: serviceabilityNow });
           const row = checked.results?.[0];
           if (row && row.ok !== false && !row.errorCode) {
             const pinDecision = evaluateDocumentedPinServiceability(row, {
@@ -1925,6 +1928,7 @@ export function createDelhiveryAdminHandlers({
             serviceability = {
               ok: true,
               checkedAt: row.checkedAt,
+              destinationPin: String(row.pin || order.zip_code || "").trim(),
               prepaid: row.prepaid === true,
               cod: row.cod === true,
               embargo: row.embargo === true,
@@ -1955,14 +1959,27 @@ export function createDelhiveryAdminHandlers({
         if (error?.code === "ER_NO_SUCH_TABLE") return [];
         throw error;
       });
+      const packingRows = await query(
+        "SELECT packed_weight_grams, length_cm, width_cm, height_cm FROM delhivery_shipments WHERE order_id = ? AND booking_status = 'packing_saved' ORDER BY id DESC LIMIT 1",
+        [order.id]
+      ).catch((error) => {
+        if (error?.code === "ER_NO_SUCH_TABLE") return [];
+        throw error;
+      });
+      const savedPacking = packingRows[0] || null;
+      const requestedMode = String(req.query.mode || "").trim().toLowerCase();
       const parcel = {
         reference: String(req.query.parcel || "1"),
-        shippingMode: String(req.query.mode || ""),
-        weightGrams: req.query.weightGrams,
-        lengthCm: req.query.lengthCm,
-        widthCm: req.query.widthCm,
-        heightCm: req.query.heightCm,
+        shippingMode: requestedMode,
+        weightGrams: savedPacking?.packed_weight_grams ?? null,
+        lengthCm: savedPacking?.length_cm ?? null,
+        widthCm: savedPacking?.width_cm ?? null,
+        heightCm: savedPacking?.height_cm ?? null,
       };
+      const packingChanged = savedPacking && ["weightGrams", "lengthCm", "widthCm", "heightCm"].some((key) => {
+        const requested = req.query[key];
+        return requested != null && requested !== "" && Number(requested) !== Number(parcel[key]);
+      });
       const decision = shipmentEligibility({
         order,
         parcel,
@@ -1973,7 +1990,70 @@ export function createDelhiveryAdminHandlers({
         bookings,
         attempts,
         requestedCodAmount: req.query.codAmount,
+        nowMs: Date.now(),
       });
+      const config = readDelhiveryConfig(env);
+      const divisor = readVolumetricDivisor(env, parcel.shippingMode);
+      const weight = packedCartonChargeableWeight({
+        weightGrams: parcel.weightGrams,
+        lengthCm: parcel.lengthCm,
+        widthCm: parcel.widthCm,
+        heightCm: parcel.heightCm,
+        divisor: divisor.ok ? divisor.divisor : null,
+      });
+      const destinationPin = String(order.zip_code || "").trim();
+      const liveServiceability = providerDisabled !== true
+        && serviceability.mock !== true
+        && serviceability.ok === true
+        && serviceability.documentedPinServiceable === true
+        && String(serviceability.destinationPin || "") === destinationPin;
+      let quote = null;
+      let reviewError = "";
+      if (packingChanged) {
+        reviewError = "PACKING_CHANGED";
+      } else if (!decision.eligible) {
+        reviewError = decision.blocks[0]?.code || "REVIEW_BLOCKED";
+      } else if (!liveServiceability) {
+        reviewError = "SERVICEABILITY_UNAVAILABLE";
+      } else if (!divisor.ok) {
+        reviewError = divisor.code;
+      } else if (!weight.ok) {
+        reviewError = weight.code;
+      } else if (typeof fetchImpl === "function" && fetchImpl === globalThis.fetch) {
+        reviewError = "QUOTE_TRANSPORT_REQUIRED";
+      } else {
+        quote = await quoteDelhiveryShipping({
+          mode: parcel.shippingMode,
+          shipmentType: "forward",
+          paymentMode: decision.paymentMode,
+          codDue: decision.codAmount,
+          destinationPin,
+          destinationState: order.state,
+          customerShippingCharge: order.shipping_fee,
+          chargeableWeightGrams: weight.chargeableWeightGrams,
+          parcel: {
+            packedDimensions: {
+              length: parcel.lengthCm,
+              width: parcel.widthCm,
+              height: parcel.heightCm,
+              unit: "cm",
+            },
+          },
+        }, { env, fetchImpl });
+        const matched = shippingQuoteMatches(quote, {
+          mode: parcel.shippingMode,
+          originPin: config.originPin,
+          destinationPin,
+          paymentMode: decision.paymentMode,
+          chargeableWeightGrams: weight.chargeableWeightGrams,
+        });
+        if (!matched.ok) reviewError = matched.code;
+      }
+      const reviewComplete = reviewError === "" && quote?.ok === true;
+      const gstAvailable = typeof quote?.gst === "number";
+      const collected = order.shipping_fee === null || order.shipping_fee === undefined || order.shipping_fee === ""
+        ? null
+        : Number(order.shipping_fee);
       res.json({
         orderNumber: order.order_number,
         customerName: order.customer_name,
@@ -1983,9 +2063,18 @@ export function createDelhiveryAdminHandlers({
         paymentMethod: order.payment_method,
         codAmount: decision.codAmount,
         parcel,
+        originPin: config.originPin || null,
+        destinationPin,
+        shippingMode: parcel.shippingMode || null,
+        actualPackedWeightGrams: weight.ok ? weight.actualWeightGrams : null,
+        volumetricWeightGrams: weight.ok ? weight.volumetricWeightGrams : null,
+        chargeableWeightGrams: weight.ok ? weight.chargeableWeightGrams : null,
+        volumetricDivisor: divisor.ok ? divisor.divisor : null,
         serviceability: serviceability.mock === true ? "TEST ONLY" : (serviceability.ok ? "Fresh" : "Unavailable"),
         documentedPinServiceable: serviceability.documentedPinServiceable === true,
         paymentModeSupported: serviceability.paymentModeSupported === true,
+        prepaidEligible: decision.paymentMode === "prepaid" && decision.eligible === true,
+        codEligible: decision.paymentMode === "cod" && decision.eligible === true,
         restrictionMetadataUnresolved: serviceability.restrictionMetadataUnresolved === true,
         covidZone: serviceability.covidZone || null,
         routeVerified: false,
@@ -1996,16 +2085,32 @@ export function createDelhiveryAdminHandlers({
           },
           providerDestinationServiceability: serviceability.mock === true ? "TEST ONLY" : (serviceability.documentedPinServiceable === true ? "documented" : "unresolved"),
           routeEligibility: "unverified",
-          shippingRateAvailability: "A shipping quote does not prove serviceability.",
+          shippingRateAvailability: reviewComplete
+            ? "Estimated courier charge only. This is not the final billed expense and does not verify a route."
+            : "A shipping quote does not prove serviceability.",
           covidZoneUnrestricted: false,
         },
         bookingAuthorized: false,
-        estimatedCourierCost: null,
-        estimate: false,
+        estimatedCourierCharge: reviewComplete ? quote.totalAmount : null,
+        estimatedCourierCost: reviewComplete ? quote.totalAmount : null,
+        gst: gstAvailable ? quote.gst : null,
+        gstState: quote?.gstState || "missing",
+        customerShippingCollected: Number.isFinite(collected) ? collected : null,
+        estimatedShippingExpense: reviewComplete && typeof quote.difference === "number" ? quote.difference : null,
+        quotedAt: reviewComplete ? quote.quotedAt : null,
+        reviewComplete,
+        reviewError,
+        reviewMessage: reviewComplete
+          ? "Shipping review complete. This estimate is not the final billed courier expense, and booking is not confirmed."
+          : (decision.blocks[0]?.message || reviewError || "Shipping review did not complete."),
+        bookingReadiness: reviewComplete ? "quote-ready" : "blocked",
+        blockingReasons: decision.blocks.map((item) => item.message),
+        estimate: reviewComplete,
         warnings: decision.blocks.map((item) => item.message),
         eligible: decision.eligible,
         bookingEnabled: false,
         changesOrder: false,
+        finalBilledExpense: null,
       });
     },
     async audit(req, res) {

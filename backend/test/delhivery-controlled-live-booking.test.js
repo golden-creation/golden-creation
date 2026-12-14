@@ -51,6 +51,7 @@ function productionEnv(overrides = {}) {
     DELHIVERY_ORIGIN_PIN: "122011",
     DELHIVERY_PICKUP_LOCATION: PICKUP,
     DELHIVERY_PRODUCTION_SURFACE_VOLUMETRIC_DIVISOR: "5000",
+    DELHIVERY_PRODUCTION_EXPRESS_VOLUMETRIC_DIVISOR: "5000",
     DELHIVERY_TIMEOUT_MS: "10000",
     ...overrides,
   };
@@ -197,7 +198,7 @@ function createReservationStore(seed = {}) {
 async function book(options = {}) {
   const store = options.store || createReservationStore(options.storeSeed);
   const posts = [];
-  const fetchImpl = options.fetchImpl || (async (url, init) => {
+  const bookingFetch = options.fetchImpl || (async (url, init) => {
     posts.push({ url: String(url), method: init?.method, redirect: init?.redirect });
     return {
       ok: true,
@@ -209,6 +210,18 @@ async function book(options = {}) {
       }),
     };
   });
+  const fetchImpl = async (url, init) => {
+    if (String(url).includes("/invoice/charges/")) {
+      if (options.failQuote) return { ok: false, status: 503, url: String(url), text: async () => "" };
+      return {
+        ok: true,
+        status: 200,
+        url: String(url),
+        text: async () => JSON.stringify([{ total_amount: 80, gross_amount: 80, zone: "D", status: "Delivered" }]),
+      };
+    }
+    return bookingFetch(url, init);
+  };
   let reserveCalls = 0;
   const result = await runAdminDelhiveryBooking({
     admin: options.admin === undefined ? admin() : options.admin,
@@ -241,7 +254,9 @@ async function book(options = {}) {
     authorizedBookingOrderNumber: options.authorizedOrderNumber === undefined ? ORDER_NUMBER : options.authorizedOrderNumber,
     readConfig: () => readDelhiveryConfig(options.configEnv || productionEnv()),
     providerEnv: options.providerEnv === undefined ? productionEnv() : options.providerEnv,
-    providerTransport: options.providerTransport === undefined ? fetchImpl : options.providerTransport,
+    providerTransport: options.providerTransport === undefined ? fetchImpl : async (url, init) => (
+      String(url).includes("/invoice/charges/") ? fetchImpl(url, init) : options.providerTransport(url, init)
+    ),
     loadOrder: async () => options.order === undefined ? orderRow(options.orderNumber || ORDER_NUMBER) : options.order,
     loadPacking: async () => options.packing === undefined ? savedPacking() : options.packing,
     loadBookings: async () => options.bookings || [],
@@ -975,4 +990,14 @@ test("successful AWB finalization accepts a dispatch_granted attempt", async () 
   assert.equal(finished.awbNumber, "123456789012");
   assert.equal(store.state.shipment.booking_status, "booked");
   assert.equal(store.state.attempt.attempt_status, "booked");
+});
+
+test("a failed shipping quote blocks controlled booking before reservation or a shipment post", async () => {
+  const { result, posts, reserveCalls } = await book({ failQuote: true });
+  assert.equal(result.httpStatus, 422);
+  assert.equal(result.body.code, "DELHIVERY_UNAVAILABLE");
+  assert.equal(result.body.reservationCreated, false);
+  assert.equal(result.body.bookingAuthorized, false);
+  assert.equal(posts.length, 0);
+  assert.equal(reserveCalls, 0);
 });
