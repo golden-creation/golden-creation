@@ -6,6 +6,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   activatePackagingMaster,
+  deactivatePackagingMaster,
   getPackagingMaster,
   listPackagingEligibility,
   listPackagingMaster,
@@ -121,13 +122,21 @@ function createInjectedMysql({ failAudit = false, failWrite = false } = {}) {
       return { affectedRows: 1 };
     }
     if (/UPDATE packaging_master/i.test(text)) {
-      const id = String(params[params.length - 2]).toUpperCase();
-      const expected = Number(params[params.length - 1]);
+      let id;
+      let expectedRowVersion;
+      if (/AND measurement_version = \?/i.test(text)) {
+        id = String(params[params.length - 3]).toUpperCase();
+        expectedRowVersion = Number(params[params.length - 2]);
+      } else {
+        id = String(params[params.length - 2]).toUpperCase();
+        expectedRowVersion = Number(params[params.length - 1]);
+      }
       const row = packaging.get(id);
-      if (!row || Number(row.row_version) !== expected) return { affectedRows: 0 };
+      if (!row || Number(row.row_version) !== expectedRowVersion) return { affectedRows: 0 };
       if (/measurement_status = 'verified'/i.test(text)) {
         row.measurement_status = "verified";
         row.verified_by = params[0];
+        row.verified_at = new Date().toISOString();
         row.updated_by = params[1];
       } else if (/measurement_status = 'unverified'/i.test(text) && /SET inner_length/i.test(text)) {
         Object.assign(row, {
@@ -590,6 +599,8 @@ test("safe HTTP status mapping hides SQL classes as 503", () => {
   assert.equal(packagingHttpStatus({ code: "PACKAGING_AUDIT_WRITE_FAILED" }), 503);
   assert.equal(packagingHttpStatus({ code: "PACKAGING_ROW_VERSION_CONFLICT" }), 409);
   assert.equal(packagingHttpStatus({ code: "PACKAGING_VERIFY_DENIED" }), 403);
+  assert.equal(packagingHttpStatus({ code: "PACKAGING_NOT_VERIFIED" }), 400);
+  assert.equal(packagingHttpStatus({ code: "PACKAGING_VERIFICATION_STALE" }), 409);
 });
 
 test("activate endpoint requires MySQL flag", async () => {
@@ -604,6 +615,186 @@ test("activate endpoint requires MySQL flag", async () => {
   );
   assert.equal(res.statusCode, 503);
   assert.equal(res.body.code, "PACKAGING_MYSQL_ADMIN_DISABLED");
+});
+
+const HTTP_DIMS = {
+  innerLength: 18,
+  innerWidth: 12,
+  innerHeight: 8,
+  outerLength: 20,
+  outerWidth: 15,
+  outerHeight: 10,
+  emptyWeight: 25,
+  dimensionUnit: "cm",
+  weightUnit: "g",
+};
+
+async function seedHttpVerifiedInactive(injected, packagingId = "BOX-HTTP-ACT") {
+  const env = { PACKAGING_MASTER_MYSQL_ADMIN_ENABLED: "1" };
+  await savePackagingMaster(
+    mockReq({ admin: MEASURER, body: { id: packagingId, name: "HTTP activate", ...HTTP_DIMS }, env }),
+    mockRes()
+  );
+  let row = injected.state.packaging.get(String(packagingId).toUpperCase());
+  await submitPackagingMeasurements(
+    mockReq({
+      admin: MEASURER,
+      params: { id: packagingId },
+      body: { expectedRowVersion: row.row_version, measurements: HTTP_DIMS },
+      env,
+    }),
+    mockRes()
+  );
+  row = injected.state.packaging.get(String(packagingId).toUpperCase());
+  const verifyRes = mockRes();
+  await verifyPackagingMeasurements(
+    mockReq({
+      admin: VERIFIER,
+      params: { id: packagingId },
+      body: {
+        expectedRowVersion: row.row_version,
+        expectedMeasurementVersion: row.measurement_version,
+      },
+      env,
+    }),
+    verifyRes
+  );
+  assert.equal(verifyRes.statusCode, 200);
+  return injected.state.packaging.get(String(packagingId).toUpperCase());
+}
+
+test("activate endpoint rejects unverified packaging with 400", async () => {
+  const injected = createInjectedMysql();
+  setPackagingMysqlAdminServicesForTests(injected);
+  const env = { PACKAGING_MASTER_MYSQL_ADMIN_ENABLED: "1" };
+  await savePackagingMaster(
+    mockReq({ admin: MEASURER, body: { id: "BOX-UNVER", name: "UV", ...HTTP_DIMS }, env }),
+    mockRes()
+  );
+  let row = injected.state.packaging.get("BOX-UNVER");
+  await submitPackagingMeasurements(
+    mockReq({
+      admin: MEASURER,
+      params: { id: "BOX-UNVER" },
+      body: { expectedRowVersion: row.row_version, measurements: HTTP_DIMS },
+      env,
+    }),
+    mockRes()
+  );
+  row = injected.state.packaging.get("BOX-UNVER");
+  const auditBefore = injected.state.audit.length;
+  const res = mockRes();
+  await activatePackagingMaster(
+    mockReq({
+      admin: MEASURER,
+      params: { id: "BOX-UNVER" },
+      body: {
+        expectedRowVersion: row.row_version,
+        expectedMeasurementVersion: row.measurement_version,
+      },
+      env,
+    }),
+    res
+  );
+  assert.equal(res.statusCode, 400);
+  assert.equal(res.body.code, "PACKAGING_NOT_VERIFIED");
+  assert.equal(injected.state.audit.length, auditBefore);
+  assert.equal(injected.state.packaging.get("BOX-UNVER").status, "inactive");
+});
+
+test("activate endpoint succeeds for verified packaging and blocks stale measurement version", async () => {
+  const injected = createInjectedMysql();
+  setPackagingMysqlAdminServicesForTests(injected);
+  const env = { PACKAGING_MASTER_MYSQL_ADMIN_ENABLED: "1" };
+  const row = await seedHttpVerifiedInactive(injected, "BOX-OK-ACT");
+  const staleRes = mockRes();
+  await activatePackagingMaster(
+    mockReq({
+      admin: MEASURER,
+      params: { id: "BOX-OK-ACT" },
+      body: {
+        expectedRowVersion: row.row_version,
+        expectedMeasurementVersion: row.measurement_version - 1,
+      },
+      env,
+    }),
+    staleRes
+  );
+  assert.equal(staleRes.statusCode, 409);
+  assert.equal(staleRes.body.code, "PACKAGING_VERSION_CONFLICT");
+
+  const okRes = mockRes();
+  await activatePackagingMaster(
+    mockReq({
+      admin: MEASURER,
+      params: { id: "BOX-OK-ACT" },
+      body: {
+        expectedRowVersion: row.row_version,
+        expectedMeasurementVersion: row.measurement_version,
+      },
+      env,
+    }),
+    okRes
+  );
+  assert.equal(okRes.statusCode, 200);
+  assert.equal(okRes.body.packaging.status, "active");
+  assert.equal(okRes.body.checkoutEligible, true);
+  const activateAudits = injected.state.audit.filter((entry) => entry.action_name === "packaging.activate");
+  assert.equal(activateAudits.length, 1);
+
+  const repeatRes = mockRes();
+  await activatePackagingMaster(
+    mockReq({
+      admin: MEASURER,
+      params: { id: "BOX-OK-ACT" },
+      body: {
+        expectedRowVersion: okRes.body.packaging.rowVersion,
+        expectedMeasurementVersion: okRes.body.packaging.measurementVersion,
+      },
+      env,
+    }),
+    repeatRes
+  );
+  assert.equal(repeatRes.statusCode, 200);
+  assert.equal(repeatRes.body.idempotent, true);
+  assert.equal(
+    injected.state.audit.filter((entry) => entry.action_name === "packaging.activate").length,
+    1
+  );
+
+  const deactivateRes = mockRes();
+  await deactivatePackagingMaster(
+    mockReq({
+      admin: MEASURER,
+      params: { id: "BOX-OK-ACT" },
+      body: { expectedRowVersion: okRes.body.packaging.rowVersion },
+      env,
+    }),
+    deactivateRes
+  );
+  assert.equal(deactivateRes.statusCode, 200);
+  assert.equal(deactivateRes.body.packaging.status, "inactive");
+  const versionAfter = deactivateRes.body.packaging.rowVersion;
+  const deactivateAudits = injected.state.audit.filter((entry) => entry.action_name === "packaging.deactivate");
+  assert.equal(deactivateAudits.length, 1);
+
+  const deactivateRepeat = mockRes();
+  await deactivatePackagingMaster(
+    mockReq({
+      admin: MEASURER,
+      params: { id: "BOX-OK-ACT" },
+      body: { expectedRowVersion: versionAfter },
+      env,
+    }),
+    deactivateRepeat
+  );
+  assert.equal(deactivateRepeat.statusCode, 200);
+  assert.equal(deactivateRepeat.body.idempotent, true);
+  assert.equal(injected.state.packaging.get("BOX-OK-ACT").row_version, versionAfter);
+  assert.equal(
+    injected.state.audit.filter((entry) => entry.action_name === "packaging.deactivate").length,
+    1
+  );
 });
 
 test("get packaging under MySQL uses injected reads", async () => {

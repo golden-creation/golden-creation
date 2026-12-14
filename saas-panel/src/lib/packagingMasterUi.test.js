@@ -1,11 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  activateControlBlockedReason,
+  deactivateControlBlockedReason,
+  buildActivatePayload,
   buildCreateDraftPayload,
   buildEligibilityPayload,
   buildJsonSavePayload,
   buildMeasurementPayload,
   buildVerifyPayload,
+  packagingMeasurementsPresent,
+  packagingMeasurementsValid,
   canAccessPackagingMasterPage,
   canManagePackagingUi,
   canVerifyPackagingUi,
@@ -80,6 +85,55 @@ test("authorized verification payload uses row and measurement versions", () => 
   assert.equal(payload.expectedMeasurementVersion, 2);
   assert.equal(canVerifyPackagingUi(verifier), true);
   assert.equal(verifyControlBlockedReason({ admin: verifier, packaging: { updatedBy: 101 } }), null);
+});
+
+test("activate payload and UI guardrails mirror verification requirements", () => {
+  const measured = {
+    id: "PKG-ACT",
+    rowVersion: 3,
+    measurementVersion: 2,
+    status: "inactive",
+    measurementStatus: "unverified",
+    innerLength: 10,
+    innerWidth: 8,
+    innerHeight: 4,
+    outerLength: 12,
+    outerWidth: 10,
+    outerHeight: 6,
+    emptyWeight: 50,
+  };
+  assert.equal(buildActivatePayload(measured).expectedMeasurementVersion, 2);
+  assert.match(activateControlBlockedReason(measured), /verification/i);
+
+  const verified = {
+    ...measured,
+    measurementStatus: "verified",
+    verifiedBy: 202,
+    verifiedAt: "2026-01-01T00:00:00.000Z",
+  };
+  assert.equal(activateControlBlockedReason(verified), null);
+
+  const active = { ...verified, status: "active" };
+  assert.match(activateControlBlockedReason(active), /already active/i);
+
+  const invalid = { ...measured, innerLength: 20 };
+  assert.equal(packagingMeasurementsValid(invalid), false);
+  assert.match(activateControlBlockedReason(invalid), /invalid/i);
+
+  const incomplete = { id: "PKG-ACT", measurementStatus: "incomplete", status: "inactive" };
+  assert.equal(packagingMeasurementsPresent(incomplete), false);
+  assert.match(activateControlBlockedReason(incomplete), /complete measurements/i);
+});
+
+test("deactivate is blocked when packaging is already inactive", () => {
+  assert.match(
+    deactivateControlBlockedReason({ id: "PKG-ACT", status: "inactive" }),
+    /already inactive/i
+  );
+  assert.equal(
+    deactivateControlBlockedReason({ id: "PKG-ACT", status: "active" }),
+    null
+  );
 });
 
 test("unauthorized verification — shipping-only and privileged roles without packaging_verify", () => {

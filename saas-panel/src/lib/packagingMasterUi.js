@@ -211,6 +211,78 @@ export function buildVerifyPayload(packaging = {}) {
   });
 }
 
+export function buildActivatePayload(packaging = {}) {
+  return buildRowVersionPayload(packaging, {
+    expectedMeasurementVersion: packaging.measurementVersion ?? packaging.measurement_version,
+  });
+}
+
+function packagingNumber(value) {
+  if (value == null || value === "") return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
+export function packagingMeasurementsPresent(packaging = {}) {
+  return [
+    packaging.innerLength ?? packaging.inner_length,
+    packaging.innerWidth ?? packaging.inner_width,
+    packaging.innerHeight ?? packaging.inner_height,
+    packaging.outerLength ?? packaging.outer_length,
+    packaging.outerWidth ?? packaging.outer_width,
+    packaging.outerHeight ?? packaging.outer_height,
+    packaging.emptyWeight ?? packaging.empty_weight,
+  ].every((value) => packagingNumber(value) != null);
+}
+
+export function packagingMeasurementsValid(packaging = {}) {
+  if (!packagingMeasurementsPresent(packaging)) return false;
+  const innerLength = packagingNumber(packaging.innerLength ?? packaging.inner_length);
+  const innerWidth = packagingNumber(packaging.innerWidth ?? packaging.inner_width);
+  const innerHeight = packagingNumber(packaging.innerHeight ?? packaging.inner_height);
+  const outerLength = packagingNumber(packaging.outerLength ?? packaging.outer_length);
+  const outerWidth = packagingNumber(packaging.outerWidth ?? packaging.outer_width);
+  const outerHeight = packagingNumber(packaging.outerHeight ?? packaging.outer_height);
+  const emptyWeight = packagingNumber(packaging.emptyWeight ?? packaging.empty_weight);
+  if ([innerLength, innerWidth, innerHeight, outerLength, outerWidth, outerHeight, emptyWeight].some((value) => value <= 0)) {
+    return false;
+  }
+  return innerLength <= outerLength && innerWidth <= outerWidth && innerHeight <= outerHeight;
+}
+
+export function activateControlBlockedReason(packaging = {}) {
+  if (!packaging || !packaging.id) return "Select a packaging record first.";
+  const measurement = String(packaging.measurementStatus || packaging.measurement_status || "")
+    .trim()
+    .toLowerCase();
+  const status = String(packaging.status || "").trim().toLowerCase();
+  if (!packagingMeasurementsPresent(packaging) || measurement === "incomplete") {
+    return "Complete measurements are required before activation.";
+  }
+  if (!packagingMeasurementsValid(packaging)) {
+    return "Measurements are invalid. Correct them before activation.";
+  }
+  if (measurement !== "verified") {
+    return "Independent verification of the current measurement version is required before activation.";
+  }
+  if (!(packaging.verifiedBy ?? packaging.verified_by) || !(packaging.verifiedAt ?? packaging.verified_at)) {
+    return "Verification is missing for the current measurement version.";
+  }
+  if (status === "active") {
+    return "Packaging is already active.";
+  }
+  return null;
+}
+
+export function deactivateControlBlockedReason(packaging = {}) {
+  if (!packaging || !packaging.id) return "Select a packaging record first.";
+  const status = String(packaging.status || "").trim().toLowerCase();
+  if (status !== "active") {
+    return "Packaging is already inactive.";
+  }
+  return null;
+}
+
 export function buildEligibilityPayload(packagingId, form = {}) {
   const productId = Number(form.productId);
   const variantRaw = form.variantId;

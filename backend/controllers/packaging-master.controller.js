@@ -94,7 +94,8 @@ export function packagingHttpStatus(error) {
     code.includes("CONFLICT") ||
     code.includes("VERSION") ||
     code.includes("LOCKED") ||
-    code.includes("ALREADY")
+    code.includes("ALREADY") ||
+    code === "PACKAGING_VERIFICATION_STALE"
   ) {
     return 409;
   }
@@ -103,7 +104,8 @@ export function packagingHttpStatus(error) {
     code.includes("INCOMPLETE") ||
     code.includes("MISMATCH") ||
     code.includes("REQUIRED") ||
-    code === "PACKAGING_STATUS_INVALID"
+    code === "PACKAGING_STATUS_INVALID" ||
+    code === "PACKAGING_NOT_VERIFIED"
   ) {
     return 400;
   }
@@ -374,6 +376,7 @@ export async function activatePackagingMaster(req, res) {
       packagingId: req.params.id,
       status: "active",
       expectedRowVersion: body.expectedRowVersion ?? body.rowVersion,
+      expectedMeasurementVersion: body.expectedMeasurementVersion ?? body.measurementVersion,
       actor: packagingActorFromRequest(req),
     });
     return res.json({ ...result, backend: "mysql" });

@@ -17,6 +17,9 @@ import {
 } from "../../lib/adminApi";
 import { getStoredAdmin } from "../../lib/api";
 import {
+  activateControlBlockedReason,
+  deactivateControlBlockedReason,
+  buildActivatePayload,
   buildCreateDraftPayload,
   buildEligibilityPayload,
   buildJsonSavePayload,
@@ -247,6 +250,8 @@ export default function PackagingMasterPanel({ admin: adminProp = null, onNotice
     () => verifyControlBlockedReason({ admin, packaging: detail }),
     [admin, detail]
   );
+  const activateBlocked = useMemo(() => activateControlBlockedReason(detail || {}), [detail]);
+  const deactivateBlocked = useMemo(() => deactivateControlBlockedReason(detail || {}), [detail]);
 
   const onCreateDraft = (event) => {
     event.preventDefault();
@@ -333,14 +338,22 @@ export default function PackagingMasterPanel({ admin: adminProp = null, onNotice
 
   const onActivate = () => {
     if (!mysqlMode || !canManage) return;
+    if (activateBlocked) {
+      notify(activateBlocked);
+      return;
+    }
     run("activate", async () => {
-      await activatePackagingMaster(selectedId, buildRowVersionPayload(detail || {}));
+      await activatePackagingMaster(selectedId, buildActivatePayload(detail || {}));
       notify(`Activated ${selectedId}`, { ok: true });
     });
   };
 
   const onDeactivate = () => {
     if (!mysqlMode || !canManage) return;
+    if (deactivateBlocked) {
+      notify(deactivateBlocked);
+      return;
+    }
     run("deactivate", async () => {
       await deactivatePackagingMaster(selectedId, buildRowVersionPayload(detail || {}));
       notify(`Deactivated ${selectedId}`, { ok: true });
@@ -618,14 +631,31 @@ export default function PackagingMasterPanel({ admin: adminProp = null, onNotice
           {mysqlMode && selectedId && canManage ? (
             <div className="space-y-3 rounded-lg border border-dashed p-3">
               <h4 className="text-sm font-semibold">Workflow actions</h4>
+              <p className="text-xs text-gray-500">
+                Activation requires complete valid measurements and independent verification of the current measurement version. Unverified packaging cannot be activated.
+              </p>
               <div className="flex flex-wrap gap-2">
-                <button type="button" className="rounded-lg border px-3 py-1.5 text-sm" disabled={busy} onClick={onActivate}>
+                <button
+                  type="button"
+                  className="rounded-lg border px-3 py-1.5 text-sm"
+                  disabled={busy || Boolean(activateBlocked)}
+                  title={activateBlocked || "Activate verified packaging"}
+                  onClick={onActivate}
+                >
                   Activate
                 </button>
-                <button type="button" className="rounded-lg border px-3 py-1.5 text-sm" disabled={busy} onClick={onDeactivate}>
+                <button
+                  type="button"
+                  className="rounded-lg border px-3 py-1.5 text-sm"
+                  disabled={busy || Boolean(deactivateBlocked)}
+                  title={deactivateBlocked || "Deactivate packaging"}
+                  onClick={onDeactivate}
+                >
                   Deactivate
                 </button>
               </div>
+              {activateBlocked ? <p className="text-xs text-amber-800">{activateBlocked}</p> : null}
+              {deactivateBlocked ? <p className="text-xs text-amber-800">{deactivateBlocked}</p> : null}
             </div>
           ) : null}
 

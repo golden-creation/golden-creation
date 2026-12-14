@@ -69,6 +69,80 @@ function measurementSnapshot(row) {
   };
 }
 
+function measurementFieldMissing(packaging = {}) {
+  return [
+    packaging.innerLength ?? packaging.inner_length,
+    packaging.innerWidth ?? packaging.inner_width,
+    packaging.innerHeight ?? packaging.inner_height,
+    packaging.outerLength ?? packaging.outer_length,
+    packaging.outerWidth ?? packaging.outer_width,
+    packaging.outerHeight ?? packaging.outer_height,
+    packaging.emptyWeight ?? packaging.empty_weight,
+  ].some((value) => value == null || value === "");
+}
+
+/**
+ * Activation requires independently verified measurements for the current
+ * measurement version. Verification is current only when status is verified,
+ * verified_by/verified_at are present, and measurements are complete and valid.
+ */
+export function assessPackagingActivationReadiness(packaging = {}, { expectedMeasurementVersion } = {}) {
+  if (measurementFieldMissing(packaging)) {
+    return {
+      ok: false,
+      code: "PACKAGING_MEASUREMENT_INCOMPLETE",
+      message: "Activation requires complete stored measurements",
+    };
+  }
+
+  const assessment = assessPackagingMeasurements(packaging);
+  if (!assessment.complete) {
+    return {
+      ok: false,
+      code: "PACKAGING_MEASUREMENT_INVALID",
+      message: "Activation requires valid stored measurements",
+      errors: assessment.errors,
+    };
+  }
+
+  const measurementStatus = String(packaging.measurementStatus || packaging.measurement_status || "")
+    .trim()
+    .toLowerCase();
+  if (measurementStatus !== "verified") {
+    return {
+      ok: false,
+      code: "PACKAGING_NOT_VERIFIED",
+      message: "Activation requires independently verified measurements",
+    };
+  }
+
+  const verifiedBy = packaging.verifiedBy ?? packaging.verified_by;
+  const verifiedAt = packaging.verifiedAt ?? packaging.verified_at;
+  if (verifiedBy == null || verifiedBy === "" || !verifiedAt) {
+    return {
+      ok: false,
+      code: "PACKAGING_VERIFICATION_STALE",
+      message: "Verification is missing for the current measurement version",
+    };
+  }
+
+  if (
+    expectedMeasurementVersion != null &&
+    expectedMeasurementVersion !== "" &&
+    Number(expectedMeasurementVersion) !== Number(packaging.measurementVersion ?? packaging.measurement_version)
+  ) {
+    return {
+      ok: false,
+      code: "PACKAGING_VERSION_CONFLICT",
+      message: "measurement_version conflict",
+      expectedMeasurementVersion: Number(expectedMeasurementVersion),
+      actualMeasurementVersion: packaging.measurementVersion ?? packaging.measurement_version,
+    };
+  }
+
+  return { ok: true, code: "", message: "" };
+}
+
 function measurementsEqual(a, b) {
   const keys = [
     "innerLength",
@@ -442,7 +516,13 @@ export function createPackagingMasterWriteService({
       });
     },
 
-    async setPackagingStatus({ packagingId, status, expectedRowVersion, actor } = {}) {
+    async setPackagingStatus({
+      packagingId,
+      status,
+      expectedRowVersion,
+      expectedMeasurementVersion,
+      actor,
+    } = {}) {
       denyCustomer(actor, "packaging.deactivate");
       assertCanManagePackaging(actor, status === "active" ? "packaging.activate" : "packaging.deactivate");
       const nextStatus = cleanText(status).toLowerCase();
@@ -454,7 +534,37 @@ export function createPackagingMasterWriteService({
       return runWrite(async (txQuery) => {
         const current = await loadPackagingForUpdate(txQuery, id);
         if (!current) throw fail("PACKAGING_NOT_FOUND", "Packaging not found");
-        await assertRowVersion(current, expectedRowVersion);
+
+        if (nextStatus === "active") {
+          const readiness = assessPackagingActivationReadiness(current, { expectedMeasurementVersion });
+          if (current.status === "active" && readiness.ok) {
+            return {
+              ok: true,
+              packaging: current,
+              idempotent: true,
+              invalidatesQuotes: false,
+              checkoutEligible: packagingAllowsCheckoutQuote(current).ok,
+            };
+          }
+          await assertRowVersion(current, expectedRowVersion);
+          if (!readiness.ok) {
+            throw fail(readiness.code, readiness.message, {
+              errors: readiness.errors,
+              expectedMeasurementVersion: readiness.expectedMeasurementVersion,
+              actualMeasurementVersion: readiness.actualMeasurementVersion,
+            });
+          }
+        } else if (cleanText(current.status).toLowerCase() === "inactive") {
+          return {
+            ok: true,
+            packaging: current,
+            idempotent: true,
+            invalidatesQuotes: false,
+            checkoutEligible: packagingAllowsCheckoutQuote(current).ok,
+          };
+        } else {
+          await assertRowVersion(current, expectedRowVersion);
+        }
 
         const result = await txQuery(
           `UPDATE packaging_master

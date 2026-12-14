@@ -11,7 +11,10 @@ import {
   assertNotSelfVerification,
   packagingSelfVerifyAllowed,
 } from "../services/packaging-master-permissions.js";
-import { createPackagingMasterWriteService } from "../services/packaging-master-write.js";
+import {
+  assessPackagingActivationReadiness,
+  createPackagingMasterWriteService,
+} from "../services/packaging-master-write.js";
 import { packagingAllowsCheckoutQuote } from "../services/packaging-master.js";
 import { resolveServerPackagingAssignment } from "../services/packaging-eligibility.js";
 
@@ -341,7 +344,16 @@ function createFakeDb(seed = {}) {
     state,
     createService(options = {}) {
       const snapshots = [];
+      let txChain = Promise.resolve();
       const withTransaction = async (work) => {
+        let release;
+        const gate = new Promise((resolve) => {
+          release = resolve;
+        });
+        const previous = txChain;
+        txChain = previous.then(() => gate);
+        await previous;
+
         const snap = {
           packaging: new Map([...state.packaging.entries()].map(([k, v]) => [k, { ...v }])),
           eligibility: state.eligibility.map((row) => ({ ...row })),
@@ -357,7 +369,6 @@ function createFakeDb(seed = {}) {
           const result = await work({ query: queryFor(txBucket) });
           return result;
         } catch (error) {
-          // rollback
           state.packaging = snap.packaging;
           state.eligibility = snap.eligibility;
           state.history = snap.history;
@@ -366,6 +377,8 @@ function createFakeDb(seed = {}) {
           state.nextHistoryId = snap.nextHistoryId;
           state.nextAuditId = snap.nextAuditId;
           throw error;
+        } finally {
+          release();
         }
       };
       return createPackagingMasterWriteService({
@@ -775,4 +788,282 @@ test("write service requires injectable query and transaction", () => {
     () => createPackagingMasterWriteService({ query: async () => [] }),
     /withTransaction/
   );
+});
+
+async function seedVerifiedInactive(db, service, packagingId = "BOX-ACT") {
+  const id = String(packagingId).toUpperCase();
+  await service.createDraft({
+    packaging: { id, name: "Activation target", ...COMPLETE_DIMS },
+    actor: MEASURER,
+  });
+  let row = db.state.packaging.get(id);
+  await service.submitMeasurements({
+    packagingId: id,
+    expectedRowVersion: row.row_version,
+    measurements: COMPLETE_DIMS,
+    actor: MEASURER,
+  });
+  row = db.state.packaging.get(id);
+  await service.verifyMeasurements({
+    packagingId: id,
+    expectedRowVersion: row.row_version,
+    expectedMeasurementVersion: row.measurement_version,
+    actor: VERIFIER,
+  });
+  return db.state.packaging.get(id);
+}
+
+function activateAuditCount(db, packagingId = "BOX-ACT") {
+  const id = String(packagingId).toUpperCase();
+  return db.state.audit.filter(
+    (row) => row.packaging_id === id && row.action_name === "packaging.activate"
+  ).length;
+}
+
+test("assessPackagingActivationReadiness enforces verified measurements", () => {
+  const base = {
+    ...COMPLETE_DIMS,
+    status: "inactive",
+    measurementStatus: "verified",
+    measurementVersion: 2,
+    verifiedBy: 202,
+    verifiedAt: "now",
+  };
+  assert.equal(assessPackagingActivationReadiness(base).ok, true);
+  assert.equal(assessPackagingActivationReadiness({ ...base, measurementStatus: "unverified" }).code, "PACKAGING_NOT_VERIFIED");
+  assert.equal(
+    assessPackagingActivationReadiness({ ...base, innerLength: null }).code,
+    "PACKAGING_MEASUREMENT_INCOMPLETE"
+  );
+  assert.equal(
+    assessPackagingActivationReadiness({ ...base, innerLength: 50, outerLength: 10 }).code,
+    "PACKAGING_MEASUREMENT_INVALID"
+  );
+  assert.equal(
+    assessPackagingActivationReadiness({ ...base, verifiedBy: null, verifiedAt: null }).code,
+    "PACKAGING_VERIFICATION_STALE"
+  );
+  assert.equal(
+    assessPackagingActivationReadiness(base, { expectedMeasurementVersion: 1 }).code,
+    "PACKAGING_VERSION_CONFLICT"
+  );
+});
+
+test("activate rejects unverified packaging without mutating row history or audit", async () => {
+  const db = createFakeDb();
+  const service = db.createService();
+  await service.createDraft({
+    packaging: { id: "BOX-UV-ACT", name: "Unverified", ...COMPLETE_DIMS },
+    actor: MEASURER,
+  });
+  let row = db.state.packaging.get("BOX-UV-ACT");
+  await service.submitMeasurements({
+    packagingId: "BOX-UV-ACT",
+    expectedRowVersion: row.row_version,
+    measurements: COMPLETE_DIMS,
+    actor: MEASURER,
+  });
+  row = db.state.packaging.get("BOX-UV-ACT");
+  const snapshot = {
+    row_version: row.row_version,
+    history: db.state.history.length,
+    audit: db.state.audit.length,
+    status: row.status,
+  };
+  await assert.rejects(
+    () =>
+      service.setPackagingStatus({
+        packagingId: "BOX-UV-ACT",
+        status: "active",
+        expectedRowVersion: row.row_version,
+        expectedMeasurementVersion: row.measurement_version,
+        actor: MEASURER,
+      }),
+    (error) => error.code === "PACKAGING_NOT_VERIFIED"
+  );
+  const after = db.state.packaging.get("BOX-UV-ACT");
+  assert.equal(after.row_version, snapshot.row_version);
+  assert.equal(after.status, snapshot.status);
+  assert.equal(db.state.history.length, snapshot.history);
+  assert.equal(db.state.audit.length, snapshot.audit);
+  assert.equal(activateAuditCount(db, "BOX-UV-ACT"), 0);
+});
+
+test("activate rejects stale measurement version and missing verification metadata", async () => {
+  const db = createFakeDb();
+  const service = db.createService();
+  const row = await seedVerifiedInactive(db, service, "BOX-STALE-ACT");
+  await assert.rejects(
+    () =>
+      service.setPackagingStatus({
+        packagingId: "BOX-STALE-ACT",
+        status: "active",
+        expectedRowVersion: row.row_version,
+        expectedMeasurementVersion: row.measurement_version - 1,
+        actor: MEASURER,
+      }),
+    (error) => error.code === "PACKAGING_VERSION_CONFLICT"
+  );
+
+  const staleMeta = db.state.packaging.get("BOX-STALE-ACT");
+  staleMeta.verified_by = null;
+  staleMeta.verified_at = null;
+  await assert.rejects(
+    () =>
+      service.setPackagingStatus({
+        packagingId: "BOX-STALE-ACT",
+        status: "active",
+        expectedRowVersion: staleMeta.row_version,
+        expectedMeasurementVersion: staleMeta.measurement_version,
+        actor: MEASURER,
+      }),
+    (error) => error.code === "PACKAGING_VERIFICATION_STALE"
+  );
+});
+
+test("verified inactive packaging activates once and repeated activate is idempotent", async () => {
+  const db = createFakeDb();
+  const service = db.createService();
+  const row = await seedVerifiedInactive(db, service, "BOX-IDEM");
+  const activated = await service.setPackagingStatus({
+    packagingId: "BOX-IDEM",
+    status: "active",
+    expectedRowVersion: row.row_version,
+    expectedMeasurementVersion: row.measurement_version,
+    actor: MEASURER,
+  });
+  assert.equal(activated.packaging.status, "active");
+  assert.equal(activateAuditCount(db, "BOX-IDEM"), 1);
+  assert.equal(packagingAllowsCheckoutQuote(activated.packaging).ok, true);
+
+  const auditBeforeRepeat = db.state.audit.length;
+  const repeat = await service.setPackagingStatus({
+    packagingId: "BOX-IDEM",
+    status: "active",
+    expectedRowVersion: activated.packaging.rowVersion,
+    expectedMeasurementVersion: activated.packaging.measurementVersion,
+    actor: MEASURER,
+  });
+  assert.equal(repeat.idempotent, true);
+  assert.equal(db.state.audit.length, auditBeforeRepeat);
+  assert.equal(activateAuditCount(db, "BOX-IDEM"), 1);
+});
+
+test("concurrent activate requests serialize to one audit event", async () => {
+  const db = createFakeDb();
+  const service = db.createService();
+  const row = await seedVerifiedInactive(db, service, "BOX-CONC");
+  const payload = {
+    packagingId: "BOX-CONC",
+    status: "active",
+    expectedRowVersion: row.row_version,
+    expectedMeasurementVersion: row.measurement_version,
+    actor: MEASURER,
+  };
+  const [first, second] = await Promise.all([
+    service.setPackagingStatus({ ...payload }),
+    service.setPackagingStatus({ ...payload }),
+  ]);
+  const results = [first, second];
+  assert.ok(results.some((result) => result.ok && result.packaging.status === "active"));
+  assert.ok(results.some((result) => result.idempotent === true || result.ok));
+  assert.equal(activateAuditCount(db, "BOX-CONC"), 1);
+  assert.equal(db.state.packaging.get("BOX-CONC").status, "active");
+});
+
+test("deactivate still works after guarded activation", async () => {
+  const db = createFakeDb();
+  const service = db.createService();
+  const row = await seedVerifiedInactive(db, service, "BOX-DEACT");
+  const activated = await service.setPackagingStatus({
+    packagingId: "BOX-DEACT",
+    status: "active",
+    expectedRowVersion: row.row_version,
+    expectedMeasurementVersion: row.measurement_version,
+    actor: MEASURER,
+  });
+  const deactivated = await service.setPackagingStatus({
+    packagingId: "BOX-DEACT",
+    status: "inactive",
+    expectedRowVersion: activated.packaging.rowVersion,
+    actor: MEASURER,
+  });
+  assert.equal(deactivated.packaging.status, "inactive");
+  assert.ok(
+    db.state.audit.some(
+      (entry) => entry.packaging_id === "BOX-DEACT" && entry.action_name === "packaging.deactivate"
+    )
+  );
+});
+
+function deactivateAuditCount(db, packagingId) {
+  const id = String(packagingId).toUpperCase();
+  return db.state.audit.filter(
+    (row) => row.packaging_id === id && row.action_name === "packaging.deactivate"
+  ).length;
+}
+
+test("already inactive packaging deactivates as an idempotent no-op", async () => {
+  const db = createFakeDb();
+  const service = db.createService();
+  await service.createDraft({
+    packaging: { id: "BOX-INACT", name: "Already inactive" },
+    actor: MEASURER,
+  });
+  const row = db.state.packaging.get("BOX-INACT");
+  const auditBefore = db.state.audit.length;
+  const historyBefore = db.state.history.length;
+  const repeat = await service.setPackagingStatus({
+    packagingId: "BOX-INACT",
+    status: "inactive",
+    expectedRowVersion: row.row_version - 1,
+    actor: MEASURER,
+  });
+  assert.equal(repeat.idempotent, true);
+  assert.equal(repeat.packaging.status, "inactive");
+  assert.equal(db.state.packaging.get("BOX-INACT").row_version, row.row_version);
+  assert.equal(db.state.audit.length, auditBefore);
+  assert.equal(db.state.history.length, historyBefore);
+  assert.equal(deactivateAuditCount(db, "BOX-INACT"), 0);
+});
+
+test("repeated and concurrent deactivation produce one audit entry", async () => {
+  const db = createFakeDb();
+  const service = db.createService();
+  const row = await seedVerifiedInactive(db, service, "BOX-DEACT-IDEM");
+  const activated = await service.setPackagingStatus({
+    packagingId: "BOX-DEACT-IDEM",
+    status: "active",
+    expectedRowVersion: row.row_version,
+    expectedMeasurementVersion: row.measurement_version,
+    actor: MEASURER,
+  });
+  const payload = {
+    packagingId: "BOX-DEACT-IDEM",
+    status: "inactive",
+    expectedRowVersion: activated.packaging.rowVersion,
+    actor: MEASURER,
+  };
+  await assert.rejects(
+    () => service.setPackagingStatus({ ...payload, expectedRowVersion: 1 }),
+    (error) => error.code === "PACKAGING_ROW_VERSION_CONFLICT"
+  );
+  assert.equal(db.state.packaging.get("BOX-DEACT-IDEM").status, "active");
+  const [first, second] = await Promise.all([
+    service.setPackagingStatus({ ...payload }),
+    service.setPackagingStatus({ ...payload }),
+  ]);
+  assert.equal(first.packaging.status, "inactive");
+  assert.equal(second.idempotent, true);
+  assert.equal(deactivateAuditCount(db, "BOX-DEACT-IDEM"), 1);
+  const versionAfter = db.state.packaging.get("BOX-DEACT-IDEM").row_version;
+  const auditAfter = db.state.audit.length;
+  const again = await service.setPackagingStatus({
+    ...payload,
+    expectedRowVersion: versionAfter,
+  });
+  assert.equal(again.idempotent, true);
+  assert.equal(db.state.packaging.get("BOX-DEACT-IDEM").row_version, versionAfter);
+  assert.equal(db.state.audit.length, auditAfter);
+  assert.equal(deactivateAuditCount(db, "BOX-DEACT-IDEM"), 1);
 });
