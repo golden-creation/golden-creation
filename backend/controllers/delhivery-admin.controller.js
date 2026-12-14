@@ -22,6 +22,7 @@ import {
   runMysqlStyleTransaction,
   assertServerOwnedServiceability,
   createProductionOnlyTransport,
+  createServerOwnedProductionFetch,
   createStagingOnlyTransport,
   evaluateProductionPilotServiceability,
   evaluateDocumentedPinServiceability,
@@ -29,7 +30,9 @@ import {
 } from "../services/delhivery-admin-booking-flow.js";
 import {
   attemptDelhiveryBooking,
+  DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER,
   DELHIVERY_LIVE_BOOKING_ENABLED,
+  DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED,
   DELHIVERY_PRODUCTION_PILOT_ENABLED,
   DELHIVERY_STAGING_BOOKING_ENABLED,
   PRODUCTION_PILOT_ORDER_NUMBER,
@@ -1346,10 +1349,13 @@ export async function postInternalManifest(req, res) {
 
 export async function postBookShipment(req, res) {
   try {
-    // Outer production hard-block preserved (B24 decision 6). Not bypassed for gated live requests.
-    // Staging booking stays closed unless the independent source gate is explicitly true.
+    // Production mock booking stays blocked. A future live source gate still cannot
+    // authorize every order; the controlled single-order path enforces that.
     void DELHIVERY_STAGING_BOOKING_ENABLED;
-    if (String(process.env.NODE_ENV || "").toLowerCase() === "production" || String(process.env.DELHIVERY_ENV || "").toLowerCase() === "production") {
+    const productionRuntime = String(process.env.NODE_ENV || "").toLowerCase() === "production"
+      || String(process.env.DELHIVERY_ENV || "").toLowerCase() === "production";
+    const mockRequested = req.body?.mock != null && typeof req.body.mock === "object";
+    if (productionRuntime && (mockRequested || DELHIVERY_LIVE_BOOKING_ENABLED !== true)) {
       return res.status(403).json({ message: "Mock booking is disabled in production.", providerRequest: false });
     }
     const bookingDeps = {
@@ -1403,6 +1409,19 @@ export async function postBookShipment(req, res) {
             allowInjectedServiceability: false,
           });
         }
+        let fetchImpl;
+        try {
+          fetchImpl = createServerOwnedProductionFetch(process.env);
+        } catch (error) {
+          return {
+            serverOwned: true,
+            ok: false,
+            code: error?.code || "DELHIVERY_PRODUCTION_TOKEN_MISSING",
+            authorizesShipment: false,
+            routeVerified: false,
+            transportInvoked: false,
+          };
+        }
         return resolveLiveServerServiceability({
           bookingMode,
           order,
@@ -1411,6 +1430,8 @@ export async function postBookShipment(req, res) {
           pickupLocation: readDelhiveryConfig().pickupLocation,
           nowMs,
           env: process.env,
+          fetchImpl,
+          fresh: true,
           allowInjectedServiceability: false,
         });
       },
@@ -1430,6 +1451,10 @@ export async function postBookShipment(req, res) {
         });
       },
       attemptLiveBooking: attemptDelhiveryBooking,
+      controlledProductionBooking: DELHIVERY_LIVE_BOOKING_ENABLED === true,
+      singleOrderBookingEnabled: DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED,
+      authorizedBookingOrderNumber: DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER,
+      providerEnv: process.env,
       stagingBookingRequest: DELHIVERY_STAGING_BOOKING_ENABLED === true,
       allowInjectedStagingDispatch: false,
       dispatchStagingBooking: dispatchPreparedStagingBooking,

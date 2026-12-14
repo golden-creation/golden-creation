@@ -17,6 +17,35 @@ export function parsePackingInput(body = {}) {
   return problems.length ? { ok: false, problems } : { ok: true, grams, length, width, height };
 }
 
+export function assertSavedManualPacking(packing = null, submitted = {}) {
+  const saved = parsePackingInput({
+    packedWeightGrams: packing?.packed_weight_grams ?? packing?.packedWeightGrams,
+    lengthCm: packing?.length_cm ?? packing?.lengthCm,
+    widthCm: packing?.width_cm ?? packing?.widthCm,
+    heightCm: packing?.height_cm ?? packing?.heightCm,
+  });
+  if (!saved.ok) {
+    return { ok: false, code: "PACKED_MEASUREMENTS_MISSING", problems: saved.problems || [] };
+  }
+  const submittedKeys = [
+    "packedWeightGrams", "packed_weight_grams",
+    "lengthCm", "length_cm",
+    "widthCm", "width_cm",
+    "heightCm", "height_cm",
+  ];
+  const submittedAny = submittedKeys.some((key) => submitted?.[key] != null && submitted[key] !== "");
+  if (submittedAny) {
+    const body = parsePackingInput(submitted);
+    const conflicts = !body.ok
+      || body.grams !== saved.grams
+      || body.length !== saved.length
+      || body.width !== saved.width
+      || body.height !== saved.height;
+    if (conflicts) return { ok: false, code: "PACKING_MEASUREMENT_CONFLICT", problems: body.problems || [] };
+  }
+  return { ok: true, code: "", packing: saved, packagingAssignmentRequired: false };
+}
+
 function packingReference(orderId) {
   return `packing-${orderId}`;
 }

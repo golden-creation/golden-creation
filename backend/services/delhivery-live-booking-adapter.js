@@ -20,7 +20,78 @@ export const DELHIVERY_STAGING_BOOKING_ENABLED = false;
 
 /** Independent production-pilot gate. Must remain false until a later owner approval. */
 export const DELHIVERY_PRODUCTION_PILOT_ENABLED = false;
+
+/**
+ * Single-order production booking. Disabled and blank by default.
+ * A general live-booking gate does not authorize every production order.
+ * Request bodies cannot supply this order number.
+ */
+export const DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED = false;
+export const DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER = "";
 export const PRODUCTION_PILOT_ORDER_NUMBER = "GC-PROD-PILOT-B34-001";
+
+/** Explicit fake-only marker. A request body cannot contain this symbol. */
+export const ISOLATED_FAKE_BOOKING = Symbol("isolated-fake-delhivery-booking");
+
+const dispatchGrantRecords = new WeakMap();
+const CONSUMED_DISPATCH_GRANT = Object.freeze({ consumed: true });
+
+export function productionProcessRuntime() {
+  const nodeEnv = clean(process.env.NODE_ENV).toLowerCase();
+  const courierEnv = clean(process.env.DELHIVERY_ENV).toLowerCase();
+  return nodeEnv === "production" || courierEnv === "production";
+}
+
+function reservationIdentity(identity = {}) {
+  const shipmentId = Number(identity.shipmentId);
+  const attemptId = Number(identity.attemptId);
+  const orderId = Number(identity.orderId);
+  const ownerId = Number(identity.ownerId);
+  const orderNumber = clean(identity.orderNumber);
+  const bookingReference = clean(identity.bookingReference);
+  if (!Number.isInteger(shipmentId) || shipmentId <= 0) return null;
+  if (!Number.isInteger(attemptId) || attemptId <= 0) return null;
+  if (!Number.isInteger(orderId) || orderId <= 0) return null;
+  if (!Number.isInteger(ownerId) || ownerId <= 0) return null;
+  if (!orderNumber || !bookingReference) return null;
+  return Object.freeze({ shipmentId, attemptId, orderId, ownerId, orderNumber, bookingReference });
+}
+
+export function issueDispatchGrant(identity) {
+  const record = reservationIdentity(identity);
+  if (!record) {
+    const error = new Error("A dispatch grant requires the authoritative reservation identity.");
+    error.code = "RESERVATION_OWNERSHIP_MISSING";
+    throw error;
+  }
+  const grant = Object.freeze({ purpose: "provider-dispatch" });
+  dispatchGrantRecords.set(grant, record);
+  return grant;
+}
+
+/**
+ * Synchronous single-use consumption. The private record is replaced before
+ * this function returns, including when the identity does not match.
+ * A consumed grant is never restored.
+ */
+export function consumeDispatchGrant(grant, expected) {
+  const record = dispatchGrantRecords.get(grant);
+  if (!record || record === CONSUMED_DISPATCH_GRANT) {
+    return { ok: false, code: "DISPATCH_GRANT_CONSUMED" };
+  }
+  dispatchGrantRecords.set(grant, CONSUMED_DISPATCH_GRANT);
+  const presented = reservationIdentity(expected);
+  if (!presented
+    || presented.shipmentId !== record.shipmentId
+    || presented.attemptId !== record.attemptId
+    || presented.orderId !== record.orderId
+    || presented.ownerId !== record.ownerId
+    || presented.orderNumber !== record.orderNumber
+    || presented.bookingReference !== record.bookingReference) {
+    return { ok: false, code: "DISPATCH_GRANT_MISMATCH" };
+  }
+  return { ok: true, code: "" };
+}
 
 export const STAGING_TEST_ORDER_NUMBER = "GC-STG-B33-001";
 export const STAGING_TEST_BOOKING_REFERENCE = "GC-STG-B33-001-1";
@@ -285,7 +356,10 @@ export function attemptDelhiveryBooking(input = {}) {
     });
   }
 
-  // LIVE path — gate first; never read credentials or call transport when disabled.
+  // LIVE path — a caller boolean cannot authorize provider dispatch.
+  void input.reservationCommitted;
+  void input.injectedTestDispatch;
+  void input.allowInjectedLiveDispatch;
   const gate = assertLiveBookingApproved(input);
   if (!gate.approved) {
     return freezeResult({
@@ -304,22 +378,85 @@ export function attemptDelhiveryBooking(input = {}) {
     });
   }
 
-  // Production live dispatch stays unreachable while the source gate is false.
-  void credentialLoader;
-  void providerTransport;
+  return dispatchPreparedLiveBooking({
+    dispatchGrant: input.dispatchGrant,
+    reservation: input.reservation,
+    injectedTestDispatch: false,
+    fetchImpl: input.fetchImpl,
+    env: input.env,
+    mappingInput: input.mappingInput,
+    credentialLoader: input.credentialLoader,
+  });
+}
+
+export function assertControlledProductionOrder({
+  orderNumber = "",
+  admin = null,
+  enabled = DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED,
+  authorizedOrderNumber = DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER,
+} = {}) {
+  if (enabled !== true) {
+    return freezeResult({
+      ok: false,
+      code: "SINGLE_ORDER_BOOKING_DISABLED",
+      message: "Single-order production booking is disabled.",
+    });
+  }
+  const expected = clean(authorizedOrderNumber);
+  if (!expected) {
+    return freezeResult({
+      ok: false,
+      code: "SINGLE_ORDER_UNCONFIGURED",
+      message: "The authorized production order number is not configured.",
+    });
+  }
+  const role = clean(admin?.role).toLowerCase();
+  const permissions = Array.isArray(admin?.permissions) ? admin.permissions : [];
+  const adminAllowed = Number(admin?.id) > 0 && (
+    role === "super admin"
+    || role === "technical developer"
+    || permissions.includes("shipping")
+  );
+  if (!adminAllowed) {
+    return freezeResult({
+      ok: false,
+      code: "ADMIN_UNAUTHORIZED",
+      message: "An authenticated shipping admin is required.",
+    });
+  }
+  if (clean(orderNumber) !== expected) {
+    return freezeResult({
+      ok: false,
+      code: "ORDER_NOT_AUTHORIZED",
+      message: "This order is not the authorized production booking.",
+    });
+  }
+  return freezeResult({ ok: true, code: "", message: "", orderNumber: expected });
+}
+
+export function assertProviderRouteAuthorization(evidence = {}) {
+  const source = clean(evidence?.routeAuthorizationSource).toLowerCase();
+  const missing = [];
+  if (evidence?.routeVerified !== true) missing.push("provider_route_confirmation");
+  if (evidence?.authorizesShipment !== true) missing.push("shipment_authorization");
+  if (!source || source === "pin_serviceability" || source === "rate_quote") missing.push("route_authorization_source");
+  if (missing.length) {
+    return freezeResult({
+      ok: false,
+      code: "ROUTE_AUTHORIZATION_MISSING",
+      message: "Destination PIN serviceability and a rate quote do not authorize a shipment route.",
+      missing: Object.freeze(missing),
+      routeVerified: false,
+      authorizesShipment: false,
+    });
+  }
   return freezeResult({
-    category: "BLOCKED",
-    mode: "live",
-    code: "DELHIVERY_LIVE_BOOKING_DISABLED",
-    errorCode: "DELHIVERY_LIVE_BOOKING_DISABLED",
-    awbs: Object.freeze([]),
-    mock: false,
-    liveRequested: true,
-    overrideIgnored: overrideAttempt,
-    credentialLoaderCalls,
-    providerTransportCalls,
-    message: "Delhivery live booking is disabled",
-    fellBackToMock: false,
+    ok: true,
+    code: "",
+    message: "",
+    missing: Object.freeze([]),
+    routeVerified: true,
+    authorizesShipment: true,
   });
 }
 
@@ -486,8 +623,29 @@ export function classifyLiveBookingResult(providerResult = {}) {
  * injectedTestDispatch flag, which HTTP request fields cannot set.
  */
 export async function dispatchPreparedLiveBooking(options = {}) {
-  const injected = options.injectedTestDispatch === true;
-  if (DELHIVERY_LIVE_BOOKING_ENABLED !== true && !injected) {
+  const productionRuntime = productionProcessRuntime();
+  const injected = options.injectedTestDispatch === true && !productionRuntime;
+  const isolatedFake = options.isolatedFakeBooking === ISOLATED_FAKE_BOOKING && !productionRuntime;
+  let grantAccepted = false;
+  if (!injected && options.dispatchGrant != null) {
+    const consumption = consumeDispatchGrant(options.dispatchGrant, options.reservation);
+    if (!consumption.ok) {
+      return freezeResult({
+        category: "BLOCKED",
+        code: consumption.code,
+        errorCode: consumption.code,
+        awbs: Object.freeze([]),
+        mock: false,
+        fetchCalls: 0,
+        credentialLoaderCalls: 0,
+        retried: false,
+        fellBackToMock: false,
+        message: "The dispatch grant is single-use and must match the authoritative reservation.",
+      });
+    }
+    grantAccepted = true;
+  }
+  if (DELHIVERY_LIVE_BOOKING_ENABLED !== true && !injected && !(grantAccepted && isolatedFake)) {
     return freezeResult({
       category: "BLOCKED",
       code: "DELHIVERY_LIVE_BOOKING_DISABLED",
@@ -499,6 +657,20 @@ export async function dispatchPreparedLiveBooking(options = {}) {
       retried: false,
       fellBackToMock: false,
       message: "Delhivery live booking is disabled",
+    });
+  }
+  if (!injected && !grantAccepted) {
+    return freezeResult({
+      category: "BLOCKED",
+      code: "RESERVATION_OWNERSHIP_REQUIRED",
+      errorCode: "RESERVATION_OWNERSHIP_REQUIRED",
+      awbs: Object.freeze([]),
+      mock: false,
+      fetchCalls: 0,
+      credentialLoaderCalls: 0,
+      retried: false,
+      fellBackToMock: false,
+      message: "Authoritative reservation ownership is required before provider booking.",
     });
   }
   if (typeof options.fetchImpl !== "function" || options.fetchImpl === globalThis.fetch) {

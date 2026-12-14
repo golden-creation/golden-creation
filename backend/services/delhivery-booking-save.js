@@ -196,7 +196,7 @@ export async function finishShipmentBooking(shipmentId, classified, adminId, opt
     shipmentId,
     classified,
     adminId,
-    expectedOwnerId: options.expectedOwnerId ?? adminId,
+    expectedOwnerId: options.expectedOwnerId,
     expectedOrderId: options.expectedOrderId,
     expectedOrderNumber: options.expectedOrderNumber,
     expectedBookingReference: options.expectedBookingReference,

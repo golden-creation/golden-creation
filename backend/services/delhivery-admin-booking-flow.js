@@ -11,10 +11,15 @@ import {
   STAGING_TEST_BOOKING_REFERENCE,
   STAGING_TEST_ORDER_NUMBER,
   attemptDelhiveryBooking,
+  assertControlledProductionOrder,
   assertLiveBookingApproved,
+  assertProviderRouteAuthorization,
   assertStagingBookingApproved,
   dispatchPreparedLiveBooking,
   dispatchPreparedStagingBooking,
+  ISOLATED_FAKE_BOOKING,
+  issueDispatchGrant,
+  productionProcessRuntime,
   isMockAwb,
   prepareLiveShipmentPayload,
   validateBookingMode,
@@ -32,6 +37,8 @@ import {
   registeredPickupFacilityMatches,
 } from "./delhivery-serviceability.js";
 import { SERVICEABILITY_MAX_AGE_MS, shipmentEligibility } from "./shipment-eligibility.js";
+import { assertSavedManualPacking } from "./order-packing.js";
+import https from "node:https";
 
 function clean(value) {
   return String(value ?? "").trim();
@@ -639,6 +646,68 @@ export function createProductionOnlyTransport(fetchImpl, env) {
   };
 }
 
+export function createServerOwnedProductionFetch(env) {
+  const production = assertProductionOnlyDelhiveryConfig(env);
+  if (!production.ok) {
+    const error = new Error("Production Delhivery configuration is required.");
+    error.code = production.code;
+    throw error;
+  }
+  const timeoutMs = readDelhiveryConfig(env).timeoutMs;
+  return function serverOwnedProductionFetch(url, options = {}) {
+    const target = new URL(String(url));
+    if (target.protocol !== "https:" || target.origin !== DELHIVERY_PRODUCTION_ORIGIN) {
+      const error = new Error("Delhivery transport destination is not the approved production host.");
+      error.code = "DELHIVERY_HOST_INVALID";
+      throw error;
+    }
+    if (clean(options.redirect) && clean(options.redirect) !== "error") {
+      const error = new Error("Redirects are not allowed.");
+      error.code = "DELHIVERY_REDIRECT_BLOCKED";
+      throw error;
+    }
+    return new Promise((resolve, reject) => {
+      const request = https.request({
+        protocol: "https:",
+        hostname: target.hostname,
+        port: 443,
+        path: `${target.pathname}${target.search}`,
+        method: options.method || "GET",
+        headers: options.headers,
+        timeout: timeoutMs,
+      }, (response) => {
+        if (response.statusCode >= 300 && response.statusCode < 400) {
+          response.resume();
+          const error = new Error("Redirects are not allowed.");
+          error.code = "DELHIVERY_REDIRECT_BLOCKED";
+          reject(error);
+          return;
+        }
+        const chunks = [];
+        response.on("data", (chunk) => chunks.push(chunk));
+        response.on("end", () => {
+          const text = Buffer.concat(chunks).toString("utf8");
+          resolve({
+            ok: response.statusCode >= 200 && response.statusCode < 300,
+            status: response.statusCode,
+            url: target.origin + target.pathname + target.search,
+            text: async () => text,
+          });
+        });
+      });
+      request.on("timeout", () => {
+        request.destroy();
+        const error = new Error("Delhivery request timed out.");
+        error.code = "DELHIVERY_TIMEOUT";
+        reject(error);
+      });
+      request.on("error", (error) => reject(error));
+      if (options.body) request.write(options.body);
+      request.end();
+    });
+  };
+}
+
 export function evaluateDocumentedPinServiceability(row = {}, context = {}) {
   const destination = normalizeIndianPin(context.destinationPin || row.pin);
   if (!row || typeof row !== "object" || row.ok !== true) {
@@ -800,7 +869,10 @@ export async function resolveLiveServerServiceability(input = {}) {
   };
   let transport;
   try {
-    transport = createStagingOnlyTransport(input.fetchImpl, input.env);
+    const environment = clean(input.env?.DELHIVERY_ENV).toLowerCase();
+    transport = environment === "production"
+      ? createProductionOnlyTransport(input.fetchImpl, input.env)
+      : createStagingOnlyTransport(input.fetchImpl, input.env);
   } catch (error) {
     return Object.freeze({
       serverOwned: true,
@@ -866,6 +938,151 @@ function mapClassifiedToFinishInput(classified, { dispatchOccurred, mockBooking 
     dispatchOccurred: Boolean(dispatchOccurred),
     mockBooking: Boolean(mockBooking),
   };
+}
+
+const DISPATCH_GRANTED_ATTEMPT_STATUS = "dispatch_granted";
+
+function claimFailure(code, message) {
+  const ownership = code.includes("OWNER") || code.includes("MISMATCH");
+  return {
+    ok: false,
+    grant: null,
+    httpStatus: ownership ? 403 : 409,
+    code,
+    message,
+  };
+}
+
+/**
+ * Claims one provider dispatch inside the caller's transaction.
+ * The conditional update is the lock: a second caller cannot observe in_flight.
+ */
+export async function claimReservationDispatch({
+  shipmentId,
+  attemptId,
+  orderId,
+  orderNumber,
+  ownerId,
+  adminId,
+  bookingReference,
+  runTransaction,
+} = {}) {
+  if (typeof runTransaction !== "function") {
+    return claimFailure("RESERVATION_REPOSITORY_REQUIRED", "The trusted reservation repository is required.");
+  }
+  let expectedOwner;
+  let expectedOrder;
+  let expectedShipment;
+  let expectedAttempt;
+  let expectedReference;
+  let expectedOrderNumber;
+  try {
+    expectedOwner = requirePositiveId(ownerId, "RESERVATION_OWNERSHIP_MISSING");
+    const admin = requirePositiveId(adminId, "RESERVATION_OWNERSHIP_MISSING");
+    if (admin !== expectedOwner) {
+      return claimFailure("OWNER_MISMATCH", "Authenticated admin does not own this reservation.");
+    }
+    expectedOrder = requirePositiveId(orderId, "RESERVATION_OWNERSHIP_MISSING");
+    expectedShipment = requirePositiveId(shipmentId, "RESERVATION_OWNERSHIP_MISSING");
+    expectedAttempt = requirePositiveId(attemptId, "RESERVATION_OWNERSHIP_MISSING");
+    expectedOrderNumber = clean(orderNumber);
+    expectedReference = clean(bookingReference);
+    if (!expectedOrderNumber || !expectedReference) {
+      return claimFailure("RESERVATION_OWNERSHIP_MISSING", "Authoritative reservation identity is incomplete.");
+    }
+  } catch (error) {
+    return claimFailure(error.code || "RESERVATION_OWNERSHIP_MISSING", "Authoritative reservation identity is incomplete.");
+  }
+
+  try {
+    const claimed = await runTransaction(async (query) => {
+      const rows = await query(
+        "SELECT id, order_id, order_number, booking_reference, booking_status, awb_number, created_by FROM delhivery_shipments WHERE id = ? FOR UPDATE",
+        [expectedShipment]
+      );
+      const row = rows?.[0];
+      if (!row) {
+        const error = new Error("Persisted shipment reservation was not found.");
+        error.code = "SHIPMENT_MISSING";
+        throw error;
+      }
+      if (row.created_by == null || !Number.isFinite(Number(row.created_by))) {
+        const error = new Error("Persisted reservation owner is missing.");
+        error.code = "OWNER_PERSISTED_MISSING";
+        throw error;
+      }
+      if (Number(row.created_by) !== expectedOwner) {
+        const error = new Error("Reservation ownership mismatch.");
+        error.code = "RESERVATION_OWNERSHIP_MISMATCH";
+        throw error;
+      }
+      if (Number(row.order_id) !== expectedOrder) {
+        const error = new Error("Order identity mismatch.");
+        error.code = "ORDER_IDENTITY_MISMATCH";
+        throw error;
+      }
+      if (clean(row.order_number) !== expectedOrderNumber) {
+        const error = new Error("Order number mismatch.");
+        error.code = "ORDER_NUMBER_MISMATCH";
+        throw error;
+      }
+      if (clean(row.booking_reference) !== expectedReference) {
+        const error = new Error("Booking reference mismatch.");
+        error.code = "BOOKING_REFERENCE_MISMATCH";
+        throw error;
+      }
+      if (clean(row.booking_status) !== "booking_pending") {
+        const error = new Error("Reservation is not an active pending dispatch.");
+        error.code = "RESERVATION_STATE_INVALID";
+        throw error;
+      }
+      if (clean(row.awb_number)) {
+        const error = new Error("Existing AWB cannot be dispatched again.");
+        error.code = "AWB_EXISTS";
+        throw error;
+      }
+      const attempts = await query(
+        "SELECT id, attempt_status, created_by FROM delhivery_booking_attempts WHERE shipment_id = ? AND id = ? FOR UPDATE",
+        [expectedShipment, expectedAttempt]
+      );
+      const attempt = attempts?.[0];
+      if (!attempt || Number(attempt.id) !== expectedAttempt) {
+        const error = new Error("Exact booking attempt was not found.");
+        error.code = "ATTEMPT_IDENTITY_INVALID";
+        throw error;
+      }
+      if (attempt.created_by == null || Number(attempt.created_by) !== expectedOwner) {
+        const error = new Error("Attempt ownership mismatch.");
+        error.code = "ATTEMPT_OWNERSHIP_MISMATCH";
+        throw error;
+      }
+      if (clean(attempt.attempt_status) !== "in_flight") {
+        const error = new Error("Booking attempt is not eligible for a single provider dispatch.");
+        error.code = "ATTEMPT_NOT_ELIGIBLE";
+        throw error;
+      }
+      const update = await query(
+        "UPDATE delhivery_booking_attempts SET attempt_status = ? WHERE id = ? AND shipment_id = ? AND attempt_status = 'in_flight' AND created_by = ?",
+        [DISPATCH_GRANTED_ATTEMPT_STATUS, expectedAttempt, expectedShipment, expectedOwner]
+      );
+      if (readAffectedRows(update) !== 1) {
+        const error = new Error("Dispatch permission was not exclusively claimed.");
+        error.code = "DISPATCH_CLAIM_CONFLICT";
+        throw error;
+      }
+      return {
+        shipmentId: expectedShipment,
+        attemptId: expectedAttempt,
+        orderId: expectedOrder,
+        orderNumber: expectedOrderNumber,
+        ownerId: expectedOwner,
+        bookingReference: expectedReference,
+      };
+    });
+    return { ok: true, grant: issueDispatchGrant(claimed), httpStatus: 200, code: "", message: "" };
+  } catch (error) {
+    return claimFailure(clean(error?.code) || "RESERVATION_OWNERSHIP_MISSING", clean(error?.message) || "Reservation ownership was rejected.");
+  }
 }
 
 function assertExactAttemptInsert(result) {
@@ -1128,8 +1345,8 @@ export async function finalizeShipmentBookingWithGuards({
         error.code = "ATTEMPT_IDENTITY_INVALID";
         throw error;
       }
-      if (clean(inflight.attempt_status) !== "in_flight") {
-        const error = new Error("Booking attempt is not in-flight.");
+      if (clean(inflight.attempt_status) !== "in_flight" && clean(inflight.attempt_status) !== DISPATCH_GRANTED_ATTEMPT_STATUS) {
+        const error = new Error("Booking attempt is not eligible for finalization.");
         error.code = "ATTEMPT_STATE_INVALID";
         throw error;
       }
@@ -1157,7 +1374,7 @@ export async function finalizeShipmentBookingWithGuards({
 
       if (status === "booked") {
         const attemptUpdate = await query(
-          "UPDATE delhivery_booking_attempts SET attempt_status = 'booked' WHERE id = ? AND shipment_id = ? AND attempt_status = 'in_flight' AND created_by = ?",
+          "UPDATE delhivery_booking_attempts SET attempt_status = 'booked' WHERE id = ? AND shipment_id = ? AND attempt_status IN ('in_flight', 'dispatch_granted') AND created_by = ?",
           [attemptId, shipmentId, ownerId]
         );
         const attemptAffected = readAffectedRows(attemptUpdate);
@@ -1458,7 +1675,12 @@ export async function runAdminDelhiveryBooking(request = {}, deps = {}) {
 
   const productionEnv = clean(request.env?.NODE_ENV).toLowerCase() === "production"
     || clean(request.env?.DELHIVERY_ENV).toLowerCase() === "production";
-  if (productionEnv) {
+  const mockRequested = request.body?.mock != null && typeof request.body.mock === "object";
+  const controlledEntry = mockRequested !== true && (
+    deps.controlledProductionBooking === true
+    || DELHIVERY_LIVE_BOOKING_ENABLED === true
+  );
+  if (productionEnv && !controlledEntry) {
     return {
       httpStatus: 403,
       body: {
@@ -1490,10 +1712,34 @@ export async function runAdminDelhiveryBooking(request = {}, deps = {}) {
   const bookingMode = modeResolved.mode;
   const shippingMode = clean(request.body?.mode).toLowerCase();
   const nowMs = typeof deps.now === "function" ? Number(deps.now()) : Date.now();
-
-  const injectedLiveDispatch = deps.allowInjectedLiveDispatch === true
-    && typeof deps.dispatchLiveBooking === "function";
   const stagingRequested = deps.stagingBookingRequest === true;
+  const productionRuntime = productionProcessRuntime();
+  const isolatedFake = deps.isolatedFakeBooking === ISOLATED_FAKE_BOOKING && !productionRuntime;
+  const testOverrideRequested = deps.allowInjectedLiveDispatch === true
+    || deps.isolatedFakeBooking != null
+    || request.body?.injectedTestDispatch != null
+    || request.body?.allowInjectedLiveDispatch != null
+    || request.body?.reservationCommitted === true;
+  if (productionRuntime && testOverrideRequested && bookingMode === "live" && !stagingRequested) {
+    return {
+      httpStatus: 403,
+      body: {
+        message: "Production runtime rejects test dispatch overrides.",
+        code: "TEST_DISPATCH_REJECTED",
+        category: "BLOCKED",
+        providerRequest: false,
+        changesOrder: false,
+        mock: false,
+        reservationCreated: false,
+      },
+      counters,
+    };
+  }
+
+  const injectedLiveDispatch = !productionRuntime
+    && !isolatedFake
+    && deps.allowInjectedLiveDispatch === true
+    && typeof deps.dispatchLiveBooking === "function";
   const injectedStagingDispatch = stagingRequested
     && deps.allowInjectedStagingDispatch === true
     && typeof deps.dispatchStagingBooking === "function";
@@ -1562,7 +1808,16 @@ export async function runAdminDelhiveryBooking(request = {}, deps = {}) {
     }
   }
 
-  if (bookingMode === "live" && !injectedLiveDispatch && !stagingRequested) {
+  if (bookingMode === "live" && !injectedLiveDispatch && !isolatedFake && !stagingRequested) {
+    const liveGate = assertLiveBookingApproved({
+      liveEnabled: request.body?.liveEnabled,
+      activate: request.body?.activate,
+      forceLive: request.body?.forceLive,
+      env: request.body?.env,
+      NODE_ENV: request.body?.NODE_ENV,
+      processEnv: request.body?.processEnv,
+    });
+    if (!liveGate.approved) {
     counters.adapterCalls += 1;
     const gated = typeof deps.attemptLiveBooking === "function"
       ? deps.attemptLiveBooking({
@@ -1629,6 +1884,7 @@ export async function runAdminDelhiveryBooking(request = {}, deps = {}) {
       },
       counters,
     };
+    }
   }
 
   if (request.admin?.id == null || !Number.isFinite(Number(request.admin.id)) || Number(request.admin.id) <= 0) {
@@ -1660,6 +1916,45 @@ export async function runAdminDelhiveryBooking(request = {}, deps = {}) {
       body: { message: "Order not found", providerRequest: false, changesOrder: false, category: "BLOCKED", code: "ORDER_MISSING" },
       counters,
     };
+  }
+
+  const controlledLive = bookingMode === "live" && !stagingRequested && (
+    deps.controlledProductionBooking === true
+    || (injectedLiveDispatch !== true && assertLiveBookingApproved({}).approved)
+  );
+  if (controlledLive) {
+    void request.body?.fetchImpl;
+    void request.body?.providerTransport;
+    void request.body?.authorizedOrderNumber;
+    void request.body?.reservationCommitted;
+    void request.body?.injectedTestDispatch;
+    void request.body?.allowInjectedLiveDispatch;
+    const singleOrder = assertControlledProductionOrder({
+      orderNumber: order.order_number || order.orderNumber,
+      admin: request.admin,
+      enabled: Object.prototype.hasOwnProperty.call(deps, "singleOrderBookingEnabled")
+        ? deps.singleOrderBookingEnabled === true
+        : undefined,
+      authorizedOrderNumber: Object.prototype.hasOwnProperty.call(deps, "authorizedBookingOrderNumber")
+        ? deps.authorizedBookingOrderNumber
+        : undefined,
+    });
+    if (!singleOrder.ok) {
+      return {
+        httpStatus: 403,
+        body: {
+          message: singleOrder.message,
+          code: singleOrder.code,
+          providerRequest: false,
+          changesOrder: false,
+          category: "BLOCKED",
+          mock: false,
+          reservationCreated: false,
+          liveGateAloneAuthorizes: false,
+        },
+        counters,
+      };
+    }
   }
 
   if (stagingRequested) {
@@ -1699,6 +1994,27 @@ export async function runAdminDelhiveryBooking(request = {}, deps = {}) {
     };
   }
   const packing = typeof deps.loadPacking === "function" ? await deps.loadPacking(order.id) : null;
+  if (controlledLive) {
+    const manualPacking = assertSavedManualPacking(packing, request.body || {});
+    if (!manualPacking.ok) {
+      return {
+        httpStatus: 422,
+        body: {
+          message: manualPacking.code === "PACKING_MEASUREMENT_CONFLICT"
+            ? "Submitted packing measurements conflict with the saved parcel."
+            : "Saved packed weight and outer dimensions are required.",
+          code: manualPacking.code,
+          providerRequest: false,
+          changesOrder: false,
+          category: "BLOCKED",
+          mock: false,
+          reservationCreated: false,
+          packagingAssignmentRequired: false,
+        },
+        counters,
+      };
+    }
+  }
   // Reservation reloads committed packing under the shared order lock. This read is only the pre-lock preview.
   if (stagingRequested) {
     const approvedPacking = assertApprovedStagingPacking(packing || {});
@@ -1812,6 +2128,43 @@ export async function runAdminDelhiveryBooking(request = {}, deps = {}) {
       },
       counters,
     };
+  }
+
+  if (controlledLive) {
+    const route = assertProviderRouteAuthorization(serverEvidence);
+    if (!route.ok) {
+      return {
+        httpStatus: 422,
+        body: {
+          message: route.message,
+          code: route.code,
+          missing: route.missing,
+          routeVerified: false,
+          authorizesShipment: false,
+          providerRequest: false,
+          changesOrder: false,
+          category: "BLOCKED",
+          mock: false,
+          reservationCreated: false,
+        },
+        counters,
+      };
+    }
+    const productionConfig = assertProductionOnlyDelhiveryConfig(deps.providerEnv || request.env || {});
+    if (!productionConfig.ok) {
+      return {
+        httpStatus: 422,
+        body: {
+          message: "Production Delhivery configuration is incomplete.",
+          code: productionConfig.code,
+          providerRequest: false,
+          changesOrder: false,
+          category: "BLOCKED",
+          reservationCreated: false,
+        },
+        counters,
+      };
+    }
   }
 
   if (bookingMode === "live") {
@@ -1978,7 +2331,95 @@ export async function runAdminDelhiveryBooking(request = {}, deps = {}) {
   if (bookingMode === "live") {
     counters.adapterCalls += 1;
     const dispatchRunner = stagingRequested ? deps.dispatchStagingBooking : deps.dispatchLiveBooking;
-    const dispatched = await dispatchRunner({
+    let dispatchGrant = null;
+    if (controlledLive) {
+      if (
+        reserved.orderId == null
+        || reserved.ownerId == null
+        || !clean(reserved.orderNumber)
+        || Number(reserved.orderId) !== Number(order.id)
+        || Number(reserved.ownerId) !== Number(request.admin.id)
+        || clean(reserved.orderNumber) !== clean(order.order_number)
+      ) {
+        return {
+          httpStatus: 409,
+          body: {
+            message: "Authoritative reservation ownership is incomplete.",
+            code: "RESERVATION_OWNERSHIP_MISSING",
+            category: "BLOCKED",
+            providerRequest: false,
+            changesOrder: false,
+            mock: false,
+            reservationCreated: true,
+          },
+          counters,
+        };
+      }
+      const claim = await claimReservationDispatch({
+        shipmentId: reserved.shipmentId,
+        attemptId: reserved.attemptId,
+        orderId: reserved.orderId,
+        orderNumber: reserved.orderNumber,
+        ownerId: reserved.ownerId,
+        adminId: request.admin.id,
+        bookingReference: reserved.bookingReference,
+        runTransaction: deps.runTransaction,
+      });
+      if (!claim.ok) {
+        return {
+          httpStatus: claim.httpStatus,
+          body: {
+            message: claim.message,
+            code: claim.code,
+            category: "BLOCKED",
+            providerRequest: false,
+            changesOrder: false,
+            mock: false,
+            reservationCreated: true,
+          },
+          counters,
+        };
+      }
+      dispatchGrant = claim.grant;
+    }
+    let productionFetch = deps.providerTransport;
+    if (controlledLive && typeof deps.providerTransport === "function" && deps.providerTransport !== globalThis.fetch) {
+      productionFetch = createProductionOnlyTransport(deps.providerTransport, deps.providerEnv || request.env || {});
+    } else if (controlledLive) {
+      productionFetch = createServerOwnedProductionFetch(deps.providerEnv || request.env || {});
+    }
+    const dispatched = controlledLive
+      ? await dispatchPreparedLiveBooking({
+        dispatchGrant,
+        reservation: {
+          shipmentId: reserved.shipmentId,
+          attemptId: reserved.attemptId,
+          orderId: reserved.orderId,
+          orderNumber: reserved.orderNumber,
+          ownerId: reserved.ownerId,
+          bookingReference: reserved.bookingReference,
+        },
+        isolatedFakeBooking: isolatedFake ? ISOLATED_FAKE_BOOKING : undefined,
+        injectedTestDispatch: false,
+        fetchImpl: productionFetch,
+        env: deps.providerEnv || request.env,
+        credentialLoader: deps.credentialLoader,
+        mappingInput: {
+          order,
+          packing: reserved.packingReloaded === true ? {
+            ...(packing || {}),
+            packed_weight_grams: reserved.packedWeightGrams,
+            length_cm: reserved.lengthCm,
+            width_cm: reserved.widthCm,
+            height_cm: reserved.heightCm,
+          } : packing,
+          pickupLocation: config.pickupLocation,
+          shippingMode,
+          eligibility: reserved.decision || eligibility,
+          bookingReference: reserved.bookingReference,
+        },
+      })
+      : await dispatchRunner({
       injectedTestDispatch: stagingRequested ? false : true,
       mappingInput: {
         order,
@@ -2020,9 +2461,9 @@ export async function runAdminDelhiveryBooking(request = {}, deps = {}) {
     shipmentId: reserved.shipmentId,
     classified,
     adminId: request.admin.id,
-    expectedOwnerId: reserved.ownerId ?? request.admin.id,
-    expectedOrderId: reserved.orderId ?? order.id,
-    expectedOrderNumber: reserved.orderNumber ?? order.order_number,
+    expectedOwnerId: reserved.ownerId,
+    expectedOrderId: reserved.orderId,
+    expectedOrderNumber: reserved.orderNumber,
     expectedBookingReference: reserved.bookingReference,
     expectedAttemptId: reserved.attemptId,
     mockBooking: bookingMode !== "live",
