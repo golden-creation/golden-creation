@@ -4,6 +4,7 @@ import PDFDocument from "pdfkit";
 import path from "path";
 import { fileURLToPath } from "url";
 import db from "../config/db.js";
+import { describeOrderShippingMetadata } from "../services/order-shipping-columns.js";
 import { uploadBufferToSpaces } from "../services/media-storage.service.js";
 import { copyRemoteImageToSpaces } from "../services/remote-media.service.js";
 import { replaceProductVariants } from "../services/variant.service.js";
@@ -4729,7 +4730,17 @@ export async function getAdminOrderDetail(req, res) {
       [id]
     );
 
-    res.json({ order, items });
+    const shipping = describeOrderShippingMetadata(order);
+    res.json({
+      order: { ...order, ...shipping.fields },
+      items,
+      shippingMetadata: {
+        shippingRecorded: shipping.shippingRecorded,
+        authorizesBooking: false,
+        routeVerified: false,
+        authorizesShipment: false,
+      },
+    });
   } catch (error) {
     moduleResponse(res, error, "Failed to load order detail");
   }
