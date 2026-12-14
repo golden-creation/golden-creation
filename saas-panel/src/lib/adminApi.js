@@ -1380,6 +1380,16 @@ export async function getAdminPayments() {
   );
 }
 
+export async function getUncertainPaymentHolds() {
+  return apiRequest("/admin/payments/uncertain-holds");
+}
+
+export async function recheckUncertainPaymentHold(orderNumber) {
+  return apiRequest(`/admin/payments/uncertain-holds/${encodeURIComponent(orderNumber)}/recheck`, {
+    method: "POST",
+  });
+}
+
 export async function getPaymentSettings() {
   return apiRequest("/admin/payment-settings");
 }

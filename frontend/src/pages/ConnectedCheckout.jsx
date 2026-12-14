@@ -24,6 +24,7 @@ import {
   SHIPPING_VERIFICATION_MESSAGE,
 } from "../lib/checkoutTotals";
 import { SkeletonBlock } from "../components/Skeleton";
+import { checkoutContactError } from "../lib/checkoutContact";
 
 function loadRazorpayCheckout() {
   if (window.Razorpay) return Promise.resolve(true);
@@ -190,6 +191,13 @@ function ConnectedCheckout() {
 
   useEffect(() => {
     if (!cartItems.length) return undefined;
+    const contactError = checkoutContactError(quoteCustomer);
+    if (contactError) {
+      setQuote(null);
+      setQuoteLoading(false);
+      setValidationMessage(contactError);
+      return undefined;
+    }
     if (outOfStockItems.length) {
       setQuote(null);
       setQuoteLoading(false);
@@ -300,13 +308,8 @@ function ConnectedCheckout() {
       return "Enter a valid email address.";
     }
 
-    if (form.phoneNumber.replace(/\D/g, "").length < 10) {
-      return "Enter a valid phone number.";
-    }
-
-    if (form.zipCode.replace(/\D/g, "").length < 5) {
-      return "Enter a valid pin code.";
-    }
+    const contactError = checkoutContactError(form);
+    if (contactError) return contactError;
 
     return "";
   };

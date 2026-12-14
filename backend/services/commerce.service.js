@@ -34,6 +34,7 @@ import {
 } from "./checkout-parcel.js";
 import { resolveServerPackagingAssignment } from "./packaging-eligibility.js";
 import { createMysqlPackagingRepository } from "./packaging-master-repository.js";
+import { assertCheckoutCustomerContact } from "./checkout-contact.js";
 
 export function dbQuery(sql, values = [], connection = db) {
   return new Promise((resolve, reject) => {
@@ -592,6 +593,8 @@ export async function buildCheckoutQuote(payload, connection = db, options = {})
   if (!connection) connection = db;
   options = options || {};
   payload = discardClientShippingClaims(payload || {});
+  const contactCustomer = payload.customer || payload;
+  assertCheckoutCustomerContact(contactCustomer);
   const env = options.env || process.env;
   const delhiveryCheckoutOn = checkoutEnabled(env);
   const items = await normalizeCartItems(payload.items, connection);
@@ -1018,6 +1021,7 @@ export async function insertQuotedOrder(
     checkoutItemName(item?.productName, item?.itemType === "Bundle" ? "bundle" : "product");
     checkoutVariantTitle(item?.variantTitle);
   }
+  const contact = assertCheckoutCustomerContact(payload.customer || {});
   if (
     payload?.shippingSnapshot != null
     || payload?.orderQuoteSnapshot != null
@@ -1063,11 +1067,11 @@ export async function insertQuotedOrder(
       Number(payload.userId || customer.userId) || null,
       customerName,
       cleanString(customer.email) || null,
-      cleanString(customer.phoneNumber || customer.phone) || null,
+      contact.mobile,
       cleanString(customer.streetAddress) || null,
       cleanString(customer.city) || null,
       cleanString(customer.state) || null,
-      cleanString(customer.zipCode || customer.zip_code) || null,
+      contact.pin,
       paymentMethod,
       paymentStatus,
       quote.subtotal,

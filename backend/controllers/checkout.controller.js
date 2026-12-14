@@ -55,6 +55,14 @@ import { productionRazorpayFetch, requestRazorpayOrder } from "../services/razor
 import { assertTrustedPackagingForPayment } from "../services/checkout-parcel.js";
 import { revalidateServerPackagingAssignment } from "../services/packaging-eligibility.js";
 import { createMysqlPackagingRepository } from "../services/packaging-master-repository.js";
+import {
+  holdUncertaintySummary,
+  PAYMENT_STATUS_TIMEOUT_MS,
+  presentUncertainHold,
+  razorpayOrderPaymentsPath,
+  resolveExpiredPaymentHold,
+} from "../services/payment-hold-expiry.js";
+import { withPaymentHoldLock } from "../services/payment-hold-lock.js";
 
 function checkoutQuoteOptions() {
   const transport = readCheckoutQuoteTransport();
@@ -961,23 +969,223 @@ export async function previewPaymentEligibility(req, res) {
   }
 }
 
-export async function expirePendingPayments() {
-  const rows = await dbQuery(
-    `SELECT id
+function fetchWithTimeout(fetchImpl, timeoutMs) {
+  return async (url, init = {}) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await fetchImpl(url, { ...init, signal: controller.signal });
+    } catch (error) {
+      if (error?.name === "AbortError") {
+        const timeout = new Error("Payment status request timed out");
+        timeout.code = "RAZORPAY_TIMEOUT";
+        throw timeout;
+      }
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+}
+
+function livePaymentPage(razorpayOrderId) {
+  return ({ count, skip }) => requestRazorpayOrder({
+    fetchImpl: fetchWithTimeout(productionRazorpayFetch, PAYMENT_STATUS_TIMEOUT_MS),
+    path: razorpayOrderPaymentsPath(razorpayOrderId, { count, skip }),
+    method: "GET",
+    keyId: process.env.RAZORPAY_KEY_ID,
+    keySecret: process.env.RAZORPAY_KEY_SECRET,
+  });
+}
+
+async function recordUncertainHold(order, gateway) {
+  const summary = holdUncertaintySummary(order, gateway);
+  const providerOrderId = cleanString(order.razorpay_order_id) || `local-order-${order.id}`;
+  const existing = await dbQuery(
+    `SELECT id FROM payment_transactions
+      WHERE provider = 'Razorpay'
+        AND provider_order_id = ?
+        AND provider_payment_id = 'hold'
+        AND event_type = 'payment.hold_uncertain'
+      LIMIT 1`,
+    [providerOrderId]
+  );
+  if (!existing.length) {
+    await dbQuery(
+      `INSERT INTO payment_transactions
+        (order_id, provider, provider_order_id, provider_payment_id, event_type, status, amount, payload_json)
+       VALUES (?, 'Razorpay', ?, 'hold', 'payment.hold_uncertain', 'Received', 0, ?)`,
+      [order.id, providerOrderId, JSON.stringify(summary)]
+    );
+  }
+  const message = `Payment hold ${summary.orderNumber} needs reconciliation (${summary.reason})`.slice(0, 255);
+  const noted = await dbQuery(
+    "SELECT id FROM admin_notifications WHERE type = 'payment_hold' AND message = ? LIMIT 1",
+    [message]
+  );
+  if (!noted.length) {
+    await dbQuery(
+      `INSERT INTO admin_notifications (type, title, message, link)
+       VALUES ('payment_hold', 'Payment hold needs reconciliation', ?, '/payments')`,
+      [message]
+    );
+  }
+  return { recorded: true, reconciliationRequired: true };
+}
+
+function superAdmin(req) {
+  return String(req.admin?.role || "").trim().toLowerCase() === "super admin";
+}
+
+export async function listUncertainPaymentHolds(req, res) {
+  if (!superAdmin(req)) {
+    return res.status(403).json({ message: "Only a Super Admin can review payment holds" });
+  }
+  try {
+    const rows = await dbQuery(
+      `SELECT o.order_number, o.payment_method, o.total_amount, o.cod_due, o.payment_expires_at,
+              o.razorpay_order_id, t.payload_json AS hold_payload
+         FROM orders o
+         LEFT JOIN payment_transactions t
+           ON t.order_id = o.id
+          AND t.event_type = 'payment.hold_uncertain'
+          AND t.provider_payment_id = 'hold'
+        WHERE o.payment_status = 'Pending'
+          AND o.payment_method IN ('Full Online', 'Partial COD')
+          AND o.payment_expires_at IS NOT NULL
+          AND o.payment_expires_at <= NOW()
+          AND o.stock_restored_at IS NULL
+        ORDER BY o.payment_expires_at
+        LIMIT 100`
+    );
+    res.json({ holds: rows.map((row) => presentUncertainHold(row)) });
+  } catch (error) {
+    res.status(500).json({ message: error.message || "Unable to list payment holds" });
+  }
+}
+
+export async function recheckUncertainPaymentHold(req, res) {
+  if (!superAdmin(req)) {
+    return res.status(403).json({ message: "Only a Super Admin can review payment holds" });
+  }
+  const orderNumber = cleanString(req.params.orderNumber);
+  if (!orderNumber) return res.status(400).json({ message: "Order number is required" });
+  try {
+    const rows = await dbQuery(
+      `SELECT * FROM orders
+        WHERE order_number = ?
+          AND payment_status = 'Pending'
+          AND payment_method IN ('Full Online', 'Partial COD')
+        LIMIT 1`,
+      [orderNumber]
+    );
+    const order = rows[0];
+    if (!order) return res.status(404).json({ message: "Uncertain payment hold was not found" });
+    const result = await resolveExpiredPaymentHold(order, {
+      fetchPaymentPage: livePaymentPage(order.razorpay_order_id),
+      finalize: (current, gateway) => finalizePayment({
+        providerOrderId: current.razorpay_order_id,
+        providerPaymentId: gateway.payment.id,
+        amount: gateway.amount,
+        payload: gateway.payment,
+        eventType: "payment.captured",
+      }),
+      preserve: preserveCapturedPayment,
+      recordUncertain: recordUncertainHold,
+    });
+    res.json({
+      orderNumber,
+      action: result.action,
+      reason: result.reason,
+      reconciliationRequired: result.action !== "finalize",
+    });
+  } catch (error) {
+    res.status(500).json({ message: error.message || "Unable to recheck the payment hold" });
+  }
+}
+
+async function preserveCapturedPayment(order, gateway) {
+  const payments = gateway?.payments?.length ? gateway.payments : gateway?.payment ? [gateway.payment] : [];
+  for (const payment of payments) {
+    const paymentId = cleanString(payment?.id);
+    if (!paymentId) continue;
+    const existing = await dbQuery(
+      `SELECT id FROM payment_transactions
+        WHERE order_id = ? AND provider_payment_id = ?
+        LIMIT 1`,
+      [order.id, paymentId]
+    );
+    if (existing.length) continue;
+    await dbQuery(
+      `INSERT INTO payment_transactions
+        (order_id, provider, provider_order_id, provider_payment_id, event_type, status, amount, payload_json)
+       VALUES (?, 'Razorpay', ?, ?, 'payment.reconciliation', 'Received', ?, ?)`,
+      [
+        order.id,
+        order.razorpay_order_id,
+        paymentId,
+        Number(payment.amount || 0) / 100,
+        JSON.stringify(payment),
+      ]
+    );
+  }
+  return { preserved: true, reconciliationRequired: true };
+}
+
+async function runExpiryWork(deps) {
+  const query = deps.query || dbQuery;
+  const rows = await query(
+    `SELECT *
        FROM orders
       WHERE payment_status = 'Pending'
+        AND payment_method IN ('Full Online', 'Partial COD')
         AND payment_expires_at IS NOT NULL
         AND payment_expires_at <= NOW()
         AND stock_restored_at IS NULL
       LIMIT 100`
   );
   for (const row of rows) {
-    await cancelPendingOrder(Number(row.id), "Payment hold expired");
+    await resolveExpiredPaymentHold(row, {
+      fetchPaymentPage: deps.fetchPaymentPage || livePaymentPage(row.razorpay_order_id),
+      pageSize: deps.pageSize,
+      maxPages: deps.maxPages,
+      reloadOrder: deps.reloadOrder,
+      finalize: deps.finalize || (async (order, gateway) => finalizePayment({
+        providerOrderId: order.razorpay_order_id,
+        providerPaymentId: gateway.payment.id,
+        amount: gateway.amount,
+        payload: gateway.payment,
+        eventType: "payment.captured",
+      })),
+      preserve: deps.preserve || preserveCapturedPayment,
+      recordUncertain: deps.recordUncertain || recordUncertainHold,
+    });
   }
-  if (String(process.env.PAYMENT_REMINDER_ENABLED || "").toLowerCase() === "true") {
+  if (typeof deps.remind === "function") {
+    await deps.remind();
+  } else if (String(process.env.PAYMENT_REMINDER_ENABLED || "").toLowerCase() === "true") {
     await sendIncompletePaymentReminders().catch((error) => {
       console.error("Incomplete payment reminder failed:", error.message);
     });
   }
   return rows.length;
+}
+
+export async function expirePendingPayments(deps = {}) {
+  if (typeof deps.acquireJob === "function") {
+    let locked = false;
+    try {
+      locked = await deps.acquireJob() === true;
+      if (!locked) return 0;
+      return await runExpiryWork(deps);
+    } finally {
+      if (locked) await deps.releaseJob?.();
+    }
+  }
+  const outcome = await withPaymentHoldLock(
+    deps.openConnection || getConnection,
+    () => runExpiryWork(deps),
+    deps.connectionQuery || connectionQuery
+  );
+  return outcome.result;
 }

@@ -59,6 +59,7 @@ for (const scenario of [
         state: "Haryana",
         city: "Gurugram",
         zipCode: "122011",
+        phoneNumber: "9811111111",
       },
       deliveryMethod: "Standard",
     }, connection);

@@ -255,7 +255,7 @@ import {
   updateAdminReferralSettings,
   updateAdminWithdrawal,
 } from "../controllers/referral-affiliate.controller.js";
-import { markCodCollected, reconcileAdminCapturedPayments, reconcileAdminPaymentWebhooks } from "../controllers/checkout.controller.js";
+import { listUncertainPaymentHolds, markCodCollected, recheckUncertainPaymentHold, reconcileAdminCapturedPayments, reconcileAdminPaymentWebhooks } from "../controllers/checkout.controller.js";
 import {
   decideRemovalRequest,
   getRemovalRequests,
@@ -1335,6 +1335,16 @@ router.post(
 router.post(
   "/payments/reconcile-captured",
   reconcileAdminCapturedPayments
+);
+
+router.get(
+  "/payments/uncertain-holds",
+  listUncertainPaymentHolds
+);
+
+router.post(
+  "/payments/uncertain-holds/:orderNumber/recheck",
+  recheckUncertainPaymentHold
 );
 
 router.get(

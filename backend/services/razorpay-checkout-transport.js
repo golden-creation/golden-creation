@@ -87,7 +87,9 @@ export async function requestRazorpayOrder({
     throw failure("RAZORPAY_RESPONSE_MALFORMED", "Razorpay request failed");
   }
   if (response.ok === false) {
-    throw failure("RAZORPAY_REQUEST_FAILED", payload?.error?.description || "Razorpay request failed");
+    const error = failure("RAZORPAY_REQUEST_FAILED", payload?.error?.description || "Razorpay request failed");
+    error.status = Number(response.status) || 0;
+    throw error;
   }
   if (String(method).toUpperCase() === "POST" && path === "/orders" && !payload.id) {
     throw failure("RAZORPAY_RESPONSE_MALFORMED", "Razorpay request failed");
