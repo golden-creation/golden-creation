@@ -357,7 +357,7 @@ export default function DelhiveryManagement() {
       </section>
       <section className="space-y-3 rounded-xl border p-4">
         <h2 className="text-lg font-semibold">Shipment booking preview</h2>
-        <p className="text-sm text-gray-500">Save packing, review serviceability and shipping charges, book the shipment, generate the AWB, print the shipping label, then track the shipment. {allEligibleBookingEnabled ? "Real booking is enabled for eligible genuine customer orders only." : status?.productionBookingPathOpen === true ? `Real booking is currently restricted to order number ${status?.authorizedBookingOrderNumber || "106"}.` : "Controlled production booking is currently closed."}{blockedBookingOrderNumbers.includes("106") ? " Order 106 booking is temporarily blocked until genuine packing is verified." : ""}</p>
+        <p className="text-sm text-gray-500">Save packing, review serviceability and shipping charges, book the shipment, generate the AWB, print the shipping label, then track the shipment. {allEligibleBookingEnabled ? "Real booking is enabled for eligible genuine customer orders only." : status?.productionBookingPathOpen === true ? `Real booking is currently restricted to order number ${status?.authorizedBookingOrderNumber || "108"}.` : "Controlled production booking is currently closed."}{blockedBookingOrderNumbers.includes("106") ? " Order 106 booking is temporarily blocked until genuine packing is verified." : ""}</p>
         <div className="flex flex-col gap-2 sm:flex-row">
           <button className="rounded-lg border px-4 py-2" type="button" disabled={Boolean(pending)} aria-busy={pending === "view-order"} onClick={() => {
             if (pending) return;

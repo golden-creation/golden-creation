@@ -22,11 +22,12 @@ export const DELHIVERY_STAGING_BOOKING_ENABLED = false;
 export const DELHIVERY_PRODUCTION_PILOT_ENABLED = false;
 
 /**
- * Single-order production booking. Disabled for B107-F release safety while
- * order 106 still holds temporary test packing. Request bodies cannot enable it.
+ * Single-order production booking. Remains disabled until separate owner
+ * approval opens the gate for the authorized order only. Request bodies
+ * cannot enable it.
  */
 export const DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED = false;
-export const DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER = "106";
+export const DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER = "108";
 
 /**
  * Separate all-eligible-orders production booking gate.

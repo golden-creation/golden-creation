@@ -252,7 +252,7 @@ test("B75 execution gates and admin reasons stay disabled", () => {
   assert.equal(DELHIVERY_STAGING_BOOKING_ENABLED, false);
   assert.equal(DELHIVERY_PRODUCTION_PILOT_ENABLED, false);
   assert.equal(DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED, false);
-  assert.equal(DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER, "106");
+  assert.equal(DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER, "108");
   assert.equal(DELHIVERY_LABEL_EXECUTION_ENABLED, true);
   assert.equal(DELHIVERY_TRACKING_EXECUTION_ENABLED, true);
   assert.equal(DELHIVERY_CANCELLATION_EXECUTION_ENABLED, false);

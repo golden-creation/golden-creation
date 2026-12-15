@@ -311,7 +311,7 @@ async function runBooking(options = {}) {
 test("B107-F-B both production booking gates stay disabled by default", async () => {
   assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, true);
   assert.equal(DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED, false);
-  assert.equal(DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER, "106");
+  assert.equal(DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER, "108");
   assert.equal(DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED, false);
   assert.deepEqual([...DELHIVERY_BLOCKED_PRODUCTION_BOOKING_ORDER_NUMBERS], ["106"]);
   assert.equal(isProductionBookingOrderBlocked("106"), true);
@@ -705,7 +705,7 @@ test("B107 admin status, workflow, and UI pages stay consistent with backend gat
   assert.equal(res.body.singleOrderBookingEnabled, false);
   assert.equal(res.body.allEligibleOrdersBookingEnabled, false);
   assert.equal(res.body.productionBookingPathOpen, false);
-  assert.equal(res.body.authorizedBookingOrderNumber, "106");
+  assert.equal(res.body.authorizedBookingOrderNumber, "108");
   assert.deepEqual(res.body.blockedBookingOrderNumbers, ["106"]);
   assert.equal(res.body.cancellationExecutionEnabled, false);
 

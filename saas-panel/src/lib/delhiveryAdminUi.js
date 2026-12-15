@@ -148,7 +148,7 @@ export function describeBookingAuthorization({
     }
     return {
       label: "Not authorized",
-      reason: `Real booking is restricted to order number ${authorizedNumber || "106"}.`,
+      reason: `Real booking is restricted to order number ${authorizedNumber || "108"}.`,
       authorized: false,
       blocked: false,
     };

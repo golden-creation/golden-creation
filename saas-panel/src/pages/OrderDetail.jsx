@@ -416,7 +416,7 @@ function OrderDetail() {
 
           <section className="rounded-xl bg-white p-5 shadow">
             <h2 className="text-lg font-semibold">Delivery workflow</h2>
-            <p className="mt-1 text-xs text-gray-500">Save packing, review serviceability and shipping charges, book the shipment, generate the AWB, print the shipping label, then track the shipment. {allEligibleOrdersBookingEnabled ? "Real booking is enabled for eligible genuine customer orders only." : productionBookingPathOpen ? `Real booking is currently restricted to order number ${authorizedBookingOrderNumber || "106"}.` : "Controlled production booking is currently closed."}{orderBookingBlocked ? " Order 106 booking is temporarily blocked until genuine packing is verified." : ""}</p>
+            <p className="mt-1 text-xs text-gray-500">Save packing, review serviceability and shipping charges, book the shipment, generate the AWB, print the shipping label, then track the shipment. {allEligibleOrdersBookingEnabled ? "Real booking is enabled for eligible genuine customer orders only." : productionBookingPathOpen ? `Real booking is currently restricted to order number ${authorizedBookingOrderNumber || "108"}.` : "Controlled production booking is currently closed."}{orderBookingBlocked ? " Order 106 booking is temporarily blocked until genuine packing is verified." : ""}</p>
             <div className="mt-3 space-y-2 text-sm">
               <Detail label="Payment" value={order.payment_method || "-"} />
               <Detail label="Payment status" value={order.payment_status || "Pending"} />
@@ -582,7 +582,7 @@ function OrderDetail() {
                 <p>This estimated courier charge is separate from the final billed courier expense. Booking is not authorized.</p>
               </div>
             ) : null}
-            {orderBookingAuthorized ? null : <p className="mt-2 text-xs">{orderBookingBlocked ? "Book shipment is unavailable. Order 106 booking is temporarily blocked until genuine packing is verified and separate owner approval is received." : productionBookingPathOpen ? `Book shipment is unavailable for this order. Real booking is restricted to order number ${authorizedBookingOrderNumber || "106"}.` : "Book shipment is unavailable. Controlled production booking is currently closed."}</p>}
+            {orderBookingAuthorized ? null : <p className="mt-2 text-xs">{orderBookingBlocked ? "Book shipment is unavailable. Order 106 booking is temporarily blocked until genuine packing is verified and separate owner approval is received." : productionBookingPathOpen ? `Book shipment is unavailable for this order. Real booking is restricted to order number ${authorizedBookingOrderNumber || "108"}.` : "Book shipment is unavailable. Controlled production booking is currently closed."}</p>}
             {shipment ? <p className="mt-2 text-xs">Shipment {shipment.bookingStatus || "unavailable"}. AWB {shipment.awbNumber || "none"}. {String(shipment.awbNumber || "").startsWith("MOCK-") ? "TEST ONLY mock shipment." : "Stored shipment."} {shipment.bookingStatus === "reconciliation_required" ? "Reconciliation is required." : ""}</p> : null}
             {trackingView ? <p className="mt-2 text-xs">Tracking {trackingView.displayStatus || trackingView.currentStatus || "Unavailable"}. Updated {trackingView.lastUpdate || "Unavailable"}.</p> : null}
             {officialLabelReason ? <p className="mt-2 text-xs text-amber-800">{officialLabelReason}</p> : null}

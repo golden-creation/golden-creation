@@ -7,13 +7,16 @@ import test from "node:test";
 import { checkoutEnabled } from "../services/delhivery-shipping-policy.js";
 import { prepareProductionCheckoutStartup } from "../services/checkout-production-startup.js";
 import {
+  DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED,
   DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER,
+  DELHIVERY_BLOCKED_PRODUCTION_BOOKING_ORDER_NUMBERS,
   DELHIVERY_LIVE_BOOKING_ENABLED,
   DELHIVERY_PRODUCTION_PILOT_ENABLED,
   DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED,
   DELHIVERY_STAGING_BOOKING_ENABLED,
   attemptDelhiveryBooking,
   assertControlledProductionOrder,
+  assertIndependentProductionBookingBlock,
   assertProviderRouteAuthorization,
   consumeDispatchGrant,
   dispatchPreparedLiveBooking,
@@ -23,6 +26,7 @@ import {
   DELHIVERY_CANCELLATION_EXECUTION_ENABLED,
   DELHIVERY_LABEL_EXECUTION_ENABLED,
   DELHIVERY_TRACKING_EXECUTION_ENABLED,
+  describeAdminShipmentWorkflow,
 } from "../services/delhivery-shipment-lifecycle.js";
 import {
   assertProductionOnlyDelhiveryConfig,
@@ -32,9 +36,11 @@ import {
   mapDelhiveryServiceabilityRowToEvidence,
   runAdminDelhiveryBooking,
 } from "../services/delhivery-admin-booking-flow.js";
-import { evaluatePackingMutation } from "../services/order-packing.js";
+import { assertSavedManualPacking, evaluatePackingMutation } from "../services/order-packing.js";
 import { REGISTERED_DELHIVERY_PICKUP_FACILITY } from "../services/delhivery-serviceability.js";
 import { readDelhiveryConfig } from "../services/delhivery-client.js";
+import { shipmentEligibility } from "../services/shipment-eligibility.js";
+import { eligiblePinSet } from "../services/ncr-pins.js";
 
 const NOW = Date.parse("2026-12-14T06:00:00.000Z");
 const ORDER_NUMBER = "GC-B70-001";
@@ -305,36 +311,50 @@ async function book(options = {}) {
   return { result, posts, reserveCalls };
 }
 
-test("only order 106 is authorized for controlled production booking", async () => {
+test("only order 108 is authorized for controlled production booking", async () => {
   assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, true);
   assert.equal(DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED, false);
-  assert.equal(DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER, "106");
+  assert.equal(DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER, "108");
   assert.equal(assertControlledProductionOrder({
     orderNumber: "106",
     order: orderRow("106"),
     admin: admin(),
     enabled: true,
-    authorizedOrderNumber: "106",
+    authorizedOrderNumber: "108",
   }).code, "ORDER_BOOKING_BLOCKED");
   assert.equal(assertControlledProductionOrder({
     orderNumber: "23",
     order: orderRow("23"),
     admin: admin(),
     enabled: true,
-    authorizedOrderNumber: "106",
+    authorizedOrderNumber: "108",
   }).code, "ORDER_NOT_AUTHORIZED");
+  assert.equal(assertControlledProductionOrder({
+    orderNumber: "108",
+    order: orderRow("108"),
+    admin: admin(),
+    enabled: true,
+    authorizedOrderNumber: "108",
+  }).ok, true);
+  assert.equal(assertControlledProductionOrder({
+    orderNumber: "108",
+    order: orderRow("108"),
+    admin: admin(),
+    enabled: false,
+    authorizedOrderNumber: "108",
+  }).code, "SINGLE_ORDER_BOOKING_DISABLED");
   const direct = await attemptDelhiveryBooking({ mode: "live", liveEnabled: true, activate: true, NODE_ENV: "production" });
   assert.equal(direct.errorCode, "RESERVATION_OWNERSHIP_REQUIRED");
   assert.equal(direct.fetchCalls, 0);
   assert.equal(direct.credentialLoaderCalls, 0);
   const result = await runAdminDelhiveryBooking({
     admin: admin(),
-    body: { bookingMode: "live", orderNumber: "107", liveEnabled: true, activate: true },
+    body: { bookingMode: "live", orderNumber: "108", liveEnabled: true, activate: true },
   }, {
     now: () => NOW,
-    loadOrder: async () => orderRow("107"),
+    loadOrder: async () => orderRow("108"),
     providerTransport: () => {
-      throw new Error("provider transport must not run for an unauthorized order");
+      throw new Error("provider transport must not run while the single-order gate is closed");
     },
   });
   assert.equal(result.httpStatus, 403);
@@ -621,7 +641,7 @@ test("checkout and the other live gates stay closed", () => {
   assert.equal(checkout.registered, false);
   assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, true);
   assert.equal(DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED, false);
-  assert.equal(DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER, "106");
+  assert.equal(DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER, "108");
   assert.equal(DELHIVERY_STAGING_BOOKING_ENABLED, false);
   assert.equal(DELHIVERY_PRODUCTION_PILOT_ENABLED, false);
   assert.equal(DELHIVERY_LABEL_EXECUTION_ENABLED, true);
@@ -1012,4 +1032,228 @@ test("a failed shipping quote blocks controlled booking before reservation or a 
   assert.equal(result.body.bookingAuthorized, false);
   assert.equal(posts.length, 0);
   assert.equal(reserveCalls, 0);
+});
+
+function order108Row(overrides = {}) {
+  return {
+    id: 108,
+    order_number: "108",
+    order_status: "processing",
+    customer_name: "Order 108 Buyer",
+    customer_phone: "9876543210",
+    customer_email: "order108@example.com",
+    street_address: "Sector 15",
+    city: "Gurugram",
+    state: "Haryana",
+    zip_code: "122001",
+    payment_method: "Full COD",
+    payment_status: "Pending",
+    cod_due: 2425,
+    amount_paid: 0,
+    subtotal: 2425,
+    total_amount: 2425,
+    delivery_method: "courier",
+    items: [{ product_name: "SKU 40457", quantity: 1, sku: "40457" }],
+    ...overrides,
+  };
+}
+
+test("Order 108 stays blocked while the single-order execution gate is false", async () => {
+  assert.equal(DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER, "108");
+  assert.equal(DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED, false);
+  assert.equal(DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED, false);
+  assert.deepEqual([...DELHIVERY_BLOCKED_PRODUCTION_BOOKING_ORDER_NUMBERS], ["106"]);
+  assert.equal(assertControlledProductionOrder({
+    orderNumber: "108",
+    order: order108Row(),
+    admin: admin(),
+  }).code, "SINGLE_ORDER_BOOKING_DISABLED");
+  const closed = await book({
+    orderNumber: "108",
+    order: order108Row(),
+    authorizedOrderNumber: "108",
+    singleOrderEnabled: false,
+  });
+  assert.equal(closed.result.httpStatus, 403);
+  assert.equal(closed.result.body.code, "SINGLE_ORDER_BOOKING_DISABLED");
+  assert.equal(closed.posts.length, 0);
+  assert.equal(closed.reserveCalls, 0);
+});
+
+test("under isolated injected authorization only Order 108 qualifies", () => {
+  assert.equal(assertControlledProductionOrder({
+    orderNumber: "108",
+    order: order108Row(),
+    admin: admin(),
+    enabled: true,
+    authorizedOrderNumber: DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER,
+  }).ok, true);
+  assert.equal(assertControlledProductionOrder({
+    orderNumber: "107",
+    order: orderRow("107"),
+    admin: admin(),
+    enabled: true,
+    authorizedOrderNumber: DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER,
+  }).code, "ORDER_NOT_AUTHORIZED");
+  assert.equal(assertControlledProductionOrder({
+    orderNumber: "24",
+    order: order108Row({ id: 24, order_number: "108" }),
+    admin: admin(),
+    enabled: true,
+    authorizedOrderNumber: DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER,
+  }).code, "ORDER_NOT_AUTHORIZED");
+  assert.equal(assertControlledProductionOrder({
+    orderNumber: "108",
+    order: order108Row({ id: 24 }),
+    admin: admin(),
+    enabled: true,
+    authorizedOrderNumber: DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER,
+  }).ok, true);
+});
+
+test("Order 106 remains independently blocked while Order 108 is authorized", () => {
+  assert.equal(assertIndependentProductionBookingBlock("106").code, "ORDER_BOOKING_BLOCKED");
+  assert.equal(assertControlledProductionOrder({
+    orderNumber: "106",
+    order: orderRow("106"),
+    admin: admin(),
+    enabled: true,
+    authorizedOrderNumber: "108",
+    allEligibleOrdersEnabled: true,
+  }).code, "ORDER_BOOKING_BLOCKED");
+  const workflow = describeAdminShipmentWorkflow({
+    orderNumber: "107",
+    orderReceived: true,
+    packingSaved: true,
+    shippingMode: "surface",
+    singleOrderBookingEnabled: true,
+  });
+  assert.match(workflow.steps.find((step) => step.id === "booking").reason, /limited to order 108/);
+  const blockedWorkflow = describeAdminShipmentWorkflow({
+    orderNumber: "106",
+    orderReceived: true,
+    packingSaved: true,
+    shippingMode: "surface",
+    singleOrderBookingEnabled: true,
+  });
+  assert.match(blockedWorkflow.steps.find((step) => step.id === "booking").reason, /Order 106 booking is temporarily blocked/);
+});
+
+test("client cannot override server authorization for Order 108", async () => {
+  const { result, posts, reserveCalls } = await book({
+    orderNumber: "107",
+    order: orderRow("107"),
+    authorizedOrderNumber: "108",
+    singleOrderEnabled: true,
+    body: {
+      authorizedOrderNumber: "107",
+      authorizedBookingOrderNumber: "107",
+      clearBookingBlock: true,
+    },
+  });
+  assert.equal(result.httpStatus, 403);
+  assert.equal(result.body.code, "ORDER_NOT_AUTHORIZED");
+  assert.equal(posts.length, 0);
+  assert.equal(reserveCalls, 0);
+});
+
+test("unauthorized admin cannot book Order 108", () => {
+  assert.equal(assertControlledProductionOrder({
+    orderNumber: "108",
+    order: order108Row(),
+    admin: { id: 4, role: "viewer", permissions: [] },
+    enabled: true,
+    authorizedOrderNumber: "108",
+  }).code, "ADMIN_UNAUTHORIZED");
+});
+
+test("Order 108 stored COD due of 2425 is authoritative and client COD override is rejected", () => {
+  const parcel = {
+    reference: "108-1",
+    shippingMode: "surface",
+    weightGrams: 300,
+    lengthCm: 22,
+    widthCm: 10,
+    heightCm: 6,
+  };
+  const serviceability = {
+    ok: true,
+    prepaid: true,
+    cod: true,
+    embargo: false,
+    temporaryRestriction: false,
+    checkedAt: new Date(NOW - 30_000).toISOString(),
+  };
+  const decision = shipmentEligibility({
+    order: order108Row(),
+    parcel,
+    pickupLocation: PICKUP,
+    originPin: "122011",
+    serviceability,
+    allowlist: eligiblePinSet(),
+    nowMs: NOW,
+  });
+  assert.equal(decision.eligible, true);
+  assert.equal(decision.paymentMode, "cod");
+  assert.equal(decision.codAmount, 2425);
+  const mismatch = shipmentEligibility({
+    order: order108Row(),
+    parcel,
+    pickupLocation: PICKUP,
+    originPin: "122011",
+    serviceability,
+    allowlist: eligiblePinSet(),
+    nowMs: NOW,
+    requestedCodAmount: 1,
+  });
+  assert.equal(mismatch.blocks.some((item) => item.code === "COD_AMOUNT_MISMATCH"), true);
+  assert.equal(mismatch.codAmount, 2425);
+});
+
+test("Order 108 packing overrides are rejected and missing packing fails closed", () => {
+  const saved = {
+    packed_weight_grams: 300,
+    length_cm: 22,
+    width_cm: 10,
+    height_cm: 6,
+  };
+  assert.equal(assertSavedManualPacking(saved, {}).ok, true);
+  assert.equal(assertSavedManualPacking(saved, {
+    packedWeightGrams: 999,
+    lengthCm: 22,
+    widthCm: 10,
+    heightCm: 6,
+  }).code, "PACKING_MEASUREMENT_CONFLICT");
+  assert.equal(assertSavedManualPacking(null, {}).code, "PACKED_MEASUREMENTS_MISSING");
+});
+
+test("Order 108 existing AWB and unresolved attempts prevent another booking", async () => {
+  const order108Prepaid = { ...orderRow("108"), id: 108 };
+  const awb = await book({
+    orderNumber: "108",
+    order: order108Prepaid,
+    orderId: 108,
+    authorizedOrderNumber: "108",
+    singleOrderEnabled: true,
+    storeSeed: {
+      shipment: {
+        awb_number: "EXISTING-AWB-108",
+        order_id: 108,
+        order_number: "108",
+        booking_reference: "108-1",
+      },
+    },
+  });
+  assert.equal(awb.result.body.code, "AWB_EXISTS");
+  assert.equal(awb.posts.length, 0);
+  const unresolved = await book({
+    orderNumber: "108",
+    order: order108Prepaid,
+    orderId: 108,
+    authorizedOrderNumber: "108",
+    singleOrderEnabled: true,
+    attempts: [{ attempt_status: "reconciliation_required" }],
+  });
+  assert.equal(unresolved.result.body.code, "ATTEMPT_UNRESOLVED");
+  assert.equal(unresolved.posts.length, 0);
 });

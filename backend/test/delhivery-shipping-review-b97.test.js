@@ -217,7 +217,7 @@ test("production hides mock controls and keeps checkout and polling off", () => 
   const status = response();
   handlers.status({}, status);
   assert.equal(status.body.mockControlsVisible, false);
-  assert.equal(status.body.authorizedBookingOrderNumber, "106");
+  assert.equal(status.body.authorizedBookingOrderNumber, "108");
   const staging = response();
   createDelhiveryAdminHandlers({
     env: { ...productionEnv(), NODE_ENV: "development", DELHIVERY_ENV: "staging" },
@@ -236,7 +236,7 @@ test("production hides mock controls and keeps checkout and polling off", () => 
   assert.match(management, /status\?\.mockControlsVisible === true \? <button/);
   assert.match(management, /Book mock shipment/);
   assert.match(management, /Print TEST ONLY label/);
-  assert.equal(DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER, "106");
+  assert.equal(DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER, "108");
   assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, true);
   assert.equal(checkoutEnabled({}), false);
   const server = fs.readFileSync(new URL("../server.js", import.meta.url), "utf8");

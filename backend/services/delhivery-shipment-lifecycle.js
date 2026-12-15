@@ -67,7 +67,7 @@ export function describeAdminShipmentWorkflow(context = {}) {
   } else if (!singleOrderEnabled) {
     bookingReason = "Controlled production booking is closed. Single-order and all-eligible-orders booking gates are disabled.";
   } else {
-    bookingReason = "Live booking is limited to order 106. Route authorization is still unresolved for every other order, so a booking gate alone cannot authorize this order.";
+    bookingReason = `Live booking is limited to order ${DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER}. Route authorization is still unresolved for every other order, so a booking gate alone cannot authorize this order.`;
   }
   return {
     packagingAssignmentRequired: false,
