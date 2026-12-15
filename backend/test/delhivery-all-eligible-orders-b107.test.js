@@ -708,6 +708,14 @@ test("B107 admin status, workflow, and UI pages stay consistent with backend gat
   assert.equal(res.body.authorizedBookingOrderNumber, "108");
   assert.deepEqual(res.body.blockedBookingOrderNumbers, ["106"]);
   assert.equal(res.body.cancellationExecutionEnabled, false);
+  const byName = Object.fromEntries((res.body.futureModules || []).map((m) => [m.name, m.status]));
+  assert.equal(byName["AWB and shipment booking"], "implemented_gated");
+  assert.equal(byName["Shipping labels"], "active");
+  assert.equal(byName["Multiple orders single manifest"], "implemented");
+  assert.equal(byName["Pickup scheduling"], "implemented_gated");
+  assert.equal(byName["Shipment tracking"], "manual_ready");
+  assert.equal(byName["NDR and RTO"], "preview_only");
+  assert.equal(byName["COD settlement"], "preview_gated");
 
   const workflowDisabled = describeAdminShipmentWorkflow({ orderNumber: "107", orderReceived: true, packingSaved: true, shippingMode: "surface" });
   assert.equal(workflowDisabled.allEligibleOrdersBookingEnabled, false);

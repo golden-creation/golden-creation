@@ -425,7 +425,7 @@ export default function DelhiveryManagement() {
       </section>
       <section className="space-y-3 rounded-xl border p-4">
         <h2 className="text-lg font-semibold">Labels and handover manifest</h2>
-        <p className="text-sm text-gray-500">TEST ONLY mock labels stay separate. Official Delhivery PDF download, preview, print, and reprint use the authenticated admin endpoint and remain disabled while label execution is off. Thermal 4R and A4 are explicit sizes. Label actions do not create a shipment or change packing, payment, inventory, or order status.</p>
+        <p className="text-sm text-gray-500">TEST ONLY mock labels stay separate. {status?.labelExecutionEnabled === true ? "Official Delhivery PDF download, preview, print, and reprint are available for booked shipments with a persisted real AWB." : "Official Delhivery PDF download, preview, print, and reprint use the authenticated admin endpoint and remain disabled while label execution is off."} Thermal 4R and A4 are explicit sizes. Label actions do not create a shipment or change packing, payment, inventory, or order status.</p>
         {officialLabelReason ? <p className="text-sm text-amber-800">{officialLabelReason}</p> : null}
         {trackingReason ? <p className="text-sm text-amber-800">{trackingReason}</p> : null}
         <p className="text-sm text-amber-800">Automatic shipment cancellation is not available in Phase 1. Cancellation request is supported by the documented API. Cancellation execution is currently disabled. Cancellation confirmation is unavailable. Return to Origin in progress is not a completed return. Provider-reported cancellation is not shown as confirmed success.</p>

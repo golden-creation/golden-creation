@@ -236,6 +236,7 @@ test("production hides mock controls and keeps checkout and polling off", () => 
   assert.match(management, /status\?\.mockControlsVisible === true \? <button/);
   assert.match(management, /Book mock shipment/);
   assert.match(management, /Print TEST ONLY label/);
+  assert.match(management, /status\?\.labelExecutionEnabled === true \?/);
   assert.equal(DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER, "108");
   assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, true);
   assert.equal(checkoutEnabled({}), false);

@@ -71,7 +71,23 @@ import { filterCourierExpenses, insertCourierExpense, mapExpenseRow, expenseRepo
 import ExcelJS from "exceljs";
 
 const calls = new Map();
-const FUTURE_MODULES = ["AWB and shipment booking", "Shipping labels", "Multiple orders single manifest", "Pickup scheduling", "Shipment tracking", "NDR and RTO", "COD settlement"];
+
+/** Accurate module readiness for admin status footer — not a capability gate. */
+function describeFutureModuleStatuses() {
+  const bookingPathOpen = DELHIVERY_LIVE_BOOKING_ENABLED === true && (
+    DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED === true
+    || DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED === true
+  );
+  return [
+    { name: "AWB and shipment booking", status: bookingPathOpen ? "active" : "implemented_gated" },
+    { name: "Shipping labels", status: DELHIVERY_LABEL_EXECUTION_ENABLED === true ? "active" : "implemented_gated" },
+    { name: "Multiple orders single manifest", status: "implemented" },
+    { name: "Pickup scheduling", status: DELHIVERY_PICKUP_EXECUTION_ENABLED === true ? "active" : "implemented_gated" },
+    { name: "Shipment tracking", status: DELHIVERY_TRACKING_EXECUTION_ENABLED === true ? "manual_ready" : "implemented_gated" },
+    { name: "NDR and RTO", status: "preview_only" },
+    { name: "COD settlement", status: "preview_gated" },
+  ];
+}
 
 function privileged(admin) {
   return ["super admin", "technical developer"].includes(String(admin?.role || "").trim().toLowerCase());
@@ -153,7 +169,7 @@ function safeStatus(env = process.env) {
       && String(env.DELHIVERY_ENV || "").trim().toLowerCase() !== "production",
     adminWorkflow: describeAdminShipmentWorkflow(),
     estimate: false,
-    futureModules: FUTURE_MODULES.map((name) => ({ name, status: "pending" })),
+    futureModules: describeFutureModuleStatuses(),
   };
 }
 
