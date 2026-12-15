@@ -106,7 +106,7 @@ test("switching orders clears stale measurements", () => {
   assert.deepEqual(second.form, emptyPackingForm());
 });
 
-test("shipping eligibility true with booking denied", () => {
+test("shipping eligibility true with closed path stays not authorized", () => {
   const preview = {
     eligible: true,
     bookingAuthorized: false,
@@ -114,6 +114,7 @@ test("shipping eligibility true with booking denied", () => {
     paymentModeSupported: true,
     bookingStatus: null,
     awbNumber: null,
+    orderNumber: "200",
     message: "Shipment booking is not authorized.",
   };
   assert.equal(describeShippingEligibility(preview).label, "Eligible");
@@ -129,6 +130,8 @@ test("shipping eligibility true with booking denied", () => {
   });
   assert.equal(auth.label, "Not authorized");
   assert.equal(auth.authorized, false);
+  assert.equal(auth.permitted, false);
+  assert.equal(auth.executionAuthorized, false);
   assert.equal(describeBookingStatus(preview), "Not booked");
   assert.equal(describeAwbDisplay({ awbNumber: preview.awbNumber, bookingStatus: preview.bookingStatus }), "Not generated");
 });
@@ -148,6 +151,32 @@ test("order 106 independent block displayed correctly", () => {
   assert.match(auth.reason, /Order 106/);
 });
 
+function eligiblePreview108(extra = {}) {
+  return {
+    orderNumber: "108",
+    eligible: true,
+    bookingAuthorized: false,
+    shippingMode: "surface",
+    parcel: { weightGrams: 300, shippingMode: "surface" },
+    actualPackedWeightGrams: 300,
+    bookingStatus: null,
+    awbNumber: null,
+    ...extra,
+  };
+}
+
+function openSingleOrderStatus(extra = {}) {
+  return {
+    productionBookingPathOpen: true,
+    productionBookingClosed: false,
+    singleOrderBookingEnabled: true,
+    allEligibleOrdersBookingEnabled: false,
+    authorizedBookingOrderNumber: "108",
+    blockedBookingOrderNumbers: ["106"],
+    ...extra,
+  };
+}
+
 test("book shipment disabled when unauthorized or unknown", () => {
   assert.equal(isBookShipmentUiDisabled({
     productionClosed: true,
@@ -159,19 +188,32 @@ test("book shipment disabled when unauthorized or unknown", () => {
     productionClosed: false,
     previewOrderAuthorized: true,
     pending: false,
-    authorization: { label: "Not verified", authorized: false, blocked: false },
+    authorization: { label: "Not verified", authorized: false, permitted: false, blocked: false },
+    preview: eligiblePreview108(),
+    selectedOrderNumber: "108",
+    shippingMode: "surface",
+    hasSavedPacking: true,
   }), true);
   assert.equal(isBookShipmentUiDisabled({
     productionClosed: false,
     previewOrderAuthorized: false,
     pending: false,
-    authorization: { label: "Not authorized", authorized: false, blocked: true },
+    authorization: { label: "Not authorized", authorized: false, permitted: false, blocked: true },
   }), true);
+  const permitted = describeBookingAuthorization({
+    status: openSingleOrderStatus(),
+    orderNumber: "108",
+    preview: eligiblePreview108(),
+  });
   assert.equal(isBookShipmentUiDisabled({
     productionClosed: false,
     previewOrderAuthorized: true,
     pending: false,
-    authorization: { label: "Authorized", authorized: true, blocked: false },
+    authorization: permitted,
+    preview: eligiblePreview108(),
+    selectedOrderNumber: "108",
+    shippingMode: "surface",
+    hasSavedPacking: true,
   }), false);
 });
 
@@ -749,4 +791,208 @@ test("order 106 booking and cancellation gates remain closed in UI helpers", () 
   assert.equal(caps.automaticTrackingScheduler, "Disabled");
   assert.equal(caps.cancellationExecution, "Disabled");
   assert.equal(caps.pickupExecution, "Disabled");
+});
+
+test("F2 closed gate disables Order 108 booking", () => {
+  const auth = describeBookingAuthorization({
+    status: {
+      productionBookingPathOpen: false,
+      productionBookingClosed: false,
+      singleOrderBookingEnabled: false,
+      allEligibleOrdersBookingEnabled: false,
+      authorizedBookingOrderNumber: "108",
+      blockedBookingOrderNumbers: ["106"],
+    },
+    orderNumber: "108",
+    preview: eligiblePreview108(),
+  });
+  assert.equal(auth.label, "Not authorized");
+  assert.equal(auth.permitted, false);
+  assert.equal(auth.executionAuthorized, false);
+  assert.equal(isBookShipmentUiDisabled({
+    productionClosed: true,
+    previewOrderAuthorized: false,
+    authorization: auth,
+    preview: eligiblePreview108(),
+    selectedOrderNumber: "108",
+    shippingMode: "surface",
+    hasSavedPacking: true,
+  }), true);
+});
+
+test("F2 open injected gate with eligible preview bookingAuthorized false shows controlled permission", () => {
+  const preview = eligiblePreview108();
+  const auth = describeBookingAuthorization({
+    status: openSingleOrderStatus(),
+    orderNumber: "108",
+    preview,
+  });
+  assert.equal(auth.label, "Permitted for controlled booking");
+  assert.equal(auth.permitted, true);
+  assert.equal(auth.authorized, false);
+  assert.equal(auth.executionAuthorized, false);
+  assert.match(auth.reason, /Final shipment authorization is checked by the server/);
+  assert.equal(preview.bookingAuthorized, false);
+  assert.equal(isBookShipmentUiDisabled({
+    productionClosed: false,
+    previewOrderAuthorized: true,
+    authorization: auth,
+    preview,
+    selectedOrderNumber: "108",
+    shippingMode: "surface",
+    hasSavedPacking: true,
+  }), false);
+});
+
+test("F2 eligible preview never grants execution authorization", () => {
+  const auth = describeBookingAuthorization({
+    status: openSingleOrderStatus(),
+    orderNumber: "108",
+    preview: eligiblePreview108({ bookingAuthorized: false }),
+  });
+  assert.equal(auth.executionAuthorized, false);
+  assert.equal(auth.authorized, false);
+});
+
+test("F2 unauthorized orders remain blocked under open injected gate", () => {
+  const auth = describeBookingAuthorization({
+    status: openSingleOrderStatus(),
+    orderNumber: "200",
+    preview: eligiblePreview108({ orderNumber: "200" }),
+  });
+  assert.equal(auth.label, "Not authorized");
+  assert.equal(auth.permitted, false);
+  assert.match(auth.reason, /restricted to order number 108/);
+});
+
+test("F2 missing status fails closed", () => {
+  const auth = describeBookingAuthorization({ status: null, orderNumber: "108", preview: eligiblePreview108() });
+  assert.equal(auth.label, "Not verified");
+  assert.equal(auth.permitted, false);
+});
+
+test("F2 mismatched preview order cannot enable booking", () => {
+  const auth = describeBookingAuthorization({
+    status: openSingleOrderStatus(),
+    orderNumber: "108",
+    preview: eligiblePreview108({ orderNumber: "999" }),
+  });
+  assert.equal(auth.permitted, true);
+  assert.equal(isBookShipmentUiDisabled({
+    productionClosed: false,
+    previewOrderAuthorized: true,
+    authorization: auth,
+    preview: eligiblePreview108({ orderNumber: "999" }),
+    selectedOrderNumber: "108",
+    shippingMode: "surface",
+    hasSavedPacking: true,
+  }), true);
+});
+
+test("F2 ineligible preview cannot enable booking", () => {
+  const auth = describeBookingAuthorization({
+    status: openSingleOrderStatus(),
+    orderNumber: "108",
+    preview: eligiblePreview108({ eligible: false }),
+  });
+  assert.equal(isBookShipmentUiDisabled({
+    productionClosed: false,
+    previewOrderAuthorized: true,
+    authorization: auth,
+    preview: eligiblePreview108({ eligible: false }),
+    selectedOrderNumber: "108",
+    shippingMode: "surface",
+    hasSavedPacking: true,
+  }), true);
+});
+
+test("F2 missing packing or shipping mode cannot enable booking", () => {
+  const auth = describeBookingAuthorization({
+    status: openSingleOrderStatus(),
+    orderNumber: "108",
+    preview: eligiblePreview108(),
+  });
+  assert.equal(isBookShipmentUiDisabled({
+    productionClosed: false,
+    previewOrderAuthorized: true,
+    authorization: auth,
+    preview: eligiblePreview108({ parcel: { shippingMode: "surface" }, actualPackedWeightGrams: null }),
+    selectedOrderNumber: "108",
+    shippingMode: "surface",
+    hasSavedPacking: false,
+  }), true);
+  assert.equal(isBookShipmentUiDisabled({
+    productionClosed: false,
+    previewOrderAuthorized: true,
+    authorization: auth,
+    preview: eligiblePreview108(),
+    selectedOrderNumber: "108",
+    shippingMode: "",
+    hasSavedPacking: true,
+  }), true);
+});
+
+test("F2 existing AWB and unresolved attempt keep booking disabled", () => {
+  const auth = describeBookingAuthorization({
+    status: openSingleOrderStatus(),
+    orderNumber: "108",
+    preview: eligiblePreview108(),
+  });
+  assert.equal(isBookShipmentUiDisabled({
+    productionClosed: false,
+    previewOrderAuthorized: true,
+    authorization: auth,
+    preview: eligiblePreview108({ awbNumber: "1234567890", bookingStatus: "booked" }),
+    selectedOrderNumber: "108",
+    shippingMode: "surface",
+    hasSavedPacking: true,
+  }), true);
+  assert.equal(isBookShipmentUiDisabled({
+    productionClosed: false,
+    previewOrderAuthorized: true,
+    authorization: auth,
+    preview: eligiblePreview108({ bookingStatus: "reconciliation_required" }),
+    selectedOrderNumber: "108",
+    shippingMode: "surface",
+    hasSavedPacking: true,
+  }), true);
+});
+
+test("F2 in-flight pending keeps booking disabled", () => {
+  const auth = describeBookingAuthorization({
+    status: openSingleOrderStatus(),
+    orderNumber: "108",
+    preview: eligiblePreview108(),
+  });
+  assert.equal(isBookShipmentUiDisabled({
+    productionClosed: false,
+    previewOrderAuthorized: true,
+    pending: true,
+    authorization: auth,
+    preview: eligiblePreview108(),
+    selectedOrderNumber: "108",
+    shippingMode: "surface",
+    hasSavedPacking: true,
+  }), true);
+});
+
+test("F2 legacy productionBookingClosed and productionBookingPathOpen stay distinct", () => {
+  // Live on, single closed: path closed, legacy hard-closure false.
+  const closedPath = {
+    productionBookingPathOpen: false,
+    productionBookingClosed: false,
+    singleOrderBookingEnabled: false,
+    allEligibleOrdersBookingEnabled: false,
+    authorizedBookingOrderNumber: "108",
+    blockedBookingOrderNumbers: ["106"],
+  };
+  const auth = describeBookingAuthorization({
+    status: closedPath,
+    orderNumber: "108",
+    preview: eligiblePreview108(),
+  });
+  assert.equal(auth.label, "Not authorized");
+  assert.match(auth.reason, /currently closed/);
+  assert.equal(closedPath.productionBookingClosed, false);
+  assert.equal(closedPath.productionBookingPathOpen, false);
 });

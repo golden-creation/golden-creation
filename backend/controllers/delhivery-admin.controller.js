@@ -149,6 +149,8 @@ function safeStatus(env = process.env) {
     allEligibleOrdersBookingEnabled: DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED === true,
     authorizedBookingOrderNumber: DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER,
     blockedBookingOrderNumbers: [...DELHIVERY_BLOCKED_PRODUCTION_BOOKING_ORDER_NUMBERS],
+    // Controlled path signal: true when live booking is on AND (single-order OR all-eligible) is on.
+    // Distinct from productionBookingClosed (legacy hard-closure when live and pilot are both off).
     productionBookingPathOpen: DELHIVERY_LIVE_BOOKING_ENABLED === true && (
       DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED === true
       || DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED === true
@@ -164,6 +166,8 @@ function safeStatus(env = process.env) {
     cancellationResponseContractVerified: DELHIVERY_CANCELLATION_RESPONSE_CONTRACT_VERIFIED === true,
     cancellationExecutionEnabled: DELHIVERY_CANCELLATION_EXECUTION_ENABLED === true,
     documentedPinServiceabilitySeparated: true,
+    // Legacy hard-closure only. A closed single-order gate with live still true yields
+    // productionBookingPathOpen=false and productionBookingClosed=false simultaneously.
     productionBookingClosed: DELHIVERY_LIVE_BOOKING_ENABLED !== true && DELHIVERY_PRODUCTION_PILOT_ENABLED !== true,
     mockControlsVisible: String(env.NODE_ENV || "").trim().toLowerCase() !== "production"
       && String(env.DELHIVERY_ENV || "").trim().toLowerCase() !== "production",

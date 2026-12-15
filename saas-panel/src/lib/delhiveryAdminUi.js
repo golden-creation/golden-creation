@@ -86,6 +86,17 @@ export function describeAwbDisplay({ awbNumber, bookingStatus, verified = true }
   return "Not generated";
 }
 
+/**
+ * Controlled booking permission vs final execution authorization.
+ *
+ * - Shipping eligibility comes from preview.eligible (separate helper).
+ * - Controlled permission comes from authoritative status gates + order identity.
+ * - Final execution authorization is server-side at booking time.
+ *
+ * Preview intentionally returns bookingAuthorized:false. That alone must NOT be
+ * treated as controlled-order denial. Only preview.bookingAuthorized === true
+ * may mark executionAuthorized.
+ */
 export function describeBookingAuthorization({
   status = null,
   orderNumber = "",
@@ -95,70 +106,86 @@ export function describeBookingAuthorization({
     ? status.blockedBookingOrderNumbers.map(String)
     : [];
   const orderText = String(orderNumber || "").trim();
+  const denied = ({
+    label = "Not authorized",
+    reason = "",
+    blocked: isBlocked = false,
+  } = {}) => ({
+    label,
+    reason,
+    authorized: false,
+    permitted: false,
+    blocked: isBlocked === true,
+    executionAuthorized: false,
+  });
+  const permitted = (reason) => ({
+    label: "Permitted for controlled booking",
+    reason: reason || "Final shipment authorization is checked by the server when booking is requested.",
+    authorized: false,
+    permitted: true,
+    blocked: false,
+    executionAuthorized: false,
+  });
+
   if (orderText && blocked.includes(orderText)) {
-    return {
-      label: "Not authorized",
+    return denied({
       reason: "Order 106 booking is temporarily blocked until genuine packing is verified.",
-      authorized: false,
       blocked: true,
+    });
+  }
+
+  // Explicit execution grant only (preview never sends this today; keep fail-closed otherwise).
+  if (preview && preview.bookingAuthorized === true) {
+    return {
+      label: "Authorized",
+      reason: "",
+      authorized: true,
+      permitted: true,
+      blocked: false,
+      executionAuthorized: true,
     };
   }
-  if (preview && preview.bookingAuthorized === true) {
-    return { label: "Authorized", reason: "", authorized: true, blocked: false };
+
+  // preview.bookingAuthorized === false is intentional for read-only review.
+  // Continue with status-gate controlled permission below.
+
+  if (status == null || typeof status !== "object") {
+    return denied({
+      label: "Not verified",
+      reason: "Booking authorization has not been verified.",
+    });
   }
-  if (preview && preview.bookingAuthorized === false) {
-    const detail = Array.isArray(preview.blockingReasons) && preview.blockingReasons[0]
-      ? preview.blockingReasons[0]
-      : (preview.message || "Shipment booking is not authorized.");
-    return { label: "Not authorized", reason: detail, authorized: false, blocked: false };
-  }
-  if (status == null) {
-    return { label: "Not verified", reason: "Booking authorization has not been verified.", authorized: false, blocked: false };
-  }
+
+  // productionBookingPathOpen = any controlled path (single-order or all-eligible) is open.
+  // productionBookingClosed = legacy hard-closure (live + pilot both off). Distinct fields.
   const pathOpen = status.productionBookingPathOpen === true;
   const allEligible = status.allEligibleOrdersBookingEnabled === true;
   const single = status.singleOrderBookingEnabled === true;
   if (!pathOpen) {
-    return {
-      label: "Not authorized",
+    return denied({
       reason: "Controlled production booking is currently closed.",
-      authorized: false,
-      blocked: false,
-    };
+    });
   }
   if (allEligible) {
-    return {
-      label: orderText ? "Not verified" : "Not authorized",
-      reason: orderText
-        ? "Server authorization for this order has not been verified."
-        : "An order number is required for booking authorization.",
-      authorized: false,
-      blocked: false,
-    };
+    if (!orderText) {
+      return denied({
+        reason: "An order number is required for booking authorization.",
+      });
+    }
+    return permitted();
   }
   if (single) {
     const authorizedNumber = String(status.authorizedBookingOrderNumber || "");
     if (orderText && authorizedNumber && orderText === authorizedNumber) {
-      return {
-        label: "Not verified",
-        reason: "Server authorization for this order has not been verified.",
-        authorized: false,
-        blocked: false,
-      };
+      return permitted();
     }
-    return {
-      label: "Not authorized",
+    return denied({
       reason: `Real booking is restricted to order number ${authorizedNumber || "108"}.`,
-      authorized: false,
-      blocked: false,
-    };
+    });
   }
-  return {
-    label: "Not authorized",
+  return denied({
     reason: "Controlled production booking is currently closed.",
-    authorized: false,
-    blocked: false,
-  };
+  });
 }
 
 export function describeShippingEligibility(preview = null) {
@@ -181,23 +208,67 @@ export function describeBookingStatus(preview = null, shipment = null) {
   return status;
 }
 
+/**
+ * Fail-closed Book Shipment enablement.
+ * Controlled permission (gates) is required but not sufficient.
+ * Preview bookingAuthorized:false alone must not disable a permitted order.
+ */
 export function isBookShipmentUiDisabled({
   productionClosed = true,
   previewOrderAuthorized = false,
   pending = false,
   authorization = null,
+  preview = null,
+  selectedOrderNumber = "",
+  shippingMode = "",
+  hasSavedPacking = false,
 } = {}) {
   if (pending) return true;
   if (productionClosed) return true;
   if (!previewOrderAuthorized) return true;
-  if (authorization && authorization.authorized !== true && authorization.label !== "Authorized") {
-    // Keep button disabled when authorization is explicitly denied/unresolved.
-    // previewOrderAuthorized already encodes gate + block checks for the selected order.
+  if (authorization == null || typeof authorization !== "object") return true;
+  if (authorization.blocked === true) return true;
+  if (authorization.label === "Not verified" && authorization.permitted !== true) return true;
+  if (authorization.label === "Not authorized" && authorization.permitted !== true) return true;
+
+  const controlledOk = authorization.permitted === true
+    || authorization.executionAuthorized === true
+    || authorization.authorized === true
+    || authorization.label === "Authorized"
+    || authorization.label === "Permitted for controlled booking";
+  if (!controlledOk) return true;
+
+  if (!preview || typeof preview !== "object") return true;
+  if (preview.eligible !== true) return true;
+
+  const selected = String(selectedOrderNumber || "").trim();
+  const previewOrder = String(preview.orderNumber || "").trim();
+  if (!selected || !previewOrder || selected !== previewOrder) return true;
+
+  const mode = String(shippingMode || "").trim().toLowerCase();
+  if (mode !== "surface" && mode !== "express") return true;
+
+  const weight = preview.parcel?.weightGrams ?? preview.actualPackedWeightGrams ?? preview.packedWeightGrams;
+  const packingPresent = hasSavedPacking === true
+    || (weight != null && weight !== "" && Number(weight) > 0);
+  if (!packingPresent) return true;
+
+  const awb = String(preview.awbNumber || "").trim();
+  if (awb) return true;
+  const bookingStatus = String(preview.bookingStatus || "").trim().toLowerCase();
+  if (bookingStatus === "booked"
+    || bookingStatus === "reconciliation_required"
+    || bookingStatus === "booking_pending"
+    || bookingStatus === "in_flight") {
+    return true;
   }
-  if (authorization?.blocked === true) return true;
-  if (authorization?.label === "Not verified") return true;
-  if (authorization?.authorized === false && authorization?.label === "Not authorized") return true;
-  return !previewOrderAuthorized;
+
+  // Preview never grants execution by itself; server re-checks on POST /bookings.
+  if (preview.bookingAuthorized === true && authorization.executionAuthorized !== true) {
+    return true;
+  }
+
+  return false;
 }
 
 export function normalizeOrderNumber(value) {
