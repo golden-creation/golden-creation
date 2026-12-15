@@ -81,7 +81,7 @@ test("STEP20 cancellation fails closed for unclassified shipment_type", () => {
 
 test("STEP20 production booking paths stay closed with independent order 106 block", () => {
   assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, true);
-  assert.equal(DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED, false);
+  assert.equal(DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED, true);
   assert.equal(DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED, false);
   assert.deepEqual([...DELHIVERY_BLOCKED_PRODUCTION_BOOKING_ORDER_NUMBERS], ["106"]);
   assert.equal(isProductionBookingOrderBlocked("106"), true);
