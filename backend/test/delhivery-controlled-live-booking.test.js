@@ -307,10 +307,22 @@ async function book(options = {}) {
 
 test("only order 106 is authorized for controlled production booking", async () => {
   assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, true);
-  assert.equal(DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED, true);
+  assert.equal(DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED, false);
   assert.equal(DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER, "106");
-  assert.equal(assertControlledProductionOrder({ orderNumber: "106", admin: admin() }).ok, true);
-  assert.equal(assertControlledProductionOrder({ orderNumber: "23", admin: admin() }).code, "ORDER_NOT_AUTHORIZED");
+  assert.equal(assertControlledProductionOrder({
+    orderNumber: "106",
+    order: orderRow("106"),
+    admin: admin(),
+    enabled: true,
+    authorizedOrderNumber: "106",
+  }).code, "ORDER_BOOKING_BLOCKED");
+  assert.equal(assertControlledProductionOrder({
+    orderNumber: "23",
+    order: orderRow("23"),
+    admin: admin(),
+    enabled: true,
+    authorizedOrderNumber: "106",
+  }).code, "ORDER_NOT_AUTHORIZED");
   const direct = await attemptDelhiveryBooking({ mode: "live", liveEnabled: true, activate: true, NODE_ENV: "production" });
   assert.equal(direct.errorCode, "RESERVATION_OWNERSHIP_REQUIRED");
   assert.equal(direct.fetchCalls, 0);
@@ -326,7 +338,7 @@ test("only order 106 is authorized for controlled production booking", async () 
     },
   });
   assert.equal(result.httpStatus, 403);
-  assert.equal(result.body.code, "ORDER_NOT_AUTHORIZED");
+  assert.equal(result.body.code, "SINGLE_ORDER_BOOKING_DISABLED");
   assert.equal(result.body.liveGateAloneAuthorizes, false);
   assert.equal(result.counters.providerDispatchCalls, 0);
   assert.equal(result.counters.reserveCalls, 0);
@@ -608,7 +620,7 @@ test("checkout and the other live gates stay closed", () => {
   const checkout = prepareProductionCheckoutStartup({});
   assert.equal(checkout.registered, false);
   assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, true);
-  assert.equal(DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED, true);
+  assert.equal(DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED, false);
   assert.equal(DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER, "106");
   assert.equal(DELHIVERY_STAGING_BOOKING_ENABLED, false);
   assert.equal(DELHIVERY_PRODUCTION_PILOT_ENABLED, false);

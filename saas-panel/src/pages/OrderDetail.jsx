@@ -42,7 +42,11 @@ function OrderDetail() {
   const [trackingView, setTrackingView] = useState(null);
   const [shippingMode, setShippingMode] = useState("surface");
   const [bookingExecutionEnabled, setBookingExecutionEnabled] = useState(false);
+  const [singleOrderBookingEnabled, setSingleOrderBookingEnabled] = useState(false);
+  const [allEligibleOrdersBookingEnabled, setAllEligibleOrdersBookingEnabled] = useState(false);
   const [authorizedBookingOrderNumber, setAuthorizedBookingOrderNumber] = useState("");
+  const [blockedBookingOrderNumbers, setBlockedBookingOrderNumbers] = useState([]);
+  const [productionBookingPathOpen, setProductionBookingPathOpen] = useState(false);
   const [labelExecutionEnabled, setLabelExecutionEnabled] = useState(false);
   const [trackingExecutionEnabled, setTrackingExecutionEnabled] = useState(false);
   const [mockControlsVisible, setMockControlsVisible] = useState(false);
@@ -88,7 +92,11 @@ function OrderDetail() {
               const deliveryStatus = await getDelhiveryStatus();
               if (!cancelled) {
                 setBookingExecutionEnabled(deliveryStatus?.bookingExecutionEnabled === true);
+                setSingleOrderBookingEnabled(deliveryStatus?.singleOrderBookingEnabled === true);
+                setAllEligibleOrdersBookingEnabled(deliveryStatus?.allEligibleOrdersBookingEnabled === true);
                 setAuthorizedBookingOrderNumber(String(deliveryStatus?.authorizedBookingOrderNumber || ""));
+                setBlockedBookingOrderNumbers(Array.isArray(deliveryStatus?.blockedBookingOrderNumbers) ? deliveryStatus.blockedBookingOrderNumbers.map(String) : []);
+                setProductionBookingPathOpen(deliveryStatus?.productionBookingPathOpen === true);
                 setLabelExecutionEnabled(deliveryStatus?.labelExecutionEnabled === true);
                 setTrackingExecutionEnabled(deliveryStatus?.trackingExecutionEnabled === true);
                 setMockControlsVisible(deliveryStatus?.mockControlsVisible === true);
@@ -204,6 +212,16 @@ function OrderDetail() {
   const trackingReason = trackingExecutionEnabled === true
     ? ""
     : "Provider tracking execution is disabled. Stored status can be viewed without a provider refresh.";
+  const orderNumberText = String(order?.order_number || "");
+  const orderBookingBlocked = blockedBookingOrderNumbers.includes(orderNumberText);
+  const orderBookingAuthorized = bookingExecutionEnabled === true
+    && productionBookingPathOpen === true
+    && !orderBookingBlocked
+    && (
+      allEligibleOrdersBookingEnabled === true
+        ? Boolean(orderNumberText)
+        : (singleOrderBookingEnabled === true && orderNumberText === authorizedBookingOrderNumber)
+    );
 
   return (
     <div className="min-h-screen bg-[#F8F6F2] p-4 md:p-6">
@@ -390,7 +408,7 @@ function OrderDetail() {
 
           <section className="rounded-xl bg-white p-5 shadow">
             <h2 className="text-lg font-semibold">Delivery workflow</h2>
-            <p className="mt-1 text-xs text-gray-500">Save packing, review serviceability and shipping charges, book the shipment, generate the AWB, print the shipping label, then track the shipment. Real booking is currently restricted to order number {authorizedBookingOrderNumber || "106"}.</p>
+            <p className="mt-1 text-xs text-gray-500">Save packing, review serviceability and shipping charges, book the shipment, generate the AWB, print the shipping label, then track the shipment. {allEligibleOrdersBookingEnabled ? "Real booking is enabled for eligible genuine customer orders only." : productionBookingPathOpen ? `Real booking is currently restricted to order number ${authorizedBookingOrderNumber || "106"}.` : "Controlled production booking is currently closed."}{orderBookingBlocked ? " Order 106 booking is temporarily blocked until genuine packing is verified." : ""}</p>
             <div className="mt-3 space-y-2 text-sm">
               <Detail label="Payment" value={order.payment_method || "-"} />
               <Detail label="Payment status" value={order.payment_status || "Pending"} />
@@ -443,7 +461,7 @@ function OrderDetail() {
                   setDeliveryBusy("");
                 }
               }}>Book mock shipment</button> : null}
-              <button type="button" title={String(order.order_number) === authorizedBookingOrderNumber ? "Books only the one authorized production order." : "This order is not the authorized production booking."} disabled={Boolean(deliveryBusy) || bookingExecutionEnabled !== true || String(order.order_number) !== authorizedBookingOrderNumber || !shippingMode} className="rounded border px-3 py-2 text-sm disabled:opacity-50" onClick={async () => {
+              <button type="button" title={orderBookingBlocked ? "Order 106 booking is temporarily blocked until genuine packing is verified." : orderBookingAuthorized ? (allEligibleOrdersBookingEnabled ? "Books this eligible genuine customer order after server validation." : "Books only the one authorized production order.") : "Controlled production booking is unavailable for this order."} disabled={Boolean(deliveryBusy) || !orderBookingAuthorized || !shippingMode || packingFrozen} className="rounded border px-3 py-2 text-sm disabled:opacity-50" onClick={async () => {
                 setDeliveryBusy("live-book");
                 try {
                   const booked = await bookDelhiveryShipment(order.order_number, shippingMode);
@@ -556,7 +574,7 @@ function OrderDetail() {
                 <p>This estimated courier charge is separate from the final billed courier expense. Booking is not authorized.</p>
               </div>
             ) : null}
-            {String(order.order_number) === authorizedBookingOrderNumber ? null : <p className="mt-2 text-xs">Book shipment is unavailable for this order. Real booking is restricted to order number {authorizedBookingOrderNumber || "106"}.</p>}
+            {orderBookingAuthorized ? null : <p className="mt-2 text-xs">{orderBookingBlocked ? "Book shipment is unavailable. Order 106 booking is temporarily blocked until genuine packing is verified and separate owner approval is received." : productionBookingPathOpen ? `Book shipment is unavailable for this order. Real booking is restricted to order number ${authorizedBookingOrderNumber || "106"}.` : "Book shipment is unavailable. Controlled production booking is currently closed."}</p>}
             {shipment ? <p className="mt-2 text-xs">Shipment {shipment.bookingStatus || "unavailable"}. AWB {shipment.awbNumber || "none"}. {String(shipment.awbNumber || "").startsWith("MOCK-") ? "TEST ONLY mock shipment." : "Stored shipment."} {shipment.bookingStatus === "reconciliation_required" ? "Reconciliation is required." : ""}</p> : null}
             {trackingView ? <p className="mt-2 text-xs">Tracking {trackingView.displayStatus || trackingView.currentStatus || "Unavailable"}. Updated {trackingView.lastUpdate || "Unavailable"}.</p> : null}
             {officialLabelReason ? <p className="mt-2 text-xs text-amber-800">{officialLabelReason}</p> : null}

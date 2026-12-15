@@ -110,7 +110,7 @@ export function shipmentEligibility(input = {}) {
   }
 
   const parcelReference = clean(parcel.reference);
-  if (bookings.some((row) => clean(row.parcelReference || row.parcel_reference) === parcelReference && ACTIVE_BOOKING.has(clean(row.bookingStatus || row.booking_status)))) {
+  if (bookings.some((row) => clean(row.parcelReference || row.parcel_reference) === parcelReference && (ACTIVE_BOOKING.has(clean(row.bookingStatus || row.booking_status)) || Boolean(clean(row.awbNumber || row.awb_number))))) {
     blocks.push(block("DUPLICATE_BOOKING", "This parcel already has an active booking."));
   }
   if (attempts.some((row) => ["reconciliation_required", "in_flight"].includes(clean(row.attemptStatus || row.attempt_status)))) {

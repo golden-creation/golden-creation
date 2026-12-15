@@ -1936,11 +1936,19 @@ export async function runAdminDelhiveryBooking(request = {}, deps = {}) {
     void request.body?.fetchImpl;
     void request.body?.providerTransport;
     void request.body?.authorizedOrderNumber;
+    void request.body?.allEligibleOrdersEnabled;
+    void request.body?.allEligibleOrdersBookingEnabled;
+    void request.body?.blockedBookingOrderNumbers;
+    void request.body?.clearBookingBlock;
+    void request.body?.orderBookingBlocked;
     void request.body?.reservationCommitted;
     void request.body?.injectedTestDispatch;
     void request.body?.allowInjectedLiveDispatch;
+    // Independent order block and genuine-order checks run inside assertControlledProductionOrder.
+    // Request-body and client deps cannot clear DELHIVERY_BLOCKED_PRODUCTION_BOOKING_ORDER_NUMBERS.
     const singleOrder = assertControlledProductionOrder({
       orderNumber: order.order_number || order.orderNumber,
+      order,
       admin: request.admin,
       enabled: Object.prototype.hasOwnProperty.call(deps, "singleOrderBookingEnabled")
         ? deps.singleOrderBookingEnabled === true
@@ -1948,10 +1956,20 @@ export async function runAdminDelhiveryBooking(request = {}, deps = {}) {
       authorizedOrderNumber: Object.prototype.hasOwnProperty.call(deps, "authorizedBookingOrderNumber")
         ? deps.authorizedBookingOrderNumber
         : undefined,
+      allEligibleOrdersEnabled: Object.prototype.hasOwnProperty.call(deps, "allEligibleOrdersBookingEnabled")
+        ? deps.allEligibleOrdersBookingEnabled === true
+        : undefined,
     });
     if (!singleOrder.ok) {
+      const authBlockedCodes = new Set([
+        "ADMIN_UNAUTHORIZED",
+        "ORDER_NOT_AUTHORIZED",
+        "ORDER_BOOKING_BLOCKED",
+        "SINGLE_ORDER_BOOKING_DISABLED",
+        "SINGLE_ORDER_UNCONFIGURED",
+      ]);
       return {
-        httpStatus: 403,
+        httpStatus: authBlockedCodes.has(singleOrder.code) ? 403 : 422,
         body: {
           message: singleOrder.message,
           code: singleOrder.code,

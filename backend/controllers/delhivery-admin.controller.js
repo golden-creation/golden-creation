@@ -6,12 +6,14 @@ import { calculateParcelWeight, readVolumetricDivisor } from "../services/shippi
 import { auditCsv, buildAuditRows, filterAuditRows } from "../services/shipping-data-audit.js";
 import { shipmentEligibility } from "../services/shipment-eligibility.js";
 import { buildInternalManifest, renderTestLabel } from "../services/delhivery-label.js";
-import { buildPickupRequest } from "../services/delhivery-pickup.js";
-import { applyTrackingEvents, normalizeStatusType, runTrackingCycle } from "../services/delhivery-tracking.js";
+import { buildPickupRequest, prepareLocalPickupRequest, DELHIVERY_PICKUP_EXECUTION_ENABLED } from "../services/delhivery-pickup.js";
+import { applyTrackingEvents, normalizeStatusType, runTrackingCycle, selectDueTrackingShipments } from "../services/delhivery-tracking.js";
 import { buildNdrAction, classifyRto, returnExpense, reverseEligibility } from "../services/delhivery-returns.js";
-import { codReceivable, courierExpense, previewSettlementImport, settlementCsv } from "../services/delhivery-accounts.js";
-import { lifecyclePreview, notificationPreview } from "../services/delhivery-lifecycle.js";
-import { checkoutEnabled, customerShippingOffer, stateExpenseReport } from "../services/delhivery-shipping-policy.js";
+import { codReceivable, courierExpense, previewCodReconciliation, previewSettlementImport, settlementCsv } from "../services/delhivery-accounts.js";
+import { enqueueShipmentNotification, lifecyclePreview, notificationPreview } from "../services/delhivery-lifecycle.js";
+import { checkoutEnabled, customerShippingOffer, describeCheckoutShippingReadiness, stateExpenseReport } from "../services/delhivery-shipping-policy.js";
+import { evaluateDispatchPreparation } from "../services/delhivery-dispatch-prep.js";
+import { buildReleaseCandidateReport, describeReleaseCandidateGates } from "../services/delhivery-release-candidate.js";
 import { finishShipmentBooking, reserveShipmentBooking } from "../services/delhivery-booking-save.js";
 import mysql from "mysql2";
 import {
@@ -30,7 +32,9 @@ import {
 } from "../services/delhivery-admin-booking-flow.js";
 import {
   attemptDelhiveryBooking,
+  DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED,
   DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER,
+  DELHIVERY_BLOCKED_PRODUCTION_BOOKING_ORDER_NUMBERS,
   DELHIVERY_LIVE_BOOKING_ENABLED,
   DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED,
   DELHIVERY_PRODUCTION_PILOT_ENABLED,
@@ -126,7 +130,17 @@ function safeStatus(env = process.env) {
     trackingEnabled: ["1", "true", "yes", "on"].includes(String(env.DELHIVERY_TRACKING_ENABLED || "").trim().toLowerCase()),
     bookingExecutionEnabled: DELHIVERY_LIVE_BOOKING_ENABLED === true,
     singleOrderBookingEnabled: DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED === true,
+    allEligibleOrdersBookingEnabled: DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED === true,
     authorizedBookingOrderNumber: DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER,
+    blockedBookingOrderNumbers: [...DELHIVERY_BLOCKED_PRODUCTION_BOOKING_ORDER_NUMBERS],
+    productionBookingPathOpen: DELHIVERY_LIVE_BOOKING_ENABLED === true && (
+      DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED === true
+      || DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED === true
+    ),
+    pickupExecutionEnabled: DELHIVERY_PICKUP_EXECUTION_ENABLED === true,
+    releaseCandidate: buildReleaseCandidateReport(env),
+    releaseCandidateGates: describeReleaseCandidateGates(env),
+    checkoutShippingReadiness: describeCheckoutShippingReadiness(env),
     labelExecutionEnabled: DELHIVERY_LABEL_EXECUTION_ENABLED === true,
     trackingExecutionEnabled: DELHIVERY_TRACKING_EXECUTION_ENABLED === true,
     cancellationContractVerified: DELHIVERY_CANCELLATION_CONTRACT_VERIFIED === true,
@@ -1373,7 +1387,7 @@ export async function postBookShipment(req, res) {
       loadOrder: async (orderNumber) => {
         const orders = await defaultQuery(
           `SELECT id, order_number, customer_name, customer_phone, customer_email, street_address, city, state, zip_code,
-                  payment_method, payment_status, amount_paid, cod_due, order_status, delivery_method, subtotal, total_amount
+                  payment_method, payment_status, amount_paid, cod_due, order_status, delivery_method, subtotal, total_amount, shipping_fee
              FROM orders WHERE order_number = ? LIMIT 1`,
           [String(orderNumber || "")]
         );
@@ -1393,7 +1407,7 @@ export async function postBookShipment(req, res) {
         return packing[0] || null;
       },
       loadBookings: async (orderId) => defaultQuery(
-        "SELECT parcel_reference, booking_status FROM delhivery_shipments WHERE order_id = ? AND booking_status <> 'packing_saved'",
+        "SELECT parcel_reference, booking_status, awb_number FROM delhivery_shipments WHERE order_id = ? AND booking_status <> 'packing_saved'",
         [orderId]
       ),
       loadAttempts: async (orderId) => defaultQuery(
@@ -1464,6 +1478,7 @@ export async function postBookShipment(req, res) {
       attemptLiveBooking: attemptDelhiveryBooking,
       controlledProductionBooking: DELHIVERY_LIVE_BOOKING_ENABLED === true,
       singleOrderBookingEnabled: DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED,
+      allEligibleOrdersBookingEnabled: DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED === true,
       authorizedBookingOrderNumber: DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER,
       providerEnv: process.env,
       stagingBookingRequest: DELHIVERY_STAGING_BOOKING_ENABLED === true,
@@ -2181,11 +2196,29 @@ export function createDelhiveryAdminHandlers({
     async pickupPreview(req, res) {
       if (rejectInjectedUrl(req.body)) return res.status(400).json({ message: "A provider URL is not accepted" });
       try {
-        const payload = buildPickupRequest({ ...req.body, pickupLocation: readDelhiveryConfig(env).pickupLocation, activeRequest: false });
-        res.json({ ...payload, manifestReference: req.body?.manifestReference || "", providerRequest: false, pickedUp: false, changesOrder: false });
+        const prepared = prepareLocalPickupRequest({
+          ...req.body,
+          pickupLocation: req.body?.pickupLocation || readDelhiveryConfig(env).pickupLocation,
+          activeRequest: false,
+        });
+        res.json({
+          ...prepared.payload,
+          manifestReference: req.body?.manifestReference || "",
+          executionEnabled: DELHIVERY_PICKUP_EXECUTION_ENABLED === true,
+          code: prepared.code,
+          providerRequest: false,
+          submitted: false,
+          pickedUp: false,
+          changesOrder: false,
+        });
       } catch (error) {
         res.status(422).json({ message: error.message, code: error.code, providerRequest: false, pickedUp: false, changesOrder: false });
       }
+    },
+    dispatchPrepPreview(req, res) {
+      if (rejectInjectedUrl(req.body)) return res.status(400).json({ message: "A provider URL is not accepted" });
+      const decision = evaluateDispatchPreparation(req.body || {});
+      return res.status(decision.ready ? 200 : 422).json({ ...decision, providerRequest: false });
     },
     async trackingPreview(req, res) {
       if (rejectInjectedUrl(req.body)) return res.status(400).json({ message: "A provider URL is not accepted" });
@@ -2201,7 +2234,19 @@ export function createDelhiveryAdminHandlers({
         const cod = codReceivable(req.body?.cod || {});
         const expense = courierExpense(req.body?.expense || {});
         const imported = previewSettlementImport(req.body?.rows || [], req.body?.knownAwbs || []);
-        res.json({ cod, expense, imported, mock: true, providerRequest: false, changesOrder: false, marksPaid: false });
+        const reconciliation = previewCodReconciliation(req.body?.reconciliation || req.body?.cod || {});
+        res.json({
+          cod,
+          expense,
+          imported,
+          reconciliation,
+          mock: true,
+          providerRequest: false,
+          changesOrder: false,
+          marksPaid: false,
+          changesAccounts: false,
+          changesInventory: false,
+        });
       } catch (error) {
         res.status(422).json({ message: error.message, code: error.code, changesOrder: false, marksPaid: false });
       }
@@ -2209,17 +2254,40 @@ export function createDelhiveryAdminHandlers({
     policyPreview(req, res) {
       if (rejectInjectedUrl(req.body)) return res.status(400).json({ message: "A provider URL is not accepted" });
       const offer = customerShippingOffer(req.body || {}, env);
-      res.json({ ...offer, checkoutEnabled: checkoutEnabled(env), providerRequest: false, changesOrder: false });
+      res.json({
+        ...offer,
+        checkoutEnabled: checkoutEnabled(env),
+        checkoutShippingReadiness: describeCheckoutShippingReadiness(env, req.body?.packagingStats || {}),
+        providerRequest: false,
+        changesOrder: false,
+      });
     },
     expenseReport(req, res) {
       res.json({ rows: stateExpenseReport(req.body?.rows || []), mock: true, changesAccounting: false });
     },
-    lifecyclePreview(req, res) {
+    async lifecyclePreview(req, res) {
       if (rejectInjectedUrl(req.body)) return res.status(400).json({ message: "A provider URL is not accepted" });
       try {
         const lifecycle = lifecyclePreview(req.body?.lifecycle || {});
         const notification = req.body?.notification ? notificationPreview(req.body.notification) : null;
-        res.json({ lifecycle, notification, applied: false, sent: false, changesOrder: false, stockDeducted: false, paymentChanged: false });
+        let queuedNotification = null;
+        if (req.body?.enqueueNotification === true && req.body?.notification) {
+          queuedNotification = await enqueueShipmentNotification(req.body.notification, { query: undefined });
+        }
+        const dueTracking = Array.isArray(req.body?.trackingRows)
+          ? selectDueTrackingShipments(req.body.trackingRows, { nowMs: Date.now() })
+          : null;
+        res.json({
+          lifecycle,
+          notification,
+          queuedNotification,
+          dueTracking,
+          applied: false,
+          sent: false,
+          changesOrder: false,
+          stockDeducted: false,
+          paymentChanged: false,
+        });
       } catch (error) {
         res.status(422).json({ message: error.message, code: error.code, changesOrder: false, sent: false });
       }
@@ -2338,6 +2406,7 @@ export const listDelhiveryShipments = handlers.shipments;
 export const previewDelhiveryLabels = handlers.labelPreview;
 export const previewDelhiveryManifest = handlers.manifestPreview;
 export const previewDelhiveryPickup = handlers.pickupPreview;
+export const previewDelhiveryDispatchPrep = handlers.dispatchPrepPreview;
 export const previewDelhiveryTracking = handlers.trackingPreview;
 export const previewDelhiveryReturns = handlers.returnsPreview;
 export const previewDelhiveryAccounts = handlers.accountsPreview;

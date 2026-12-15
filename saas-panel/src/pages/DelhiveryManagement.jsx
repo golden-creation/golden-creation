@@ -44,7 +44,17 @@ export default function DelhiveryManagement() {
   const [orderView, setOrderView] = useState(null);
   const [packingView, setPackingView] = useState(null);
   const [packingForm, setPackingForm] = useState({ packedWeightGrams: "500", lengthCm: "40", widthCm: "30", heightCm: "20" });
-  const productionClosed = status?.productionBookingClosed !== false;
+  const productionClosed = status?.productionBookingClosed !== false || status?.productionBookingPathOpen !== true;
+  const allEligibleBookingEnabled = status?.allEligibleOrdersBookingEnabled === true;
+  const singleOrderBookingEnabled = status?.singleOrderBookingEnabled === true;
+  const blockedBookingOrderNumbers = Array.isArray(status?.blockedBookingOrderNumbers) ? status.blockedBookingOrderNumbers.map(String) : [];
+  const previewOrderText = String(previewOrder || "").trim();
+  const previewOrderBlocked = blockedBookingOrderNumbers.includes(previewOrderText);
+  const previewOrderAuthorized = !previewOrderBlocked && (
+    allEligibleBookingEnabled
+      ? Boolean(previewOrderText)
+      : (singleOrderBookingEnabled && previewOrderText === String(status?.authorizedBookingOrderNumber || ""))
+  );
   const workflow = status?.adminWorkflow;
   const selectedShipment = shipments.find((item) => item.id === selected[0]);
   const officialLabelReason = status?.labelExecutionEnabled !== true
@@ -154,7 +164,7 @@ export default function DelhiveryManagement() {
       {message ? <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{message}</p> : null}
       {loading ? <p className="text-sm text-gray-500">{loading}</p> : null}
       {pending ? <p className="text-sm text-gray-500">Action in progress. Repeated submission is blocked.</p> : null}
-      <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">Production Delhivery booking, provider labels, provider tracking, and provider cancellation stay disabled while the execution gates are closed.</p>
+      <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">B107–B112 release candidate: production booking path, pickup submission, tracking scheduler, order-status sync, customer notification dispatch, checkout Delhivery shipping, and cancellation execution stay disabled. Order 106 remains independently blocked until genuine packing is verified.</p>
       <section className="space-y-3 rounded-xl border p-4">
         <h2 className="text-lg font-semibold">Shipment workflow</h2>
         <p className="text-sm text-gray-500">Manual booking uses the saved parcel measurements. Packaging Master assignment is not required. Checkout shipping, automatic booking, cancellation, and returns stay off.</p>
@@ -228,7 +238,7 @@ export default function DelhiveryManagement() {
       </section>
       <section className="space-y-3 rounded-xl border p-4">
         <h2 className="text-lg font-semibold">Shipment booking preview</h2>
-        <p className="text-sm text-gray-500">Save packing, review serviceability and shipping charges, book the shipment, generate the AWB, print the shipping label, then track the shipment. Real booking is currently restricted to order number {status?.authorizedBookingOrderNumber || "106"}.</p>
+        <p className="text-sm text-gray-500">Save packing, review serviceability and shipping charges, book the shipment, generate the AWB, print the shipping label, then track the shipment. {allEligibleBookingEnabled ? "Real booking is enabled for eligible genuine customer orders only." : status?.productionBookingPathOpen === true ? `Real booking is currently restricted to order number ${status?.authorizedBookingOrderNumber || "106"}.` : "Controlled production booking is currently closed."}{blockedBookingOrderNumbers.includes("106") ? " Order 106 booking is temporarily blocked until genuine packing is verified." : ""}</p>
         <div className="flex flex-col gap-2 sm:flex-row">
           <button className="rounded-lg border px-4 py-2" type="button" onClick={() => run(async () => { const shipment = shipments.find((item) => item.id === selected[0]); if (!shipment?.orderId) throw new Error("Select a shipment to view its order."); setOrderView(await getAdminOrderDetail(shipment.orderId)); })}>View order</button>
           <button className="rounded-lg border px-4 py-2" type="button" onClick={() => run(async () => { const shipment = shipments.find((item) => item.id === selected[0]); if (!shipment?.orderId) throw new Error("Select a shipment to view packing."); setPackingView(await getOrderPacking(shipment.orderId)); })}>View packing</button>
@@ -246,7 +256,7 @@ export default function DelhiveryManagement() {
           <input aria-label="Preview order number" className="rounded-lg border p-2" value={previewOrder} onChange={(event) => setPreviewOrder(event.target.value)} placeholder="Order number" />
           <select aria-label="Shipping mode" className="rounded-lg border p-2" value={bookingMode} onChange={(event) => setBookingMode(event.target.value)}><option value="">Mode</option><option value="surface">Surface</option><option value="express">Express</option></select>
           <button className="rounded-lg border px-4 py-2" type="submit">Preview eligibility</button>
-          <button className="rounded-lg border px-4 py-2" type="button" disabled={productionClosed || previewOrder !== String(status?.authorizedBookingOrderNumber || "") || Boolean(pending)} onClick={() => run(async () => { if (!bookingMode) throw new Error("Select Surface or Express."); if (previewOrder !== String(status?.authorizedBookingOrderNumber || "")) throw new Error("This order is not the authorized production booking."); const booked = await bookDelhiveryShipment(previewOrder, bookingMode); if (booked.bookingStatus !== "booked" || !booked.awbNumber) throw new Error(booked.code || booked.message || "Booking was not confirmed."); setPreview(booked); setActionResult(`Booking ${booked.bookingStatus}. AWB ${booked.awbNumber}.`); }, "book")}>Book shipment</button>
+          <button className="rounded-lg border px-4 py-2" type="button" disabled={productionClosed || !previewOrderAuthorized || Boolean(pending)} onClick={() => run(async () => { if (!bookingMode) throw new Error("Select Surface or Express."); if (previewOrderBlocked) throw new Error("Order 106 booking is temporarily blocked until genuine packing is verified."); if (!previewOrderAuthorized) throw new Error("Controlled production booking is unavailable for this order."); const booked = await bookDelhiveryShipment(previewOrder, bookingMode); if (booked.bookingStatus !== "booked" || !booked.awbNumber) throw new Error(booked.code || booked.message || "Booking was not confirmed."); setPreview(booked); setActionResult(`Booking ${booked.bookingStatus}. AWB ${booked.awbNumber}.`); }, "book")}>Book shipment</button>
           {status?.mockControlsVisible === true ? <button className="rounded-lg border px-4 py-2" type="button" disabled={Boolean(pending)} onClick={() => run(async () => { if (!bookingMode) throw new Error("Select Surface or Express."); const booked = await bookMockDelhiveryShipment(previewOrder, bookingMode); if (!String(booked.awbNumber || "").startsWith("MOCK-")) throw new Error(booked.code || "Mock booking was not confirmed."); setPreview(booked); setActionResult(`TEST ONLY. Mock booking ${booked.bookingStatus}. AWB ${booked.awbNumber}.`); }, "book-mock")}>Book mock shipment</button> : null}
         </form>
         {actionResult ? <p className="text-sm">{actionResult}</p> : null}

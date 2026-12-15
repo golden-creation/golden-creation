@@ -14,10 +14,12 @@ import {
   OFFICIAL_PDF_STORAGE_HOSTS_VERIFIED,
 } from "./delhivery-label.js";
 import {
+  DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED,
   DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER,
   DELHIVERY_LIVE_BOOKING_ENABLED,
   DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED,
   isMockAwb,
+  isProductionBookingOrderBlocked,
 } from "./delhivery-live-booking-adapter.js";
 import { createServerOwnedProductionFetch, runMysqlStyleTransaction } from "./delhivery-admin-booking-flow.js";
 
@@ -39,10 +41,34 @@ export function describeAdminShipmentWorkflow(context = {}) {
   const awb = cleanText(context.awbNumber);
   const mockAwb = awb.startsWith("MOCK-");
   const realAwb = Boolean(awb) && !mockAwb && cleanText(context.bookingStatus) === "booked";
+  const allEligibleEnabled = context.allEligibleOrdersBookingEnabled === undefined
+    ? DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED === true
+    : context.allEligibleOrdersBookingEnabled === true;
+  const singleOrderEnabled = context.singleOrderBookingEnabled === undefined
+    ? DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED === true
+    : context.singleOrderBookingEnabled === true;
+  const orderNumber = cleanText(context.orderNumber);
+  const orderBookingBlocked = isProductionBookingOrderBlocked(orderNumber);
   const authorizedThisOrder = DELHIVERY_LIVE_BOOKING_ENABLED === true
-    && DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED === true
-    && cleanText(context.orderNumber) === DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER;
+    && !orderBookingBlocked
+    && (
+      allEligibleEnabled
+        ? Boolean(orderNumber)
+        : (singleOrderEnabled && orderNumber === DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER)
+    );
   const bookingReady = authorizedThisOrder && packingSaved && modeSelected;
+  let bookingReason = "";
+  if (bookingReady) {
+    bookingReason = "";
+  } else if (orderBookingBlocked) {
+    bookingReason = "Order 106 booking is temporarily blocked until genuine packing is verified and separate owner approval is received.";
+  } else if (allEligibleEnabled) {
+    bookingReason = "Save packed weight and dimensions and select Surface or Express for an eligible genuine customer order before booking.";
+  } else if (!singleOrderEnabled) {
+    bookingReason = "Controlled production booking is closed. Single-order and all-eligible-orders booking gates are disabled.";
+  } else {
+    bookingReason = "Live booking is limited to order 106. Route authorization is still unresolved for every other order, so a booking gate alone cannot authorize this order.";
+  }
   return {
     packagingAssignmentRequired: false,
     checkoutEnabled: false,
@@ -54,6 +80,9 @@ export function describeAdminShipmentWorkflow(context = {}) {
     labelExecutionEnabled: DELHIVERY_LABEL_EXECUTION_ENABLED === true,
     trackingExecutionEnabled: DELHIVERY_TRACKING_EXECUTION_ENABLED === true,
     bookingExecutionEnabled: DELHIVERY_LIVE_BOOKING_ENABLED === true,
+    singleOrderBookingEnabled: singleOrderEnabled,
+    allEligibleOrdersBookingEnabled: allEligibleEnabled,
+    orderBookingBlocked,
     steps: [
       {
         id: "order_received",
@@ -80,9 +109,7 @@ export function describeAdminShipmentWorkflow(context = {}) {
         id: "booking",
         label: "Controlled shipment booking",
         available: bookingReady,
-        reason: bookingReady
-          ? ""
-          : "Live booking is limited to order 106. Route authorization is still unresolved for every other order, so a booking gate alone cannot authorize this order.",
+        reason: bookingReason,
       },
       {
         id: "awb_persisted",

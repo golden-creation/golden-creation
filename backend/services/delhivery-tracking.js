@@ -120,6 +120,29 @@ export function shouldPoll(statusType, returnedDate = "") {
   return true;
 }
 
+/**
+ * B109 — Selects due shipments for a future tracking cycle without calling Delhivery.
+ * Mock AWBs are excluded. Scheduler mounting remains separate and disabled by default.
+ */
+export function selectDueTrackingShipments(rows = [], { nowMs = Date.now(), maxAgeMs = 15 * 60 * 1000 } = {}) {
+  const due = [];
+  for (const row of Array.isArray(rows) ? rows : []) {
+    const awb = clean(row.awbNumber || row.awb_number || row.awb);
+    if (!awb || awb.toUpperCase().startsWith("MOCK-")) continue;
+    if (clean(row.bookingStatus || row.booking_status).toLowerCase() !== "booked") continue;
+    if (!shouldPoll(row.statusType || row.provider_status_type || row.providerStatus, row.returnedDate || row.returned_date)) continue;
+    const checkedAt = Date.parse(row.lastTrackedAt || row.last_tracked_at || row.updated_at || 0);
+    if (Number.isFinite(checkedAt) && nowMs - checkedAt < maxAgeMs) continue;
+    due.push(Object.freeze({
+      awb,
+      shipmentId: Number(row.id || row.shipmentId || 0) || null,
+      statusType: clean(row.statusType || row.provider_status_type || ""),
+      returnedDate: clean(row.returnedDate || row.returned_date || ""),
+    }));
+  }
+  return Object.freeze(due.slice());
+}
+
 export async function acquireTrackingLock(query, owner, now = Date.now(), ttlMs = 120000) {
   const expires = new Date(now + ttlMs).toISOString().slice(0, 19).replace("T", " ");
   const current = new Date(now).toISOString().slice(0, 19).replace("T", " ");

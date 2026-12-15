@@ -83,7 +83,7 @@ test("B75 admin workflow stays closed and independent of Packaging Master", () =
   assert.match(prepared.steps.find((step) => step.id === "packing_saved").reason, /Packaging Master assignment is not required/);
   assert.equal(prepared.steps.find((step) => step.id === "mode_selected").available, true);
   assert.equal(prepared.steps.find((step) => step.id === "booking").available, false);
-  assert.match(prepared.steps.find((step) => step.id === "booking").reason, /Route authorization is still unresolved/);
+  assert.match(prepared.steps.find((step) => step.id === "booking").reason, /Controlled production booking is closed/);
   assert.equal(prepared.steps.find((step) => step.id === "awb_persisted").available, true);
   assert.equal(prepared.steps.find((step) => step.id === "dispatch_preparation").available, true);
   assert.match(prepared.steps.find((step) => step.id === "dispatch_preparation").reason, /does not submit the shipment/);
@@ -103,7 +103,9 @@ test("B75 admin workflow stays closed and independent of Packaging Master", () =
     shippingMode: "surface",
     orderNumber: "106",
   });
-  assert.equal(authorized.steps.find((step) => step.id === "booking").available, true);
+  assert.equal(authorized.steps.find((step) => step.id === "booking").available, false);
+  assert.equal(authorized.orderBookingBlocked, true);
+  assert.match(authorized.steps.find((step) => step.id === "booking").reason, /temporarily blocked/);
   assert.match(describeAdminShipmentWorkflow({ awbNumber: "MOCK-1", bookingStatus: "booked" }).steps.find((step) => step.id === "awb_persisted").reason, /mock AWB/i);
   assert.equal(prepared.routeVerified, false);
   assert.equal(prepared.authorizesShipment, false);
@@ -249,7 +251,7 @@ test("B75 execution gates and admin reasons stay disabled", () => {
   assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, true);
   assert.equal(DELHIVERY_STAGING_BOOKING_ENABLED, false);
   assert.equal(DELHIVERY_PRODUCTION_PILOT_ENABLED, false);
-  assert.equal(DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED, true);
+  assert.equal(DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED, false);
   assert.equal(DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER, "106");
   assert.equal(DELHIVERY_LABEL_EXECUTION_ENABLED, true);
   assert.equal(DELHIVERY_TRACKING_EXECUTION_ENABLED, true);

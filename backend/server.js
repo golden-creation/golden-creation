@@ -7,6 +7,11 @@ import { listenHost, startupJobsEnabled } from "./config/runtime-safety.js";
 import { startAuditOutboxWorker } from "./services/admin-audit-worker.js";
 import { createCheckoutDelhiveryFetch } from "./services/checkout-delhivery-fetch.js";
 import { prepareProductionCheckoutStartup } from "./services/checkout-production-startup.js";
+import {
+  startProductionDelhiveryTrackingScheduler,
+  stopDelhiveryTrackingScheduler,
+} from "./services/delhivery-tracking-scheduler-startup.js";
+import { DELHIVERY_TRACKING_SCHEDULER_ENABLED } from "./services/delhivery-lifecycle.js";
 
 // Checkout courier registration stays withheld unless the owner later sets
 // DELHIVERY_CHECKOUT_ACTIVATE together with both courier flags. Default is off.
@@ -43,6 +48,33 @@ if (startupJobsEnabled(process.env)) {
   }, 10 * 60 * 1000).unref();
 
   startAuditOutboxWorker();
+
+  // B109 — Tracking scheduler mount. Disabled gates never import the DB pool or
+  // call the provider. When both gates are later enabled, wire dbQuery lazily.
+  const trackingEnvOn = ["1", "true", "yes", "on"].includes(
+    String(process.env.DELHIVERY_TRACKING_ENABLED || "").trim().toLowerCase()
+  );
+  let trackingQuery;
+  if (DELHIVERY_TRACKING_SCHEDULER_ENABLED === true && trackingEnvOn) {
+    const commerce = await import("./services/commerce.service.js");
+    trackingQuery = commerce.dbQuery;
+  }
+  const trackingScheduler = startProductionDelhiveryTrackingScheduler({
+    env: process.env,
+    query: trackingQuery,
+    onError: (error) => {
+      console.error("Delhivery tracking scheduler tick failed:", error?.message || error);
+    },
+  });
+  if (trackingScheduler.started !== true) {
+    // Expected in default config (gates disabled).
+  }
+
+  const shutdownTracking = () => {
+    stopDelhiveryTrackingScheduler();
+  };
+  process.once("SIGINT", shutdownTracking);
+  process.once("SIGTERM", shutdownTracking);
 }
 
 const host = listenHost(process.env);

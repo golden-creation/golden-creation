@@ -432,7 +432,7 @@ test("B2-B02 disabled live request blocked before reservation", async () => {
     admin: shippingAdmin,
   }, mockDeps(store));
   assert.equal(result.httpStatus, 403);
-  assert.equal(result.body.code, "ORDER_NOT_AUTHORIZED");
+  assert.equal(result.body.code, "SINGLE_ORDER_BOOKING_DISABLED");
   assert.equal(result.body.fellBackToMock, false);
   assert.equal(result.body.reservationCreated, false);
   assert.equal(result.counters.reserveCalls, 0);
@@ -468,7 +468,7 @@ test("B2-B04 adapter provider-dispatch count zero when live disabled", async () 
       },
     }),
   }));
-  assert.equal(result.body.code, "ORDER_NOT_AUTHORIZED");
+  assert.equal(result.body.code, "SINGLE_ORDER_BOOKING_DISABLED");
   assert.equal(providerDispatchCalls, 0);
   assert.equal(result.counters.providerDispatchCalls, 0);
 });
@@ -488,7 +488,7 @@ test("B2-B05 no credential resolution when live disabled", async () => {
       },
     }),
   }));
-  assert.equal(result.body.code, "ORDER_NOT_AUTHORIZED");
+  assert.equal(result.body.code, "SINGLE_ORDER_BOOKING_DISABLED");
   assert.equal(credentialLoaderCalls, 0);
 });
 
@@ -531,7 +531,7 @@ test("B2-B09 client override fields cannot bypass the gate", async () => {
     },
     admin: shippingAdmin,
   }, mockDeps(store));
-  assert.equal(result.body.code, "ORDER_NOT_AUTHORIZED");
+  assert.equal(result.body.code, "SINGLE_ORDER_BOOKING_DISABLED");
   assert.equal(result.counters.reserveCalls, 0);
 });
 
@@ -1751,7 +1751,7 @@ test("B2-L01 gate FALSE blocks live before reservation", async () => {
     body: { orderNumber: "GC-B2-100", mode: "surface" },
     admin: shippingAdmin,
   }, mockDeps(store));
-  assert.equal(result.body.code, "ORDER_NOT_AUTHORIZED");
+  assert.equal(result.body.code, "SINGLE_ORDER_BOOKING_DISABLED");
   assert.equal(result.counters.reserveCalls, 0);
 });
 
@@ -2996,7 +2996,7 @@ test("B2-B31-08 request fields cannot enable injected live dispatch or mock fall
       },
     },
   }));
-  assert.equal(result.body.code, "ORDER_NOT_AUTHORIZED");
+  assert.equal(result.body.code, "SINGLE_ORDER_BOOKING_DISABLED");
   assert.equal(result.body.fellBackToMock, false);
   assert.equal(result.counters.reserveCalls, 0);
   assert.equal(calls, 0);
@@ -3352,7 +3352,7 @@ test("B2-B32-11 disabled live gate prevents serviceability credential resolution
     body: { orderNumber: "GC-B2-100", mode: "surface", bookingMode: "live", allowInjectedServiceability: true },
     admin: shippingAdmin,
   }, mockDeps(store, { order: liveOrder() }));
-  assert.equal(live.body.code, "ORDER_NOT_AUTHORIZED");
+  assert.equal(live.body.code, "SINGLE_ORDER_BOOKING_DISABLED");
   assert.equal(live.counters.reserveCalls, 0);
 });
 
@@ -3475,7 +3475,7 @@ test("B2-B33-03 client fields cannot activate staging booking", async () => {
     admin: shippingAdmin,
     env: { DELHIVERY_ENV: "staging" },
   }, mockDeps(store, { order: stagingOrder() }));
-  assert.equal(result.body.code, "ORDER_NOT_AUTHORIZED");
+  assert.equal(result.body.code, "SINGLE_ORDER_BOOKING_DISABLED");
   assert.equal(result.counters.reserveCalls, 0);
 });
 
@@ -5090,7 +5090,8 @@ test("B2-B34DA admin label tracking and cancellation stay protected", async () =
   assert.equal(api.includes("bookingMode: \"live\""), true);
   assert.equal(api.includes("serviceability:"), false);
   assert.equal(api.includes("track.delhivery.com"), false);
-  assert.equal(ui.includes("Production Delhivery booking"), true);
+  assert.equal(ui.includes("Controlled production booking is currently closed.") || ui.includes("B107–B112 release candidate"), true);
+  assert.equal(ui.includes("Order 106"), true);
   assert.equal(ui.includes("Download Shipping Label – PDF"), true);
   assert.equal(ui.includes("Print Thermal Label – 4x6"), true);
   assert.equal(ui.includes("Print A4 Label"), true);

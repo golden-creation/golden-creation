@@ -84,6 +84,159 @@ export function previewSettlementImport(rows = [], knownAwbs = []) {
   return { results, posted: false, providerFormatVerified: false };
 }
 
+/**
+ * B111 — Full COD / Partial COD reconciliation preview.
+ * Never marks payment paid, never posts to BUSY, never changes inventory.
+ */
+/** Production accounts posting. Remains false until separate owner approval. */
+export const DELHIVERY_ACCOUNTS_POSTING_ENABLED = false;
+
+/** Explicit fake-only marker for accounts posting tests. */
+export const ISOLATED_FAKE_ACCOUNTS = Symbol("isolated-fake-delhivery-accounts");
+
+export function previewCodReconciliation(input = {}) {
+  const mode = String(input.paymentMode || input.payment_method || "").trim();
+  const normalized = mode.toLowerCase();
+  if (!["full cod", "partial cod", "full online", "cod", "partial-cod", "prepaid"].includes(normalized)) {
+    return {
+      ok: false,
+      code: "PAYMENT_MODE_UNSUPPORTED",
+      posted: false,
+      marksPaid: false,
+      changesInventory: false,
+      changesAccounts: false,
+    };
+  }
+  const paymentMode = normalized.includes("partial")
+    ? "partial-cod"
+    : (normalized.includes("cod") ? "cod" : "prepaid");
+  const receivable = codReceivable({
+    paymentMode,
+    advance: input.advance ?? input.amountPaid ?? input.amount_paid ?? 0,
+    codDue: input.codDue ?? input.cod_due,
+    orderTotal: input.orderTotal ?? input.total_amount ?? 0,
+    parcels: input.parcels,
+    collected: input.collected,
+    providerRemittance: input.providerRemittance,
+    bankReceipt: input.bankReceipt,
+    bankVerified: input.bankVerified === true,
+    duplicateSettlement: input.duplicateSettlement === true,
+    disputed: input.disputed === true,
+    reconciliationRequired: input.reconciliationRequired === true,
+  });
+  const expense = courierExpense({
+    forward: input.forwardCourierCharge ?? input.forward ?? 0,
+    codHandling: input.codHandling ?? 0,
+    gst: input.gst ?? 0,
+    customerShipping: input.customerShipping ?? input.shipping_fee ?? 0,
+  });
+  return {
+    ok: true,
+    code: "",
+    paymentMode,
+    receivable,
+    expense,
+    posted: false,
+    marksPaid: false,
+    changesInventory: false,
+    changesAccounts: false,
+    inventoryBoundary: "Admin Dispatched stock deduction remains independent of AWB booking.",
+    accountsBoundary: "BUSY posting remains HOLD; this preview does not write ledger entries.",
+  };
+}
+
+function accountsPostingAuthorized(deps = {}) {
+  if (deps.isolatedFakeAccounts === ISOLATED_FAKE_ACCOUNTS) return deps.postingEnabledOverride === true;
+  return DELHIVERY_ACCOUNTS_POSTING_ENABLED === true;
+}
+
+/**
+ * Guarded COD reconciliation posting path.
+ * Requires enabled posting gate, explicit authorization token, and non-duplicate settlement refs.
+ * Does not invent BUSY mappings. Does not deduct inventory (AWB-driven inventory remains disabled).
+ */
+export async function executeAuthorizedCodReconciliation(input = {}, deps = {}) {
+  const preview = previewCodReconciliation(input);
+  if (!preview.ok) {
+    return { ...preview, posted: false, reversesInventory: false };
+  }
+  if (!accountsPostingAuthorized(deps)) {
+    return {
+      ...preview,
+      posted: false,
+      code: "ACCOUNTS_POSTING_DISABLED",
+      reversesInventory: false,
+      inventoryDeducted: false,
+    };
+  }
+  const expected = String(deps.authorizationToken || "").trim();
+  const presented = String(input.authorizationToken || deps.presentedAuthorizationToken || "").trim();
+  if (!expected || presented !== expected) {
+    return {
+      ...preview,
+      posted: false,
+      code: "ACCOUNTS_AUTHORIZATION_REQUIRED",
+      reversesInventory: false,
+      inventoryDeducted: false,
+    };
+  }
+  if (preview.receivable.status !== "bank_receipt_verified") {
+    return {
+      ...preview,
+      posted: false,
+      code: "ACCOUNTS_SETTLEMENT_NOT_VERIFIED",
+      reversesInventory: false,
+      inventoryDeducted: false,
+    };
+  }
+  const settlementKey = String(input.settlementReference || input.settlement_reference || "").trim();
+  if (!settlementKey) {
+    return {
+      ...preview,
+      posted: false,
+      code: "ACCOUNTS_SETTLEMENT_REFERENCE_REQUIRED",
+      reversesInventory: false,
+      inventoryDeducted: false,
+    };
+  }
+  const postedRefs = new Set(Array.isArray(deps.alreadyPostedRefs) ? deps.alreadyPostedRefs : []);
+  if (postedRefs.has(settlementKey)) {
+    return {
+      ...preview,
+      posted: false,
+      code: "ACCOUNTS_DUPLICATE_SETTLEMENT",
+      reversesInventory: false,
+      inventoryDeducted: false,
+    };
+  }
+  if (typeof deps.recordSettlement !== "function") {
+    return {
+      ...preview,
+      posted: false,
+      code: "ACCOUNTS_RECORDER_REQUIRED",
+      reversesInventory: false,
+      inventoryDeducted: false,
+    };
+  }
+  await deps.recordSettlement({
+    settlementKey,
+    preview,
+    paymentMode: preview.paymentMode,
+  });
+  return {
+    ...preview,
+    posted: true,
+    code: "",
+    marksPaid: false,
+    changesAccounts: true,
+    changesInventory: false,
+    inventoryDeducted: false,
+    reversesInventory: false,
+    busyIntegration: "HOLD",
+    settlementKey,
+  };
+}
+
 export function settlementCsv(rows) {
   const protect = (value) => /^[\s\t\r]*[=+\-@]/.test(String(value ?? "")) ? `'${value}` : String(value ?? "");
   const header = "awb,order,settlement,utr,remittance";

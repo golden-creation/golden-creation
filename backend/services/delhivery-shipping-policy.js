@@ -37,6 +37,51 @@ export function checkoutEnabled(env = process.env) {
   return ["1", "true", "yes", "on"].includes(String(env.DELHIVERY_CHECKOUT_ENABLED || "").trim().toLowerCase());
 }
 
+/** Production checkout shipping activation. Remains false until separate owner approval. */
+export const DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED = false;
+
+/** Explicit fake-only marker. Request bodies cannot contain this symbol. */
+export const ISOLATED_FAKE_CHECKOUT = Symbol("isolated-fake-delhivery-checkout");
+
+function checkoutExecutionAuthorized(deps = {}) {
+  if (deps.isolatedFakeCheckout === ISOLATED_FAKE_CHECKOUT) return true;
+  return DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED === true
+    && checkoutEnabled(deps.env || {});
+}
+
+/**
+ * B112 — Checkout shipping readiness without activating checkout Delhivery shipping.
+ * Preserves Standard ₹99 / free at ₹1000, Porter ₹0, and Express-as-difference policy.
+ */
+export function describeCheckoutShippingReadiness(env = process.env, packagingStats = {}) {
+  const enabled = checkoutEnabled(env);
+  const verified = Number(packagingStats.verified || 0);
+  const incomplete = Number(packagingStats.incomplete || 0);
+  const total = Number(packagingStats.total || verified + incomplete);
+  return {
+    checkoutShippingEnabled: enabled,
+    activationWithheld: true,
+    registeredProvider: false,
+    expressCheckoutProviderRegistered: false,
+    packagingMasterRequired: true,
+    packagingVerifiedCount: verified,
+    packagingIncompleteCount: incomplete,
+    packagingTotalCount: total,
+    measurementImportApproved: false,
+    policy: {
+      standardBelowThousand: "99.00",
+      freeStandardFrom: "1000.00",
+      porterEligibleCharge: "0.00",
+      expressSurcharge: "positive_difference_over_surface_only",
+      codCourierExpenseBearer: "golden_creation",
+      volumetricDivisorSurface: 5000,
+      volumetricDivisorExpress: 5000,
+    },
+    booksShipment: false,
+    automaticBooking: false,
+  };
+}
+
 export const SHIPPING_VERIFICATION_MESSAGE =
   "Shipping charges are being verified. Please try again.";
 
@@ -258,4 +303,167 @@ export function stateExpenseReport(rows = []) {
     estimateDifference: rupees(row.actual - row.estimated),
     netBorne: rupees(row.actual + row.codHandling + row.rto + row.reverse + row.gst - row.customerShipping),
   }));
+}
+
+/**
+ * Guarded server-side checkout shipping calculation path.
+ * Preserves ₹99 below ₹1,000 / free standard from ₹1,000 (customer-facing band),
+ * Porter ₹0, Express-as-positive-difference, COD courier expense borne by GC.
+ * Commercial contribution uses existing applyShippingContribution rules.
+ * Does not invent product measurements. Missing measurements fail closed.
+ * Disabled by default; isolated fake tests may authorize via ISOLATED_FAKE_CHECKOUT.
+ */
+export function executeGuardedCheckoutShippingCalculation(input = {}, deps = {}) {
+  if (!checkoutExecutionAuthorized(deps)) {
+    return {
+      ok: false,
+      executed: false,
+      code: "CHECKOUT_SHIPPING_DISABLED",
+      providerRequest: false,
+      booksShipment: false,
+      paymentAllowed: false,
+      changesCheckout: false,
+    };
+  }
+
+  const deliveryMethod = String(input.deliveryMethod || "Standard");
+  const policy = describeCheckoutShippingReadiness({}, {}).policy;
+
+  if (deliveryMethod === "Porter") {
+    const verification = describeCheckoutShippingVerification(
+      { deliveryMethod: "Porter" },
+      { DELHIVERY_CHECKOUT_ENABLED: "1" }
+    );
+    return {
+      ok: true,
+      executed: true,
+      code: "",
+      providerRequest: false,
+      booksShipment: false,
+      deliveryMethod: "Porter",
+      customerShipping: "0.00",
+      courierCharge: "0.00",
+      gcContribution: "0.00",
+      payableAmount: "0.00",
+      paymentAllowed: verification.paymentAllowed === true,
+      razorpayCompatible: true,
+      changesCheckout: false,
+      policy,
+    };
+  }
+
+  if (input.measurementMissing === true || input.shippingStatus === "pending_measurement") {
+    const verification = describeCheckoutShippingVerification(
+      { shippingStatus: "pending_measurement", deliveryMethod },
+      { DELHIVERY_CHECKOUT_ENABLED: "1" }
+    );
+    return {
+      ok: false,
+      executed: true,
+      code: "PACKAGING_MEASUREMENT_REQUIRED",
+      providerRequest: false,
+      booksShipment: false,
+      paymentAllowed: false,
+      shippingStatus: verification.shippingStatus,
+      shippingVerificationMessage: verification.shippingVerificationMessage,
+      changesCheckout: false,
+      packagingMasterRequired: true,
+      policy,
+    };
+  }
+
+  const merchandise = Number(input.merchandise ?? input.subtotal ?? 0);
+  const customerFacingBand = merchandise >= 1000 ? "0.00" : policy.standardBelowThousand;
+
+  if (input.courierCharge == null && input.surfaceCost == null) {
+    // Customer-facing Standard policy without a commercial courier quote yet.
+    const quote = {
+      deliveryMethod,
+      shippingVerified: true,
+      shippingQuoteRequired: false,
+      courierCharge: customerFacingBand,
+      customerShipping: customerFacingBand,
+      shippingFingerprintAccepted: true,
+      shippingServiceable: input.serviceable !== false,
+      shippingQuoteExpiresAt: input.shippingQuoteExpiresAt || new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+    };
+    const verification = describeCheckoutShippingVerification(quote, { DELHIVERY_CHECKOUT_ENABLED: "1" });
+    return {
+      ok: verification.paymentAllowed === true,
+      executed: true,
+      code: verification.paymentAllowed ? "" : "SHIPPING_QUOTE_REQUIRED",
+      providerRequest: false,
+      booksShipment: false,
+      changesCheckout: false,
+      deliveryMethod,
+      courierCharge: customerFacingBand,
+      gcContribution: "0.00",
+      customerShipping: customerFacingBand,
+      payableAmount: verification.paymentAllowed ? customerFacingBand : null,
+      paymentAllowed: verification.paymentAllowed === true,
+      shippingStatus: verification.shippingStatus,
+      razorpayCompatible: verification.paymentAllowed === true,
+      codCourierExpenseBearer: "golden_creation",
+      volumetricDivisorSurface: 5000,
+      policy,
+    };
+  }
+
+  const surfaceCost = input.surfaceCost ?? input.courierCharge;
+  const contribution = applyShippingContribution({
+    merchandise: String(input.merchandise ?? input.subtotal ?? "0"),
+    courierCharge: surfaceCost,
+    couponShippingOff: input.couponFreeShipping === true,
+    settings: resolveShippingSettings(input.settings),
+  });
+  const offer = customerShippingOffer({
+    subtotal: String(input.merchandise ?? input.subtotal ?? "0"),
+    courierCharge: surfaceCost,
+    surfaceCost,
+    expressCost: input.expressCost,
+    mode: input.mode || "surface",
+    paymentMode: input.paymentMode,
+    codHandlingSeparated: input.codHandlingSeparated === true,
+    couponFreeShipping: input.couponFreeShipping === true,
+    porter: false,
+    serviceable: input.serviceable !== false,
+    preview: true,
+    settings: input.settings,
+  }, { DELHIVERY_CHECKOUT_ENABLED: "1" });
+
+  const customerShipping = offer.customerCharge ?? contribution.customerShipping;
+  const quote = {
+    deliveryMethod,
+    shippingVerified: true,
+    shippingQuoteRequired: false,
+    courierCharge: contribution.courierCharge,
+    customerShipping,
+    shippingFingerprintAccepted: input.shippingFingerprintAccepted !== false,
+    shippingServiceable: input.serviceable !== false,
+    shippingQuoteExpiresAt: input.shippingQuoteExpiresAt || new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+  };
+  const verification = describeCheckoutShippingVerification(quote, { DELHIVERY_CHECKOUT_ENABLED: "1" });
+
+  return {
+    ok: verification.paymentAllowed === true,
+    executed: true,
+    code: verification.paymentAllowed ? "" : "SHIPPING_QUOTE_REQUIRED",
+    providerRequest: false,
+    booksShipment: false,
+    changesCheckout: false,
+    deliveryMethod,
+    courierCharge: contribution.courierCharge,
+    gcContribution: contribution.gcContribution,
+    customerShipping: contribution.customerShipping,
+    expressSurcharge: offer.expressSurcharge,
+    expressAvailable: offer.expressAvailable === true,
+    payableAmount: verification.paymentAllowed ? customerShipping : null,
+    paymentAllowed: verification.paymentAllowed === true,
+    shippingStatus: verification.shippingStatus,
+    razorpayCompatible: verification.paymentAllowed === true && customerShipping != null,
+    codCourierExpenseBearer: "golden_creation",
+    volumetricDivisorSurface: 5000,
+    customerFacingBand,
+    policy,
+  };
 }

@@ -1205,6 +1205,7 @@ import {
   previewDelhiveryLabels,
   previewDelhiveryManifest,
   previewDelhiveryPickup,
+  previewDelhiveryDispatchPrep,
   previewDelhiveryTracking,
   previewDelhiveryReturns,
   previewDelhiveryAccounts,
@@ -1284,6 +1285,7 @@ router.get("/delhivery/shipments", requireShippingAccess, listDelhiveryShipments
 router.post("/delhivery/labels/preview", requireShippingAccess, previewDelhiveryLabels);
 router.post("/delhivery/manifests/preview", requireShippingAccess, previewDelhiveryManifest);
 router.post("/delhivery/pickups/preview", requireShippingAccess, previewDelhiveryPickup);
+router.post("/delhivery/dispatch-prep/preview", requireShippingAccess, previewDelhiveryDispatchPrep);
 router.post("/delhivery/tracking/preview", requireShippingAccess, previewDelhiveryTracking);
 router.post("/delhivery/returns/preview", requireShippingAccess, previewDelhiveryReturns);
 router.post("/delhivery/accounts/preview", requireFinanceAccess, previewDelhiveryAccounts);

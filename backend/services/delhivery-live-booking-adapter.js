@@ -22,11 +22,25 @@ export const DELHIVERY_STAGING_BOOKING_ENABLED = false;
 export const DELHIVERY_PRODUCTION_PILOT_ENABLED = false;
 
 /**
- * Single-order production booking. Only this exact order number can be booked.
- * Request bodies cannot supply a different order number.
+ * Single-order production booking. Disabled for B107-F release safety while
+ * order 106 still holds temporary test packing. Request bodies cannot enable it.
  */
-export const DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED = true;
+export const DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED = false;
 export const DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER = "106";
+
+/**
+ * Separate all-eligible-orders production booking gate.
+ * Remains false until explicit owner approval.
+ */
+export const DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED = false;
+
+/**
+ * Independent server-owned production booking block. Applies to every live
+ * production booking path (single-order and all-eligible). Request bodies and
+ * deps cannot remove these entries. Remains until genuine packing is verified
+ * and separate owner approval clears the block.
+ */
+export const DELHIVERY_BLOCKED_PRODUCTION_BOOKING_ORDER_NUMBERS = Object.freeze(["106"]);
 export const PRODUCTION_PILOT_ORDER_NUMBER = "GC-PROD-PILOT-B34-001";
 
 /** Explicit fake-only marker. A request body cannot contain this symbol. */
@@ -388,12 +402,172 @@ export function attemptDelhiveryBooking(input = {}) {
   });
 }
 
+const ELIGIBLE_BOOKING_ORDER_STATUSES = new Set([
+  "processing",
+  "confirmed",
+  "packed",
+  "ready to ship",
+  "ready_to_ship",
+]);
+
+const SYNTHETIC_ORDER_NUMBER_PATTERN = /^(MOCK|TEST|SYNTH|FAKE|STG|PILOT|ALLOC|INTERNAL)[-_ ]|(MOCK|SYNTH|STAGING|PILOT|TEST[-_ ]?ONLY)/i;
+
+/**
+ * Validates that an authoritative loaded order is a genuine customer order in
+ * an eligible pre-dispatch status. Rejects synthetic, mock, staging, pilot,
+ * cancelled, delivered, pending, failed, and itemless orders.
+ */
+export function assessGenuineCustomerOrderForBooking(order = null) {
+  if (!order || typeof order !== "object") {
+    return freezeResult({
+      ok: false,
+      code: "ORDER_INVALID",
+      message: "An authoritative customer order is required.",
+    });
+  }
+  const orderId = Number(order.id);
+  const orderNumber = clean(order.order_number ?? order.orderNumber);
+  if (!Number.isInteger(orderId) || orderId <= 0 || !orderNumber) {
+    return freezeResult({
+      ok: false,
+      code: "ORDER_INVALID",
+      message: "A valid authoritative customer order id and order number are required.",
+    });
+  }
+  if (
+    order.mock === true
+    || order.is_mock === true
+    || order.synthetic === true
+    || order.is_synthetic === true
+    || order.is_test === true
+    || order.test_only === true
+    || order.is_internal === true
+    || orderNumber === STAGING_TEST_ORDER_NUMBER
+    || orderNumber === PRODUCTION_PILOT_ORDER_NUMBER
+    || SYNTHETIC_ORDER_NUMBER_PATTERN.test(orderNumber)
+  ) {
+    return freezeResult({
+      ok: false,
+      code: "SYNTHETIC_ORDER_REJECTED",
+      message: "Synthetic, mock, staging, pilot, or test orders cannot use live customer booking.",
+    });
+  }
+  const status = clean(order.order_status ?? order.orderStatus).toLowerCase();
+  if (status === "cancelled" || status === "canceled") {
+    return freezeResult({
+      ok: false,
+      code: "ORDER_CANCELLED",
+      message: "Cancelled orders cannot be booked.",
+    });
+  }
+  if (!ELIGIBLE_BOOKING_ORDER_STATUSES.has(status)) {
+    return freezeResult({
+      ok: false,
+      code: "ORDER_STATUS_INELIGIBLE",
+      message: `Order status '${clean(order.order_status ?? order.orderStatus) || "unknown"}' is not eligible for shipment booking.`,
+    });
+  }
+  const items = Array.isArray(order.items) ? order.items : [];
+  if (items.length < 1) {
+    return freezeResult({
+      ok: false,
+      code: "ORDER_ITEMS_MISSING",
+      message: "At least one authoritative order item is required for shipment booking.",
+    });
+  }
+  return freezeResult({
+    ok: true,
+    code: "",
+    message: "",
+    orderId,
+    orderNumber,
+    orderStatus: status,
+  });
+}
+
+/**
+ * Server-owned independent booking block. Client options and request bodies
+ * cannot clear or replace the blocked order list.
+ */
+export function isProductionBookingOrderBlocked(orderNumber = "") {
+  const target = clean(orderNumber);
+  if (!target) return false;
+  return DELHIVERY_BLOCKED_PRODUCTION_BOOKING_ORDER_NUMBERS.includes(target);
+}
+
+export function assertIndependentProductionBookingBlock(orderNumber = "") {
+  if (!isProductionBookingOrderBlocked(orderNumber)) {
+    return freezeResult({ ok: true, code: "", message: "", orderNumber: clean(orderNumber) });
+  }
+  return freezeResult({
+    ok: false,
+    code: "ORDER_BOOKING_BLOCKED",
+    message: "Order 106 booking is temporarily blocked until genuine packing is verified and separate owner approval is received.",
+    orderNumber: clean(orderNumber),
+  });
+}
+
 export function assertControlledProductionOrder({
   orderNumber = "",
+  order = null,
   admin = null,
   enabled = DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED,
   authorizedOrderNumber = DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER,
+  allEligibleOrdersEnabled = DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED,
 } = {}) {
+  const requestedNumber = clean(orderNumber || order?.order_number || order?.orderNumber);
+  const independentBlock = assertIndependentProductionBookingBlock(requestedNumber);
+  if (!independentBlock.ok) {
+    return independentBlock;
+  }
+
+  const role = clean(admin?.role).toLowerCase();
+  const permissions = Array.isArray(admin?.permissions) ? admin.permissions : [];
+  const adminAllowed = Number(admin?.id) > 0 && (
+    role === "super admin"
+    || role === "technical developer"
+    || permissions.includes("shipping")
+  );
+
+  if (allEligibleOrdersEnabled === true) {
+    if (!adminAllowed) {
+      return freezeResult({
+        ok: false,
+        code: "ADMIN_UNAUTHORIZED",
+        message: "An authenticated shipping admin is required.",
+      });
+    }
+    if (order == null || typeof order !== "object") {
+      return freezeResult({
+        ok: false,
+        code: "ORDER_INVALID",
+        message: "An authoritative customer order is required.",
+      });
+    }
+    const genuine = assessGenuineCustomerOrderForBooking(order);
+    if (!genuine.ok) {
+      return freezeResult({
+        ok: false,
+        code: genuine.code,
+        message: genuine.message,
+      });
+    }
+    if (requestedNumber && requestedNumber !== genuine.orderNumber) {
+      return freezeResult({
+        ok: false,
+        code: "ORDER_IDENTITY_MISMATCH",
+        message: "Requested order number does not match the loaded authoritative order.",
+      });
+    }
+    return freezeResult({
+      ok: true,
+      code: "",
+      message: "",
+      orderNumber: genuine.orderNumber,
+      scope: "all_eligible_orders",
+    });
+  }
+
   if (enabled !== true) {
     return freezeResult({
       ok: false,
@@ -409,13 +583,6 @@ export function assertControlledProductionOrder({
       message: "The authorized production order number is not configured.",
     });
   }
-  const role = clean(admin?.role).toLowerCase();
-  const permissions = Array.isArray(admin?.permissions) ? admin.permissions : [];
-  const adminAllowed = Number(admin?.id) > 0 && (
-    role === "super admin"
-    || role === "technical developer"
-    || permissions.includes("shipping")
-  );
   if (!adminAllowed) {
     return freezeResult({
       ok: false,
@@ -423,14 +590,36 @@ export function assertControlledProductionOrder({
       message: "An authenticated shipping admin is required.",
     });
   }
-  if (clean(orderNumber) !== expected) {
+  if (requestedNumber !== expected) {
     return freezeResult({
       ok: false,
       code: "ORDER_NOT_AUTHORIZED",
       message: "This order is not the authorized production booking.",
     });
   }
-  return freezeResult({ ok: true, code: "", message: "", orderNumber: expected });
+  if (order == null || typeof order !== "object") {
+    return freezeResult({
+      ok: false,
+      code: "ORDER_INVALID",
+      message: "An authoritative customer order is required.",
+    });
+  }
+  const genuine = assessGenuineCustomerOrderForBooking(order);
+  if (!genuine.ok) {
+    return freezeResult({
+      ok: false,
+      code: genuine.code,
+      message: genuine.message,
+    });
+  }
+  if (genuine.orderNumber !== expected) {
+    return freezeResult({
+      ok: false,
+      code: "ORDER_IDENTITY_MISMATCH",
+      message: "Loaded order number does not match the authorized production booking.",
+    });
+  }
+  return freezeResult({ ok: true, code: "", message: "", orderNumber: expected, scope: "single_order" });
 }
 
 function documentedPinBookingDecision(evidence, paymentConfirmed) {
