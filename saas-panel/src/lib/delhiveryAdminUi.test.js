@@ -15,6 +15,7 @@ import {
   isPackingSaveBlocked,
   mapPackingResponseToForm,
   packingFormsEqual,
+  resolveReadOnlyOrderIdentity,
 } from "./delhiveryAdminUi.js";
 
 function deferred() {
@@ -196,6 +197,7 @@ test("view packing mapping never invents save payloads", () => {
 
 test("save packing blocked while view-packing load is outstanding", () => {
   assert.equal(isPackingSaveBlocked({ pending: "view-packing", packingFrozen: false }), true);
+  assert.equal(isPackingSaveBlocked({ pending: "view-order", packingFrozen: false }), true);
   assert.equal(isPackingSaveBlocked({ pending: "packing", packingFrozen: false }), true);
   assert.equal(isPackingSaveBlocked({ pending: "", packingFrozen: true }), true);
   assert.equal(isPackingSaveBlocked({ pending: "", packingFrozen: false }), false);
@@ -514,4 +516,237 @@ test("DelhiveryManagement packing wiring uses generation and selection identity"
   assert.equal(ui.packingMeta.orderId, 902);
   assert.equal(ui.pending, "");
   assert.equal(isPackingSaveBlocked({ pending: ui.pending }), false);
+});
+
+test("typed order number without shipment resolves distinct database id", () => {
+  const identity = resolveReadOnlyOrderIdentity({
+    typedOrderNumber: "106",
+    selectedShipment: null,
+    orders: [
+      { id: 9001, orderNumber: "106", sequentialOrderNo: "01" },
+      { id: 106, orderNumber: "GC-OTHER", sequentialOrderNo: "106" },
+    ],
+  });
+  assert.equal(identity.ok, true);
+  assert.equal(identity.orderId, 9001);
+  assert.equal(identity.orderNumber, "106");
+  assert.equal(identity.source, "order-number");
+});
+
+test("exact order number match ignores sequential_order_no lookalikes", () => {
+  const identity = resolveReadOnlyOrderIdentity({
+    typedOrderNumber: "42",
+    selectedShipment: null,
+    orders: [
+      { id: 7, orderNumber: "GC-42", sequentialOrderNo: "42" },
+      { id: 8, orderNumber: "42", sequentialOrderNo: "99" },
+    ],
+  });
+  assert.equal(identity.ok, true);
+  assert.equal(identity.orderId, 8);
+});
+
+test("ambiguous or missing order numbers fail closed", () => {
+  assert.equal(resolveReadOnlyOrderIdentity({
+    typedOrderNumber: "DUP",
+    orders: [
+      { id: 1, orderNumber: "DUP" },
+      { id: 2, orderNumber: "DUP" },
+    ],
+  }).code, "ORDER_NUMBER_AMBIGUOUS");
+  assert.equal(resolveReadOnlyOrderIdentity({
+    typedOrderNumber: "MISSING",
+    orders: [{ id: 1, orderNumber: "106" }],
+  }).code, "ORDER_NOT_FOUND");
+  assert.equal(resolveReadOnlyOrderIdentity({
+    typedOrderNumber: "",
+    selectedShipment: null,
+    orders: [],
+  }).code, "ORDER_IDENTITY_REQUIRED");
+});
+
+test("conflicting typed order and selected shipment are rejected", () => {
+  const identity = resolveReadOnlyOrderIdentity({
+    typedOrderNumber: "106",
+    selectedShipment: { id: "s1", orderId: 55, orderNumber: "200" },
+    orders: [{ id: 9001, orderNumber: "106" }],
+  });
+  assert.equal(identity.ok, false);
+  assert.equal(identity.code, "ORDER_IDENTITY_CONFLICT");
+});
+
+test("selected shipment alone remains a valid read-only path", () => {
+  const identity = resolveReadOnlyOrderIdentity({
+    typedOrderNumber: "",
+    selectedShipment: { id: "s1", orderId: 55, orderNumber: "200" },
+    orders: [],
+  });
+  assert.equal(identity.ok, true);
+  assert.equal(identity.orderId, 55);
+  assert.equal(identity.source, "shipment");
+});
+
+test("View order and View packing resolve typed order without shipment selection", async () => {
+  const apiCalls = [];
+  const state = {
+    typed: "106",
+    selected: null,
+    orderView: null,
+    packingForm: emptyPackingForm(),
+    hasSavedPacking: false,
+    pending: "",
+  };
+  const session = createDelhiveryPackingViewSession({
+    getTypedOrderNumber: () => state.typed,
+    getSelectedShipment: () => state.selected,
+    listOrders: async () => {
+      apiCalls.push({ method: "GET", path: "/admin/orders?lifecycle=all" });
+      return { orders: [{ id: 9001, orderNumber: "106", sequentialOrderNo: "12" }] };
+    },
+    loadOrderDetail: async (orderId) => {
+      apiCalls.push({ method: "GET", path: `/admin/orders/${orderId}` });
+      assert.equal(orderId, 9001);
+      return { order: { id: 9001, order_number: "106", customer_name: "Asha" } };
+    },
+    loadPacking: async (orderId) => {
+      apiCalls.push({ method: "GET", path: `/admin/orders/${orderId}/packing` });
+      assert.equal(orderId, 9001);
+      return syntheticPacking(9001, { packedWeightGrams: 250, lengthCm: 20, widthCm: 10, heightCm: 5 });
+    },
+    applyOrder: (response) => {
+      state.orderView = response.order || response;
+    },
+    applyPacking: (response) => {
+      const mapped = mapPackingResponseToForm(response);
+      state.packingForm = mapped.form;
+      state.hasSavedPacking = mapped.hasSavedPacking;
+    },
+    setViewOrderPending: (active) => {
+      state.pending = active ? "view-order" : (state.pending === "view-order" ? "" : state.pending);
+    },
+    setViewPackingPending: (active) => {
+      state.pending = active ? "view-packing" : (state.pending === "view-packing" ? "" : state.pending);
+    },
+  });
+
+  const orderResult = await session.viewOrder();
+  assert.equal(orderResult.applied, true);
+  assert.equal(state.orderView.order_number, "106");
+
+  const packingResult = await session.viewPacking();
+  assert.equal(packingResult.applied, true);
+  assert.equal(state.hasSavedPacking, true);
+  assert.deepEqual(state.packingForm, {
+    packedWeightGrams: "250",
+    lengthCm: "20",
+    widthCm: "10",
+    heightCm: "5",
+  });
+  assert.equal(apiCalls.every((call) => call.method === "GET"), true);
+  assert.equal(apiCalls.some((call) => /POST|PUT|PATCH|DELETE/.test(call.method)), false);
+  assert.deepEqual(apiCalls.map((call) => call.path), [
+    "/admin/orders?lifecycle=all",
+    "/admin/orders/9001",
+    "/admin/orders?lifecycle=all",
+    "/admin/orders/9001/packing",
+  ]);
+});
+
+test("missing packing leaves blank measurements and invents no defaults", async () => {
+  const state = { typed: "106", packingForm: emptyPackingForm(), hasSavedPacking: true };
+  const session = createDelhiveryPackingViewSession({
+    getTypedOrderNumber: () => state.typed,
+    getSelectedShipment: () => null,
+    listOrders: async () => ({ orders: [{ id: 9001, orderNumber: "106" }] }),
+    loadPacking: async () => ({ orderId: 9001, orderNumber: "106", packing: null }),
+    applyPacking: (response) => {
+      const mapped = mapPackingResponseToForm(response);
+      state.packingForm = mapped.form;
+      state.hasSavedPacking = mapped.hasSavedPacking;
+    },
+  });
+  await session.viewPacking();
+  assert.equal(state.hasSavedPacking, false);
+  assert.deepEqual(state.packingForm, emptyPackingForm());
+  assert.equal(packingFormsEqual(state.packingForm, {
+    packedWeightGrams: "500",
+    lengthCm: "40",
+    widthCm: "30",
+    heightCm: "20",
+  }), false);
+});
+
+test("typed order input edited during packing lookup ignores stale response", async () => {
+  const state = {
+    typed: "106",
+    packingForm: emptyPackingForm(),
+    applied: 0,
+  };
+  const load = deferred();
+  const list = deferred();
+  const session = createDelhiveryPackingViewSession({
+    getTypedOrderNumber: () => state.typed,
+    getSelectedShipment: () => null,
+    listOrders: async () => list.promise,
+    loadPacking: async () => load.promise,
+    applyPacking: () => {
+      state.applied += 1;
+    },
+  });
+  const pending = session.viewPacking();
+  list.resolve({ orders: [{ id: 9001, orderNumber: "106" }] });
+  await Promise.resolve();
+  state.typed = "200";
+  load.resolve(syntheticPacking(9001, { packedWeightGrams: 1, lengthCm: 1, widthCm: 1, heightCm: 1 }));
+  const result = await pending;
+  assert.equal(result.applied, false);
+  assert.equal(state.applied, 0);
+});
+
+test("conflicting shipment during typed packing lookup fails closed before apply", async () => {
+  const state = {
+    typed: "106",
+    selected: null,
+  };
+  const session = createDelhiveryPackingViewSession({
+    getTypedOrderNumber: () => state.typed,
+    getSelectedShipment: () => state.selected,
+    listOrders: async () => ({ orders: [{ id: 9001, orderNumber: "106" }] }),
+    loadPacking: async () => syntheticPacking(9001, { packedWeightGrams: 1, lengthCm: 1, widthCm: 1, heightCm: 1 }),
+    applyPacking: () => {
+      throw new Error("should not apply");
+    },
+  });
+  state.selected = { id: "s-other", orderId: 55, orderNumber: "200" };
+  await assert.rejects(() => session.viewPacking(), /does not match|ORDER_IDENTITY_CONFLICT/);
+});
+
+test("order 106 booking and cancellation gates remain closed in UI helpers", () => {
+  const auth = describeBookingAuthorization({
+    status: {
+      productionBookingPathOpen: false,
+      blockedBookingOrderNumbers: ["106"],
+      authorizedBookingOrderNumber: "106",
+    },
+    orderNumber: "106",
+    preview: { eligible: true, bookingAuthorized: false },
+  });
+  assert.equal(auth.blocked, true);
+  assert.equal(isBookShipmentUiDisabled({
+    productionClosed: true,
+    previewOrderAuthorized: false,
+    authorization: auth,
+  }), true);
+  const caps = describeTrackingCapabilities({
+    trackingExecutionEnabled: true,
+    releaseCandidateGates: {
+      trackingExecutionEnabled: true,
+      trackingSchedulerEnabled: false,
+      cancellationExecutionEnabled: false,
+      pickupExecutionEnabled: false,
+    },
+  });
+  assert.equal(caps.automaticTrackingScheduler, "Disabled");
+  assert.equal(caps.cancellationExecution, "Disabled");
+  assert.equal(caps.pickupExecution, "Disabled");
 });

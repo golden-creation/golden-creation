@@ -200,9 +200,119 @@ export function isBookShipmentUiDisabled({
   return !previewOrderAuthorized;
 }
 
+export function normalizeOrderNumber(value) {
+  return String(value ?? "").trim();
+}
+
 /**
- * Request-generation + selection identity guard for packing loads.
- * Used by DelhiveryManagement View packing to ignore stale async responses.
+ * Exact unique order_number match only.
+ * Never matches sequential_order_no / sequentialOrderNo alone.
+ * Never assumes order number equals database id.
+ */
+export function resolveReadOnlyOrderIdentity({
+  typedOrderNumber = "",
+  selectedShipment = null,
+  orders = [],
+} = {}) {
+  const typed = normalizeOrderNumber(typedOrderNumber);
+  const shipmentOrderId = selectedShipment?.orderId != null && selectedShipment?.orderId !== ""
+    ? Number(selectedShipment.orderId)
+    : null;
+  const shipmentOrderNumber = normalizeOrderNumber(
+    selectedShipment?.orderNumber ?? selectedShipment?.order_number ?? ""
+  );
+
+  if (typed && shipmentOrderId != null && Number.isFinite(shipmentOrderId)) {
+    if (shipmentOrderNumber && shipmentOrderNumber !== typed) {
+      return {
+        ok: false,
+        code: "ORDER_IDENTITY_CONFLICT",
+        message: `Entered order number ${typed} does not match the selected shipment order ${shipmentOrderNumber}. Clear the selection or correct the order number.`,
+        orderId: null,
+        orderNumber: typed,
+        source: "",
+      };
+    }
+  }
+
+  if (typed) {
+    const rows = Array.isArray(orders) ? orders : [];
+    const matches = rows.filter((row) => normalizeOrderNumber(row?.orderNumber ?? row?.order_number) === typed);
+    if (matches.length === 0) {
+      return {
+        ok: false,
+        code: "ORDER_NOT_FOUND",
+        message: `No order found for order number ${typed}.`,
+        orderId: null,
+        orderNumber: typed,
+        source: "order-number",
+      };
+    }
+    if (matches.length > 1) {
+      return {
+        ok: false,
+        code: "ORDER_NUMBER_AMBIGUOUS",
+        message: `Order number ${typed} matched more than one order. Refusing ambiguous lookup.`,
+        orderId: null,
+        orderNumber: typed,
+        source: "order-number",
+      };
+    }
+    const orderId = Number(matches[0]?.id ?? matches[0]?.orderId);
+    if (!Number.isFinite(orderId) || orderId <= 0) {
+      return {
+        ok: false,
+        code: "ORDER_ID_UNRESOLVED",
+        message: `Order number ${typed} did not resolve to a valid database order id.`,
+        orderId: null,
+        orderNumber: typed,
+        source: "order-number",
+      };
+    }
+    if (shipmentOrderId != null && shipmentOrderId !== orderId) {
+      return {
+        ok: false,
+        code: "ORDER_IDENTITY_CONFLICT",
+        message: `Entered order number ${typed} resolves to order id ${orderId}, which does not match the selected shipment order id ${shipmentOrderId}.`,
+        orderId: null,
+        orderNumber: typed,
+        source: "",
+      };
+    }
+    return {
+      ok: true,
+      code: "",
+      message: "",
+      orderId,
+      orderNumber: typed,
+      source: shipmentOrderId != null ? "order-number+shipment" : "order-number",
+    };
+  }
+
+  if (shipmentOrderId != null && Number.isFinite(shipmentOrderId) && shipmentOrderId > 0) {
+    return {
+      ok: true,
+      code: "",
+      message: "",
+      orderId: shipmentOrderId,
+      orderNumber: shipmentOrderNumber || "",
+      source: "shipment",
+    };
+  }
+
+  return {
+    ok: false,
+    code: "ORDER_IDENTITY_REQUIRED",
+    message: "Enter an order number or select a shipment to view order details and packing.",
+    orderId: null,
+    orderNumber: "",
+    source: "",
+  };
+}
+
+/**
+ * Request-generation + selection identity guard for packing/order loads.
+ * Used by DelhiveryManagement View order / View packing to ignore stale async responses.
  */
 export function createPackingLoadGuard() {
   let generation = 0;
@@ -214,14 +324,23 @@ export function createPackingLoadGuard() {
       generation += 1;
       return generation;
     },
-    begin(orderId) {
+    begin(orderId, orderNumber = "") {
       generation += 1;
-      return { generation, orderId: Number(orderId) };
+      return {
+        generation,
+        orderId: Number(orderId),
+        orderNumber: normalizeOrderNumber(orderNumber),
+      };
     },
-    isCurrent(token, currentOrderId) {
+    isCurrent(token, currentOrderId, currentOrderNumber = undefined) {
       if (!token || token.generation !== generation) return false;
       if (currentOrderId == null || currentOrderId === "") return false;
-      return Number(token.orderId) === Number(currentOrderId);
+      if (Number(token.orderId) !== Number(currentOrderId)) return false;
+      if (currentOrderNumber !== undefined && token.orderNumber) {
+        const liveNumber = normalizeOrderNumber(currentOrderNumber);
+        if (liveNumber && liveNumber !== token.orderNumber) return false;
+      }
+      return true;
     },
   };
 }
@@ -229,7 +348,9 @@ export function createPackingLoadGuard() {
 export async function executeGuardedPackingLoad({
   guard,
   orderId,
+  orderNumber = "",
   getCurrentOrderId,
+  getCurrentOrderNumber,
   load,
   onApply,
   onFailure,
@@ -239,17 +360,19 @@ export async function executeGuardedPackingLoad({
   if (!guard || typeof load !== "function" || typeof getCurrentOrderId !== "function") {
     throw new Error("A packing load guard, loader, and current-order reader are required.");
   }
-  const token = guard.begin(orderId);
+  const token = guard.begin(orderId, orderNumber);
   try {
     const response = await load(orderId);
-    if (!guard.isCurrent(token, getCurrentOrderId())) {
+    const liveNumber = typeof getCurrentOrderNumber === "function" ? getCurrentOrderNumber() : undefined;
+    if (!guard.isCurrent(token, getCurrentOrderId(), liveNumber)) {
       onIgnored?.({ reason: "stale-success", token, response });
       return { applied: false, reason: "stale-success", token, response };
     }
     onApply?.(response);
     return { applied: true, reason: "", token, response };
   } catch (error) {
-    if (!guard.isCurrent(token, getCurrentOrderId())) {
+    const liveNumber = typeof getCurrentOrderNumber === "function" ? getCurrentOrderNumber() : undefined;
+    if (!guard.isCurrent(token, getCurrentOrderId(), liveNumber)) {
       onIgnored?.({ reason: "stale-error", token, error });
       return { applied: false, reason: "stale-error", token, error };
     }
@@ -264,20 +387,79 @@ export async function executeGuardedPackingLoad({
 }
 
 /**
- * Component wiring used by DelhiveryManagement View packing.
+ * Component wiring used by DelhiveryManagement View order / View packing.
  * Tests exercise this same session so async event handling matches production.
  */
 export function createDelhiveryPackingViewSession({
   guard = createPackingLoadGuard(),
-  getSelectedOrderId,
+  getSelectedOrderId = null,
+  getTypedOrderNumber = () => "",
+  getSelectedShipment = null,
+  listOrders = async () => [],
+  loadOrderDetail = null,
   loadPacking,
+  applyOrder,
   applyPacking,
   clearPacking,
+  clearOrder,
+  clearPreviewAuthorization,
   setViewPackingPending,
+  setViewOrderPending,
   onIgnored,
 } = {}) {
-  if (typeof getSelectedOrderId !== "function" || typeof loadPacking !== "function") {
-    throw new Error("Packing view session requires getSelectedOrderId and loadPacking.");
+  const readShipment = typeof getSelectedShipment === "function"
+    ? getSelectedShipment
+    : () => {
+      const orderId = typeof getSelectedOrderId === "function" ? getSelectedOrderId() : null;
+      return orderId == null || orderId === "" ? null : { orderId };
+    };
+  if (typeof loadPacking !== "function") {
+    throw new Error("Order read session requires loadPacking.");
+  }
+
+  let ordersCache = [];
+
+  function liveIdentity(orders = ordersCache) {
+    return resolveReadOnlyOrderIdentity({
+      typedOrderNumber: getTypedOrderNumber(),
+      selectedShipment: readShipment(),
+      orders,
+    });
+  }
+
+  function currentGuardIds() {
+    const current = liveIdentity();
+    if (!current.ok) return { orderId: null, orderNumber: normalizeOrderNumber(getTypedOrderNumber()) };
+    return { orderId: current.orderId, orderNumber: current.orderNumber };
+  }
+
+  function throwIfUnresolved(identity) {
+    if (identity?.ok) return identity;
+    const error = new Error(identity?.message || "Unable to resolve order.");
+    error.code = identity?.code || "ORDER_IDENTITY_REQUIRED";
+    throw error;
+  }
+
+  async function resolveAuthoritativeIdentity() {
+    const typed = normalizeOrderNumber(getTypedOrderNumber());
+    const selectedShipment = readShipment();
+    if (typed) {
+      const payload = await listOrders();
+      const orders = Array.isArray(payload)
+        ? payload
+        : (Array.isArray(payload?.orders) ? payload.orders : []);
+      ordersCache = orders;
+      return throwIfUnresolved(resolveReadOnlyOrderIdentity({
+        typedOrderNumber: typed,
+        selectedShipment,
+        orders,
+      }));
+    }
+    return throwIfUnresolved(resolveReadOnlyOrderIdentity({
+      typedOrderNumber: "",
+      selectedShipment,
+      orders: ordersCache,
+    }));
   }
 
   return {
@@ -285,29 +467,99 @@ export function createDelhiveryPackingViewSession({
     invalidateOutstanding() {
       const generation = guard.invalidate();
       setViewPackingPending?.(false);
+      setViewOrderPending?.(false);
       return generation;
     },
-    async viewPacking(orderId = getSelectedOrderId()) {
-      if (orderId == null || orderId === "") {
-        throw new Error("Select a shipment to view packing.");
+    clearIdentityState() {
+      clearPacking?.();
+      clearOrder?.();
+      clearPreviewAuthorization?.();
+    },
+    async viewOrder() {
+      if (typeof loadOrderDetail !== "function") {
+        throw new Error("Order detail loader is required.");
       }
+      setViewOrderPending?.(true);
+      const startedTyped = normalizeOrderNumber(getTypedOrderNumber());
+      const startedShipmentId = readShipment()?.id ?? null;
+      try {
+        const identity = await resolveAuthoritativeIdentity();
+        if (
+          normalizeOrderNumber(getTypedOrderNumber()) !== startedTyped
+          || (readShipment()?.id ?? null) !== startedShipmentId
+        ) {
+          onIgnored?.({ reason: "stale-resolve", identity });
+          setViewOrderPending?.(false);
+          return { applied: false, reason: "stale-resolve", identity };
+        }
+        return executeGuardedPackingLoad({
+          guard,
+          orderId: identity.orderId,
+          orderNumber: identity.orderNumber,
+          getCurrentOrderId: () => currentGuardIds().orderId,
+          getCurrentOrderNumber: () => currentGuardIds().orderNumber,
+          load: loadOrderDetail,
+          onApply: (response) => applyOrder?.(response),
+          onFailure: () => clearOrder?.(),
+          onIgnored,
+          onSettled: () => setViewOrderPending?.(false),
+        });
+      } catch (error) {
+        setViewOrderPending?.(false);
+        throw error;
+      }
+    },
+    async viewPacking(explicitOrderId) {
+      // Legacy tests may pass an explicit order id; production uses typed/shipment resolution.
+      if (explicitOrderId != null && explicitOrderId !== "") {
+        setViewPackingPending?.(true);
+        return executeGuardedPackingLoad({
+          guard,
+          orderId: explicitOrderId,
+          orderNumber: normalizeOrderNumber(getTypedOrderNumber()),
+          getCurrentOrderId: () => {
+            const live = currentGuardIds().orderId;
+            if (live != null) return live;
+            return typeof getSelectedOrderId === "function" ? getSelectedOrderId() : Number(explicitOrderId);
+          },
+          getCurrentOrderNumber: () => currentGuardIds().orderNumber,
+          load: loadPacking,
+          onApply: (response) => applyPacking?.(response),
+          onFailure: () => clearPacking?.(),
+          onIgnored,
+          onSettled: () => setViewPackingPending?.(false),
+        });
+      }
+
       setViewPackingPending?.(true);
-      return executeGuardedPackingLoad({
-        guard,
-        orderId,
-        getCurrentOrderId: getSelectedOrderId,
-        load: loadPacking,
-        onApply: (response) => {
-          applyPacking?.(response);
-        },
-        onFailure: () => {
-          clearPacking?.();
-        },
-        onIgnored,
-        onSettled: () => {
+      const startedTyped = normalizeOrderNumber(getTypedOrderNumber());
+      const startedShipmentId = readShipment()?.id ?? null;
+      try {
+        const identity = await resolveAuthoritativeIdentity();
+        if (
+          normalizeOrderNumber(getTypedOrderNumber()) !== startedTyped
+          || (readShipment()?.id ?? null) !== startedShipmentId
+        ) {
+          onIgnored?.({ reason: "stale-resolve", identity });
           setViewPackingPending?.(false);
-        },
-      });
+          return { applied: false, reason: "stale-resolve", identity };
+        }
+        return executeGuardedPackingLoad({
+          guard,
+          orderId: identity.orderId,
+          orderNumber: identity.orderNumber,
+          getCurrentOrderId: () => currentGuardIds().orderId,
+          getCurrentOrderNumber: () => currentGuardIds().orderNumber,
+          load: loadPacking,
+          onApply: (response) => applyPacking?.(response),
+          onFailure: () => clearPacking?.(),
+          onIgnored,
+          onSettled: () => setViewPackingPending?.(false),
+        });
+      } catch (error) {
+        setViewPackingPending?.(false);
+        throw error;
+      }
     },
   };
 }
@@ -315,5 +567,5 @@ export function createDelhiveryPackingViewSession({
 /** Read-only check used by Save packing while a view-packing load is outstanding. */
 export function isPackingSaveBlocked({ pending = "", packingFrozen = false } = {}) {
   if (packingFrozen === true) return true;
-  return pending === "view-packing" || pending === "packing";
+  return pending === "view-packing" || pending === "view-order" || pending === "packing";
 }

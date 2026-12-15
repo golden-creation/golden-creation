@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { calculateDelhiveryWeight, checkDelhiveryPins, getDelhiveryAudit, getDelhiveryStatus, listDelhiveryShipments, previewDelhiveryBooking, bookDelhiveryShipment, bookMockDelhiveryShipment, getAdminOrderDetail, getOrderPacking, saveOrderPacking, downloadDelhiveryLabel, openOfficialLabelBlob, listDelhiveryReconciliation, reviewDelhiveryReconciliation, previewDelhiveryLabels, previewDelhiveryManifest, previewDelhiveryPickup, previewDelhiveryAccounts, previewDelhiveryLifecycle, previewDelhiveryPolicy, previewDelhiveryReturns, previewDelhiveryTracking, quoteDelhiveryAdminShipping, reportDelhiveryExpenses, listCourierExpenses, saveCourierExpense, updateCourierExpense, saveDelhiveryManifest, listDelhiveryManifests } from "../lib/adminApi";
+import { calculateDelhiveryWeight, checkDelhiveryPins, getDelhiveryAudit, getDelhiveryStatus, listDelhiveryShipments, previewDelhiveryBooking, bookDelhiveryShipment, bookMockDelhiveryShipment, getAdminOrders, getAdminOrderDetail, getOrderPacking, saveOrderPacking, downloadDelhiveryLabel, openOfficialLabelBlob, listDelhiveryReconciliation, reviewDelhiveryReconciliation, previewDelhiveryLabels, previewDelhiveryManifest, previewDelhiveryPickup, previewDelhiveryAccounts, previewDelhiveryLifecycle, previewDelhiveryPolicy, previewDelhiveryReturns, previewDelhiveryTracking, quoteDelhiveryAdminShipping, reportDelhiveryExpenses, listCourierExpenses, saveCourierExpense, updateCourierExpense, saveDelhiveryManifest, listDelhiveryManifests } from "../lib/adminApi";
 import { API_BASE_URL, getAdminToken } from "../lib/api";
 import {
   createDelhiveryPackingViewSession,
@@ -13,6 +13,7 @@ import {
   isPackingSaveBlocked,
   mapPackingResponseToForm,
   packingFormsEqual,
+  resolveReadOnlyOrderIdentity,
 } from "../lib/delhiveryAdminUi";
 
 function Value({ label, value }) {
@@ -60,16 +61,22 @@ export default function DelhiveryManagement() {
   const [packingMeta, setPackingMeta] = useState({ hasSavedPacking: false, statusLabel: "", orderId: null, dirty: false });
   const shipmentsRef = useRef(shipments);
   const selectedRef = useRef(selected);
+  const previewOrderRef = useRef(previewOrder);
   const packingSessionRef = useRef(null);
   if (!packingSessionRef.current) {
     packingSessionRef.current = createDelhiveryPackingViewSession({
-      getSelectedOrderId: () => {
+      getTypedOrderNumber: () => previewOrderRef.current,
+      getSelectedShipment: () => {
         const selectedId = selectedRef.current?.[0];
         if (selectedId == null) return null;
-        const shipment = (shipmentsRef.current || []).find((item) => item.id === selectedId);
-        return shipment?.orderId ?? null;
+        return (shipmentsRef.current || []).find((item) => item.id === selectedId) || null;
       },
+      listOrders: () => getAdminOrders("all"),
+      loadOrderDetail: getAdminOrderDetail,
       loadPacking: getOrderPacking,
+      applyOrder: (response) => {
+        setOrderView(response?.order || response);
+      },
       applyPacking: (response) => {
         const mapped = mapPackingResponseToForm(response);
         setPackingView(response);
@@ -86,16 +93,25 @@ export default function DelhiveryManagement() {
         setPackingView(null);
         setPackingMeta({ hasSavedPacking: false, statusLabel: "", orderId: null, dirty: false });
       },
+      clearOrder: () => setOrderView(null),
+      clearPreviewAuthorization: () => setPreview(null),
       setViewPackingPending: (active) => {
         setPending((current) => {
           if (active) return current || "view-packing";
           return current === "view-packing" ? "" : current;
         });
       },
+      setViewOrderPending: (active) => {
+        setPending((current) => {
+          if (active) return current || "view-order";
+          return current === "view-order" ? "" : current;
+        });
+      },
     });
   }
   shipmentsRef.current = shipments;
   selectedRef.current = selected;
+  previewOrderRef.current = previewOrder;
   const productionClosed = status?.productionBookingClosed !== false || status?.productionBookingPathOpen !== true;
   const allEligibleBookingEnabled = status?.allEligibleOrdersBookingEnabled === true;
   const singleOrderBookingEnabled = status?.singleOrderBookingEnabled === true;
@@ -165,10 +181,20 @@ export default function DelhiveryManagement() {
   }, []);
 
   useEffect(() => {
-    // Invalidate outstanding packing loads and drop measurements when selection changes.
+    // Invalidate outstanding loads and drop stale measurements when shipment selection changes.
+    packingSessionRef.current?.invalidateOutstanding();
+    packingSessionRef.current?.clearIdentityState?.();
+    clearPackingState();
+    setOrderView(null);
+  }, [selected[0]]);
+
+  useEffect(() => {
+    // Typed order identity changed: drop packing/order preview authorization tied to the previous order.
     packingSessionRef.current?.invalidateOutstanding();
     clearPackingState();
-  }, [selected[0]]);
+    setOrderView(null);
+    setPreview(null);
+  }, [previewOrder]);
 
   useEffect(() => () => {
     packingSessionRef.current?.invalidateOutstanding();
@@ -333,21 +359,45 @@ export default function DelhiveryManagement() {
         <h2 className="text-lg font-semibold">Shipment booking preview</h2>
         <p className="text-sm text-gray-500">Save packing, review serviceability and shipping charges, book the shipment, generate the AWB, print the shipping label, then track the shipment. {allEligibleBookingEnabled ? "Real booking is enabled for eligible genuine customer orders only." : status?.productionBookingPathOpen === true ? `Real booking is currently restricted to order number ${status?.authorizedBookingOrderNumber || "106"}.` : "Controlled production booking is currently closed."}{blockedBookingOrderNumbers.includes("106") ? " Order 106 booking is temporarily blocked until genuine packing is verified." : ""}</p>
         <div className="flex flex-col gap-2 sm:flex-row">
-          <button className="rounded-lg border px-4 py-2" type="button" onClick={() => run(async () => { const shipment = shipments.find((item) => item.id === selected[0]); if (!shipment?.orderId) throw new Error("Select a shipment to view its order."); setOrderView(await getAdminOrderDetail(shipment.orderId)); })}>View order</button>
+          <button className="rounded-lg border px-4 py-2" type="button" disabled={Boolean(pending)} aria-busy={pending === "view-order"} onClick={() => {
+            if (pending) return;
+            setMessage("");
+            (async () => {
+              try {
+                await packingSessionRef.current.viewOrder();
+              } catch (error) {
+                setMessage(error.code ? `${error.code}: ${error.message || "Request failed"}` : (error.message || "Request failed"));
+              }
+            })();
+          }}>View order</button>
           <button className="rounded-lg border px-4 py-2" type="button" disabled={Boolean(pending)} aria-busy={pending === "view-packing"} onClick={() => {
             if (pending) return;
             setMessage("");
             (async () => {
               try {
-                const shipment = shipments.find((item) => item.id === selected[0]);
-                if (!shipment?.orderId) throw new Error("Select a shipment to view packing.");
-                await packingSessionRef.current.viewPacking(shipment.orderId);
+                await packingSessionRef.current.viewPacking();
               } catch (error) {
                 setMessage(error.code ? `${error.code}: ${error.message || "Request failed"}` : (error.message || "Request failed"));
               }
             })();
           }}>View packing</button>
-          <button className="rounded-lg border px-4 py-2" type="button" disabled={packingSaveBlocked} onClick={() => run(async () => { const shipment = shipments.find((item) => item.id === selected[0]); if (!shipment?.orderId) throw new Error("Select a shipment to save packing."); const saved = await saveOrderPacking(shipment.orderId, packingForm); applyPackingResponse(saved); setActionResult("Packing details saved."); }, "packing")}>Save packing</button>
+          <button className="rounded-lg border px-4 py-2" type="button" disabled={packingSaveBlocked} onClick={() => run(async () => {
+            const selectedShipment = shipments.find((item) => item.id === selected[0]) || null;
+            let orderId = packingMeta.orderId;
+            if (!orderId) {
+              const listed = String(previewOrder || "").trim() ? await getAdminOrders("all") : { orders: [] };
+              const identity = resolveReadOnlyOrderIdentity({
+                typedOrderNumber: previewOrder,
+                selectedShipment,
+                orders: listed.orders || listed || [],
+              });
+              if (!identity.ok) throw Object.assign(new Error(identity.message), { code: identity.code });
+              orderId = identity.orderId;
+            }
+            const saved = await saveOrderPacking(orderId, packingForm);
+            applyPackingResponse(saved);
+            setActionResult("Packing details saved.");
+          }, "packing")}>Save packing</button>
         </div>
         {orderView ? <p className="text-sm">Order {orderView.orderNumber || orderView.order_number}. Customer {orderView.customerName || orderView.customer_name}. PIN {orderView.zip_code || orderView.pin || "Unknown"}.</p> : null}
         <div className="grid gap-2 sm:grid-cols-4">
