@@ -171,7 +171,8 @@ async function loadShipmentIdentity(query, shipmentId) {
   const rows = await query(
     `SELECT s.id, s.order_id AS orderId, s.order_number AS orderNumber, s.awb_number AS awbNumber,
             s.booking_reference AS bookingReference, s.booking_status AS bookingStatus,
-            s.provider_status AS providerStatus, s.provider_status AS rawStatus, s.updated_at AS lastUpdate
+            s.provider_status AS providerStatus, s.provider_status AS rawStatus,
+            s.shipment_type AS shipmentType, s.updated_at AS lastUpdate
        FROM delhivery_shipments s WHERE s.id = ? LIMIT 1`,
     [shipmentId]
   );

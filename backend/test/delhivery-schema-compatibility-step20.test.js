@@ -103,6 +103,18 @@ test("STEP20 booking reservation insert writes shipment_type forward", () => {
   assert.match(source, /INSERT INTO delhivery_shipments/);
 });
 
+test("STEP24H loadShipmentIdentity selects shipment_type AS shipmentType without defaulting forward", () => {
+  const source = read("controllers/delhivery-admin.controller.js");
+  const identityFn = source.match(/async function loadShipmentIdentity\([\s\S]*?\n\}/);
+  assert.ok(identityFn, "loadShipmentIdentity function body");
+  assert.match(identityFn[0], /s\.shipment_type\s+AS\s+shipmentType/);
+  assert.equal(/COALESCE/i.test(identityFn[0]), false);
+  assert.equal(/['"]forward['"]/.test(identityFn[0]), false);
+  const durable = read("services/delhivery-shipment-lifecycle.js");
+  assert.match(durable, /SELECT id, order_id, awb_number, booking_reference, booking_status, provider_status, shipment_type/);
+  assert.match(durable, /shipmentType:\s*cleanText\(row\.shipment_type\)/);
+});
+
 test("STEP20 schema checklist documents migration order and startup behavior", () => {
   const checklist = read("scripts/delhivery-b107-b112-schema-compatibility-checklist.sql");
   assert.match(checklist, /delhivery-shipment-type-migration\.sql/);

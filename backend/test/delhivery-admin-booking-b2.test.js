@@ -5102,7 +5102,7 @@ test("B2-B34DA admin label tracking and cancellation stay protected", async () =
   const denied = { statusCode: 0, status(code) { this.statusCode = code; return this; }, json() { return this; } };
   requireShippingAccess({ admin: null }, denied, () => {});
   assert.equal(denied.statusCode, 401);
-  const shipment = { id: 5, orderId: 4, orderNumber: "GC-PROD-PILOT-B34-001", awbNumber: "LIVEAWB1", bookingStatus: "booked", providerStatus: "", lastUpdate: "2026-12-13T08:00:00" };
+  const shipment = { id: 5, orderId: 4, orderNumber: "GC-PROD-PILOT-B34-001", awbNumber: "LIVEAWB1", bookingStatus: "booked", providerStatus: "", shipmentType: "forward", lastUpdate: "2026-12-13T08:00:00" };
   let calls = 0;
   const handlers = createDelhiveryAdminHandlers({
     query: async () => [shipment],
@@ -5125,11 +5125,25 @@ test("B2-B34DA admin label tracking and cancellation stay protected", async () =
   assert.equal(tracking.statusCode, 409);
   assert.equal(tracking.body.code, "TRACKING_EXECUTION_DISABLED");
   assert.equal(tracking.body.currentStatus, shipment.providerStatus);
+  const unclassified = response();
+  await handlers.cancel({ params: { id: "5" }, body: { confirm: true } }, unclassified);
+  // Temporarily omit shipmentType to prove fail-closed unclassified path (no reservation / provider).
+  const unclassifiedHandlers = createDelhiveryAdminHandlers({
+    query: async () => [{ ...shipment, shipmentType: undefined }],
+    fetchImpl: async () => { calls += 1; throw new Error("network"); },
+    env: { NODE_ENV: "test", DELHIVERY_ENABLED: "true", DELHIVERY_ENV: "staging" },
+  });
+  await unclassifiedHandlers.cancel({ params: { id: "5" }, body: { confirm: true } }, unclassified);
+  assert.equal(unclassified.statusCode, 422);
+  assert.equal(unclassified.body.code, "CANCELLATION_SHIPMENT_TYPE_UNRESOLVED");
+  assert.equal(unclassified.body.cancelled, false);
+  assert.equal(calls, 0);
   const cancel = response();
   await handlers.cancel({ params: { id: "5" }, body: { confirm: true } }, cancel);
   assert.equal(cancel.statusCode, 422);
   assert.equal(cancel.body.code, "CANCELLATION_STATE_UNRESOLVED");
   assert.equal(cancel.body.cancelled, false);
+  assert.equal(calls, 0);
   const unconfirmed = response();
   await handlers.cancel({ params: { id: "5" }, body: {} }, unconfirmed);
   assert.equal(unconfirmed.body.code, "CANCELLATION_CONFIRMATION_REQUIRED");
@@ -5210,7 +5224,7 @@ test("B2-B34DC documented PIN result stays separate from booking authorization",
   const { createDelhiveryAdminHandlers } = await import("../controllers/delhivery-admin.controller.js");
   let calls = 0;
   const handlers = createDelhiveryAdminHandlers({
-    query: async () => [{ id: 5, orderId: 4, orderNumber: "GC-PROD-PILOT-B34-001", awbNumber: "LIVEAWB1", bookingStatus: "booked", providerStatus: "UD", rawStatus: "Manifested", lastUpdate: "2026-12-13T08:00:00" }],
+    query: async () => [{ id: 5, orderId: 4, orderNumber: "GC-PROD-PILOT-B34-001", awbNumber: "LIVEAWB1", bookingStatus: "booked", providerStatus: "UD", rawStatus: "Manifested", shipmentType: "forward", lastUpdate: "2026-12-13T08:00:00" }],
     fetchImpl: async () => { calls += 1; throw new Error("network"); },
     env: { NODE_ENV: "test", DELHIVERY_ENABLED: "true", DELHIVERY_ENV: "staging" },
   });
@@ -5304,6 +5318,7 @@ test("B2-B34G controller keeps cancellation closed before reservation or transpo
     bookingStatus: "booked",
     providerStatus: "Manifested",
     rawStatus: "Manifested",
+    shipmentType: "forward",
     lastUpdate: "2026-12-13T08:00:00",
   };
   let calls = 0;
@@ -5354,6 +5369,7 @@ test("B2-B34G injected controller cancellation maps durable conflict states", as
     bookingStatus: "booked",
     providerStatus: "Manifested",
     rawStatus: "Manifested",
+    shipmentType: "forward",
   };
   const operations = [{ id: 4, shipment_id: 9, awb_number: "LIVEAWB1", booking_reference: "GC-1", owner_admin_id: 8, operation_status: "reconciliation_required" }];
   const persistence = {
@@ -5397,6 +5413,85 @@ test("B2-B34G injected controller cancellation maps durable conflict states", as
   assert.equal(response.body.code, "CANCELLATION_RESERVATION_CONFLICT");
   assert.equal(response.body.providerRequest, false);
   assert.equal(response.body.cancelled, false);
+  assert.equal(calls, 0);
+  assert.equal(db.inspect().initialized, false);
+});
+
+test("B2-B24H loadShipmentIdentity maps DB shipment_type and keeps cancellation fail-closed", async () => {
+  const controllerSource = read("../controllers/delhivery-admin.controller.js");
+  const identityFn = controllerSource.match(/async function loadShipmentIdentity\([\s\S]*?\n\}/);
+  assert.ok(identityFn);
+  assert.match(identityFn[0], /s\.shipment_type\s+AS\s+shipmentType/);
+  assert.equal(/['"]forward['"]/.test(identityFn[0]), false);
+  const { createDelhiveryAdminHandlers, requireShippingAccess } = await import("../controllers/delhivery-admin.controller.js");
+  const { isProductionBookingOrderBlocked, DELHIVERY_BLOCKED_PRODUCTION_BOOKING_ORDER_NUMBERS } = await import("../services/delhivery-live-booking-adapter.js");
+  assert.equal(isProductionBookingOrderBlocked("106"), true);
+  assert.deepEqual([...DELHIVERY_BLOCKED_PRODUCTION_BOOKING_ORDER_NUMBERS], ["106"]);
+
+  // Simulate mysql alias projection from stored columns (no pre-injected shipmentType on the handler fixture).
+  const dbRow = {
+    id: 5,
+    order_id: 4,
+    order_number: "GC-PROD-PILOT-B34-001",
+    awb_number: "LIVEAWB1",
+    booking_reference: "GC-1",
+    booking_status: "booked",
+    provider_status: "UD",
+    shipment_type: "forward",
+    updated_at: "2026-12-13T08:00:00",
+  };
+  let calls = 0;
+  let seenSql = "";
+  const mysqlLikeQuery = async (sql) => {
+    seenSql = String(sql);
+    assert.match(seenSql, /s\.shipment_type\s+AS\s+shipmentType/i);
+    const aliasesShipmentType = /s\.shipment_type\s+AS\s+shipmentType/i.test(seenSql);
+    return [{
+      id: dbRow.id,
+      orderId: dbRow.order_id,
+      orderNumber: dbRow.order_number,
+      awbNumber: dbRow.awb_number,
+      bookingReference: dbRow.booking_reference,
+      bookingStatus: dbRow.booking_status,
+      providerStatus: dbRow.provider_status,
+      rawStatus: "Manifested",
+      shipmentType: aliasesShipmentType ? dbRow.shipment_type : undefined,
+      lastUpdate: dbRow.updated_at,
+    }];
+  };
+  const response = () => ({ statusCode: 200, body: null, status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; return this; } });
+  const forwardHandlers = createDelhiveryAdminHandlers({
+    query: mysqlLikeQuery,
+    fetchImpl: async () => { calls += 1; throw new Error("network"); },
+    env: { NODE_ENV: "test", DELHIVERY_ENV: "staging" },
+  });
+  const forward = response();
+  await forwardHandlers.cancel({ params: { id: "5" }, body: { confirm: true }, admin: { id: 7, role: "Super Admin", permissions: ["shipping"] } }, forward);
+  assert.equal(forward.statusCode, 409);
+  assert.equal(forward.body.code, "CANCELLATION_EXECUTION_DISABLED");
+  assert.equal(forward.body.providerRequest, false);
+  assert.equal(forward.body.cancelled, false);
+  assert.equal(calls, 0);
+
+  for (const [label, shipmentType, code] of [
+    ["null", null, "CANCELLATION_SHIPMENT_TYPE_UNRESOLVED"],
+    ["empty", "", "CANCELLATION_SHIPMENT_TYPE_UNRESOLVED"],
+    ["reverse", "reverse", "CANCELLATION_SHIPMENT_TYPE_UNSUPPORTED"],
+    ["rto", "rto", "CANCELLATION_SHIPMENT_TYPE_UNSUPPORTED"],
+  ]) {
+    dbRow.shipment_type = shipmentType;
+    const blocked = response();
+    await forwardHandlers.cancel({ params: { id: "5" }, body: { confirm: true }, admin: { id: 7 } }, blocked);
+    assert.equal(blocked.statusCode, 422, label);
+    assert.equal(blocked.body.code, code, label);
+    assert.equal(blocked.body.providerRequest, false, label);
+    assert.equal(blocked.body.cancelled, false, label);
+    assert.equal(calls, 0, label);
+  }
+
+  const denied = { statusCode: 0, status(code) { this.statusCode = code; return this; }, json() { return this; } };
+  requireShippingAccess({ admin: { id: 3, role: "staff", permissions: [] } }, denied, () => {});
+  assert.equal(denied.statusCode, 403);
   assert.equal(calls, 0);
   assert.equal(db.inspect().initialized, false);
 });
