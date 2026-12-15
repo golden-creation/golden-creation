@@ -5097,7 +5097,15 @@ test("B2-B34DA admin label tracking and cancellation stay protected", async () =
   assert.equal(ui.includes("Print A4 Label"), true);
   assert.equal(ui.includes("Reprint Shipping Label"), true);
   assert.equal(ui.includes("TEST ONLY"), true);
-  assert.equal(/disabled=\{productionClosed/.test(ui), true);
+  // Book shipment stays gated through isBookShipmentUiDisabled(productionClosed, authorization, …)
+  // rather than the prior inline disabled={productionClosed || !previewOrderAuthorized || …} expression.
+  assert.equal(ui.includes("isBookShipmentUiDisabled"), true);
+  assert.equal(ui.includes("disabled={bookShipmentDisabled}"), true);
+  assert.match(ui, /isBookShipmentUiDisabled\(\{\s*productionClosed/);
+  assert.equal(ui.includes("previewOrderAuthorized"), true);
+  assert.equal(ui.includes("Shipping eligibility is not permission to execute shipment booking."), true);
+  assert.equal(ui.includes("Order 106 booking is temporarily blocked until genuine packing is verified."), true);
+  assert.equal(ui.includes('disabled={true} title="Cancellation execution is disabled."'), true);
   const { createDelhiveryAdminHandlers, requireShippingAccess } = await import("../controllers/delhivery-admin.controller.js");
   const denied = { statusCode: 0, status(code) { this.statusCode = code; return this; }, json() { return this; } };
   requireShippingAccess({ admin: null }, denied, () => {});
