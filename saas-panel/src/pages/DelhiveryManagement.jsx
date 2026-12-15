@@ -1,6 +1,19 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { calculateDelhiveryWeight, checkDelhiveryPins, getDelhiveryAudit, getDelhiveryStatus, listDelhiveryShipments, previewDelhiveryBooking, bookDelhiveryShipment, bookMockDelhiveryShipment, getAdminOrderDetail, getOrderPacking, saveOrderPacking, downloadDelhiveryLabel, openOfficialLabelBlob, listDelhiveryReconciliation, reviewDelhiveryReconciliation, previewDelhiveryLabels, previewDelhiveryManifest, previewDelhiveryPickup, previewDelhiveryAccounts, previewDelhiveryLifecycle, previewDelhiveryPolicy, previewDelhiveryReturns, previewDelhiveryTracking, quoteDelhiveryAdminShipping, reportDelhiveryExpenses, listCourierExpenses, saveCourierExpense, updateCourierExpense, saveDelhiveryManifest, listDelhiveryManifests } from "../lib/adminApi";
 import { API_BASE_URL, getAdminToken } from "../lib/api";
+import {
+  createDelhiveryPackingViewSession,
+  describeAwbDisplay,
+  describeBookingAuthorization,
+  describeBookingStatus,
+  describeShippingEligibility,
+  describeTrackingCapabilities,
+  emptyPackingForm,
+  isBookShipmentUiDisabled,
+  isPackingSaveBlocked,
+  mapPackingResponseToForm,
+  packingFormsEqual,
+} from "../lib/delhiveryAdminUi";
 
 function Value({ label, value }) {
   return <div className="rounded-lg border p-3"><p className="text-xs text-gray-500">{label}</p><p className="font-medium break-words">{value === undefined || value === null || value === "" ? "Unknown" : String(value)}</p></div>;
@@ -43,7 +56,46 @@ export default function DelhiveryManagement() {
   const [loading, setLoading] = useState("");
   const [orderView, setOrderView] = useState(null);
   const [packingView, setPackingView] = useState(null);
-  const [packingForm, setPackingForm] = useState({ packedWeightGrams: "500", lengthCm: "40", widthCm: "30", heightCm: "20" });
+  const [packingForm, setPackingForm] = useState(() => emptyPackingForm());
+  const [packingMeta, setPackingMeta] = useState({ hasSavedPacking: false, statusLabel: "", orderId: null, dirty: false });
+  const shipmentsRef = useRef(shipments);
+  const selectedRef = useRef(selected);
+  const packingSessionRef = useRef(null);
+  if (!packingSessionRef.current) {
+    packingSessionRef.current = createDelhiveryPackingViewSession({
+      getSelectedOrderId: () => {
+        const selectedId = selectedRef.current?.[0];
+        if (selectedId == null) return null;
+        const shipment = (shipmentsRef.current || []).find((item) => item.id === selectedId);
+        return shipment?.orderId ?? null;
+      },
+      loadPacking: getOrderPacking,
+      applyPacking: (response) => {
+        const mapped = mapPackingResponseToForm(response);
+        setPackingView(response);
+        setPackingForm(mapped.form);
+        setPackingMeta({
+          hasSavedPacking: mapped.hasSavedPacking,
+          statusLabel: mapped.statusLabel,
+          orderId: mapped.orderId,
+          dirty: false,
+        });
+      },
+      clearPacking: () => {
+        setPackingForm(emptyPackingForm());
+        setPackingView(null);
+        setPackingMeta({ hasSavedPacking: false, statusLabel: "", orderId: null, dirty: false });
+      },
+      setViewPackingPending: (active) => {
+        setPending((current) => {
+          if (active) return current || "view-packing";
+          return current === "view-packing" ? "" : current;
+        });
+      },
+    });
+  }
+  shipmentsRef.current = shipments;
+  selectedRef.current = selected;
   const productionClosed = status?.productionBookingClosed !== false || status?.productionBookingPathOpen !== true;
   const allEligibleBookingEnabled = status?.allEligibleOrdersBookingEnabled === true;
   const singleOrderBookingEnabled = status?.singleOrderBookingEnabled === true;
@@ -55,6 +107,15 @@ export default function DelhiveryManagement() {
       ? Boolean(previewOrderText)
       : (singleOrderBookingEnabled && previewOrderText === String(status?.authorizedBookingOrderNumber || ""))
   );
+  const trackingCapabilities = describeTrackingCapabilities(status);
+  const bookingAuthorization = describeBookingAuthorization({ status, orderNumber: previewOrderText, preview });
+  const shippingEligibility = describeShippingEligibility(preview);
+  const bookShipmentDisabled = isBookShipmentUiDisabled({
+    productionClosed,
+    previewOrderAuthorized,
+    pending: Boolean(pending),
+    authorization: bookingAuthorization,
+  });
   const workflow = status?.adminWorkflow;
   const selectedShipment = shipments.find((item) => item.id === selected[0]);
   const officialLabelReason = status?.labelExecutionEnabled !== true
@@ -70,6 +131,28 @@ export default function DelhiveryManagement() {
     ? "Provider tracking execution is disabled. Stored status can be viewed without a provider refresh."
     : "";
   const officialLabelDisabled = Boolean(pending) || status?.labelExecutionEnabled !== true || !selectedShipment || String(selectedShipment.awbNumber || "").startsWith("MOCK-") || selectedShipment.bookingStatus !== "booked";
+  const packingSaveBlocked = isPackingSaveBlocked({
+    pending,
+    packingFrozen: packingView?.packingFrozen === true,
+  });
+
+  function clearPackingState() {
+    setPackingForm(emptyPackingForm());
+    setPackingView(null);
+    setPackingMeta({ hasSavedPacking: false, statusLabel: "", orderId: null, dirty: false });
+  }
+
+  function applyPackingResponse(response) {
+    const mapped = mapPackingResponseToForm(response);
+    setPackingView(response);
+    setPackingForm(mapped.form);
+    setPackingMeta({
+      hasSavedPacking: mapped.hasSavedPacking,
+      statusLabel: mapped.statusLabel,
+      orderId: mapped.orderId,
+      dirty: false,
+    });
+  }
 
   async function loadAudit(page = 1, nextFilters = filters) {
     const result = await getDelhiveryAudit({ ...nextFilters, page, limit: 25 });
@@ -79,6 +162,16 @@ export default function DelhiveryManagement() {
   useEffect(() => {
     getDelhiveryStatus().then(setStatus).catch((error) => setMessage(error.message));
     getDelhiveryAudit({ page: 1, limit: 25 }).then(setAudit).catch((error) => setMessage(error.message));
+  }, []);
+
+  useEffect(() => {
+    // Invalidate outstanding packing loads and drop measurements when selection changes.
+    packingSessionRef.current?.invalidateOutstanding();
+    clearPackingState();
+  }, [selected[0]]);
+
+  useEffect(() => () => {
+    packingSessionRef.current?.invalidateOutstanding();
   }, []);
 
   async function run(action, key = "") {
@@ -241,26 +334,44 @@ export default function DelhiveryManagement() {
         <p className="text-sm text-gray-500">Save packing, review serviceability and shipping charges, book the shipment, generate the AWB, print the shipping label, then track the shipment. {allEligibleBookingEnabled ? "Real booking is enabled for eligible genuine customer orders only." : status?.productionBookingPathOpen === true ? `Real booking is currently restricted to order number ${status?.authorizedBookingOrderNumber || "106"}.` : "Controlled production booking is currently closed."}{blockedBookingOrderNumbers.includes("106") ? " Order 106 booking is temporarily blocked until genuine packing is verified." : ""}</p>
         <div className="flex flex-col gap-2 sm:flex-row">
           <button className="rounded-lg border px-4 py-2" type="button" onClick={() => run(async () => { const shipment = shipments.find((item) => item.id === selected[0]); if (!shipment?.orderId) throw new Error("Select a shipment to view its order."); setOrderView(await getAdminOrderDetail(shipment.orderId)); })}>View order</button>
-          <button className="rounded-lg border px-4 py-2" type="button" onClick={() => run(async () => { const shipment = shipments.find((item) => item.id === selected[0]); if (!shipment?.orderId) throw new Error("Select a shipment to view packing."); setPackingView(await getOrderPacking(shipment.orderId)); })}>View packing</button>
-          <button className="rounded-lg border px-4 py-2" type="button" disabled={Boolean(pending) || packingView?.packingFrozen === true} onClick={() => run(async () => { const shipment = shipments.find((item) => item.id === selected[0]); if (!shipment?.orderId) throw new Error("Select a shipment to save packing."); const saved = await saveOrderPacking(shipment.orderId, packingForm); setPackingView(saved); setActionResult("Packing details saved."); }, "packing")}>Save packing</button>
+          <button className="rounded-lg border px-4 py-2" type="button" disabled={Boolean(pending)} aria-busy={pending === "view-packing"} onClick={() => {
+            if (pending) return;
+            setMessage("");
+            (async () => {
+              try {
+                const shipment = shipments.find((item) => item.id === selected[0]);
+                if (!shipment?.orderId) throw new Error("Select a shipment to view packing.");
+                await packingSessionRef.current.viewPacking(shipment.orderId);
+              } catch (error) {
+                setMessage(error.code ? `${error.code}: ${error.message || "Request failed"}` : (error.message || "Request failed"));
+              }
+            })();
+          }}>View packing</button>
+          <button className="rounded-lg border px-4 py-2" type="button" disabled={packingSaveBlocked} onClick={() => run(async () => { const shipment = shipments.find((item) => item.id === selected[0]); if (!shipment?.orderId) throw new Error("Select a shipment to save packing."); const saved = await saveOrderPacking(shipment.orderId, packingForm); applyPackingResponse(saved); setActionResult("Packing details saved."); }, "packing")}>Save packing</button>
         </div>
         {orderView ? <p className="text-sm">Order {orderView.orderNumber || orderView.order_number}. Customer {orderView.customerName || orderView.customer_name}. PIN {orderView.zip_code || orderView.pin || "Unknown"}.</p> : null}
         <div className="grid gap-2 sm:grid-cols-4">
-          <input aria-label="Packed weight grams" className="rounded-lg border p-2" value={packingForm.packedWeightGrams} onChange={(event) => setPackingForm({ ...packingForm, packedWeightGrams: event.target.value })} placeholder="Packed weight grams" />
-          <input aria-label="Parcel length cm" className="rounded-lg border p-2" value={packingForm.lengthCm} onChange={(event) => setPackingForm({ ...packingForm, lengthCm: event.target.value })} placeholder="Length cm" />
-          <input aria-label="Parcel width cm" className="rounded-lg border p-2" value={packingForm.widthCm} onChange={(event) => setPackingForm({ ...packingForm, widthCm: event.target.value })} placeholder="Width cm" />
-          <input aria-label="Parcel height cm" className="rounded-lg border p-2" value={packingForm.heightCm} onChange={(event) => setPackingForm({ ...packingForm, heightCm: event.target.value })} placeholder="Height cm" />
+          <label className="text-sm">Packed weight (grams)<input aria-label="Packed weight grams" className="mt-1 w-full rounded-lg border p-2" value={packingForm.packedWeightGrams} onChange={(event) => { setPackingForm({ ...packingForm, packedWeightGrams: event.target.value }); setPackingMeta((current) => ({ ...current, dirty: true, statusLabel: current.hasSavedPacking ? "Unsaved edits over saved packing" : "Unsaved packing edits" })); }} placeholder="grams" /></label>
+          <label className="text-sm">Length (cm)<input aria-label="Parcel length cm" className="mt-1 w-full rounded-lg border p-2" value={packingForm.lengthCm} onChange={(event) => { setPackingForm({ ...packingForm, lengthCm: event.target.value }); setPackingMeta((current) => ({ ...current, dirty: true, statusLabel: current.hasSavedPacking ? "Unsaved edits over saved packing" : "Unsaved packing edits" })); }} placeholder="cm" /></label>
+          <label className="text-sm">Width (cm)<input aria-label="Parcel width cm" className="mt-1 w-full rounded-lg border p-2" value={packingForm.widthCm} onChange={(event) => { setPackingForm({ ...packingForm, widthCm: event.target.value }); setPackingMeta((current) => ({ ...current, dirty: true, statusLabel: current.hasSavedPacking ? "Unsaved edits over saved packing" : "Unsaved packing edits" })); }} placeholder="cm" /></label>
+          <label className="text-sm">Height (cm)<input aria-label="Parcel height cm" className="mt-1 w-full rounded-lg border p-2" value={packingForm.heightCm} onChange={(event) => { setPackingForm({ ...packingForm, heightCm: event.target.value }); setPackingMeta((current) => ({ ...current, dirty: true, statusLabel: current.hasSavedPacking ? "Unsaved edits over saved packing" : "Unsaved packing edits" })); }} placeholder="cm" /></label>
         </div>
-        {packingView ? <p className="text-sm">Packing {packingView.packingFrozen ? "read-only after booking" : (packingView.bookingStatus || packingView.packingStatus || "saved or unavailable")}. Weight {packingView.packing?.packedWeightGrams || packingView.packedWeightGrams || packingView.packed_weight_grams || "Unknown"}. {packingView.packingLockMessage || ""}</p> : null}
-        <form className="flex flex-col gap-3 sm:flex-row" onSubmit={(event) => { event.preventDefault(); run(async () => setPreview(await previewDelhiveryBooking(previewOrder, { parcel: "1", mode: bookingMode, weightGrams: "500", lengthCm: "10", widthCm: "10", heightCm: "10" }))); }}>
-          <input aria-label="Preview order number" className="rounded-lg border p-2" value={previewOrder} onChange={(event) => setPreviewOrder(event.target.value)} placeholder="Order number" />
+        <p className="text-sm">{packingMeta.statusLabel || "No packing loaded. View packing to load saved measurements for the selected order."}{packingMeta.dirty ? " Edits are not saved until Save packing." : ""}{packingView?.packingLockMessage ? ` ${packingView.packingLockMessage}` : ""}</p>
+        {packingMeta.hasSavedPacking ? <p className="text-sm text-gray-600">Saved packing: {packingForm.packedWeightGrams || "—"} g · {packingForm.lengthCm || "—"} × {packingForm.widthCm || "—"} × {packingForm.heightCm || "—"} cm{packingMeta.dirty && packingView?.packing && !packingFormsEqual(packingForm, {
+          packedWeightGrams: String(packingView.packing.packedWeightGrams ?? ""),
+          lengthCm: String(packingView.packing.lengthCm ?? ""),
+          widthCm: String(packingView.packing.widthCm ?? ""),
+          heightCm: String(packingView.packing.heightCm ?? ""),
+        }) ? " (inputs differ from last loaded saved packing)" : ""}</p> : null}
+        <form className="flex flex-col gap-3 sm:flex-row" onSubmit={(event) => { event.preventDefault(); run(async () => setPreview(await previewDelhiveryBooking(previewOrder, { parcel: "1", mode: bookingMode, weightGrams: packingForm.packedWeightGrams || undefined, lengthCm: packingForm.lengthCm || undefined, widthCm: packingForm.widthCm || undefined, heightCm: packingForm.heightCm || undefined }))); }}>
+          <input aria-label="Preview order number" className="rounded-lg border p-2" value={previewOrder} onChange={(event) => { setPreviewOrder(event.target.value); setPreview(null); }} placeholder="Order number" />
           <select aria-label="Shipping mode" className="rounded-lg border p-2" value={bookingMode} onChange={(event) => setBookingMode(event.target.value)}><option value="">Mode</option><option value="surface">Surface</option><option value="express">Express</option></select>
           <button className="rounded-lg border px-4 py-2" type="submit">Preview eligibility</button>
-          <button className="rounded-lg border px-4 py-2" type="button" disabled={productionClosed || !previewOrderAuthorized || Boolean(pending)} onClick={() => run(async () => { if (!bookingMode) throw new Error("Select Surface or Express."); if (previewOrderBlocked) throw new Error("Order 106 booking is temporarily blocked until genuine packing is verified."); if (!previewOrderAuthorized) throw new Error("Controlled production booking is unavailable for this order."); const booked = await bookDelhiveryShipment(previewOrder, bookingMode); if (booked.bookingStatus !== "booked" || !booked.awbNumber) throw new Error(booked.code || booked.message || "Booking was not confirmed."); setPreview(booked); setActionResult(`Booking ${booked.bookingStatus}. AWB ${booked.awbNumber}.`); }, "book")}>Book shipment</button>
+          <button className="rounded-lg border px-4 py-2" type="button" disabled={bookShipmentDisabled} title={bookingAuthorization.reason || (bookShipmentDisabled ? "Shipment booking is not authorized." : "")} onClick={() => run(async () => { if (!bookingMode) throw new Error("Select Surface or Express."); if (previewOrderBlocked) throw new Error("Order 106 booking is temporarily blocked until genuine packing is verified."); if (!previewOrderAuthorized) throw new Error("Controlled production booking is unavailable for this order."); const booked = await bookDelhiveryShipment(previewOrder, bookingMode); if (booked.bookingStatus !== "booked" || !booked.awbNumber) throw new Error(booked.code || booked.message || "Booking was not confirmed."); setPreview(booked); setActionResult(`Booking ${booked.bookingStatus}. AWB ${booked.awbNumber}.`); }, "book")}>Book shipment</button>
           {status?.mockControlsVisible === true ? <button className="rounded-lg border px-4 py-2" type="button" disabled={Boolean(pending)} onClick={() => run(async () => { if (!bookingMode) throw new Error("Select Surface or Express."); const booked = await bookMockDelhiveryShipment(previewOrder, bookingMode); if (!String(booked.awbNumber || "").startsWith("MOCK-")) throw new Error(booked.code || "Mock booking was not confirmed."); setPreview(booked); setActionResult(`TEST ONLY. Mock booking ${booked.bookingStatus}. AWB ${booked.awbNumber}.`); }, "book-mock")}>Book mock shipment</button> : null}
         </form>
         {actionResult ? <p className="text-sm">{actionResult}</p> : null}
-        {preview ? <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4"><Value label="Order" value={preview.orderNumber} /><Value label="Customer" value={preview.customerName} /><Value label="Delivery" value={preview.address} /><Value label="Payment" value={preview.paymentMethod} /><Value label="COD amount" value={preview.codAmount} /><Value label="Parcel" value={`${preview.parcel?.weightGrams || preview.packedWeightGrams || ""} g`} /><Value label="Serviceability" value={preview.serviceability} /><Value label="Documented PIN result" value={preview.documentedPinServiceable ? "PIN serviceable according to documented remarks" : "Documented PIN serviceability is not established"} /><Value label="Payment mode" value={preview.paymentModeSupported ? "Supported" : "Not confirmed"} /><Value label="Restriction metadata" value={preview.covidZone === "G" ? "Undocumented covid_zone G preserved" : preview.restrictionMetadataUnresolved ? "Unresolved" : "None reported"} /><Value label="Shipment booking" value={preview.bookingAuthorized ? "Authorized" : "Shipment booking not authorized"} /><Value label="Estimated courier cost" value={preview.estimatedCourierCost} /><Value label="Eligible" value={preview.eligible == null ? "" : preview.eligible ? "Yes" : "No"} /><Value label="AWB" value={preview.awbNumber} /><Value label="Booking" value={preview.bookingStatus || "Not booked"} />{preview.warnings?.length ? <p className="text-sm text-amber-700 sm:col-span-2">{preview.warnings.join(" ")}</p> : null}{preview.message ? <p className="text-sm text-amber-700 sm:col-span-2">{preview.message}</p> : null}</div> : null}
+        {preview ? <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4"><Value label="Order" value={preview.orderNumber} /><Value label="Customer" value={preview.customerName} /><Value label="Delivery" value={preview.address} /><Value label="Payment" value={preview.paymentMethod} /><Value label="COD amount" value={preview.codAmount} /><Value label="Parcel" value={`${preview.parcel?.weightGrams || preview.packedWeightGrams || preview.actualPackedWeightGrams || ""} g`} /><Value label="PIN serviceability" value={preview.documentedPinServiceable ? "PIN serviceable according to documented remarks" : "Documented PIN serviceability is not established"} /><Value label="Payment mode support" value={preview.paymentModeSupported ? "Supported" : "Not confirmed"} /><Value label="Restriction metadata" value={preview.covidZone === "G" ? "Undocumented covid_zone G preserved" : preview.restrictionMetadataUnresolved ? "Unresolved" : "None reported"} /><Value label="Shipping eligibility" value={shippingEligibility.label} /><Value label="Booking authorization" value={bookingAuthorization.label} /><Value label="Authorization reason" value={bookingAuthorization.reason || preview.message || ""} /><Value label="Estimated courier cost" value={preview.estimatedCourierCost} /><Value label="Shipment booking status" value={describeBookingStatus(preview)} /><Value label="AWB" value={describeAwbDisplay({ awbNumber: preview.awbNumber, bookingStatus: preview.bookingStatus })} />{preview.warnings?.length ? <p className="text-sm text-amber-700 sm:col-span-2">{preview.warnings.join(" ")}</p> : null}{preview.message ? <p className="text-sm text-amber-700 sm:col-span-2">{preview.message}</p> : null}<p className="text-sm text-amber-800 sm:col-span-2">Shipping eligibility is not permission to execute shipment booking.</p></div> : null}
       </section>
       <section className="space-y-3 rounded-xl border p-4">
         <h2 className="text-lg font-semibold">Labels and handover manifest</h2>
@@ -303,8 +414,16 @@ export default function DelhiveryManagement() {
       <section className="space-y-3 rounded-xl border p-4">
         <h2 className="text-lg font-semibold">Pickup and tracking</h2>
         <p className="text-sm text-gray-500">Previews only. Pickup submission and automatic tracking stay disabled. A requested pickup is not a completed pickup. Mock tracking is not a provider scan.</p>
-        <p className="text-sm">Automatic tracking: {status?.trackingEnabled ? "Enabled" : "Disabled"}</p>
-        <p className="text-sm">Registered pickup facility: {status?.pickupFacilityMatched ? "Matched" : "Not matched"}</p>
+        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 text-sm">
+          <p>Manual tracking execution: {trackingCapabilities.manualTrackingExecution}</p>
+          <p>Automatic tracking scheduler: {trackingCapabilities.automaticTrackingScheduler}</p>
+          <p>Tracking persistence: {trackingCapabilities.trackingPersistence}</p>
+          <p>Automatic order status sync: {trackingCapabilities.automaticOrderStatusSync}</p>
+          <p>Label execution: {trackingCapabilities.labelExecution}</p>
+          <p>Pickup execution: {trackingCapabilities.pickupExecution}</p>
+          <p>Cancellation execution: {trackingCapabilities.cancellationExecution}</p>
+        </div>
+        <p className="text-sm">Registered pickup facility: {status?.pickupFacilityMatched == null ? "Not verified" : (status.pickupFacilityMatched ? "Matched" : "Not matched")}</p>
         <div className="grid gap-3 sm:grid-cols-3">
           <input aria-label="Pickup date" className="rounded-lg border p-2" type="date" value={pickup.pickupDate} onChange={(event) => setPickup({ ...pickup, pickupDate: event.target.value })} />
           <input aria-label="Pickup time" className="rounded-lg border p-2" placeholder="HH:MM:SS" value={pickup.pickupTime} onChange={(event) => setPickup({ ...pickup, pickupTime: event.target.value })} />

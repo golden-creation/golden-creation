@@ -76,11 +76,13 @@ function OrderDetail() {
               setPackingLockMessage(packed.packingLockMessage || "");
               if (packed.packing) {
                 setPacking({
-                  packedWeightGrams: packed.packing.packedWeightGrams,
-                  lengthCm: packed.packing.lengthCm,
-                  widthCm: packed.packing.widthCm,
-                  heightCm: packed.packing.heightCm,
+                  packedWeightGrams: packed.packing.packedWeightGrams == null ? "" : String(packed.packing.packedWeightGrams),
+                  lengthCm: packed.packing.lengthCm == null ? "" : String(packed.packing.lengthCm),
+                  widthCm: packed.packing.widthCm == null ? "" : String(packed.packing.widthCm),
+                  heightCm: packed.packing.heightCm == null ? "" : String(packed.packing.heightCm),
                 });
+              } else {
+                setPacking({ packedWeightGrams: "", lengthCm: "", widthCm: "", heightCm: "" });
               }
             }
             if (!cancelled && payload.order?.order_number) {
@@ -106,6 +108,12 @@ function OrderDetail() {
             }
           } catch {
             // Packing storage is unavailable until the shipment table exists.
+            // Do not keep another order's measurements after a failed load.
+            if (!cancelled) {
+              setPacking({ packedWeightGrams: "", lengthCm: "", widthCm: "", heightCm: "" });
+              setPackingFrozen(false);
+              setPackingLockMessage("");
+            }
           }
         }
       } catch (error) {
@@ -384,10 +392,10 @@ function OrderDetail() {
             <p className="mt-1 text-xs text-gray-500">Packed carton measurements. These do not change the product master and do not book a shipment.</p>
             {packingFrozen ? <p className="mt-2 text-xs text-amber-800">{packingLockMessage || "Packing is read-only after an active booking."}</p> : null}
             <div className="mt-4 grid gap-3">
-              <input disabled={packingFrozen} value={packing.packedWeightGrams} onChange={(event) => setPacking({ ...packing, packedWeightGrams: event.target.value })} placeholder="Actual packed weight (grams)" className="rounded border px-3 py-2 text-sm" />
-              <input disabled={packingFrozen} value={packing.lengthCm} onChange={(event) => setPacking({ ...packing, lengthCm: event.target.value })} placeholder="Parcel length (cm)" className="rounded border px-3 py-2 text-sm" />
-              <input disabled={packingFrozen} value={packing.widthCm} onChange={(event) => setPacking({ ...packing, widthCm: event.target.value })} placeholder="Parcel width (cm)" className="rounded border px-3 py-2 text-sm" />
-              <input disabled={packingFrozen} value={packing.heightCm} onChange={(event) => setPacking({ ...packing, heightCm: event.target.value })} placeholder="Parcel height (cm)" className="rounded border px-3 py-2 text-sm" />
+              <label className="text-xs text-gray-500">Packed weight (grams)<input disabled={packingFrozen} value={packing.packedWeightGrams} onChange={(event) => setPacking({ ...packing, packedWeightGrams: event.target.value })} placeholder="Actual packed weight (grams)" className="mt-1 w-full rounded border px-3 py-2 text-sm" /></label>
+              <label className="text-xs text-gray-500">Length (cm)<input disabled={packingFrozen} value={packing.lengthCm} onChange={(event) => setPacking({ ...packing, lengthCm: event.target.value })} placeholder="Parcel length (cm)" className="mt-1 w-full rounded border px-3 py-2 text-sm" /></label>
+              <label className="text-xs text-gray-500">Width (cm)<input disabled={packingFrozen} value={packing.widthCm} onChange={(event) => setPacking({ ...packing, widthCm: event.target.value })} placeholder="Parcel width (cm)" className="mt-1 w-full rounded border px-3 py-2 text-sm" /></label>
+              <label className="text-xs text-gray-500">Height (cm)<input disabled={packingFrozen} value={packing.heightCm} onChange={(event) => setPacking({ ...packing, heightCm: event.target.value })} placeholder="Parcel height (cm)" className="mt-1 w-full rounded border px-3 py-2 text-sm" /></label>
               <button type="button" disabled={packingFrozen || Boolean(deliveryBusy)} onClick={async () => {
                 try {
                   const saved = await saveOrderPacking(id, packing);
