@@ -18,6 +18,9 @@
 --
 -- This file must not be executed against production, restore, or pilot databases.
 -- Actual MySQL execution is a separately approved isolated step.
+-- For production review, use the separately reviewable candidate:
+--   delhivery-cancellation-migration-production-candidate.sql
+-- (same DDL; different execution policy comments).
 
 CREATE TABLE IF NOT EXISTS delhivery_cancellation_operations (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,

@@ -736,7 +736,9 @@ export function evaluateCancellationPrerequisites(shipment = {}, request = {}) {
   }
   if (cleanText(shipment.bookingStatus) !== "booked") return { ok: false, code: "CANCELLATION_STATE_INVALID" };
   const shipmentType = cleanText(shipment.shipmentType || shipment.shipment_type).toLowerCase();
-  if (shipmentType && shipmentType !== "forward") return { ok: false, code: "CANCELLATION_SHIPMENT_TYPE_UNSUPPORTED" };
+  // Fail closed for unclassified historical rows. Do not treat NULL/empty as forward.
+  if (!shipmentType) return { ok: false, code: "CANCELLATION_SHIPMENT_TYPE_UNRESOLVED" };
+  if (shipmentType !== "forward") return { ok: false, code: "CANCELLATION_SHIPMENT_TYPE_UNSUPPORTED" };
   const providerStatus = cleanText(shipment.providerStatus).toUpperCase();
   const rawStatus = cleanText(shipment.rawStatus || shipment.providerRawStatus);
   if (providerStatus === "DL" || rawStatus.toLowerCase() === "delivered") return { ok: false, code: "CANCELLATION_DELIVERED" };

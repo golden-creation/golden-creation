@@ -316,7 +316,7 @@ test("B34DA label tracking and cancellation contracts stay fail closed", async (
     evaluateCancellationPrerequisites,
     requestProviderCancellation,
   } = await import("../services/delhivery-shipment-lifecycle.js");
-  const shipment = { id: 9, orderId: 4, bookingStatus: "booked", awbNumber: "LIVEAWB1" };
+  const shipment = { id: 9, orderId: 4, bookingStatus: "booked", awbNumber: "LIVEAWB1", shipmentType: "forward", rawStatus: "Manifested", providerStatus: "UD" };
   const env = stagingEnv();
   assert.equal(DELHIVERY_LABEL_EXECUTION_ENABLED, true);
   assert.equal(DELHIVERY_TRACKING_EXECUTION_ENABLED, true);
@@ -412,10 +412,12 @@ test("B34DA label tracking and cancellation contracts stay fail closed", async (
   assert.equal(evaluateCancellationPrerequisites(shipment, { confirm: true, orderId: 1 }).code, "SHIPMENT_ORDER_MISMATCH");
   assert.equal(evaluateCancellationPrerequisites(shipment, { confirm: false }).code, "CANCELLATION_CONFIRMATION_REQUIRED");
   assert.equal(evaluateCancellationPrerequisites({ ...shipment, bookingStatus: "cancelled" }, { confirm: true }).code, "CANCELLATION_DUPLICATE");
-  assert.equal(evaluateCancellationPrerequisites({ ...shipment, providerStatus: "DL" }, { confirm: true }).code, "CANCELLATION_DELIVERED");
-  assert.equal(evaluateCancellationPrerequisites({ ...shipment, providerStatus: "UD" }, { confirm: true }).code, "CANCELLATION_STATE_UNSUPPORTED");
+  assert.equal(evaluateCancellationPrerequisites({ ...shipment, providerStatus: "DL", rawStatus: "Delivered" }, { confirm: true }).code, "CANCELLATION_DELIVERED");
+  assert.equal(evaluateCancellationPrerequisites({ ...shipment, providerStatus: "UD", rawStatus: "In Transit" }, { confirm: true }).code, "CANCELLATION_STATE_UNSUPPORTED");
+  assert.equal(evaluateCancellationPrerequisites({ ...shipment, shipmentType: "" }, { confirm: true }).code, "CANCELLATION_SHIPMENT_TYPE_UNRESOLVED");
+  assert.equal(evaluateCancellationPrerequisites({ ...shipment, shipmentType: "reverse" }, { confirm: true }).code, "CANCELLATION_SHIPMENT_TYPE_UNSUPPORTED");
   const cancelled = await requestProviderCancellation(shipment, { confirm: true });
-  assert.equal(cancelled.code, "CANCELLATION_STATE_UNRESOLVED");
+  assert.equal(cancelled.code, "CANCELLATION_EXECUTION_DISABLED");
   assert.equal(cancelled.providerRequest, false);
   assert.equal(cancelled.retried, false);
   assert.equal(cancelled.cancelled, false);
@@ -431,7 +433,7 @@ test("B34DC cancellation request stays unverified on success and closed for exec
     requestProviderCancellation,
     interpretProviderTracking,
   } = await import("../services/delhivery-shipment-lifecycle.js");
-  const shipment = { id: 9, orderId: 4, bookingStatus: "booked", awbNumber: "LIVEAWB1", bookingReference: "GC-1", rawStatus: "Manifested", providerStatus: "UD" };
+  const shipment = { id: 9, orderId: 4, bookingStatus: "booked", awbNumber: "LIVEAWB1", bookingReference: "GC-1", rawStatus: "Manifested", providerStatus: "UD", shipmentType: "forward" };
   assert.equal(DELHIVERY_CANCELLATION_CONTRACT_VERIFIED, false);
   assert.equal(DELHIVERY_CANCELLATION_REQUEST_CONTRACT_VERIFIED, true);
   assert.equal(DELHIVERY_CANCELLATION_RESPONSE_CONTRACT_VERIFIED, false);

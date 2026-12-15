@@ -134,8 +134,8 @@ export async function reserveShipmentBooking({ order, packing, bookings, attempt
         throw error;
       }
       const inserted = await queryFn(`INSERT INTO delhivery_shipments
-        (order_id, order_number, booking_reference, parcel_reference, shipping_mode, payment_mode, cod_amount, pickup_location, packed_weight_grams, length_cm, width_cm, height_cm, booking_status, created_by, updated_by)
-        VALUES (?, ?, ?, '1', ?, ?, ?, ?, ?, ?, ?, ?, 'booking_pending', ?, ?)`, [
+        (order_id, order_number, booking_reference, parcel_reference, shipping_mode, payment_mode, cod_amount, pickup_location, packed_weight_grams, length_cm, width_cm, height_cm, booking_status, shipment_type, created_by, updated_by)
+        VALUES (?, ?, ?, '1', ?, ?, ?, ?, ?, ?, ?, ?, 'booking_pending', 'forward', ?, ?)`, [
         order.id, order.order_number, reference, order.requestedMode, lockedDecision.paymentMode, lockedDecision.codAmount, pickupLocation,
         latestPacking.packed_weight_grams, latestPacking.length_cm, latestPacking.width_cm, latestPacking.height_cm, adminId, adminId,
       ]);
