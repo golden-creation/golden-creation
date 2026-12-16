@@ -1,5 +1,17 @@
 # Changelog
 
+## [Released to branch] STEP 29-F77 finalize gated notification package and push
+
+16 December 2026. Commit/push of F76 notification integration plus F77 verification fixes to `release/delhivery-packaging-admin-b46` only. No production deployment, real customer messages, production migration, or notification activation.
+
+F77 verification: rewritten outbox migration to MariaDB 10.11 idempotent `information_schema` ADD COLUMN pattern (safe double-apply; preserves rows and unique `event_reference`). Durable multi-process worker claims via `claim_owner` / `claim_expires_at` with expired-claim recovery and claim-guarded mark writes (lost claim → reconciliation_required; no blind resend). Worker refuses production multi-process path without claim columns (`claim_schema_required`). Consent required before email/SMS send; SMS refuses missing DLT template (no `test-template` fallback). Quota exhaustion remains blocked. All notification execution gates stay false. Isolated MariaDB live apply skipped when local 10.11 server is unreachable; static SQL + fake durable-claim tests pass.
+
+## [Corrected locally] STEP 29-F76 customer notification final integration package
+
+Local only on 16 December 2026. Not committed, pushed, or deployed. No real customer notifications, production API/DB access, production migrations, dependency upgrades, commit, push, or deployment.
+
+Completes production-ready automatic customer notification integration on top of B110 outbox + MailerCloud + Nimbus SMS adapters and F72/F73 tracking automation. Adds verified-event enqueue helpers (shipment booked / picked up / in transit / OFD / delivered / NDR / RTO), durable outbox repository list/claim/retry, MailerCloud quota vs auth vs network classification (451 plan limit is non-retryable / blocked), channel-separated source gates (enqueue/worker/email/SMS/WhatsApp) all remaining **OFF**, runtime `DELHIVERY_NOTIFICATION_GATE_CLOSED` kill-switch, historical suppression, admin notification management API/UI (IST times, sanitized failures, authorized retry, no credentials). WhatsApp stays unimplemented: no Nimbus WhatsApp API evidence in repo. Booking/tracking success paths call enqueue helpers but cannot send while gates are closed. Optional additive outbox columns documented in `backend/scripts/delhivery-notification-outbox-f76-migration.sql` (not executed). Preserves all-eligible booking, tracking persist/scheduler/sync, Order 106 block, Order 108 AWB protection, closed pickup/accounts/checkout/cancellation/automatic booking.
+
 ## [Released to branch] STEP 29-F73 finalize tracking automation verification and push
 
 16 December 2026. Commit/push of F72 activation plus F73 wiring fixes to `release/delhivery-packaging-admin-b46` only. No production deployment, provider call, production DB write, migration, or dependency upgrade.

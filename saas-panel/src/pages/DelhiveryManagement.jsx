@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { calculateDelhiveryWeight, checkDelhiveryPins, getDelhiveryAudit, getDelhiveryStatus, listDelhiveryShipments, previewDelhiveryBooking, bookDelhiveryShipment, bookMockDelhiveryShipment, getAdminOrders, getAdminOrderDetail, getOrderPacking, saveOrderPacking, downloadDelhiveryLabel, openOfficialLabelBlob, listDelhiveryReconciliation, reviewDelhiveryReconciliation, previewDelhiveryLabels, previewDelhiveryManifest, previewDelhiveryPickup, submitDelhiveryPickup, previewDelhiveryAccounts, previewDelhiveryLifecycle, previewDelhiveryPolicy, previewDelhiveryReturns, previewDelhiveryTracking, quoteDelhiveryAdminShipping, reportDelhiveryExpenses, listCourierExpenses, saveCourierExpense, updateCourierExpense, saveDelhiveryManifest, listDelhiveryManifests } from "../lib/adminApi";
+import { calculateDelhiveryWeight, checkDelhiveryPins, getDelhiveryAudit, getDelhiveryStatus, listDelhiveryShipments, previewDelhiveryBooking, bookDelhiveryShipment, bookMockDelhiveryShipment, getAdminOrders, getAdminOrderDetail, getOrderPacking, saveOrderPacking, downloadDelhiveryLabel, openOfficialLabelBlob, listDelhiveryReconciliation, reviewDelhiveryReconciliation, previewDelhiveryLabels, previewDelhiveryManifest, previewDelhiveryPickup, submitDelhiveryPickup, previewDelhiveryAccounts, previewDelhiveryLifecycle, listDelhiveryNotifications, retryDelhiveryNotification, previewDelhiveryPolicy, previewDelhiveryReturns, previewDelhiveryTracking, quoteDelhiveryAdminShipping, reportDelhiveryExpenses, listCourierExpenses, saveCourierExpense, updateCourierExpense, saveDelhiveryManifest, listDelhiveryManifests } from "../lib/adminApi";
 import { API_BASE_URL, getAdminToken } from "../lib/api";
 import {
   createDelhiveryPackingViewSession,
@@ -7,12 +7,14 @@ import {
   describeBookingAuthorization,
   describeBookingStatus,
   describeBusyActionFeedback,
+  describeNotificationCapabilities,
   describeShippingEligibility,
   describeTrackingCapabilities,
   emptyPackingForm,
   evaluateBookShipmentUi,
   evaluateSubmitPickupUi,
   executeBookShipmentHandler,
+  filterNotificationRows,
   formatIstTimestamp,
   isPackingSaveBlocked,
   mapPackingResponseToForm,
@@ -55,6 +57,9 @@ export default function DelhiveryManagement() {
   const [returnsPreview, setReturnsPreview] = useState(null);
   const [accountsPreview, setAccountsPreview] = useState(null);
   const [lifecyclePreview, setLifecyclePreview] = useState(null);
+  const [notificationRows, setNotificationRows] = useState([]);
+  const [notificationFilter, setNotificationFilter] = useState({ channel: "", status: "", q: "" });
+  const [notificationMeta, setNotificationMeta] = useState(null);
   const [policyPreview, setPolicyPreview] = useState(null);
   const [expenseReport, setExpenseReport] = useState(null);
   const [expenseFilter, setExpenseFilter] = useState({ state: "", mode: "" });
@@ -134,6 +139,8 @@ export default function DelhiveryManagement() {
       : (singleOrderBookingEnabled && previewOrderText === String(status?.authorizedBookingOrderNumber || ""))
   );
   const trackingCapabilities = describeTrackingCapabilities(status);
+  const notificationCapabilities = describeNotificationCapabilities(status);
+  const visibleNotifications = filterNotificationRows(notificationRows, notificationFilter);
   const bookingAuthorization = describeBookingAuthorization({ status, orderNumber: previewOrderText, preview });
   const shippingEligibility = describeShippingEligibility(preview);
   const bookShipmentUi = evaluateBookShipmentUi({
@@ -614,10 +621,70 @@ export default function DelhiveryManagement() {
       </section>
       <section className="space-y-3 rounded-xl border p-4">
         <h2 className="text-lg font-semibold">Order lifecycle and notifications</h2>
-        <p className="text-sm text-gray-500">Preview only. Order status, stock, payment, and customer messages stay unchanged.</p>
+        <p className="text-sm text-gray-500">Preview only. Order status, stock, payment, and customer messages stay unchanged. Notification enqueue/worker/email/SMS/WhatsApp execution gates remain closed.</p>
         <button className="rounded-lg border px-4 py-2" type="button" onClick={() => run(async () => setLifecyclePreview(await previewDelhiveryLifecycle({ lifecycle: { event: "pickup_confirmed", order: { orderStatus: "Processing", deliveryMethod: "Standard", codDue: "400.00" }, parcels: [{ status: "booked" }, { status: "booked" }] }, notification: { event: "dispatched", orderNumber: "GC100", customerName: "Asha", awb: "TESTAWB1", channel: "email" } })))}>Lifecycle preview</button>
         {lifecyclePreview?.lifecycle ? <p className="text-sm">Current {lifecyclePreview.lifecycle.currentStatus}. Proposed {lifecyclePreview.lifecycle.proposedStatus || "none"}. Applied: no. Stock deducted: no. Notification sent: no.</p> : null}
         {lifecyclePreview?.message ? <p className="text-sm text-amber-700">{lifecyclePreview.message}</p> : null}
+        <p className="text-sm">Enqueue {notificationCapabilities.enqueue}. Worker {notificationCapabilities.worker}. Email {notificationCapabilities.email}. SMS {notificationCapabilities.sms}. WhatsApp {notificationCapabilities.whatsapp}.</p>
+        <ActionToolbar>
+          <select className="rounded border px-2 py-1" value={notificationFilter.channel} onChange={(event) => setNotificationFilter({ ...notificationFilter, channel: event.target.value })} aria-label="Filter notification channel">
+            <option value="">Any channel</option>
+            <option value="email">Email</option>
+            <option value="sms">SMS</option>
+            <option value="whatsapp">WhatsApp</option>
+          </select>
+          <select className="rounded border px-2 py-1" value={notificationFilter.status} onChange={(event) => setNotificationFilter({ ...notificationFilter, status: event.target.value })} aria-label="Filter notification status">
+            <option value="">Any status</option>
+            <option value="pending">Pending</option>
+            <option value="sent">Sent</option>
+            <option value="failed">Failed</option>
+            <option value="blocked">Blocked</option>
+            <option value="reconciliation_required">Reconciliation Required</option>
+          </select>
+          <input className="rounded border px-2 py-1" placeholder="Order / AWB search" value={notificationFilter.q} onChange={(event) => setNotificationFilter({ ...notificationFilter, q: event.target.value })} />
+          <button className="rounded-lg border px-4 py-2" type="button" onClick={() => run(async () => {
+            const listed = await listDelhiveryNotifications(notificationFilter);
+            setNotificationRows(listed.rows || []);
+            setNotificationMeta(listed);
+          })}>Load notifications</button>
+        </ActionToolbar>
+        <p className="text-xs text-gray-500">Sent means provider acceptance only. Customer delivery is not confirmed here. Credentials are never shown.</p>
+        {notificationMeta?.providerAcceptanceNote ? <p className="text-xs text-gray-500">{notificationMeta.providerAcceptanceNote}</p> : null}
+        <div className="overflow-x-auto">
+          <table className="min-w-full text-left text-sm">
+            <thead><tr><th className="p-2">Order</th><th className="p-2">AWB</th><th className="p-2">Event</th><th className="p-2">Channel</th><th className="p-2">Template</th><th className="p-2">Status</th><th className="p-2">Attempts</th><th className="p-2">Last attempt (IST)</th><th className="p-2">Failure</th><th className="p-2">Retry</th></tr></thead>
+            <tbody>
+              {visibleNotifications.map((row) => (
+                  <tr key={row.id || `${row.orderNumber}-${row.event}-${row.channel}-${row.lastAttemptAt}`}>
+                    <td className="p-2">{row.orderNumber || "—"}</td>
+                    <td className="p-2">{row.awb || "—"}</td>
+                    <td className="p-2">{row.event || "—"}</td>
+                    <td className="p-2">{row.channel || "—"}</td>
+                    <td className="p-2">{row.template || "—"}</td>
+                    <td className="p-2">{row.status}</td>
+                    <td className="p-2">{row.attemptCount}</td>
+                    <td className="p-2">{row.lastAttemptAt || "—"}</td>
+                    <td className="p-2">{row.failureReason || "—"}</td>
+                    <td className="p-2">
+                      <button
+                        className="underline disabled:no-underline disabled:text-gray-400"
+                        type="button"
+                        disabled={!row.retryAllowed || !row.id}
+                        onClick={() => run(async () => {
+                          const retried = await retryDelhiveryNotification(row.id);
+                          setActionResult(retried.retried ? `Notification ${row.id} reset to pending.` : (retried.code || "Retry refused"));
+                          const listed = await listDelhiveryNotifications(notificationFilter);
+                          setNotificationRows(listed.rows || []);
+                        })}
+                      >
+                        Retry
+                      </button>
+                    </td>
+                  </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </section>
       <section className="space-y-3 rounded-xl border p-4">
         <h2 className="text-lg font-semibold">Approved shipping policy</h2>

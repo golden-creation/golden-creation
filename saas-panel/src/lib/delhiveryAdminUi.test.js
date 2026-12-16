@@ -7,9 +7,11 @@ import {
   describeBookingAuthorization,
   describeBookingStatus,
   describeBusyActionFeedback,
+  describeNotificationCapabilities,
   describeShippingEligibility,
   describeTrackingCapabilities,
   emptyPackingForm,
+  filterNotificationRows,
   evaluateBookShipmentUi,
   evaluateSubmitPickupUi,
   executeGuardedPackingLoad,
@@ -115,6 +117,46 @@ test("manual tracking enabled while scheduler disabled", () => {
   assert.equal(caps.pickupExecution, "Disabled");
   assert.equal(caps.cancellationExecution, "Disabled");
   assert.equal(caps.labelExecution, "Enabled");
+});
+
+test("F76 notification row presentation and filters", () => {
+  const rows = filterNotificationRows([
+    {
+      id: 1,
+      orderNumber: "108",
+      awb_number: "48351010003194",
+      eventType: "delivered",
+      channel: "email",
+      templateReference: "shipment_delivered",
+      deliveryStatus: "failed",
+      attemptCount: 2,
+      updatedAt: "2026-12-16T12:00:00+05:30",
+      failureReason: "smtp timeout",
+    },
+    {
+      id: 2,
+      orderNumber: "109",
+      eventType: "tracking",
+      channel: "sms",
+      deliveryStatus: "pending",
+      attemptCount: 0,
+    },
+  ], { channel: "email", status: "failed" });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].status, "Failed");
+  assert.equal(rows[0].retryAllowed, true);
+  assert.match(rows[0].lastAttemptAt, /IST/);
+  const caps = describeNotificationCapabilities({
+    notificationGates: {
+      enqueueEffective: false,
+      workerEffective: false,
+      emailEffective: false,
+      smsEffective: false,
+      whatsappEffective: false,
+    },
+  });
+  assert.equal(caps.enqueue, "Disabled");
+  assert.equal(caps.whatsapp, "Disabled");
 });
 
 test("F72 persist and order sync capabilities when gates open and scheduler disarmed", () => {

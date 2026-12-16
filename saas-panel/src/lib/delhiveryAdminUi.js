@@ -846,3 +846,50 @@ export function isPackingSaveBlocked({ pending = "", packingFrozen = false } = {
   if (packingFrozen === true) return true;
   return pending === "view-packing" || pending === "view-order" || pending === "packing";
 }
+
+/** F76 — Present notification outbox rows for admin management (no credentials). */
+export function describeNotificationRow(row = {}) {
+  const status = String(row.deliveryStatus || row.delivery_status || "pending").toLowerCase();
+  const label = {
+    pending: "Pending",
+    sent: "Sent",
+    failed: "Failed",
+    blocked: "Blocked",
+    reconciliation_required: "Reconciliation Required",
+  }[status] || status || "Unknown";
+  return {
+    orderNumber: row.orderNumber || row.order_number || row.orderId || "",
+    awb: row.awb || row.awbNumber || row.awb_number || "",
+    event: row.eventType || row.event_type || row.event || "",
+    channel: row.channel || "",
+    template: row.templateReference || row.template_reference || "",
+    status: label,
+    statusCode: status,
+    attemptCount: Number(row.attemptCount ?? row.attempt_count ?? 0),
+    lastAttemptAt: formatIstTimestamp(row.lastAttemptAtIstHint || row.updatedAt || row.updated_at || row.lastAttemptAt || ""),
+    failureReason: row.failureReason || row.lastErrorDetail || "",
+    providerAcceptance: row.providerAcceptance || (status === "sent" ? "accepted_by_provider" : "not_accepted"),
+    deliveryConfirmed: row.deliveryConfirmed === true,
+    retryAllowed: ["failed", "reconciliation_required"].includes(status),
+  };
+}
+
+export function filterNotificationRows(rows = [], { channel = "", status = "" } = {}) {
+  const channelFilter = String(channel || "").trim().toLowerCase();
+  const statusFilter = String(status || "").trim().toLowerCase();
+  return (Array.isArray(rows) ? rows : [])
+    .map((row) => ({ id: row.id, ...describeNotificationRow(row) }))
+    .filter((row) => (!channelFilter || row.channel === channelFilter)
+      && (!statusFilter || row.statusCode === statusFilter));
+}
+
+export function describeNotificationCapabilities(status = null) {
+  const gates = status?.notificationGates || status?.releaseCandidateGates?.notificationEffective || {};
+  return {
+    enqueue: formatCapabilityStatus(gates.enqueueEffective ?? gates.notificationEnqueueEnabled),
+    worker: formatCapabilityStatus(gates.workerEffective ?? gates.notificationWorkerEnabled),
+    email: formatCapabilityStatus(gates.emailEffective ?? gates.notificationEmailEnabled),
+    sms: formatCapabilityStatus(gates.smsEffective ?? gates.notificationSmsEnabled),
+    whatsapp: formatCapabilityStatus(gates.whatsappEffective ?? gates.notificationWhatsappEnabled),
+  };
+}

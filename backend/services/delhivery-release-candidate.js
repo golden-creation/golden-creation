@@ -29,6 +29,14 @@ import {
   isTrackingPersistEnabled,
   isTrackingSchedulerEnabled,
 } from "./delhivery-lifecycle.js";
+import {
+  DELHIVERY_NOTIFICATION_EMAIL_ENABLED,
+  DELHIVERY_NOTIFICATION_ENQUEUE_ENABLED,
+  DELHIVERY_NOTIFICATION_SMS_ENABLED,
+  DELHIVERY_NOTIFICATION_WHATSAPP_ENABLED,
+  DELHIVERY_NOTIFICATION_WORKER_ENABLED,
+  describeNotificationEffectiveGates,
+} from "./delhivery-notification-integration.js";
 import { isPickupExecutionEnabled } from "./delhivery-pickup.js";
 import {
   DELHIVERY_ACCOUNTS_POSTING_ENABLED as ACCOUNTS_POSTING_MODULE_FLAG,
@@ -77,6 +85,12 @@ export function describeReleaseCandidateGates(env = {}) {
     sourceOrderStatusSyncEnabled: flag(DELHIVERY_ORDER_STATUS_SYNC_ENABLED),
     orderStatusSyncEnabled: isOrderStatusSyncEnabled(env),
     notificationDispatchEnabled: flag(DELHIVERY_NOTIFICATION_DISPATCH_ENABLED),
+    notificationEnqueueEnabled: flag(DELHIVERY_NOTIFICATION_ENQUEUE_ENABLED),
+    notificationWorkerEnabled: flag(DELHIVERY_NOTIFICATION_WORKER_ENABLED),
+    notificationEmailEnabled: flag(DELHIVERY_NOTIFICATION_EMAIL_ENABLED),
+    notificationSmsEnabled: flag(DELHIVERY_NOTIFICATION_SMS_ENABLED),
+    notificationWhatsappEnabled: flag(DELHIVERY_NOTIFICATION_WHATSAPP_ENABLED),
+    notificationEffective: describeNotificationEffectiveGates(env),
     accountsPostingEnabled: flag(DELHIVERY_ACCOUNTS_POSTING_ENABLED),
     inventoryOnAwbEnabled: flag(DELHIVERY_INVENTORY_ON_AWB_ENABLED),
     checkoutShippingEnabled: checkoutEnabled(env) === true,
@@ -143,12 +157,21 @@ export function assessMilestoneReadiness(env = {}) {
       guardedDispatchImplemented: true,
       nimbusMailerCloudAdaptersImplemented: true,
       notificationDispatchEnabled: gates.notificationDispatchEnabled,
-      gatedExecution: gates.notificationDispatchEnabled ? "enabled" : "implemented_disabled",
+      notificationEnqueueEnabled: gates.notificationEnqueueEnabled,
+      notificationWorkerEnabled: gates.notificationWorkerEnabled,
+      notificationEmailEnabled: gates.notificationEmailEnabled,
+      notificationSmsEnabled: gates.notificationSmsEnabled,
+      notificationWhatsappEnabled: gates.notificationWhatsappEnabled,
+      gatedExecution: gates.notificationDispatchEnabled || gates.notificationEnqueueEnabled
+        ? "partially_enabled"
+        : "implemented_disabled",
       fakeOnlyVerified: true,
       productionVerified: false,
       externalBlockers: Object.freeze([
-        "Nimbus SMS and MailerCloud email dispatch stay disabled; no real customer messages in this release candidate.",
-        "MailerCloud sending limit remains an external operational blocker.",
+        "F76 notification enqueue/worker/email/SMS/WhatsApp execution gates remain closed; no real customer messages.",
+        "MailerCloud 451 plan maximum sending limit exceeded requires account-side quota restoration.",
+        "Nimbus shipment SMS requires DLT-approved template IDs (NIMBUS_SMS_SHIPMENT_TEMPLATE_ID).",
+        "No verified Nimbus WhatsApp Business API exists in this repository.",
       ]),
     }),
     b111: Object.freeze({

@@ -242,6 +242,7 @@ test("B110 disabled dispatch never sends; fake dispatch records delivery without
     sendTransactionalEmail: async () => ({ ok: true, messageId: "fake-mail" }),
     sendNimbusSms: async () => ({ ok: true }),
     smsTemplateId: "fake-template",
+    allowMissingConsent: true,
   });
   const sent = await dispatchPendingShipmentNotifications({
     isolatedFakeLifecycle: ISOLATED_FAKE_LIFECYCLE,
@@ -255,6 +256,7 @@ test("B110 disabled dispatch never sends; fake dispatch records delivery without
         order_number: "107",
         recipient_email: "buyer@example.com",
         awb: "14908010020005",
+        emailConsent: true,
       },
       {
         id: 12,
@@ -264,6 +266,7 @@ test("B110 disabled dispatch never sends; fake dispatch records delivery without
         order_number: "107",
         recipient_email: "buyer@example.com",
         awb: "14908010020005",
+        emailConsent: true,
       },
     ]),
     markDelivery: async (row) => {

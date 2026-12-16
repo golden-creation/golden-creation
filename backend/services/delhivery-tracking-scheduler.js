@@ -14,6 +14,7 @@ import {
   lifecyclePreview,
   readTrackingIntervalMs,
 } from "./delhivery-lifecycle.js";
+import { maybeEnqueueAfterVerifiedTracking } from "./delhivery-notification-integration.js";
 import {
   applyTrackingEvents,
   parseTrackingResponse,
@@ -122,10 +123,12 @@ export async function executeGuardedTrackingCycle(options = {}) {
 
   let persisted = false;
   const orderUpdates = [];
+  const notificationResults = [];
   for (const row of trackedRows) {
     const existing = typeof options.loadExistingEvents === "function"
       ? await options.loadExistingEvents(row.awb)
       : [];
+    const beforeCount = Array.isArray(existing) ? existing.length : 0;
     const merged = applyTrackingEvents(existing, row.events || []);
     if (persistEnabled && typeof options.persistEvents === "function") {
       await options.persistEvents({
@@ -137,12 +140,40 @@ export async function executeGuardedTrackingCycle(options = {}) {
       persisted = true;
     }
 
-    if (!syncEnabled) continue;
     const event = mapProviderStatusToLifecycleEvent(merged.current?.statusType, merged.current?.rawStatus);
-    if (!event) continue;
     const order = typeof options.loadOrderByAwb === "function"
       ? await options.loadOrderByAwb(row.awb)
       : null;
+
+    // F76: enqueue stays gated off; duplicate In Transit shares event_reference.
+    // Only consider newly verified current status after persist (not mock/stale).
+    if (persistEnabled && event && merged.events.length > beforeCount) {
+      const notified = await maybeEnqueueAfterVerifiedTracking({
+        lifecycleEvent: event,
+        awb: row.awb,
+        orderId: order?.id || order?.orderId || merged.current?.orderId,
+        shipmentId: order?.shipmentId || row.shipmentId,
+        orderNumber: order?.orderNumber || order?.order_number,
+        customerName: order?.customerName || order?.customer_name,
+        codDue: order?.codDue ?? order?.cod_due,
+        statusType: merged.current?.statusType,
+        rawStatus: merged.current?.rawStatus,
+        scannedAt: merged.current?.scannedAt,
+        verifiedLive: true,
+        mock: false,
+      }, {
+        env,
+        query: options.query,
+        isolatedFakeLifecycle: options.isolatedFakeTracking === ISOLATED_FAKE_TRACKING
+          ? ISOLATED_FAKE_LIFECYCLE
+          : undefined,
+        enqueueEnabledOverride: options.notificationEnqueueOverride === true,
+      });
+      notificationResults.push({ awb: row.awb, ...notified });
+    }
+
+    if (!syncEnabled) continue;
+    if (!event) continue;
     if (!order) continue;
     const preview = lifecyclePreview({
       event,
@@ -175,6 +206,7 @@ export async function executeGuardedTrackingCycle(options = {}) {
     orderUpdates: orderUpdates.length,
     changesOrder: orderUpdates.length > 0,
     updates: Object.freeze(orderUpdates),
+    notifications: Object.freeze(notificationResults),
     reason: "",
   };
 }

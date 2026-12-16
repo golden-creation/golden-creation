@@ -215,7 +215,19 @@ export function trackingUrl(awb) {
 }
 
 export function notificationPreview(input = {}) {
-  const allowed = ["order_confirmation", "dispatched", "tracking", "out_for_delivery", "delivered", "failed_delivery", "cancellation", "return_request", "return_received", "refund_completed"];
+  const allowed = [
+    "order_confirmation",
+    "shipment_booked",
+    "dispatched",
+    "tracking",
+    "out_for_delivery",
+    "delivered",
+    "failed_delivery",
+    "cancellation",
+    "return_request",
+    "return_received",
+    "refund_completed",
+  ];
   if (!allowed.includes(input.event)) throw Object.assign(new Error("This notification event is not approved."), { code: "NOTIFICATION" });
   const link = input.awb ? trackingUrl(input.awb) : "";
   return {

@@ -3787,7 +3787,11 @@ test("B2-B33-13 fake injection cannot activate real staging dispatch and booking
   assert.equal(DELHIVERY_STAGING_BOOKING_ENABLED, false);
   assert.match(depsBuilder, /DELHIVERY_STAGING_BOOKING_ENABLED/);
   assert.match(bookingHandler, /buildProductionPostBookShipmentDeps\(/);
-  assert.equal(/inventory|busy|notification|razorpay/i.test(bookingHandler), false);
+  // Inventory/busy/Razorpay must stay out of the booking handler. F76 may call gated
+  // notification enqueue after success; that path cannot send while gates are closed.
+  assert.equal(/inventory|busy|razorpay/i.test(bookingHandler), false);
+  assert.match(bookingHandler, /enqueueNotificationsAfterVerifiedBooking/);
+  assert.match(controller, /NOTIFICATION_ENQUEUE_ISOLATED_FAILURE|notificationEnqueue/);
   assert.match(controller, /Mock booking is disabled in production/);
 });
 

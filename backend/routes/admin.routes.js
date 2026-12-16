@@ -1216,6 +1216,8 @@ import {
   getOrderPacking,
   putOrderPacking,
   previewDelhiveryLifecycle,
+  listDelhiveryNotifications,
+  postRetryDelhiveryNotification,
   previewDelhiveryPolicy,
   reportDelhiveryExpenses,
   getCourierExpenses,
@@ -1293,6 +1295,8 @@ router.post("/delhivery/returns/preview", requireShippingAccess, previewDelhiver
 router.post("/delhivery/accounts/preview", requireFinanceAccess, previewDelhiveryAccounts);
 router.post("/delhivery/accounts/export", requireFinanceAccess, exportDelhiveryAccounts);
 router.post("/delhivery/lifecycle/preview", requireShippingAccess, previewDelhiveryLifecycle);
+router.get("/delhivery/notifications", requireShippingAccess, listDelhiveryNotifications);
+router.post("/delhivery/notifications/:id/retry", requireShippingAccess, postRetryDelhiveryNotification);
 router.post("/delhivery/policy/preview", requireShippingAccess, previewDelhiveryPolicy);
 router.post("/delhivery/policy/expenses", requireFinanceAccess, reportDelhiveryExpenses);
 router.get("/delhivery/expenses", requireFinanceAccess, getCourierExpenses);

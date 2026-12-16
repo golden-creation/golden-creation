@@ -19,6 +19,13 @@ import { applyTrackingEvents, normalizeStatusType, runTrackingCycle, selectDueTr
 import { buildNdrAction, classifyRto, returnExpense, reverseEligibility } from "../services/delhivery-returns.js";
 import { codReceivable, courierExpense, previewCodReconciliation, previewSettlementImport, settlementCsv } from "../services/delhivery-accounts.js";
 import { enqueueShipmentNotification, lifecyclePreview, notificationPreview } from "../services/delhivery-lifecycle.js";
+import {
+  describeNotificationEffectiveGates,
+  describeNotificationGateClosure,
+  enqueueVerifiedShipmentNotifications,
+} from "../services/delhivery-notification-integration.js";
+import { createNotificationOutboxRepository } from "../services/delhivery-notification-outbox.js";
+import { createShipmentNotificationAdapters } from "../services/delhivery-notification-adapters.js";
 import { checkoutEnabled, customerShippingOffer, describeCheckoutShippingReadiness, stateExpenseReport } from "../services/delhivery-shipping-policy.js";
 import { evaluateDispatchPreparation } from "../services/delhivery-dispatch-prep.js";
 import { buildReleaseCandidateReport, describeReleaseCandidateGates } from "../services/delhivery-release-candidate.js";
@@ -96,6 +103,7 @@ function describeFutureModuleStatuses(env = process.env) {
     { name: "Multiple orders single manifest", status: "implemented" },
     { name: "Pickup scheduling", status: pickupActive ? "active" : "implemented_gated" },
     { name: "Shipment tracking", status: DELHIVERY_TRACKING_EXECUTION_ENABLED === true ? "manual_ready" : "implemented_gated" },
+    { name: "Customer notifications", status: "implemented_gated" },
     { name: "NDR and RTO", status: "preview_only" },
     { name: "COD settlement", status: "preview_gated" },
   ];
@@ -177,6 +185,9 @@ function safeStatus(env = process.env) {
     cancellationRequestContractVerified: DELHIVERY_CANCELLATION_REQUEST_CONTRACT_VERIFIED === true,
     cancellationResponseContractVerified: DELHIVERY_CANCELLATION_RESPONSE_CONTRACT_VERIFIED === true,
     cancellationExecutionEnabled: DELHIVERY_CANCELLATION_EXECUTION_ENABLED === true,
+    notificationGates: describeNotificationEffectiveGates(env),
+    notificationGateClosure: describeNotificationGateClosure(),
+    notificationAdapterReadiness: createShipmentNotificationAdapters({ env }).describeReadiness(),
     documentedPinServiceabilitySeparated: true,
     // Legacy hard-closure only. A closed single-order gate with live still true yields
     // productionBookingPathOpen=false and productionBookingClosed=false simultaneously.
@@ -1612,6 +1623,27 @@ export async function postBookShipment(req, res) {
         { body: req.body || {}, admin: req.admin, env: process.env },
         bookingDeps
       );
+      // F76: notification enqueue remains gated off; failure never affects booking response.
+      if (result?.body?.ok === true && result?.body?.awbNumber && !String(result.body.awbNumber).startsWith("MOCK-")) {
+        try {
+          result.body.notificationEnqueue = await enqueueNotificationsAfterVerifiedBooking({
+            orderId: result.body.orderId,
+            shipmentId: result.body.shipmentId || result.body.id,
+            orderNumber: result.body.orderNumber,
+            customerName: result.body.customerName,
+            awb: result.body.awbNumber,
+            codDue: result.body.codDue,
+            verifiedLive: true,
+          }, { env: process.env, query: defaultQuery });
+        } catch (_error) {
+          result.body.notificationEnqueue = {
+            ok: false,
+            queued: false,
+            sent: false,
+            code: "NOTIFICATION_ENQUEUE_ISOLATED_FAILURE",
+          };
+        }
+      }
       return res.status(result.httpStatus).json(result.body);
     } finally {
       if (stagingConnection) stagingConnection.end();
@@ -2546,3 +2578,87 @@ export const exportDelhiveryAccounts = handlers.accountsCsv;
 export const previewDelhiveryLifecycle = handlers.lifecyclePreview;
 export const previewDelhiveryPolicy = handlers.policyPreview;
 export const reportDelhiveryExpenses = handlers.expenseReport;
+
+/**
+ * F76 — List shipment notification outbox rows (no credentials, no send).
+ */
+export async function listDelhiveryNotifications(req, res) {
+  try {
+    const repository = createNotificationOutboxRepository(defaultQuery);
+    const rows = await repository.list({
+      channel: req.query?.channel,
+      status: req.query?.status,
+      q: req.query?.q || req.query?.orderNumber,
+      limit: req.query?.limit,
+    });
+    res.json({
+      rows,
+      gates: describeNotificationEffectiveGates(process.env),
+      gateClosure: describeNotificationGateClosure(),
+      readiness: createShipmentNotificationAdapters({ env: process.env }).describeReadiness(),
+      providerAcceptanceNote: "Sent means the provider accepted the request. Delivery to the customer inbox/handset is not confirmed here.",
+      credentialsExposed: false,
+      providerRequest: false,
+      sent: false,
+    });
+  } catch (error) {
+    if (error?.code === "ER_NO_SUCH_TABLE") {
+      return res.status(503).json({
+        message: "Notification outbox storage is not installed.",
+        code: "NOTIFICATION_OUTBOX_MISSING",
+        providerRequest: false,
+      });
+    }
+    res.status(500).json({ message: "Unable to load notifications", providerRequest: false });
+  }
+}
+
+/**
+ * F76 — Authorized manual retry. Refuses quota-blocked rows. Never sends inline.
+ */
+export async function postRetryDelhiveryNotification(req, res) {
+  try {
+    if (!shippingAdministrator(req.admin)) {
+      return res.status(403).json({
+        message: "Shipping administrator access is required to retry notifications.",
+        code: "NOTIFICATION_RETRY_UNAUTHORIZED",
+        retried: false,
+        sent: false,
+      });
+    }
+    const repository = createNotificationOutboxRepository(defaultQuery);
+    const result = await repository.authorizeManualRetry(Number(req.params.id), {
+      adminAuthorized: true,
+      forceQuotaRetry: String(req.body?.forceQuotaRetry || "").toLowerCase() === "true",
+    });
+    const status = result.ok ? 200 : (result.code === "NOTIFICATION_NOT_FOUND" ? 404 : 409);
+    res.status(status).json({
+      ...result,
+      sent: false,
+      providerRequest: false,
+      reversesBooking: false,
+      changesOrder: false,
+    });
+  } catch (error) {
+    if (error?.code === "ER_NO_SUCH_TABLE") {
+      return res.status(503).json({
+        message: "Notification outbox storage is not installed.",
+        code: "NOTIFICATION_OUTBOX_MISSING",
+        retried: false,
+        sent: false,
+      });
+    }
+    res.status(500).json({ message: "Unable to retry notification", retried: false, sent: false });
+  }
+}
+
+/** Dry helper for tests: booking success enqueue stays gated off. */
+export async function enqueueNotificationsAfterVerifiedBooking(input = {}, deps = {}) {
+  return enqueueVerifiedShipmentNotifications({
+    bookingSucceeded: true,
+    lifecycleEvent: "shipment_booked",
+    verifiedLive: true,
+    mock: false,
+    ...input,
+  }, deps);
+}

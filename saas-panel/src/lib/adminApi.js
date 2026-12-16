@@ -1295,6 +1295,23 @@ export async function previewDelhiveryLifecycle(payload) {
   return apiRequest("/admin/delhivery/lifecycle/preview", { method: "POST", body: JSON.stringify(payload) });
 }
 
+export async function listDelhiveryNotifications(filters = {}) {
+  const params = new URLSearchParams();
+  if (filters.channel) params.set("channel", filters.channel);
+  if (filters.status) params.set("status", filters.status);
+  if (filters.q) params.set("q", filters.q);
+  if (filters.limit) params.set("limit", String(filters.limit));
+  const query = params.toString();
+  return apiRequest(`/admin/delhivery/notifications${query ? `?${query}` : ""}`);
+}
+
+export async function retryDelhiveryNotification(id, payload = {}) {
+  return apiRequest(`/admin/delhivery/notifications/${id}/retry`, {
+    method: "POST",
+    body: JSON.stringify(payload || {}),
+  });
+}
+
 export async function previewDelhiveryAccounts(payload) {
   return apiRequest("/admin/delhivery/accounts/preview", { method: "POST", body: JSON.stringify(payload) });
 }
