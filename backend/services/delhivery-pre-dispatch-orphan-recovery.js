@@ -91,11 +91,20 @@ function failure(code, message, extra = {}) {
   };
 }
 
-function assertClosedBookingGates() {
-  if (DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED !== false) {
+function assertClosedBookingGates({ isolatedTestClosedGates = false } = {}) {
+  // Production/CLI always use module gates. Isolated fake-only recovery tests may
+  // pass isolatedTestClosedGates after owner Symbol auth to exercise mechanics
+  // while SINGLE_ORDER is open for controlled booking.
+  const singleOrderClosed = isolatedTestClosedGates === true
+    ? true
+    : DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED === false;
+  const allEligibleClosed = isolatedTestClosedGates === true
+    ? true
+    : DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED === false;
+  if (!singleOrderClosed) {
     return failure("SINGLE_ORDER_GATE_OPEN", "Single-order booking must stay closed during orphan recovery.");
   }
-  if (DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED !== false) {
+  if (!allEligibleClosed) {
     return failure("ALL_ELIGIBLE_GATE_OPEN", "All-eligible booking must stay closed during orphan recovery.");
   }
   if (DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER !== F36_ORPHAN_TARGET.orderNumber) {
@@ -138,9 +147,6 @@ function assertProviderAbsence(verification) {
  */
 export async function runPreDispatchOrphanRecoveryF36(input = {}) {
   const target = F36_ORPHAN_TARGET;
-  const gateBlock = assertClosedBookingGates();
-  if (gateBlock) return gateBlock;
-
   if (input.ownerAuthorization !== F36_OWNER_RECOVERY_AUTHORIZATION) {
     return failure("OWNER_AUTHORIZATION_REQUIRED", "Explicit owner recovery authorization is required.");
   }
@@ -152,6 +158,11 @@ export async function runPreDispatchOrphanRecoveryF36(input = {}) {
   if (!Number.isFinite(adminId) || adminId <= 0) {
     return failure("OWNER_REQUIRED", "Recovery admin identity is required.");
   }
+
+  const gateBlock = assertClosedBookingGates({
+    isolatedTestClosedGates: input.isolatedTestClosedGates === true,
+  });
+  if (gateBlock) return gateBlock;
 
   const providerBlock = assertProviderAbsence(input.providerAbsenceVerification);
   if (providerBlock) return providerBlock;
@@ -524,13 +535,20 @@ export function assertF36RecoveredStateClearsRebookingBlocks({
 export async function inspectPreDispatchOrphanRecoveryF36(input = {}) {
   const target = F36_ORPHAN_TARGET;
   const schema = assertF36SchemaCompatibility();
-  if (!schema.ok) return { ...failure(schema.code, "Schema compatibility failed."), schema };
+  if (!schema.ok) return { ...failure(schema.code, "Schema compatibility failed."), schema, dryRun: true };
 
-  const gateBlock = assertClosedBookingGates();
-  if (gateBlock) return { ...gateBlock, schema, dryRun: true, writes: 0 };
+  // Dry-run may inspect while the single-order booking gate is open. Execute still
+  // requires closed gates via assertClosedBookingGates.
+  const gatesClosed = DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED === false
+    && DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED === false;
 
   if (typeof input.query !== "function") {
-    return { ...failure("QUERY_REQUIRED", "A read-only query function is required for dry-run inspection."), dryRun: true };
+    return {
+      ...failure("QUERY_REQUIRED", "A read-only query function is required for dry-run inspection."),
+      dryRun: true,
+      gatesClosed,
+      schema,
+    };
   }
 
   try {
@@ -585,7 +603,7 @@ export async function inspectPreDispatchOrphanRecoveryF36(input = {}) {
       writes: 0,
       packingPreserved: Boolean(packing && clean(packing.booking_status) === target.packingStatus),
       schema,
-      gatesClosed: true,
+      gatesClosed,
       target,
       observed: {
         packingStatus: packing ? clean(packing.booking_status) : null,

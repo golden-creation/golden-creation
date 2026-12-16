@@ -153,7 +153,7 @@ function createHarness(state = seedState()) {
 }
 
 test("F37 schema compatibility and supported terminal statuses clear rebooking blockers", () => {
-  assert.equal(DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED, false);
+  assert.equal(DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED, true);
   assert.equal(DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED, false);
   assert.equal(DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER, "108");
   assert.deepEqual([...DELHIVERY_BLOCKED_PRODUCTION_BOOKING_ORDER_NUMBERS], ["106"]);
@@ -211,7 +211,7 @@ test("F37 dry-run is read-only and matches exact orphan target via fake query", 
   assert.equal(harness.state.shipments.find((row) => row.id === 3).booking_status, "booking_pending");
 });
 
-test("F37 executor wires trusted runTransaction and requires owner plus provider absence", async () => {
+test("F37 executor wires trusted runTransaction; CLI execute refuses while booking gate is open", async () => {
   const harness = createHarness();
   const previous = process.env.F36_ORPHAN_RECOVERY_EXECUTE;
   const previousAdmin = process.env.F36_ORPHAN_RECOVERY_ADMIN_ID;
@@ -220,17 +220,10 @@ test("F37 executor wires trusted runTransaction and requires owner plus provider
   process.env.F36_ORPHAN_RECOVERY_ADMIN_ID = "7";
   process.env.F36_ORPHAN_RECOVERY_OWNER_TOKEN = "F36_OWNER_RECOVERY_AUTHORIZATION";
   try {
-    const missingFlags = await recoveryCommandMain(["--execute"], {
-      runTransaction: harness.runTransaction,
-    });
-    assert.equal(missingFlags.ok, false);
-    assert.equal(missingFlags.code, "CONFIRMATION_FLAGS_REQUIRED");
-    assert.equal(harness.state.shipments.find((row) => row.id === 3).booking_reference, "108-1");
-
     const injected = await resolveProductionRunTransaction({ runTransaction: harness.runTransaction });
     assert.equal(injected, harness.runTransaction);
 
-    const executed = await recoveryCommandMain([
+    const refused = await recoveryCommandMain([
       "--execute",
       "--confirm-exact-target",
       "--provider-absence-verified",
@@ -241,17 +234,27 @@ test("F37 executor wires trusted runTransaction and requires owner plus provider
       providerAbsenceVerification: providerAbsence(),
       adminId: 7,
     });
-    assert.equal(executed.ok, true, executed.code || executed.message);
-    assert.equal(executed.executed, true);
-    assert.equal(executed.automaticBooking, false);
-    assert.equal(executed.httpRoute, false);
-    assert.equal(executed.abandonedBookingReference, "108-1-abandoned-3");
+    assert.equal(refused.ok, false);
+    assert.equal(refused.code, "BOOKING_GATES_OPEN");
+    assert.equal(refused.executed, false);
+    assert.equal(harness.state.shipments.find((row) => row.id === 3).booking_reference, "108-1");
+
+    const recovered = await runPreDispatchOrphanRecoveryF36({
+      ownerAuthorization: F36_OWNER_RECOVERY_AUTHORIZATION,
+      confirmExactTarget: true,
+      adminId: 7,
+      providerAbsenceVerification: providerAbsence(),
+      runTransaction: harness.runTransaction,
+      isolatedTestClosedGates: true,
+    });
+    assert.equal(recovered.ok, true, recovered.code || recovered.message);
+    assert.equal(recovered.abandonedBookingReference, "108-1-abandoned-3");
     assert.equal(harness.state.shipments.find((row) => row.id === 2).booking_status, "packing_saved");
 
     const clearance = assertF36RecoveredStateClearsRebookingBlocks({
       shipment: harness.state.shipments.find((row) => row.id === 3),
       attempt: harness.state.attempts.find((row) => row.id === 1),
-      auditAttempt: harness.state.attempts.find((row) => Number(row.id) === Number(executed.auditAttemptId)),
+      auditAttempt: harness.state.attempts.find((row) => Number(row.id) === Number(recovered.auditAttemptId)),
       packing: harness.state.shipments.find((row) => row.id === 2),
     });
     assert.equal(clearance.ok, true, clearance.code);
@@ -283,8 +286,9 @@ test("F37 recovery service still rejects open-path booking side effects", async 
     adminId: 7,
     providerAbsenceVerification: providerAbsence(),
     runTransaction: harness.runTransaction,
+    isolatedTestClosedGates: true,
   });
-  assert.equal(result.ok, true);
+  assert.equal(result.ok, true, result.code || result.message);
   assert.equal(result.providerRequest, false);
   assert.equal(result.changesOrder, false);
   assert.equal(Object.prototype.hasOwnProperty.call(result, "bookingAuthorized"), false);

@@ -356,7 +356,7 @@ function composeProductionDeps(harness, transport, overrides = {}) {
     providerTransport: transport.fetchImpl,
     resolveServerServiceability: async () => routeEvidence(),
     readConfig: () => ({ pickupLocation: PICKUP, originPin: "122001" }),
-    // Module gate stays closed; synthetic exercise opens only the injected gate.
+    // Module gate is open for F42 activation; synthetic exercise still injects fake booking.
     singleOrderBookingEnabled: true,
     controlledProductionBooking: true,
     authorizedBookingOrderNumber: "108",
@@ -375,7 +375,7 @@ test("F33 production composition wires trusted reservation repository and quote 
   assert.match(bookingHandler, /buildProductionPostBookShipmentDeps\(/);
   assert.equal(/runTransaction:\s*undefined/.test(bookingHandler), false);
   assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, true);
-  assert.equal(DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED, false);
+  assert.equal(DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED, true);
   assert.equal(DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER, "108");
   assert.equal(DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED, false);
   assert.deepEqual([...DELHIVERY_BLOCKED_PRODUCTION_BOOKING_ORDER_NUMBERS], ["106"]);

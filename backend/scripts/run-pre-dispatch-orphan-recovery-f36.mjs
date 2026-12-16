@@ -126,18 +126,6 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     || hasFlag(argv, "--dry-run")
     || argv.length === 0;
 
-  if (!gates.closed) {
-    return {
-      ok: false,
-      code: "BOOKING_GATES_OPEN",
-      message: "Recovery requires closed single-order and all-eligible booking gates.",
-      dryRun: !executeRequested,
-      executed: false,
-      gates,
-      schema,
-    };
-  }
-
   if (!schema.ok) {
     return {
       ok: false,
@@ -183,6 +171,18 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
         abandonedBookingReference: F36_ORPHAN_TARGET.abandonedBookingReference,
         packingShipmentId: F36_ORPHAN_TARGET.packingShipmentId,
       },
+    };
+  }
+
+  if (!gates.closed) {
+    return {
+      ok: false,
+      code: "BOOKING_GATES_OPEN",
+      message: "Recovery execute requires closed single-order and all-eligible booking gates.",
+      dryRun: false,
+      executed: false,
+      gates,
+      schema,
     };
   }
 

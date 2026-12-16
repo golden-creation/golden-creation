@@ -1,5 +1,11 @@
 # Changelog
 
+## [Corrected locally] STEP 29-F42 controlled live booking activation candidate
+
+Local only on 16 December 2026 until commit/push of this activation packaging step. No production database connection, SQL execution, recovery execution, provider API call, deployment, or real booking was performed in Cursor.
+
+Opens `DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED=true` for authorized Order 108 only. Preserves `AUTHORIZED=108`, `ALL_ELIGIBLE=false`, `BLOCKED=["106"]`, and F33–F37 production composition (transaction repository, fresh quote transport, dispatch grant, AWB persistence/reconciliation). Pickup, automatic booking, tracking scheduler, notifications, accounts posting, and checkout activation remain disabled. Fake-only F42 regression confirms recovered historical rows (shipment 3 `failed`/`108-1-abandoned-3`, attempt 1 `failed`, audit `not_sent`, packing 2 intact, keys NULL) do not block a fresh `108-1` reservation. Recovery CLI execute still refuses while the booking gate is open; fake recovery tests use `isolatedTestClosedGates` only. Focused activation + F33 composition tests run in this step.
+
 ## [Corrected locally] STEP 29-F37 finalize recovery executor and commit package
 
 Local only on 16 December 2026 until commit/push of this packaging step. No production database connection, SQL execution, recovery execution, provider API call, deployment, or booking was performed in Cursor.
