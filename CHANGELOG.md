@@ -1,5 +1,11 @@
 # Changelog
 
+## [Corrected locally] STEP 29-F71-B align B2/B75 fixtures with all-eligible activation
+
+Local only on 16 December 2026. Not committed, pushed, or deployed. No provider call, production DB write, or live booking.
+
+Root cause of 9 deploy failures: F69 opened source `ALL_ELIGIBLE=true`, so legacy B2 fixtures that injected only `singleOrderBookingEnabled` inherited the activated default and advanced past authorization into eligibility/serviceability (`ORDER_ITEMS_MISSING`, `SERVICEABILITY_MOCK_FORBIDDEN`, `SYNTHETIC_ORDER_REJECTED`). Fix: `mockDeps` defaults `allEligibleOrdersBookingEnabled=false`; single-order unauthorized fixtures set trusted gate config explicitly; `liveDeps` opts into all-eligible for injected live paths; `stagingDeps` forces all-eligible/single closed so staging cannot inherit production permission; B75 expects eligible-order workflow while preserving Packaging Master independence and Order 106 block. No production security regression.
+
 ## [Released to branch] STEP 29-F70 / F69 all-eligible orders manual booking activation
 
 16 December 2026. Commit/push of F69 activation to `release/delhivery-packaging-admin-b46` only. No production deployment, provider call, production DB write, pickup retry, claim release, or live shipment booking from Cursor.

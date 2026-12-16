@@ -3,6 +3,7 @@ import fs from "node:fs";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
+  DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED,
   DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER,
   DELHIVERY_LIVE_BOOKING_ENABLED,
   DELHIVERY_PRODUCTION_PILOT_ENABLED,
@@ -45,6 +46,9 @@ function scan(status, statusType, scannedAt) {
 const booked = { id: 5, orderId: 4, bookingStatus: "booked", awbNumber: "LIVEAWB1" };
 
 test("B75 admin workflow stays closed and independent of Packaging Master", () => {
+  assert.equal(DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED, true);
+  assert.equal(DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED, false);
+
   const closed = describeAdminShipmentWorkflow({ routeVerified: true, authorizesShipment: true, bookingAuthorized: true });
   assert.deepEqual(closed.steps.map((step) => step.id), [
     "order_received",
@@ -82,21 +86,42 @@ test("B75 admin workflow stays closed and independent of Packaging Master", () =
   assert.equal(prepared.steps.find((step) => step.id === "packing_saved").available, true);
   assert.match(prepared.steps.find((step) => step.id === "packing_saved").reason, /Packaging Master assignment is not required/);
   assert.equal(prepared.steps.find((step) => step.id === "mode_selected").available, true);
+  // Without an order number, all-eligible booking stays unavailable.
   assert.equal(prepared.steps.find((step) => step.id === "booking").available, false);
-  assert.match(prepared.steps.find((step) => step.id === "booking").reason, /Controlled production booking is closed|limited to order 108/);
+  assert.match(
+    prepared.steps.find((step) => step.id === "booking").reason,
+    /eligible genuine customer order|Controlled production booking is closed|limited to order 108/,
+  );
   assert.equal(prepared.steps.find((step) => step.id === "awb_persisted").available, true);
   assert.equal(prepared.steps.find((step) => step.id === "dispatch_preparation").available, true);
   assert.match(prepared.steps.find((step) => step.id === "dispatch_preparation").reason, /does not submit the shipment/);
   assert.equal(prepared.steps.find((step) => step.id === "official_label").available, true);
   assert.deepEqual(prepared.steps.find((step) => step.id === "official_label").sizes, ["4R", "A4"]);
   assert.equal(prepared.steps.find((step) => step.id === "tracking").available, true);
-  const otherOrder = describeAdminShipmentWorkflow({
+
+  const eligibleOrder = describeAdminShipmentWorkflow({
     orderReceived: true,
     packingSaved: true,
     shippingMode: "surface",
     orderNumber: "107",
   });
-  assert.equal(otherOrder.steps.find((step) => step.id === "booking").available, false);
+  assert.equal(eligibleOrder.allEligibleOrdersBookingEnabled, true);
+  assert.equal(eligibleOrder.steps.find((step) => step.id === "booking").available, true);
+
+  const singleOrderOnlyClosed = describeAdminShipmentWorkflow({
+    orderReceived: true,
+    packingSaved: true,
+    shippingMode: "surface",
+    orderNumber: "107",
+    allEligibleOrdersBookingEnabled: false,
+    singleOrderBookingEnabled: false,
+  });
+  assert.equal(singleOrderOnlyClosed.steps.find((step) => step.id === "booking").available, false);
+  assert.match(
+    singleOrderOnlyClosed.steps.find((step) => step.id === "booking").reason,
+    /Controlled production booking is closed|limited to order 108/,
+  );
+
   const authorized = describeAdminShipmentWorkflow({
     orderReceived: true,
     packingSaved: true,
