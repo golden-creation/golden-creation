@@ -308,9 +308,9 @@ async function runBooking(options = {}) {
   return { result, providerPosts, quoteCalls, reserveCalls };
 }
 
-test("B107-F-B single-order gate open for 108 only; all-eligible stays disabled", async () => {
+test("B107-F-B both production booking gates stay disabled by default", async () => {
   assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, true);
-  assert.equal(DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED, true);
+  assert.equal(DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED, false);
   assert.equal(DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER, "108");
   assert.equal(DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED, false);
   assert.deepEqual([...DELHIVERY_BLOCKED_PRODUCTION_BOOKING_ORDER_NUMBERS], ["106"]);
@@ -322,13 +322,13 @@ test("B107-F-B single-order gate open for 108 only; all-eligible stays disabled"
   assert.equal(DELHIVERY_TRACKING_EXECUTION_ENABLED, true);
   assert.equal(checkoutEnabled({}), false);
 
-  // Order 107 is not the authorized single order; body cannot open all-eligible or retarget authorization.
+  // Order 107 is rejected when both gates are disabled, even if request body tries to activate them.
   const blocked = await runBooking({
     order: customerOrder({ id: 702, order_number: "107" }),
     body: { allEligibleOrdersEnabled: true, allEligibleOrdersBookingEnabled: true, authorizedOrderNumber: "107", clearBookingBlock: true },
   });
   assert.equal(blocked.result.httpStatus, 403);
-  assert.equal(blocked.result.body.code, "ORDER_NOT_AUTHORIZED");
+  assert.equal(blocked.result.body.code, "SINGLE_ORDER_BOOKING_DISABLED");
   assert.equal(blocked.result.body.providerRequest, false);
   assert.equal(blocked.providerPosts.length, 0);
   assert.equal(blocked.quoteCalls.length, 0);
@@ -702,14 +702,14 @@ test("B107 admin status, workflow, and UI pages stay consistent with backend gat
   handlers.status({}, res);
   assert.equal(res.statusCode, 200);
   assert.equal(res.body.bookingExecutionEnabled, true);
-  assert.equal(res.body.singleOrderBookingEnabled, true);
+  assert.equal(res.body.singleOrderBookingEnabled, false);
   assert.equal(res.body.allEligibleOrdersBookingEnabled, false);
-  assert.equal(res.body.productionBookingPathOpen, true);
+  assert.equal(res.body.productionBookingPathOpen, false);
   assert.equal(res.body.authorizedBookingOrderNumber, "108");
   assert.deepEqual(res.body.blockedBookingOrderNumbers, ["106"]);
   assert.equal(res.body.cancellationExecutionEnabled, false);
   const byName = Object.fromEntries((res.body.futureModules || []).map((m) => [m.name, m.status]));
-  assert.equal(byName["AWB and shipment booking"], "active");
+  assert.equal(byName["AWB and shipment booking"], "implemented_gated");
   assert.equal(byName["Shipping labels"], "active");
   assert.equal(byName["Multiple orders single manifest"], "implemented");
   assert.equal(byName["Pickup scheduling"], "implemented_gated");
@@ -719,9 +719,8 @@ test("B107 admin status, workflow, and UI pages stay consistent with backend gat
 
   const workflowDisabled = describeAdminShipmentWorkflow({ orderNumber: "107", orderReceived: true, packingSaved: true, shippingMode: "surface" });
   assert.equal(workflowDisabled.allEligibleOrdersBookingEnabled, false);
-  assert.equal(workflowDisabled.singleOrderBookingEnabled, true);
+  assert.equal(workflowDisabled.singleOrderBookingEnabled, false);
   assert.equal(workflowDisabled.steps.find((s) => s.id === "booking").available, false);
-  assert.match(workflowDisabled.steps.find((s) => s.id === "booking").reason, /limited to order 108/);
 
   const workflowBlocked = describeAdminShipmentWorkflow({
     orderNumber: "106",

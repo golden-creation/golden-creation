@@ -1502,6 +1502,15 @@ export async function postBookShipment(req, res) {
       allEligibleOrdersBookingEnabled: DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED === true,
       authorizedBookingOrderNumber: DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER,
       providerEnv: process.env,
+      // Fresh pre-reservation quote requires the same server-owned production transport
+      // used for live serviceability and dispatch. Missing this yields QUOTE_TRANSPORT_REQUIRED.
+      providerTransport: (() => {
+        try {
+          return createServerOwnedProductionFetch(process.env);
+        } catch {
+          return undefined;
+        }
+      })(),
       stagingBookingRequest: DELHIVERY_STAGING_BOOKING_ENABLED === true,
       allowInjectedStagingDispatch: false,
       dispatchStagingBooking: dispatchPreparedStagingBooking,

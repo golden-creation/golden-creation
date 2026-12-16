@@ -2203,7 +2203,15 @@ export async function runAdminDelhiveryBooking(request = {}, deps = {}) {
       heightCm: packing?.height_cm,
       divisor: quoteDivisor.ok ? quoteDivisor.divisor : null,
     });
-    const quoteFetch = deps.providerTransport;
+    // Mirror dispatch: when controlled live omits an injected transport, use server-owned production fetch.
+    let quoteFetch = deps.providerTransport;
+    if (typeof quoteFetch !== "function" || quoteFetch === globalThis.fetch) {
+      try {
+        quoteFetch = createServerOwnedProductionFetch(quoteEnv);
+      } catch {
+        quoteFetch = undefined;
+      }
+    }
     if (!quoteDivisor.ok || !quoteWeight.ok || typeof quoteFetch !== "function" || quoteFetch === globalThis.fetch) {
       return {
         httpStatus: 422,
