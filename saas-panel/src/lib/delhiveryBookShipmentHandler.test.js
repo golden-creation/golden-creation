@@ -52,7 +52,6 @@ function eligibleUiInput(extra = {}) {
     previewOrderAuthorized: true,
     pending: false,
     authorization,
-    preview,
     selectedOrderNumber: "108",
     shippingMode: "surface",
     hasSavedPacking: true,
