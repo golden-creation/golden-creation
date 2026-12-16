@@ -163,9 +163,9 @@ test("F55 safety gates keep booking and post-pickup modules closed", () => {
   assert.deepEqual([...DELHIVERY_BLOCKED_PRODUCTION_BOOKING_ORDER_NUMBERS], ["106"]);
   // F66 keeps controlled pickup source gate closed after the failed live attempt.
   assert.equal(DELHIVERY_PICKUP_EXECUTION_ENABLED, false);
-  assert.equal(DELHIVERY_TRACKING_PERSIST_ENABLED, false);
-  assert.equal(DELHIVERY_ORDER_STATUS_SYNC_ENABLED, false);
-  assert.equal(DELHIVERY_TRACKING_SCHEDULER_ENABLED, false);
+  assert.equal(DELHIVERY_TRACKING_PERSIST_ENABLED, true);
+  assert.equal(DELHIVERY_ORDER_STATUS_SYNC_ENABLED, true);
+  assert.equal(DELHIVERY_TRACKING_SCHEDULER_ENABLED, true);
   assert.equal(DELHIVERY_NOTIFICATION_DISPATCH_ENABLED, false);
   assert.equal(DELHIVERY_ACCOUNTS_POSTING_ENABLED, false);
   assert.equal(DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED, false);

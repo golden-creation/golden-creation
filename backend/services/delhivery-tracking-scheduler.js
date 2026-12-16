@@ -5,12 +5,14 @@
  */
 
 import {
-  DELHIVERY_ORDER_STATUS_SYNC_ENABLED,
-  DELHIVERY_TRACKING_PERSIST_ENABLED,
-  DELHIVERY_TRACKING_SCHEDULER_ENABLED,
+  DELHIVERY_TRACKING_DEFAULT_INTERVAL_MS,
   ISOLATED_FAKE_LIFECYCLE,
   applyLifecycleStatusChange,
+  isOrderStatusSyncEnabled,
+  isTrackingPersistEnabled,
+  isTrackingSchedulerEnabled,
   lifecyclePreview,
+  readTrackingIntervalMs,
 } from "./delhivery-lifecycle.js";
 import {
   applyTrackingEvents,
@@ -23,32 +25,33 @@ import {
 /** Explicit fake-only marker. Request bodies cannot contain this symbol. */
 export const ISOLATED_FAKE_TRACKING = Symbol("isolated-fake-delhivery-tracking");
 
-const DEFAULT_INTERVAL_MS = 5 * 60 * 1000;
-
-function flagOn(value) {
-  return ["1", "true", "yes", "on"].includes(String(value ?? "").trim().toLowerCase());
-}
+const DEFAULT_INTERVAL_MS = DELHIVERY_TRACKING_DEFAULT_INTERVAL_MS;
 
 function schedulerAuthorized(options = {}) {
   if (options.isolatedFakeTracking === ISOLATED_FAKE_TRACKING) return true;
-  return DELHIVERY_TRACKING_SCHEDULER_ENABLED === true
-    && flagOn(options.env?.DELHIVERY_TRACKING_ENABLED);
+  return isTrackingSchedulerEnabled(options.env || {});
 }
 
 /**
  * Maps a provider status type into a lifecycle event name for order sync preview/apply.
  */
+/**
+ * Maps provider scan/status text into lifecycle event names.
+ * Order sync only applies events that map to existing order_status values
+ * (Dispatched / In Transit / Delivered). NDR/RTO/Cancelled stay recorded in
+ * tracking events without inventing incompatible order statuses.
+ */
 export function mapProviderStatusToLifecycleEvent(statusType = "", rawStatus = "") {
   const type = String(statusType || "").trim().toUpperCase();
   const raw = String(rawStatus || "").trim().toLowerCase();
   if (type === "DL" || raw.includes("delivered")) return "delivered";
-  if (type === "RT" || type === "RTO") return "rto_initiated";
+  if (type === "RT" || type === "RTO" || raw.includes("rto") || raw.includes("return to origin")) return "rto_initiated";
+  if (raw.includes("ndr") || raw.includes("failed delivery") || raw.includes("undelivered")) return "failed_delivery";
+  if (raw.includes("cancel")) return "";
   if (raw.includes("out for delivery") || raw.includes("out_for_delivery")) return "out_for_delivery";
-  if (raw.includes("picked") || raw.includes("dispatched") || type === "UD") {
-    if (raw.includes("manifest") || raw.includes("pending")) return "pickup_confirmed";
-    return "in_transit";
-  }
-  if (type === "PP") return "pickup_confirmed";
+  if (raw.includes("manifest") || (type === "PP" && raw.includes("pending"))) return "shipment_booked";
+  if (raw.includes("picked") || raw.includes("dispatched") || type === "PP") return "pickup_confirmed";
+  if (type === "UD" || raw.includes("transit") || raw.includes("in transit")) return "in_transit";
   return "";
 }
 
@@ -69,16 +72,21 @@ export async function executeGuardedTrackingCycle(options = {}) {
   }
 
   const env = options.env || {};
+  // Prefer explicit due (production loadDueRows already selects). Only re-filter raw shipment rows.
   const due = Array.isArray(options.due)
     ? options.due
-    : selectDueTrackingShipments(options.rows || [], { nowMs: options.nowMs || Date.now() });
+    : selectDueTrackingShipments(options.rows || [], {
+      nowMs: options.nowMs || Date.now(),
+      maxAgeMs: options.maxAgeMs,
+    });
 
   const injectedOnly = Array.isArray(options.injectedTrackingBodies)
     && options.injectedTrackingBodies.length > 0
     && options.isolatedFakeTracking === ISOLATED_FAKE_TRACKING;
 
-  let cycle = { ran: true, tracked: 0, reason: "" };
+  let cycle = { ran: true, tracked: 0, reason: "", rows: [] };
   if (!injectedOnly) {
+    // Durable DB lock lives inside runTrackingCycle (delhivery_scheduler_lock).
     cycle = await runTrackingCycle({
       env: { ...env, DELHIVERY_TRACKING_ENABLED: "true", DELHIVERY_TRACKING_TEST: "1" },
       now: options.nowMs || Date.now(),
@@ -100,19 +108,17 @@ export async function executeGuardedTrackingCycle(options = {}) {
   let trackedRows = [];
   if (injectedOnly) {
     trackedRows = options.injectedTrackingBodies.flatMap((body) => parseTrackingResponse(body));
-  } else if (typeof options.fetchImpl === "function" && due.length) {
-    trackedRows = await trackWaybills(due.map((item) => item.awb || item), {
-      env,
-      fetchImpl: options.fetchImpl,
-    });
+  } else if (Array.isArray(cycle.rows)) {
+    // Use rows from the locked poll — do not issue a second provider request.
+    trackedRows = cycle.rows;
   }
 
   const persistEnabled = options.isolatedFakeTracking === ISOLATED_FAKE_TRACKING
     ? options.persistEnabled !== false
-    : DELHIVERY_TRACKING_PERSIST_ENABLED === true;
+    : isTrackingPersistEnabled(env);
   const syncEnabled = options.isolatedFakeTracking === ISOLATED_FAKE_TRACKING
     ? options.syncEnabled === true
-    : DELHIVERY_ORDER_STATUS_SYNC_ENABLED === true;
+    : isOrderStatusSyncEnabled(env);
 
   let persisted = false;
   const orderUpdates = [];
@@ -174,6 +180,7 @@ export async function executeGuardedTrackingCycle(options = {}) {
 }
 
 let activeTimer = null;
+let tickInFlight = false;
 
 export function startDelhiveryTrackingScheduler(options = {}) {
   if (activeTimer) {
@@ -186,18 +193,26 @@ export function startDelhiveryTrackingScheduler(options = {}) {
     return { started: false, reason: "query_required", providerRequest: false };
   }
 
-  const intervalMs = Math.max(30_000, Number(options.intervalMs) || DEFAULT_INTERVAL_MS);
+  const intervalMs = Math.max(
+    30_000,
+    Number(options.intervalMs) || readTrackingIntervalMs(options.env || {}) || DEFAULT_INTERVAL_MS,
+  );
   const tick = async () => {
+    if (tickInFlight) return;
+    tickInFlight = true;
     try {
-      const rows = typeof options.loadDueRows === "function"
+      const dueRows = typeof options.loadDueRows === "function"
         ? await options.loadDueRows()
         : [];
+      // Pass as `due` so pre-selected repository rows are not re-filtered away.
       await executeGuardedTrackingCycle({
         ...options,
-        rows,
+        due: Array.isArray(dueRows) ? dueRows : [],
       });
     } catch (error) {
       if (typeof options.onError === "function") options.onError(error);
+    } finally {
+      tickInFlight = false;
     }
   };
 
@@ -219,6 +234,7 @@ export function stopDelhiveryTrackingScheduler() {
   if (!activeTimer) return { stopped: false, reason: "not_running" };
   clearInterval(activeTimer);
   activeTimer = null;
+  tickInFlight = false;
   return { stopped: true, reason: "" };
 }
 

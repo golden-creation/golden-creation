@@ -107,10 +107,10 @@ test("B108 dispatch prep and local pickup stay provider-safe", async () => {
   assert.equal(created.providerRequest, false);
 });
 
-test("B109 tracking selection, delivered preview, and sync gates stay closed", async () => {
-  assert.equal(DELHIVERY_TRACKING_PERSIST_ENABLED, false);
-  assert.equal(DELHIVERY_ORDER_STATUS_SYNC_ENABLED, false);
-  assert.equal(DELHIVERY_TRACKING_SCHEDULER_ENABLED, false);
+test("B109 tracking selection, delivered preview, and sync gates are active with kill-switch close", async () => {
+  assert.equal(DELHIVERY_TRACKING_PERSIST_ENABLED, true);
+  assert.equal(DELHIVERY_ORDER_STATUS_SYNC_ENABLED, true);
+  assert.equal(DELHIVERY_TRACKING_SCHEDULER_ENABLED, true);
   assert.equal(shouldPoll("DL"), false);
   assert.equal(shouldPoll("UD"), true);
 
@@ -130,19 +130,27 @@ test("B109 tracking selection, delivered preview, and sync gates stay closed", a
   });
   assert.equal(delivered.proposedStatus, "Delivered");
   assert.equal(delivered.applied, false);
-  assert.equal(delivered.syncEnabled, false);
+  assert.equal(delivered.syncEnabled, true);
 
   const apply = await applyLifecycleStatusChange(delivered, {
+    updateOrderStatus: async () => ({ ok: true }),
+  });
+  assert.equal(apply.applied, true);
+  assert.equal(apply.changesOrder, true);
+
+  const closed = await applyLifecycleStatusChange(delivered, {
+    env: { DELHIVERY_TRACKING_AUTOMATION_GATE_CLOSED: "true" },
     updateOrderStatus: () => {
-      throw new Error("must not update orders");
+      throw new Error("must not update orders when kill-switch closed");
     },
   });
-  assert.equal(apply.code, "ORDER_STATUS_SYNC_DISABLED");
-  assert.equal(apply.changesOrder, false);
+  assert.equal(closed.code, "ORDER_STATUS_SYNC_DISABLED");
+  assert.equal(closed.changesOrder, false);
 
   const persist = await persistInjectedTrackingUpdate({ injected: true, body: { ShipmentData: [] } }, {
+    env: { DELHIVERY_TRACKING_AUTOMATION_GATE_CLOSED: "true" },
     applyParsedTracking: () => {
-      throw new Error("must not persist");
+      throw new Error("must not persist when kill-switch closed");
     },
   });
   assert.equal(persist.code, "TRACKING_PERSIST_DISABLED");
@@ -293,8 +301,13 @@ test("B107–B112 release candidate: all-eligible manual booking open; other exe
   assert.equal(gates.productionBookingPathOpen, true);
   assert.equal(gates.bookingGateClosed, false);
   assert.equal(gates.pickupExecutionEnabled, false);
+  assert.equal(gates.sourceTrackingPersistEnabled, true);
+  assert.equal(gates.sourceTrackingSchedulerEnabled, true);
+  assert.equal(gates.sourceOrderStatusSyncEnabled, true);
+  assert.equal(gates.trackingPersistEnabled, true);
+  assert.equal(gates.orderStatusSyncEnabled, true);
+  // Scheduler stays disarmed until production sets DELHIVERY_TRACKING_ENABLED=true.
   assert.equal(gates.trackingSchedulerEnabled, false);
-  assert.equal(gates.orderStatusSyncEnabled, false);
   assert.equal(gates.notificationDispatchEnabled, false);
   assert.equal(gates.checkoutShippingEnabled, false);
   assert.equal(gates.automaticBooking, false);
@@ -307,7 +320,8 @@ test("B107–B112 release candidate: all-eligible manual booking open; other exe
   assert.equal(report.milestones.b107.productionBookingPathOpen, true);
   assert.equal(report.milestones.b107.gatedExecution, "active_manual");
   assert.equal(report.milestones.b108.pickupExecutionEnabled, false);
-  assert.equal(report.milestones.b109.orderStatusSyncEnabled, false);
+  assert.equal(report.milestones.b109.orderStatusSyncEnabled, true);
+  assert.equal(report.milestones.b109.gatedExecution, "source_enabled_runtime_disarmed");
   assert.equal(report.milestones.b110.notificationDispatchEnabled, false);
   assert.equal(report.milestones.b111.accountsPostingEnabled, false);
   assert.equal(report.milestones.b112.checkoutShippingEnabled, false);

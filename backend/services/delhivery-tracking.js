@@ -177,17 +177,17 @@ export async function runTrackingCycle({ env = process.env, now = Date.now(), fe
   const config = readDelhiveryConfig(env);
   const enabled = ["1", "true", "yes", "on"].includes(clean(env.DELHIVERY_TRACKING_ENABLED).toLowerCase());
   if (!enabled || !config.enabled || clean(env.NODE_ENV).toLowerCase() === "test" && env.DELHIVERY_TRACKING_TEST !== "1") {
-    return { ran: false, reason: "disabled" };
+    return { ran: false, reason: "disabled", rows: [] };
   }
-  if (typeof query !== "function") return { ran: false, reason: "lock-required" };
+  if (typeof query !== "function") return { ran: false, reason: "lock-required", rows: [] };
   const owner = clean(env.DELHIVERY_TRACKING_OWNER) || String(process.pid);
   const acquired = await acquireTrackingLock(query, owner, now);
-  if (!acquired) return { ran: false, reason: "overlap" };
+  if (!acquired) return { ran: false, reason: "overlap", rows: [] };
   try {
     const batch = due.filter((item) => shouldPoll(item.statusType, item.returnedDate)).slice(0, Number(env.DELHIVERY_TRACKING_BATCH) || MAX_WAYBILLS_PER_REQUEST);
-    if (!batch.length) return { ran: true, tracked: 0, changesOrder: false };
+    if (!batch.length) return { ran: true, tracked: 0, rows: [], changesOrder: false };
     const rows = await trackWaybills(batch.map((item) => item.awb || item), { env, fetchImpl });
-    return { ran: true, tracked: rows.length, changesOrder: false };
+    return { ran: true, tracked: rows.length, rows, changesOrder: false };
   } finally {
     await releaseTrackingLock(query, owner);
   }

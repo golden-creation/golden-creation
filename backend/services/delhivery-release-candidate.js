@@ -25,6 +25,9 @@ import {
   DELHIVERY_ORDER_STATUS_SYNC_ENABLED,
   DELHIVERY_TRACKING_PERSIST_ENABLED,
   DELHIVERY_TRACKING_SCHEDULER_ENABLED,
+  isOrderStatusSyncEnabled,
+  isTrackingPersistEnabled,
+  isTrackingSchedulerEnabled,
 } from "./delhivery-lifecycle.js";
 import { isPickupExecutionEnabled } from "./delhivery-pickup.js";
 import {
@@ -67,9 +70,12 @@ export function describeReleaseCandidateGates(env = {}) {
     // Effective pickup gate: source activation AND emergency kill-switch clear.
     pickupExecutionEnabled: isPickupExecutionEnabled(env) === true,
     cancellationExecutionEnabled: flag(DELHIVERY_CANCELLATION_EXECUTION_ENABLED),
-    trackingPersistEnabled: flag(DELHIVERY_TRACKING_PERSIST_ENABLED),
-    trackingSchedulerEnabled: flag(DELHIVERY_TRACKING_SCHEDULER_ENABLED),
-    orderStatusSyncEnabled: flag(DELHIVERY_ORDER_STATUS_SYNC_ENABLED),
+    trackingPersistEnabled: isTrackingPersistEnabled(env),
+    trackingSchedulerEnabled: isTrackingSchedulerEnabled(env),
+    sourceTrackingPersistEnabled: flag(DELHIVERY_TRACKING_PERSIST_ENABLED),
+    sourceTrackingSchedulerEnabled: flag(DELHIVERY_TRACKING_SCHEDULER_ENABLED),
+    sourceOrderStatusSyncEnabled: flag(DELHIVERY_ORDER_STATUS_SYNC_ENABLED),
+    orderStatusSyncEnabled: isOrderStatusSyncEnabled(env),
     notificationDispatchEnabled: flag(DELHIVERY_NOTIFICATION_DISPATCH_ENABLED),
     accountsPostingEnabled: flag(DELHIVERY_ACCOUNTS_POSTING_ENABLED),
     inventoryOnAwbEnabled: flag(DELHIVERY_INVENTORY_ON_AWB_ENABLED),
@@ -122,12 +128,12 @@ export function assessMilestoneReadiness(env = {}) {
       trackingPersistEnabled: gates.trackingPersistEnabled,
       trackingSchedulerEnabled: gates.trackingSchedulerEnabled,
       orderStatusSyncEnabled: gates.orderStatusSyncEnabled,
-      gatedExecution: gates.trackingSchedulerEnabled ? "enabled" : "implemented_disabled",
+      gatedExecution: gates.sourceTrackingSchedulerEnabled ? (gates.trackingSchedulerEnabled ? "armed" : "source_enabled_runtime_disarmed") : "implemented_disabled",
       fakeOnlyVerified: true,
       productionVerified: false,
       externalBlockers: Object.freeze([
-        "Automatic polling requires DELHIVERY_TRACKING_ENABLED and separate scheduler approval.",
-        "Order status sync stays disabled until owner approval after real provider events.",
+        "Automatic polling arms only when DELHIVERY_TRACKING_ENABLED=true and DELHIVERY_TRACKING_AUTOMATION_GATE_CLOSED is clear.",
+        "NDR/RTO remain tracking-event only until separate order-status values are approved.",
       ]),
     }),
     b110: Object.freeze({

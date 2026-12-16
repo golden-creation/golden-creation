@@ -5,9 +5,10 @@
  */
 
 import {
-  DELHIVERY_ORDER_STATUS_SYNC_ENABLED,
-  DELHIVERY_TRACKING_PERSIST_ENABLED,
-  DELHIVERY_TRACKING_SCHEDULER_ENABLED,
+  isOrderStatusSyncEnabled,
+  isTrackingPersistEnabled,
+  isTrackingSchedulerEnabled,
+  readTrackingIntervalMs,
 } from "./delhivery-lifecycle.js";
 import {
   ISOLATED_FAKE_TRACKING,
@@ -16,12 +17,8 @@ import {
 } from "./delhivery-tracking-scheduler.js";
 import { createTrackingShipmentRepository } from "./delhivery-tracking-repository.js";
 
-function flagOn(value) {
-  return ["1", "true", "yes", "on"].includes(String(value ?? "").trim().toLowerCase());
-}
-
 function schedulerGatesOpen(env = {}) {
-  return DELHIVERY_TRACKING_SCHEDULER_ENABLED === true && flagOn(env.DELHIVERY_TRACKING_ENABLED);
+  return isTrackingSchedulerEnabled(env);
 }
 
 /**
@@ -53,10 +50,10 @@ export function buildTrackingSchedulerOptions(deps = {}) {
   const repository = createTrackingShipmentRepository(deps.query);
   const persistEnabled = isolated
     ? deps.persistEnabled !== false
-    : DELHIVERY_TRACKING_PERSIST_ENABLED === true;
+    : isTrackingPersistEnabled(env);
   const syncEnabled = isolated
     ? deps.syncEnabled === true
-    : DELHIVERY_ORDER_STATUS_SYNC_ENABLED === true;
+    : isOrderStatusSyncEnabled(env);
 
   return {
     ok: true,
@@ -67,15 +64,16 @@ export function buildTrackingSchedulerOptions(deps = {}) {
       env,
       isolatedFakeTracking: isolated ? ISOLATED_FAKE_TRACKING : undefined,
       query: deps.query,
-      intervalMs: deps.intervalMs,
+      intervalMs: deps.intervalMs != null ? deps.intervalMs : readTrackingIntervalMs(env),
       fetchImpl: deps.fetchImpl,
       onError: deps.onError,
       persistEnabled,
       syncEnabled,
       loadDueRows: async () => repository.loadDueRows({
         nowMs: typeof deps.nowMs === "function" ? deps.nowMs() : deps.nowMs,
-        limit: deps.batchLimit,
-        maxAgeMs: deps.maxAgeMs,
+        limit: deps.batchLimit != null ? deps.batchLimit : Number(env.DELHIVERY_TRACKING_BATCH) || undefined,
+        // Align due-window with configured poll interval (default 30 minutes).
+        maxAgeMs: deps.maxAgeMs != null ? deps.maxAgeMs : readTrackingIntervalMs(env),
       }),
       loadExistingEvents: (awb) => repository.loadExistingEvents(awb),
       persistEvents: persistEnabled

@@ -87,30 +87,44 @@ function createFakeDb(seed = {}) {
   return { query, calls, shipments, events, orders };
 }
 
-test("disabled production startup never connects to database or provider", () => {
-  assert.equal(DELHIVERY_TRACKING_SCHEDULER_ENABLED, false);
-  assert.equal(DELHIVERY_TRACKING_PERSIST_ENABLED, false);
-  assert.equal(DELHIVERY_ORDER_STATUS_SYNC_ENABLED, false);
+test("kill-switch and unarmed runtime never connect to database or provider", () => {
+  assert.equal(DELHIVERY_TRACKING_SCHEDULER_ENABLED, true);
+  assert.equal(DELHIVERY_TRACKING_PERSIST_ENABLED, true);
+  assert.equal(DELHIVERY_ORDER_STATUS_SYNC_ENABLED, true);
 
   let queryCalls = 0;
-  const started = startProductionDelhiveryTrackingScheduler({
-    env: { DELHIVERY_TRACKING_ENABLED: "true" },
+  const unarmed = startProductionDelhiveryTrackingScheduler({
+    env: {},
     query: async () => {
       queryCalls += 1;
-      throw new Error("must not query when disabled");
+      throw new Error("must not query when unarmed");
     },
     fetchImpl: async () => {
-      throw new Error("must not call provider when disabled");
+      throw new Error("must not call provider when unarmed");
     },
   });
-  assert.equal(started.started, false);
-  assert.equal(started.reason, "disabled");
-  assert.equal(started.connectsDatabase, false);
+  assert.equal(unarmed.started, false);
+  assert.equal(unarmed.reason, "disabled");
+  assert.equal(queryCalls, 0);
+
+  const closed = startProductionDelhiveryTrackingScheduler({
+    env: { DELHIVERY_TRACKING_ENABLED: "true", DELHIVERY_TRACKING_AUTOMATION_GATE_CLOSED: "true" },
+    query: async () => {
+      queryCalls += 1;
+      throw new Error("must not query when kill-switch closed");
+    },
+    fetchImpl: async () => {
+      throw new Error("must not call provider when kill-switch closed");
+    },
+  });
+  assert.equal(closed.started, false);
+  assert.equal(closed.reason, "disabled");
+  assert.equal(closed.connectsDatabase, false);
   assert.equal(queryCalls, 0);
   assert.equal(trackingSchedulerRunning(), false);
 
   const built = buildTrackingSchedulerOptions({
-    env: { DELHIVERY_TRACKING_ENABLED: "true" },
+    env: { DELHIVERY_TRACKING_ENABLED: "true", DELHIVERY_TRACKING_AUTOMATION_GATE_CLOSED: "true" },
     query: async () => [],
   });
   assert.equal(built.ok, false);

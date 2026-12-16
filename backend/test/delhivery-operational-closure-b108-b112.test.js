@@ -114,23 +114,23 @@ test("B108 pickup without transport stays not-sent; fake path executes contract"
   assert.equal(calls, 2);
 });
 
-test("B109 disabled scheduler never starts; fake cycle persists and syncs Delivered", async () => {
-  assert.equal(DELHIVERY_TRACKING_SCHEDULER_ENABLED, false);
-  assert.equal(DELHIVERY_TRACKING_PERSIST_ENABLED, false);
-  assert.equal(DELHIVERY_ORDER_STATUS_SYNC_ENABLED, false);
+test("B109 kill-switch closes scheduler; fake cycle persists and syncs Delivered", async () => {
+  assert.equal(DELHIVERY_TRACKING_SCHEDULER_ENABLED, true);
+  assert.equal(DELHIVERY_TRACKING_PERSIST_ENABLED, true);
+  assert.equal(DELHIVERY_ORDER_STATUS_SYNC_ENABLED, true);
 
   const disabledCycle = await executeGuardedTrackingCycle({
-    env: { DELHIVERY_TRACKING_ENABLED: "true" },
+    env: { DELHIVERY_TRACKING_ENABLED: "true", DELHIVERY_TRACKING_AUTOMATION_GATE_CLOSED: "true" },
     due: [{ awb: "14908010020002" }],
     fetchImpl: async () => {
-      throw new Error("must not call provider when disabled");
+      throw new Error("must not call provider when kill-switch closed");
     },
   });
   assert.equal(disabledCycle.ran, false);
   assert.equal(disabledCycle.providerRequest, false);
 
   const startedDisabled = startDelhiveryTrackingScheduler({
-    env: { DELHIVERY_TRACKING_ENABLED: "true" },
+    env: { DELHIVERY_TRACKING_ENABLED: "true", DELHIVERY_TRACKING_AUTOMATION_GATE_CLOSED: "true" },
     loadDueRows: async () => [],
   });
   assert.equal(startedDisabled.started, false);
@@ -219,7 +219,7 @@ test("B109 disabled scheduler never starts; fake cycle persists and syncs Delive
   assert.equal(server.includes("runTrackingCycle"), false);
   assert.match(server, /startProductionDelhiveryTrackingScheduler/);
   assert.match(server, /stopDelhiveryTrackingScheduler/);
-  assert.match(server, /DELHIVERY_TRACKING_SCHEDULER_ENABLED/);
+  assert.match(server, /isTrackingSchedulerEnabled/);
 });
 
 test("B110 disabled dispatch never sends; fake dispatch records delivery without reversing booking", async () => {
@@ -431,38 +431,43 @@ test("B112 disabled checkout calc has zero side effects; fake path preserves pol
   assert.equal(express.volumetricDivisorSurface, 5000);
 });
 
-test("B109 fake lifecycle apply and persist stay gated without isolated marker", async () => {
+test("B109 fake lifecycle apply and persist respect kill-switch and open source gates", async () => {
   const preview = lifecyclePreview({
     event: "delivered",
     order: { orderStatus: "In Transit", codDue: 0 },
     parcels: [{ status: "delivered" }],
   });
   const blocked = await applyLifecycleStatusChange(preview, {
+    env: { DELHIVERY_TRACKING_AUTOMATION_GATE_CLOSED: "true" },
     updateOrderStatus: async () => ({ ok: true }),
   });
   assert.equal(blocked.code, "ORDER_STATUS_SYNC_DISABLED");
 
   const applied = await applyLifecycleStatusChange(preview, {
-    isolatedFakeLifecycle: ISOLATED_FAKE_LIFECYCLE,
-    syncEnabledOverride: true,
     updateOrderStatus: async () => ({ ok: true }),
   });
   assert.equal(applied.applied, true);
   assert.equal(applied.proposedStatus, "Delivered");
 
+  const isolated = await applyLifecycleStatusChange(preview, {
+    isolatedFakeLifecycle: ISOLATED_FAKE_LIFECYCLE,
+    syncEnabledOverride: true,
+    updateOrderStatus: async () => ({ ok: true }),
+  });
+  assert.equal(isolated.applied, true);
+
   const persistBlocked = await persistInjectedTrackingUpdate(
     { injected: true, body: { ShipmentData: [] } },
-    { applyParsedTracking: async () => {} }
+    {
+      env: { DELHIVERY_TRACKING_AUTOMATION_GATE_CLOSED: "true" },
+      applyParsedTracking: async () => {},
+    }
   );
   assert.equal(persistBlocked.code, "TRACKING_PERSIST_DISABLED");
 
   const persistOk = await persistInjectedTrackingUpdate(
     { injected: true, body: { ShipmentData: [] } },
-    {
-      isolatedFakeLifecycle: ISOLATED_FAKE_LIFECYCLE,
-      persistEnabledOverride: true,
-      applyParsedTracking: async () => {},
-    }
+    { applyParsedTracking: async () => {} }
   );
   assert.equal(persistOk.persisted, true);
   assert.equal(persistOk.providerRequest, false);

@@ -1,5 +1,17 @@
 # Changelog
 
+## [Released to branch] STEP 29-F73 finalize tracking automation verification and push
+
+16 December 2026. Commit/push of F72 activation plus F73 wiring fixes to `release/delhivery-packaging-admin-b46` only. No production deployment, provider call, production DB write, migration, or dependency upgrade.
+
+F73 verification found two genuine production wiring gaps and fixed them without rewriting modules: (1) scheduler ticks now pass repository `loadDueRows` results as `due` so pre-selected AWB rows are not dropped by a second `booking_status` filter; (2) `runTrackingCycle` returns locked poll `rows` into persist/order-sync so production does not poll without applying results or double-fetch when `fetchImpl` is injected. Durable `delhivery_scheduler_lock` remains inside `runTrackingCycle` and is exercised via production `query` wiring. Due-window `maxAgeMs` aligns with the configured poll interval (default 30 minutes). Official Delhivery track API documents **750 requests / 5 minutes / IP** and **up to 50 waybills per request**; 30-minute polling stays inside that envelope. Kill-switch `DELHIVERY_TRACKING_AUTOMATION_GATE_CLOSED` closes scheduler, persist, and order sync; manual live tracking execution remains available as read-only when automation is closed. Delivered order-status updates touch only `orders.order_status` (no inventory, payment, COD collection, accounts, or notifications).
+
+## [Corrected locally] STEP 29-F72 automatic tracking and order status sync activation
+
+Local only on 16 December 2026. Not committed, pushed, or deployed. No production API call, production DB access, SQL write, migration, dependency upgrade, commit, push, or deployment.
+
+Opens source gates `DELHIVERY_TRACKING_PERSIST_ENABLED`, `DELHIVERY_TRACKING_SCHEDULER_ENABLED`, and `DELHIVERY_ORDER_STATUS_SYNC_ENABLED` using existing B109/F55 scheduler, repository, manual live tracking, and lifecycle mapping. Scheduler still requires runtime `DELHIVERY_TRACKING_ENABLED=true` to arm; default poll interval 30 minutes (`DELHIVERY_TRACKING_INTERVAL_MS`, minimum 30s). Immediate kill-switch: `DELHIVERY_TRACKING_AUTOMATION_GATE_CLOSED=true` + worker restart. Durable close: set the three source gates false, commit, push, redeploy. Tracks only booked real AWBs (MOCK excluded). Overlap protected via in-process tick lock + due selection. Persist uses duplicate-key protection and chronological event order; IST display unchanged in admin UI. Status map: Manifested→shipment_booked (no order change); Picked Up→Dispatched; In Transit/Out for Delivery→In Transit; Delivered→Delivered; NDR/RTO/Cancelled→tracking events only (no invented order statuses). No backward transitions; no mock/stale/ambiguous delivered; payment/COD/inventory/accounts untouched; COD not auto-collected. Preserves all-eligible manual booking, Order 106 block, Order 108 AWB protection. Pickup execution remains false; pickup request id 1 stays reconciliation_required. Notifications, accounts posting, checkout shipping, automatic booking, inventory-on-AWB, and cancellation execution remain disabled.
+
 ## [Corrected locally] STEP 29-F71-B align B2/B75 fixtures with all-eligible activation
 
 Local only on 16 December 2026. Not committed, pushed, or deployed. No provider call, production DB write, or live booking.

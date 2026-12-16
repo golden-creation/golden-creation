@@ -1692,10 +1692,10 @@ export async function getMockTracking(req, res) {
     const liveFetchRequested = String(req.query?.live || "").trim() === "1"
       || String(req.query?.mode || "").trim().toLowerCase() === "live";
     if (liveFetchRequested && !awb.startsWith("MOCK-")) {
+      // F72: persist + order sync follow effective lifecycle gates (kill-switch aware).
       const trackingDeps = buildProductionManualTrackingDeps({
         query: defaultQuery,
-        trackingPersistEnabled: false,
-        orderStatusSyncEnabled: false,
+        env: process.env,
       });
       const live = await runManualLiveTracking(shipment, trackingDeps);
       return res.status(live.httpStatus || (live.ok ? 200 : 422)).json({

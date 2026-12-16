@@ -87,9 +87,9 @@ test("STEP20 production booking paths stay closed with independent order 106 blo
   assert.equal(isProductionBookingOrderBlocked("106"), true);
   assert.equal(isProductionBookingOrderBlocked("107"), false);
   assert.equal(DELHIVERY_PICKUP_EXECUTION_ENABLED, false);
-  assert.equal(DELHIVERY_TRACKING_SCHEDULER_ENABLED, false);
-  assert.equal(DELHIVERY_TRACKING_PERSIST_ENABLED, false);
-  assert.equal(DELHIVERY_ORDER_STATUS_SYNC_ENABLED, false);
+  assert.equal(DELHIVERY_TRACKING_SCHEDULER_ENABLED, true);
+  assert.equal(DELHIVERY_TRACKING_PERSIST_ENABLED, true);
+  assert.equal(DELHIVERY_ORDER_STATUS_SYNC_ENABLED, true);
   assert.equal(DELHIVERY_NOTIFICATION_DISPATCH_ENABLED, false);
   assert.equal(DELHIVERY_ACCOUNTS_POSTING_ENABLED, false);
   assert.equal(DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED, false);

@@ -117,6 +117,29 @@ test("manual tracking enabled while scheduler disabled", () => {
   assert.equal(caps.labelExecution, "Enabled");
 });
 
+test("F72 persist and order sync capabilities when gates open and scheduler disarmed", () => {
+  const caps = describeTrackingCapabilities({
+    trackingExecutionEnabled: true,
+    labelExecutionEnabled: true,
+    pickupExecutionEnabled: false,
+    cancellationExecutionEnabled: false,
+    releaseCandidateGates: {
+      trackingExecutionEnabled: true,
+      trackingSchedulerEnabled: false,
+      trackingPersistEnabled: true,
+      orderStatusSyncEnabled: true,
+      labelExecutionEnabled: true,
+      pickupExecutionEnabled: false,
+      cancellationExecutionEnabled: false,
+    },
+  });
+  assert.equal(caps.manualTrackingExecution, "Enabled");
+  assert.equal(caps.automaticTrackingScheduler, "Disabled");
+  assert.equal(caps.trackingPersistence, "Enabled");
+  assert.equal(caps.automaticOrderStatusSync, "Enabled");
+  assert.equal(caps.pickupExecution, "Disabled");
+});
+
 test("submit pickup UI stays disabled when execution gate is off and enables for valid scoped selection", () => {
   assert.equal(normalizePickupTime("12:00"), "12:00:00");
   assert.equal(normalizePickupTime("12:00:00"), "12:00:00");

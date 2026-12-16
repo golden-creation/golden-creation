@@ -1,18 +1,21 @@
 /**
- * STEP 29-F55 — Manual live tracking fetch composition.
- * Keeps mock preview separate. Persistence and order-status sync remain gated.
+ * STEP 29-F55 / F72 — Manual live tracking fetch composition.
+ * Keeps mock preview separate. Persist and order-status sync follow lifecycle
+ * effective gates (source open; closed by DELHIVERY_TRACKING_AUTOMATION_GATE_CLOSED).
  */
 
 import {
-  DELHIVERY_ORDER_STATUS_SYNC_ENABLED,
-  DELHIVERY_TRACKING_PERSIST_ENABLED,
   ISOLATED_FAKE_LIFECYCLE,
   applyLifecycleStatusChange,
+  isOrderStatusSyncEnabled,
+  isTrackingPersistEnabled,
+  lifecyclePreview,
 } from "./delhivery-lifecycle.js";
 import {
   DELHIVERY_TRACKING_EXECUTION_ENABLED,
   requestProviderTracking,
 } from "./delhivery-shipment-lifecycle.js";
+import { mapProviderStatusToLifecycleEvent } from "./delhivery-tracking-scheduler.js";
 import { createTrackingShipmentRepository } from "./delhivery-tracking-repository.js";
 
 function clean(value) {
@@ -27,9 +30,11 @@ export function buildProductionManualTrackingDeps({
   query,
   providerTransport,
   trackingExecutionEnabled = DELHIVERY_TRACKING_EXECUTION_ENABLED,
-  trackingPersistEnabled = DELHIVERY_TRACKING_PERSIST_ENABLED,
-  orderStatusSyncEnabled = DELHIVERY_ORDER_STATUS_SYNC_ENABLED,
+  trackingPersistEnabled = isTrackingPersistEnabled(env),
+  orderStatusSyncEnabled = isOrderStatusSyncEnabled(env),
+  updateOrderStatus,
 } = {}) {
+  const repository = typeof query === "function" ? createTrackingShipmentRepository(query) : null;
   return {
     env,
     query,
@@ -37,13 +42,16 @@ export function buildProductionManualTrackingDeps({
     trackingExecutionEnabled: trackingExecutionEnabled === true,
     trackingPersistEnabled: trackingPersistEnabled === true,
     orderStatusSyncEnabled: orderStatusSyncEnabled === true,
-    repository: typeof query === "function" ? createTrackingShipmentRepository(query) : null,
+    repository,
+    updateOrderStatus: typeof updateOrderStatus === "function"
+      ? updateOrderStatus
+      : undefined,
   };
 }
 
 /**
  * Fetch live provider tracking for a persisted real AWB.
- * Persistence and order sync stay closed unless explicitly enabled on deps (fake tests).
+ * Persistence and order sync follow deps (production defaults = effective lifecycle gates).
  */
 export async function runManualLiveTracking(shipment, deps = {}) {
   const awb = clean(shipment?.awbNumber || shipment?.awb_number);
@@ -137,16 +145,32 @@ export async function runManualLiveTracking(shipment, deps = {}) {
   let orderSync = { applied: false, code: "ORDER_STATUS_SYNC_DISABLED" };
   if (deps.orderStatusSyncEnabled === true) {
     try {
-      orderSync = await applyLifecycleStatusChange(
-        { proposedStatus: tracked.statusType || null },
-        {
-          isolatedFakeLifecycle: ISOLATED_FAKE_LIFECYCLE,
-          syncEnabledOverride: true,
-          updateOrderStatus: typeof deps.updateOrderStatus === "function"
-            ? deps.updateOrderStatus
-            : async () => ({ ok: true }),
+      const event = mapProviderStatusToLifecycleEvent(tracked.statusType, tracked.rawStatus);
+      let order = null;
+      if (deps.repository && typeof deps.repository.loadOrderByAwb === "function") {
+        order = await deps.repository.loadOrderByAwb(awb);
+      }
+      const preview = lifecyclePreview({
+        event,
+        order: {
+          orderStatus: order?.orderStatus || shipment.orderStatus || shipment.order_status || "Processing",
+          deliveryMethod: order?.deliveryMethod || shipment.deliveryMethod || shipment.delivery_method,
+          codDue: order?.codDue ?? shipment.codDue ?? shipment.cod_due,
         },
-      );
+        parcels: Array.isArray(order?.parcels) && order.parcels.length
+          ? order.parcels
+          : [{ status: String(tracked.statusType || "").toUpperCase() === "DL" ? "delivered" : "in_transit" }],
+      });
+      const updater = typeof deps.updateOrderStatus === "function"
+        ? deps.updateOrderStatus
+        : (deps.repository && order
+          ? (status) => deps.repository.updateOrderStatus({ order, status })
+          : undefined);
+      orderSync = await applyLifecycleStatusChange(preview, {
+        isolatedFakeLifecycle: ISOLATED_FAKE_LIFECYCLE,
+        syncEnabledOverride: true,
+        updateOrderStatus: updater,
+      });
     } catch (error) {
       orderSync = { applied: false, code: clean(error?.code) || "ORDER_STATUS_SYNC_FAILED" };
     }
@@ -165,7 +189,7 @@ export async function runManualLiveTracking(shipment, deps = {}) {
     providerRefresh: tracked.providerRequest === true,
     mock: false,
     liveFetch: true,
-    storedTracking: false,
+    storedTracking: persisted === true,
     persisted,
     duplicateProtected,
     changesOrder: orderSync?.applied === true,
