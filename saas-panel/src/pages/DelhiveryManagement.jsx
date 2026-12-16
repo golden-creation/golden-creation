@@ -12,14 +12,20 @@ import {
   emptyPackingForm,
   evaluateBookShipmentUi,
   executeBookShipmentHandler,
+  formatIstTimestamp,
   isPackingSaveBlocked,
   mapPackingResponseToForm,
+  mergeBookedPreview,
   packingFormsEqual,
   resolveReadOnlyOrderIdentity,
 } from "../lib/delhiveryAdminUi";
 
 function Value({ label, value }) {
   return <div className="rounded-lg border p-3"><p className="text-xs text-gray-500">{label}</p><p className="font-medium break-words">{value === undefined || value === null || value === "" ? "Unknown" : String(value)}</p></div>;
+}
+
+function ActionToolbar({ children }) {
+  return <div className="overflow-x-auto"><div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:flex-wrap">{children}</div></div>;
 }
 
 export default function DelhiveryManagement() {
@@ -375,7 +381,7 @@ export default function DelhiveryManagement() {
       <section className="space-y-3 rounded-xl border p-4">
         <h2 className="text-lg font-semibold">Shipment booking preview</h2>
         <p className="text-sm text-gray-500">Save packing, review serviceability and shipping charges, book the shipment, generate the AWB, print the shipping label, then track the shipment. {allEligibleBookingEnabled ? "Real booking is enabled for eligible genuine customer orders only." : status?.productionBookingPathOpen === true ? `Real booking is currently restricted to order number ${status?.authorizedBookingOrderNumber || "108"}.` : "Controlled production booking is currently closed."}{blockedBookingOrderNumbers.includes("106") ? " Order 106 booking is temporarily blocked until genuine packing is verified." : ""}</p>
-        <div className="flex flex-col gap-2 sm:flex-row">
+        <ActionToolbar>
           <button className="rounded-lg border px-4 py-2" type="button" disabled={Boolean(pending)} aria-busy={pending === "view-order"} onClick={() => {
             if (pending) return;
             setMessage("");
@@ -415,7 +421,7 @@ export default function DelhiveryManagement() {
             applyPackingResponse(saved);
             setActionResult("Packing details saved.");
           }, "packing")}>Save packing</button>
-        </div>
+        </ActionToolbar>
         {orderView ? <p className="text-sm">Order {orderView.orderNumber || orderView.order_number}. Customer {orderView.customerName || orderView.customer_name}. PIN {orderView.zip_code || orderView.pin || "Unknown"}.</p> : null}
         <div className="grid gap-2 sm:grid-cols-4">
           <label className="text-sm">Packed weight (grams)<input aria-label="Packed weight grams" className="mt-1 w-full rounded-lg border p-2" value={packingForm.packedWeightGrams} onChange={(event) => { setPackingForm({ ...packingForm, packedWeightGrams: event.target.value }); setPackingMeta((current) => ({ ...current, dirty: true, statusLabel: current.hasSavedPacking ? "Unsaved edits over saved packing" : "Unsaved packing edits" })); }} placeholder="grams" /></label>
@@ -430,12 +436,27 @@ export default function DelhiveryManagement() {
           widthCm: String(packingView.packing.widthCm ?? ""),
           heightCm: String(packingView.packing.heightCm ?? ""),
         }) ? " (inputs differ from last loaded saved packing)" : ""}</p> : null}
-        <form className="flex flex-col gap-3 sm:flex-row" onSubmit={(event) => { event.preventDefault(); run(async () => setPreview(await previewDelhiveryBooking(previewOrder, { parcel: "1", mode: bookingMode, weightGrams: packingForm.packedWeightGrams || undefined, lengthCm: packingForm.lengthCm || undefined, widthCm: packingForm.widthCm || undefined, heightCm: packingForm.heightCm || undefined }))); }}>
+        <form className="overflow-x-auto" onSubmit={(event) => { event.preventDefault(); run(async () => setPreview(await previewDelhiveryBooking(previewOrder, { parcel: "1", mode: bookingMode, weightGrams: packingForm.packedWeightGrams || undefined, lengthCm: packingForm.lengthCm || undefined, widthCm: packingForm.widthCm || undefined, heightCm: packingForm.heightCm || undefined }))); }}>
+          <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:flex-wrap">
           <input aria-label="Preview order number" className="rounded-lg border p-2" value={previewOrder} onChange={(event) => { setPreviewOrder(event.target.value); setPreview(null); setBookingFeedback(""); }} placeholder="Order number" />
           <select aria-label="Shipping mode" className="rounded-lg border p-2" value={bookingMode} onChange={(event) => setBookingMode(event.target.value)}><option value="">Mode</option><option value="surface">Surface</option><option value="express">Express</option></select>
           <button className="rounded-lg border px-4 py-2" type="submit">Preview eligibility</button>
-          <button className="rounded-lg border px-4 py-2" type="button" disabled={bookShipmentDisabled} title={bookShipmentUi.reason || ""} aria-describedby="book-shipment-feedback" onClick={() => run(async () => { const booked = await executeBookShipmentHandler({ bookingMode, previewOrderBlocked, previewOrderAuthorized, previewOrder, bookShipment: bookDelhiveryShipment }); setPreview(booked); const ok = `Booking ${booked.bookingStatus}. AWB ${booked.awbNumber}.`; setActionResult(ok); setBookingFeedback(ok); }, "book")}>Book shipment</button>
-          {status?.mockControlsVisible === true ? <button className="rounded-lg border px-4 py-2" type="button" disabled={Boolean(pending)} onClick={() => run(async () => { if (!bookingMode) throw new Error("Select Surface or Express."); const booked = await bookMockDelhiveryShipment(previewOrder, bookingMode); if (!String(booked.awbNumber || "").startsWith("MOCK-")) throw new Error(booked.code || "Mock booking was not confirmed."); setPreview(booked); setActionResult(`TEST ONLY. Mock booking ${booked.bookingStatus}. AWB ${booked.awbNumber}.`); }, "book-mock")}>Book mock shipment</button> : null}
+          <button className="rounded-lg border px-4 py-2" type="button" disabled={bookShipmentDisabled} title={bookShipmentUi.reason || ""} aria-describedby="book-shipment-feedback" onClick={() => run(async () => {
+            const booked = await executeBookShipmentHandler({ bookingMode, previewOrderBlocked, previewOrderAuthorized, previewOrder, bookShipment: bookDelhiveryShipment });
+            const merged = mergeBookedPreview(preview, booked);
+            setPreview(merged);
+            const shipmentId = Number(booked.shipmentId || booked.id);
+            if (Number.isInteger(shipmentId) && shipmentId > 0) {
+              const listed = await listDelhiveryShipments({ q: booked.orderNumber || previewOrder || "", status: "booked" });
+              setShipments(listed.rows || []);
+              setSelected([shipmentId]);
+            }
+            const ok = `Booking ${booked.bookingStatus}. AWB ${booked.awbNumber}. Shipment ${shipmentId || "n/a"}.`;
+            setActionResult(ok);
+            setBookingFeedback(ok);
+          }, "book")}>Book shipment</button>
+          {status?.mockControlsVisible === true ? <button className="rounded-lg border px-4 py-2" type="button" disabled={Boolean(pending)} onClick={() => run(async () => { if (!bookingMode) throw new Error("Select Surface or Express."); const booked = await bookMockDelhiveryShipment(previewOrder, bookingMode); if (!String(booked.awbNumber || "").startsWith("MOCK-")) throw new Error(booked.code || "Mock booking was not confirmed."); setPreview(mergeBookedPreview(preview, booked)); setActionResult(`TEST ONLY. Mock booking ${booked.bookingStatus}. AWB ${booked.awbNumber}.`); }, "book-mock")}>Book mock shipment</button> : null}
+          </div>
         </form>
         <p
           id="book-shipment-feedback"
@@ -468,7 +489,7 @@ export default function DelhiveryManagement() {
             <tbody>{shipments.map((item) => <tr key={item.id}><td className="p-2"><input aria-label={`Select ${item.awbNumber || item.orderNumber}`} type="checkbox" checked={selected.includes(item.id)} onChange={(event) => setSelected(event.target.checked ? [...selected, item.id] : selected.filter((id) => id !== item.id))} /></td><td className="p-2">{item.orderNumber}</td><td className="p-2">{item.customerName}</td><td className="p-2">{item.destinationPin}</td><td className="p-2">{item.paymentMode}</td><td className="p-2">{item.shippingMode}</td><td className="p-2">{item.packedWeightGrams} g · {item.lengthCm} x {item.widthCm} x {item.heightCm}</td><td className="p-2">{item.parcelReference}</td><td className="p-2">{item.awbNumber}{String(item.awbNumber || "").startsWith("MOCK-") ? " · TEST ONLY" : ""}</td><td className="p-2">{item.bookingStatus}{item.bookingStatus === "reconciliation_required" ? " · reconciliation required" : ""}</td><td className="p-2">{item.currentStatus || "Unavailable"} {item.lastUpdate || ""}</td><td className="p-2"><button type="button" className="underline" disabled={!item.awbNumber || Boolean(pending) || String(item.awbNumber || "").startsWith("MOCK-")} title={trackingReason || "View stored tracking"} onClick={() => run(async () => { const token = getAdminToken(); const response = await fetch(`${API_BASE_URL}/admin/delhivery/shipments/${item.id}/tracking`, { headers: token ? { Authorization: `Bearer ${token}` } : {} }); const next = await response.json().catch(() => ({})); if (response.status === 409 && next.storedTracking === true) { setTracking(next); setActionResult(next.message || trackingReason); return; } if (!response.ok || next.ok === false || next.trackingAvailable === false) throw Object.assign(new Error(next.message || "Tracking unavailable"), { code: next.code }); setTracking(next); })}>View stored tracking</button> <button type="button" className="underline" disabled={true} title="Cancellation execution is disabled.">Cancel shipment</button> {String(item.awbNumber || "").startsWith("MOCK-") ? <button type="button" className="underline" title="A mock AWB cannot use official tracking." disabled>Cancel mock shipment</button> : null}</td></tr>)}</tbody>
           </table>
         </div>
-        <div className="flex flex-col gap-2 sm:flex-row">
+        <ActionToolbar>
           {status?.mockControlsVisible === true ? <button className="rounded-lg border px-4 py-2" type="button" disabled={Boolean(pending) || !String(shipments.find((item) => item.id === selected[0])?.awbNumber || "").startsWith("MOCK-")} onClick={() => run(async () => { const id = selected[0]; if (!id) throw new Error("Select a mock shipment."); const row = shipments.find((item) => item.id === id); setActionResult(`TEST ONLY. Mock AWB ${row?.awbNumber || "none"}.`); await downloadLabel(id, true); }, "label")}>Download test label</button> : null}
           <button className="rounded-lg border px-4 py-2" type="button" disabled={officialLabelDisabled} title={officialLabelReason} onClick={() => run(async () => { const id = selected[0]; if (!id) throw new Error("Select a booked shipment."); await downloadOfficialLabel(id, "A4", "download"); }, "official-download")}>Download Shipping Label – PDF</button>
           <button className="rounded-lg border px-4 py-2" type="button" disabled={officialLabelDisabled} title={officialLabelReason} onClick={() => run(async () => { const id = selected[0]; if (!id) throw new Error("Select a booked shipment."); await downloadOfficialLabel(id, "4R", "preview"); }, "official-preview-4r")}>Preview Thermal Label – 4R</button>
@@ -482,16 +503,16 @@ export default function DelhiveryManagement() {
           <button className="rounded-lg border px-4 py-2" type="button" onClick={() => run(async () => { setDocuments(await saveDelhiveryManifest(selected)); setManifests((await listDelhiveryManifests()).rows || []); })}>Save dispatch manifest</button>
           <button className="rounded-lg border px-4 py-2" type="button" onClick={() => run(async () => { const saved = await saveDelhiveryManifest(selected, { testOnly: true, reference: "TEST-MF-LOCAL" }); setDocuments(saved); setManifests((await listDelhiveryManifests()).rows || []); setActionResult(saved.manifestReference ? "TEST ONLY — NOT FOR COURIER DISPATCH" : saved.message); })}>Save test manifest</button>
           <button className="rounded-lg border px-4 py-2 text-gray-400" type="button" disabled>Submit to Delhivery</button>
-        </div>
+        </ActionToolbar>
         {documents?.message ? <p className="text-sm text-amber-700">{documents.message}</p> : null}
         {documents?.labels ? <p className="text-sm">TEST ONLY. {documents.labels.length} label preview(s). Provider request: no.</p> : null}
-        {tracking ? <div className="text-sm"><p>Order {tracking.orderNumber}. AWB {tracking.awb}. Status {tracking.displayStatus || tracking.currentStatus || "Unavailable"}. Type {tracking.statusType || "Unavailable"}. Updated {tracking.lastUpdate || "Unavailable"}. {tracking.mock ? "TEST ONLY mock tracking." : tracking.providerRefresh === true ? "Provider tracking." : "Stored shipment tracking."} {tracking.returnInProgress ? "Return to Origin in progress." : ""} {tracking.cancellationConfirmed ? "" : "Cancellation is not confirmed."} NDR {tracking.ndr ? "Yes" : "No"}. RTO {tracking.rto ? "Yes" : "No"}.</p>{tracking.timeline?.map((event) => <p key={`${event.scannedAt}-${event.status}`}>{event.scannedAt} {event.status} {event.statusType || ""} {event.location}</p>)}{tracking.events?.map((event) => <p key={`${event.scannedAt}-${event.rawStatus}`}>{event.scannedAt} {event.rawStatus} {event.statusType || ""} {event.location}</p>)}</div> : null}
+        {tracking ? <div className="rounded-lg border border-slate-300 bg-slate-50 p-3 text-sm"><p className="font-medium">{tracking.liveFetch ? "Live provider tracking" : tracking.mock ? "TEST ONLY mock tracking" : "Stored shipment tracking"}</p><p>Order {tracking.orderNumber}. AWB {tracking.awb}. Status {tracking.displayStatus || tracking.currentStatus || "Unavailable"}. Type {tracking.statusType || "Unavailable"}. Updated {formatIstTimestamp(tracking.lastUpdate) || tracking.lastUpdate || "Unavailable"}. {tracking.providerRefresh === true ? "Provider refresh performed." : "No provider refresh."} {tracking.returnInProgress ? "Return to Origin in progress." : ""} {tracking.cancellationConfirmed ? "" : "Cancellation is not confirmed."} NDR {tracking.ndr ? "Yes" : "No"}. RTO {tracking.rto ? "Yes" : "No"}.</p>{tracking.timeline?.map((event) => <p key={`${event.scannedAt}-${event.status}`}>{formatIstTimestamp(event.scannedAt) || event.scannedAt} {event.status} {event.statusType || ""} {event.location}</p>)}{tracking.events?.map((event) => <p key={`${event.scannedAt}-${event.rawStatus}`}>{formatIstTimestamp(event.scannedAt) || event.scannedAt} {event.rawStatus} {event.statusType || ""} {event.location}</p>)}</div> : null}
         {documents?.manifestReference ? <p className="text-sm">Manifest {documents.manifestReference}. Orders {documents.totalOrders}, parcels {documents.totalParcels}, weight {documents.totalPackedWeightGrams} g, COD {documents.totalCodAmount}. Internal dispatch document. Not dispatched.</p> : null}
-        {manifests.map((item) => <p className="text-sm" key={item.id}>{item.manifestReference} <a className="underline" href={`${API_BASE_URL}/admin/delhivery/manifests/${item.id}/pdf`} onClick={(event) => { event.preventDefault(); run(() => downloadManifest(item.id, false)); }}>Download</a> <button className="underline" type="button" onClick={() => run(() => downloadManifest(item.id, true))}>Reprint</button></p>)}
+        {manifests.map((item) => <p className="text-sm" key={item.id}>{item.manifestReference}{item.createdAt ? ` · ${formatIstTimestamp(item.createdAt)}` : ""} <a className="underline" href={`${API_BASE_URL}/admin/delhivery/manifests/${item.id}/pdf`} onClick={(event) => { event.preventDefault(); run(() => downloadManifest(item.id, false)); }}>Download</a> <button className="underline" type="button" onClick={() => run(() => downloadManifest(item.id, true))}>Reprint</button></p>)}
       </section>
       <section className="space-y-3 rounded-xl border p-4">
         <h2 className="text-lg font-semibold">Pickup and tracking</h2>
-        <p className="text-sm text-gray-500">Previews only. Pickup submission and automatic tracking stay disabled. A requested pickup is not a completed pickup. Mock tracking is not a provider scan.</p>
+        <p className="text-sm text-gray-500">Pickup submission stays gated. A requested pickup is not a completed pickup. Mock tracking preview is separate from Fetch Live Tracking.</p>
         <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 text-sm">
           <p>Manual tracking execution: {trackingCapabilities.manualTrackingExecution}</p>
           <p>Automatic tracking scheduler: {trackingCapabilities.automaticTrackingScheduler}</p>
@@ -507,13 +528,24 @@ export default function DelhiveryManagement() {
           <input aria-label="Pickup time" className="rounded-lg border p-2" placeholder="HH:MM:SS" value={pickup.pickupTime} onChange={(event) => setPickup({ ...pickup, pickupTime: event.target.value })} />
           <input aria-label="Manifest reference" className="rounded-lg border p-2" placeholder="Internal manifest reference" value={pickup.manifestReference} onChange={(event) => setPickup({ ...pickup, manifestReference: event.target.value })} />
         </div>
-        <div className="flex flex-col gap-2 sm:flex-row">
+        <ActionToolbar>
           <button className="rounded-lg border px-4 py-2" type="button" onClick={() => run(async () => setPickupPreview(await previewDelhiveryPickup({ ...pickup, pickupLocation: shipments.find((item) => selected.includes(item.id))?.pickupLocation || "", expectedPackageCount: selected.length, shipments: shipments.filter((item) => selected.includes(item.id)).map((item) => ({ ...item, bookingStatus: item.bookingStatus, awbNumber: item.awbNumber, pickupLocation: item.pickupLocation })) })))}>Pickup preview</button>
-          <button className="rounded-lg border px-4 py-2" type="button" onClick={() => run(async () => setTrackingPreview(await previewDelhiveryTracking([{ awb: shipments.find((item) => selected.includes(item.id))?.awbNumber || "TEST", statusType: "UD", rawStatus: "In Transit", scannedAt: "2026-12-03T10:00:00", location: "Delhi hub" }])))}>Tracking preview</button>
-          <button className="rounded-lg border px-4 py-2 text-gray-400" type="button" disabled>Submit pickup</button>
-        </div>
-        {pickupPreview?.pickup_date ? <p className="text-sm">Pickup {pickupPreview.pickup_date} {pickupPreview.pickup_time}. Packages {pickupPreview.expected_package_count}. Not picked up.</p> : null}
-        {trackingPreview?.current ? <p className="text-sm">Mock status {trackingPreview.current.rawStatus || trackingPreview.current.statusType} at {trackingPreview.current.scannedAt}. Scheduler {trackingPreview.scheduler?.reason || "not running"}.</p> : null}
+          <button className="rounded-lg border px-4 py-2" type="button" onClick={() => run(async () => { setTracking(null); setTrackingPreview(await previewDelhiveryTracking([{ awb: shipments.find((item) => selected.includes(item.id))?.awbNumber || "TEST", statusType: "UD", rawStatus: "In Transit", scannedAt: "2026-12-03T10:00:00", location: "Delhi hub" }])); })}>Mock tracking preview</button>
+          <button className="rounded-lg border px-4 py-2" type="button" disabled={Boolean(pending) || !selected[0] || !String(shipments.find((item) => item.id === selected[0])?.awbNumber || "") || String(shipments.find((item) => item.id === selected[0])?.awbNumber || "").startsWith("MOCK-")} title={trackingReason || "Fetch live provider tracking for the selected real AWB"} onClick={() => run(async () => {
+            const id = selected[0];
+            if (!id) throw new Error("Select a booked shipment with a real AWB.");
+            setTrackingPreview(null);
+            const token = getAdminToken();
+            const response = await fetch(`${API_BASE_URL}/admin/delhivery/shipments/${id}/tracking?live=1`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+            const next = await response.json().catch(() => ({}));
+            if (!response.ok || next.ok === false) throw Object.assign(new Error(next.message || "Live tracking unavailable"), { code: next.code });
+            setTracking({ ...next, liveFetch: true, mock: false });
+            setActionResult(`Live tracking fetched for AWB ${next.awb || ""}. Persistence ${next.persisted ? "on" : "off"}.`);
+          }, "live-track")}>Fetch Live Tracking</button>
+          <button className="rounded-lg border px-4 py-2 text-gray-400" type="button" disabled title="Pickup execution remains disabled pending separate owner approval.">Submit pickup</button>
+        </ActionToolbar>
+        {pickupPreview?.pickup_date ? <p className="text-sm">Pickup {pickupPreview.pickup_date} {pickupPreview.pickup_time}. Packages {pickupPreview.expected_package_count}. Requested pickup is not picked up.</p> : null}
+        {trackingPreview?.current ? <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm"><p className="font-medium">Mock tracking preview only</p><p>Mock status {trackingPreview.current.rawStatus || trackingPreview.current.statusType} at {formatIstTimestamp(trackingPreview.current.scannedAt) || trackingPreview.current.scannedAt}. Scheduler {trackingPreview.scheduler?.reason || "not running"}. This is not a provider scan.</p></div> : null}
       </section>
       <section className="space-y-3 rounded-xl border p-4">
         <h2 className="text-lg font-semibold">NDR, RTO and reverse pickup</h2>
@@ -541,7 +573,7 @@ export default function DelhiveryManagement() {
       <section className="space-y-3 rounded-xl border p-4">
         <h2 className="text-lg font-semibold">Approved shipping policy</h2>
         <p className="text-sm text-gray-500">Surface is the default. Checkout integration stays disabled. Express is never selected automatically. COD handling stays with Golden Creation.</p>
-        <div className="flex flex-col gap-2 sm:flex-row">
+        <ActionToolbar>
           <button className="rounded-lg border px-4 py-2" type="button" onClick={() => run(async () => setPolicyPreview(await previewDelhiveryPolicy({ preview: true, subtotal: "800.00", mode: "surface", surfaceCost: "59.14", expressCost: "78.64" })))}>Surface preview</button>
           <button className="rounded-lg border px-4 py-2" type="button" onClick={() => run(async () => setPolicyPreview(await previewDelhiveryPolicy({ preview: true, subtotal: "800.00", mode: "express", surfaceCost: "59.14", expressCost: "78.64", paymentMode: "prepaid", codHandlingSeparated: true, serviceable: true })))}>Express preview</button>
           <button className="rounded-lg border px-4 py-2" type="button" onClick={() => run(async () => setExpenseReport(await reportDelhiveryExpenses([{ state: "Delhi", pin: "110001", zone: "A", mode: "surface", paymentMode: "cod", estimated: "59.14", actual: "59.14", codHandling: "10.00", customerShipping: "99.00", gstIncluded: true }])))}>State expenses</button>
@@ -552,7 +584,7 @@ export default function DelhiveryManagement() {
           <input className="rounded border px-2 py-1" placeholder="State" value={expenseForm.state} onChange={(event) => setExpenseForm({ ...expenseForm, state: event.target.value })} />
           <input className="rounded border px-2 py-1" placeholder="Verified actual amount" value={expenseForm.actual} onChange={(event) => setExpenseForm({ ...expenseForm, actual: event.target.value })} />
           <button className="rounded-lg border px-4 py-2" type="button" onClick={() => run(async () => { const payload = { ...expenseForm, expenseDate: expenseForm.expenseDate || new Date().toISOString().slice(0, 10), verified: true }; if (expenseForm.id) await updateCourierExpense(expenseForm.id, payload); else await saveCourierExpense(payload); const listed = await listCourierExpenses(expenseFilter); setExpenseRows(listed.rows || []); setExpenseReport(listed.report ? { rows: listed.report } : listed); setExpenseForm({ ...expenseForm, id: "" }); })}>{expenseForm.id ? "Update expense" : "Save verified expense"}</button>
-        </div>
+        </ActionToolbar>
         {policyPreview ? <p className="text-sm">Mode {policyPreview.selectedMode}. Standard {policyPreview.standardCharge}. Express extra {policyPreview.expressSurcharge || "0.00"}. Customer charge {policyPreview.customerCharge}. Checkout enabled: {policyPreview.checkoutEnabled ? "yes" : "no"}.</p> : null}
         {expenseRows.map((row) => <p className="text-sm" key={row.id}>{row.state} {row.parcelReference || "manual"} actual {row.actual} <button type="button" className="underline" onClick={() => setExpenseForm({ id: row.id, state: row.state, mode: row.mode, paymentMode: row.paymentMode, actual: row.actual, customerShipping: row.customerShipping, expenseDate: row.expenseDate })}>Edit expense</button></p>)}
         {expenseReport?.rows?.[0] ? <p className="text-sm">Report {expenseReport.rows[0].state} {expenseReport.rows[0].pin}. Actual {expenseReport.rows[0].actual}. Net borne {expenseReport.rows[0].netBorne}.</p> : null}

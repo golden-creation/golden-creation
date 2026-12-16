@@ -241,7 +241,13 @@ function createProductionSqlHarness(seed = {}) {
       return { affectedRows: 1 };
     }
     if (text.startsWith("UPDATE delhivery_shipments SET booking_status = ?")) {
-      const [status, awb, , id, orderId, bookingReference] = params;
+      const hasEstimate = text.includes("estimated_courier_cost");
+      const status = params[0];
+      const awb = params[1];
+      const estimate = hasEstimate ? params[3] : null;
+      const id = hasEstimate ? params[4] : params[3];
+      const orderId = hasEstimate ? params[5] : params[4];
+      const bookingReference = hasEstimate ? params[6] : params[5];
       const row = state.shipments.find((item) => Number(item.id) === Number(id));
       if (
         !row
@@ -253,6 +259,7 @@ function createProductionSqlHarness(seed = {}) {
       }
       row.booking_status = status;
       row.awb_number = awb;
+      if (hasEstimate) row.estimated_courier_cost = estimate;
       return { affectedRows: 1 };
     }
     if (text.startsWith("UPDATE delhivery_shipments SET booking_status = 'reconciliation_required'")) {
@@ -375,7 +382,7 @@ test("F33 production composition wires trusted reservation repository and quote 
   assert.match(bookingHandler, /buildProductionPostBookShipmentDeps\(/);
   assert.equal(/runTransaction:\s*undefined/.test(bookingHandler), false);
   assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, true);
-  assert.equal(DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED, true);
+  assert.equal(DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED, false);
   assert.equal(DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER, "108");
   assert.equal(DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED, false);
   assert.deepEqual([...DELHIVERY_BLOCKED_PRODUCTION_BOOKING_ORDER_NUMBERS], ["106"]);
@@ -420,7 +427,14 @@ test("F33 production deps composition books once, rejects duplicate, and handles
   assert.equal(first.body.bookingStatus, "booked");
   assert.equal(first.body.awbNumber, AWB);
   assert.equal(first.body.bookingReference, "108-1");
+  assert.equal(first.body.orderNumber, "108");
+  assert.equal(first.body.customerName, "Order 108 Buyer");
+  assert.equal(typeof first.body.estimatedCourierCost, "number");
+  assert.equal(first.body.actualCourierCost, null);
   assert.equal(first.body.providerRequest, true);
+  const bookedRow = harness.state.shipments.find((row) => row.booking_status === "booked");
+  assert.ok(bookedRow);
+  assert.equal(typeof bookedRow.estimated_courier_cost, "number");
   assert.equal(first.counters.providerDispatchCalls, 1);
   assert.equal(
     transport.calls.filter((call) => call.url.includes("/cmu/create") || call.method === "POST").length,

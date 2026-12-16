@@ -194,7 +194,7 @@ function baseInput(harness, overrides = {}) {
 }
 
 test("F36 safety gates stay closed and recovery is not an HTTP route", () => {
-  assert.equal(DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED, true);
+  assert.equal(DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED, false);
   assert.equal(DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED, false);
   assert.equal(DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER, "108");
   assert.deepEqual([...DELHIVERY_BLOCKED_PRODUCTION_BOOKING_ORDER_NUMBERS], ["106"]);
@@ -384,16 +384,16 @@ test("F36 operational command dry-run stays read-only and unrouted", async () =>
   assert.equal(dry.writes, 0);
   assert.equal(dry.automaticBooking, false);
   assert.equal(dry.httpRoute, false);
-  assert.equal(dry.gates.closed, false);
-  assert.equal(dry.gates.singleOrderBookingEnabled, true);
+  assert.equal(dry.gates.closed, true);
+  assert.equal(dry.gates.singleOrderBookingEnabled, false);
 });
 
-test("F36 recovery execute refuses while single-order booking gate is open", async () => {
+test("F36 recovery execute proceeds when booking gates are closed", async () => {
   const harness = createHarness();
-  const refused = await runPreDispatchOrphanRecoveryF36(baseInput(harness, {
+  const recovered = await runPreDispatchOrphanRecoveryF36(baseInput(harness, {
     isolatedTestClosedGates: false,
   }));
-  assert.equal(refused.ok, false);
-  assert.equal(refused.code, "SINGLE_ORDER_GATE_OPEN");
-  assert.equal(harness.state.shipments.find((row) => row.id === 3).booking_status, "booking_pending");
+  assert.equal(recovered.ok, true, recovered.code || recovered.message);
+  assert.equal(harness.state.shipments.find((row) => row.id === 3).booking_status, "failed");
+  assert.equal(harness.state.shipments.find((row) => row.id === 3).booking_reference, "108-1-abandoned-3");
 });

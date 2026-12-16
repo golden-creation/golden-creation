@@ -1120,8 +1120,9 @@ async function withDelhiveryMutation(key, action) {
   }
 }
 
-export async function getDelhiveryTracking(id) {
-  return apiRequest(`/admin/delhivery/shipments/${id}/tracking`);
+export async function getDelhiveryTracking(id, options = {}) {
+  const live = options.live === true ? "?live=1" : "";
+  return apiRequest(`/admin/delhivery/shipments/${id}/tracking${live}`);
 }
 
 export async function bookDelhiveryShipment(orderNumber, mode) {

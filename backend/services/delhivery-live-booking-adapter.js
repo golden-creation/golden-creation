@@ -26,7 +26,7 @@ export const DELHIVERY_PRODUCTION_PILOT_ENABLED = false;
  * approval opens the gate for the authorized order only. Request bodies
  * cannot enable it.
  */
-export const DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED = true;
+export const DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED = false;
 export const DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER = "108";
 
 /**
@@ -196,9 +196,12 @@ export function normalizeDelhiveryBookingProviderBody(body) {
 function sanitizeTransportError(error) {
   const code = clean(error?.code) || "DELHIVERY_REQUEST_FAILED";
   const raw = clean(error?.message) || "Delhivery request failed";
+  // Never print customer phone numbers in logs or transport error text.
   const message = raw
     .replace(/(Bearer\s+)[^\s]+/gi, "$1[redacted]")
-    .replace(/(token|password|authorization)(=|:)\s*[^\s&]+/gi, "$1$2[redacted]");
+    .replace(/(token|password|authorization)(=|:)\s*[^\s&]+/gi, "$1$2[redacted]")
+    .replace(/(phone|mobile|customer_phone)(=|:)\s*["']?\d{6,}["']?/gi, "$1$2[redacted]")
+    .replace(/\b(?:\+?91[\s-]?)?[6-9]\d{9}\b/g, "[redacted-phone]");
   return { code, message };
 }
 

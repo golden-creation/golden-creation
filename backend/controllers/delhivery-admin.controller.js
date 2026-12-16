@@ -7,6 +7,14 @@ import { auditCsv, buildAuditRows, filterAuditRows } from "../services/shipping-
 import { shipmentEligibility } from "../services/shipment-eligibility.js";
 import { buildInternalManifest, renderTestLabel } from "../services/delhivery-label.js";
 import { buildPickupRequest, prepareLocalPickupRequest, DELHIVERY_PICKUP_EXECUTION_ENABLED } from "../services/delhivery-pickup.js";
+import {
+  buildProductionPickupRequestDeps,
+  runAdminDelhiveryPickup,
+} from "../services/delhivery-admin-pickup-flow.js";
+import {
+  buildProductionManualTrackingDeps,
+  runManualLiveTracking,
+} from "../services/delhivery-admin-tracking-flow.js";
 import { applyTrackingEvents, normalizeStatusType, runTrackingCycle, selectDueTrackingShipments } from "../services/delhivery-tracking.js";
 import { buildNdrAction, classifyRto, returnExpense, reverseEligibility } from "../services/delhivery-returns.js";
 import { codReceivable, courierExpense, previewCodReconciliation, previewSettlementImport, settlementCsv } from "../services/delhivery-accounts.js";
@@ -1677,6 +1685,22 @@ export async function getMockTracking(req, res) {
     const shipment = await loadShipmentIdentity(defaultQuery, Number(req.params.id));
     if (!shipment) return res.status(404).json({ message: "Shipment was not found.", code: "SHIPMENT_NOT_FOUND" });
     const awb = String(shipment.awbNumber || "");
+    const liveFetchRequested = String(req.query?.live || "").trim() === "1"
+      || String(req.query?.mode || "").trim().toLowerCase() === "live";
+    if (liveFetchRequested && !awb.startsWith("MOCK-")) {
+      const trackingDeps = buildProductionManualTrackingDeps({
+        query: defaultQuery,
+        trackingPersistEnabled: false,
+        orderStatusSyncEnabled: false,
+      });
+      const live = await runManualLiveTracking(shipment, trackingDeps);
+      return res.status(live.httpStatus || (live.ok ? 200 : 422)).json({
+        ...live,
+        mock: false,
+        liveFetch: true,
+        storedTracking: false,
+      });
+    }
     if (awb.startsWith("MOCK-")) {
       const events = await defaultQuery("SELECT raw_status AS status, status_type AS statusType, scanned_at AS scannedAt, location FROM delhivery_tracking_events WHERE awb_number = ? ORDER BY scanned_at", [awb]);
       const described = describeDocumentedTrackingStatus(shipment.rawStatus || "", shipment.providerStatus);
@@ -2300,6 +2324,21 @@ export function createDelhiveryAdminHandlers({
         res.status(422).json({ message: error.message, code: error.code, providerRequest: false, pickedUp: false, changesOrder: false });
       }
     },
+    async pickupRequest(req, res) {
+      if (rejectInjectedUrl(req.body)) return res.status(400).json({ message: "A provider URL is not accepted", providerRequest: false, pickedUp: false });
+      const deps = buildProductionPickupRequestDeps({
+        env,
+        query,
+        runTransaction: createProductionBookingRunTransaction(),
+        readConfig: () => readDelhiveryConfig(env),
+        pickupExecutionEnabled: DELHIVERY_PICKUP_EXECUTION_ENABLED === true,
+      });
+      const result = await runAdminDelhiveryPickup({
+        admin: req.admin,
+        body: req.body || {},
+      }, deps);
+      return res.status(result.httpStatus || 500).json(result.body);
+    },
     dispatchPrepPreview(req, res) {
       if (rejectInjectedUrl(req.body)) return res.status(400).json({ message: "A provider URL is not accepted" });
       const decision = evaluateDispatchPreparation(req.body || {});
@@ -2491,6 +2530,7 @@ export const listDelhiveryShipments = handlers.shipments;
 export const previewDelhiveryLabels = handlers.labelPreview;
 export const previewDelhiveryManifest = handlers.manifestPreview;
 export const previewDelhiveryPickup = handlers.pickupPreview;
+export const postPickupRequest = handlers.pickupRequest;
 export const previewDelhiveryDispatchPrep = handlers.dispatchPrepPreview;
 export const previewDelhiveryTracking = handlers.trackingPreview;
 export const previewDelhiveryReturns = handlers.returnsPreview;

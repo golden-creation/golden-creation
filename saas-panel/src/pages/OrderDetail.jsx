@@ -477,7 +477,14 @@ function OrderDetail() {
                     setDeliveryState(booked.code || booked.message || "Booking was not confirmed.");
                     return;
                   }
-                  setShipment({ ...booked, orderNumber: order.order_number, awbNumber: booked.awbNumber, bookingStatus: booked.bookingStatus });
+                  setShipment({
+                    ...booked,
+                    id: booked.shipmentId || booked.id,
+                    shipmentId: booked.shipmentId || booked.id,
+                    orderNumber: booked.orderNumber || order.order_number,
+                    awbNumber: booked.awbNumber,
+                    bookingStatus: booked.bookingStatus,
+                  });
                   setPackingFrozen(true);
                   setPackingLockMessage("Packing is read-only after an active booking.");
                   setDeliveryState(`Booking confirmed. AWB ${booked.awbNumber}.`);
@@ -550,14 +557,26 @@ function OrderDetail() {
                 setDeliveryBusy("track");
                 try {
                   const next = await getDelhiveryTracking(shipment.id);
-                  setTrackingView(next);
-                  setDeliveryState(next.mock ? "TEST ONLY mock tracking." : (next.message || "Tracking loaded."));
+                  setTrackingView({ ...next, liveFetch: false });
+                  setDeliveryState(next.mock ? "TEST ONLY mock tracking." : (next.message || "Stored tracking loaded."));
                 } catch (error) {
                   setDeliveryState(error.message || "Tracking unavailable.");
                 } finally {
                   setDeliveryBusy("");
                 }
               }}>View stored tracking</button>
+              <button type="button" disabled={Boolean(deliveryBusy) || !shipment?.id || !shipment?.awbNumber || String(shipment.awbNumber).startsWith("MOCK-")} className="rounded border px-3 py-2 text-sm disabled:opacity-50" onClick={async () => {
+                setDeliveryBusy("live-track");
+                try {
+                  const next = await getDelhiveryTracking(shipment.id, { live: true });
+                  setTrackingView({ ...next, liveFetch: true, mock: false });
+                  setDeliveryState(next.message || `Live tracking fetched for AWB ${next.awb || shipment.awbNumber}.`);
+                } catch (error) {
+                  setDeliveryState(error.message || "Live tracking unavailable.");
+                } finally {
+                  setDeliveryBusy("");
+                }
+              }}>Fetch Live Tracking</button>
             </div>
             {bookingPreview ? (
               <div className="mt-3 space-y-1 text-xs">

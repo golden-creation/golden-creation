@@ -180,7 +180,13 @@ function createFakeStore() {
           return { affectedRows: 1 };
         }
         if (text.startsWith("UPDATE delhivery_shipments SET booking_status = ?")) {
-          const [status, awb, adminId, id, orderId, bookingReference] = params;
+          const hasEstimate = text.includes("estimated_courier_cost");
+          const status = params[0];
+          const awb = params[1];
+          const adminId = params[2];
+          const id = hasEstimate ? params[4] : params[3];
+          const orderId = hasEstimate ? params[5] : params[4];
+          const bookingReference = hasEstimate ? params[6] : params[5];
           const row = shipments.get(id);
           if (!row || row.booking_status !== "booking_pending") return { affectedRows: 0 };
           if (row.awb_number) return { affectedRows: 0 };
@@ -189,6 +195,7 @@ function createFakeStore() {
           row.booking_status = status;
           row.awb_number = awb;
           row.updated_by = adminId;
+          if (hasEstimate) row.estimated_courier_cost = params[3];
           return { affectedRows: 1 };
         }
         if (text.startsWith("UPDATE delhivery_booking_attempts SET attempt_status = 'booked'")) {
@@ -430,7 +437,7 @@ test("B2-B02 unauthorized live request blocked before reservation", async () => 
   const result = await runAdminDelhiveryBooking({
     body: { orderNumber: "GC-B2-100", mode: "surface", liveEnabled: true },
     admin: shippingAdmin,
-  }, mockDeps(store));
+  }, mockDeps(store, { deps: { singleOrderBookingEnabled: true } }));
   assert.equal(result.httpStatus, 403);
   assert.equal(result.body.code, "ORDER_NOT_AUTHORIZED");
   assert.equal(result.body.fellBackToMock, false);
@@ -460,6 +467,7 @@ test("B2-B04 adapter provider-dispatch count zero for unauthorized live order", 
     body: { orderNumber: "GC-B2-100", mode: "express", activate: true },
     admin: shippingAdmin,
   }, mockDeps(store, {
+    deps: { singleOrderBookingEnabled: true },
     attemptLiveBooking: (input) => attemptDelhiveryBooking({
       ...input,
       providerTransport: async () => {
@@ -480,6 +488,7 @@ test("B2-B05 no credential resolution for unauthorized live order", async () => 
     body: { orderNumber: "GC-B2-100", mode: "surface", forceLive: true },
     admin: shippingAdmin,
   }, mockDeps(store, {
+    deps: { singleOrderBookingEnabled: true },
     attemptLiveBooking: (input) => attemptDelhiveryBooking({
       ...input,
       credentialLoader: () => {
@@ -530,7 +539,7 @@ test("B2-B09 client override fields cannot authorize an unauthorized order", asy
       DELHIVERY_LIVE_BOOKING_ENABLED: true,
     },
     admin: shippingAdmin,
-  }, mockDeps(store));
+  }, mockDeps(store, { deps: { singleOrderBookingEnabled: true } }));
   assert.equal(result.body.code, "ORDER_NOT_AUTHORIZED");
   assert.equal(result.counters.reserveCalls, 0);
 });
@@ -1605,7 +1614,13 @@ function createComposableTxStore(script = {}) {
       }
       if (text.startsWith("UPDATE delhivery_shipments SET booking_status = ?")) {
         if (script.updateAffectedRows != null) return { affectedRows: script.updateAffectedRows };
-        const [status, awb, adminId, id, orderId, bookingReference] = params;
+        const hasEstimate = text.includes("estimated_courier_cost");
+        const status = params[0];
+        const awb = params[1];
+        const adminId = params[2];
+        const id = hasEstimate ? params[4] : params[3];
+        const orderId = hasEstimate ? params[5] : params[4];
+        const bookingReference = hasEstimate ? params[6] : params[5];
         const row = pendingShipments.get(id);
         if (!row || row.booking_status !== "booking_pending") return { affectedRows: 0 };
         if (row.awb_number) return { affectedRows: 0 };
@@ -1614,6 +1629,7 @@ function createComposableTxStore(script = {}) {
         row.booking_status = status;
         row.awb_number = awb;
         row.updated_by = adminId;
+        if (hasEstimate) row.estimated_courier_cost = params[3];
         return { affectedRows: 1 };
       }
       if (text.startsWith("UPDATE delhivery_booking_attempts SET attempt_status = 'booked'")) {
@@ -2990,6 +3006,7 @@ test("B2-B31-08 request fields cannot enable injected live dispatch or mock fall
   }, mockDeps(store, {
     order: liveOrder(),
     deps: {
+      singleOrderBookingEnabled: true,
       providerTransport: async () => {
         calls += 1;
         return liveJsonResponse({ success: true, packages: [{ waybill: "NOPE" }] });
@@ -3357,7 +3374,7 @@ test("B2-B32-11 unauthorized live order prevents serviceability credential resol
   const live = await runAdminDelhiveryBooking({
     body: { orderNumber: "GC-B2-100", mode: "surface", bookingMode: "live", allowInjectedServiceability: true },
     admin: shippingAdmin,
-  }, mockDeps(store, { order: liveOrder() }));
+  }, mockDeps(store, { order: liveOrder(), deps: { singleOrderBookingEnabled: true } }));
   assert.equal(live.body.code, "ORDER_NOT_AUTHORIZED");
   assert.equal(live.counters.reserveCalls, 0);
 });
@@ -3480,7 +3497,7 @@ test("B2-B33-03 client fields cannot activate staging booking for unauthorized o
     },
     admin: shippingAdmin,
     env: { DELHIVERY_ENV: "staging" },
-  }, mockDeps(store, { order: stagingOrder() }));
+  }, mockDeps(store, { order: stagingOrder(), deps: { singleOrderBookingEnabled: true } }));
   assert.equal(result.body.code, "ORDER_NOT_AUTHORIZED");
   assert.equal(result.counters.reserveCalls, 0);
 });

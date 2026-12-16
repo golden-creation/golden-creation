@@ -1125,6 +1125,7 @@ export async function finalizeShipmentBookingWithGuards({
   expectedAttemptId,
   mockBooking = false,
   dispatchOccurred = false,
+  estimatedCourierCost = null,
   runTransaction,
 } = {}) {
   if (typeof runTransaction !== "function") {
@@ -1372,9 +1373,17 @@ export async function finalizeShipmentBookingWithGuards({
         throw error;
       }
 
+      const estimate = estimatedCourierCost == null || estimatedCourierCost === ""
+        ? Number.NaN
+        : Number(estimatedCourierCost);
+      const persistEstimate = status === "booked" && Number.isFinite(estimate);
       const update = await query(
-        "UPDATE delhivery_shipments SET booking_status = ?, awb_number = ?, updated_by = ? WHERE id = ? AND booking_status = 'booking_pending' AND (awb_number IS NULL OR awb_number = '') AND order_id = ? AND booking_reference = ?",
-        [status, awb, adminId, shipmentId, orderId, bookingReference]
+        persistEstimate
+          ? "UPDATE delhivery_shipments SET booking_status = ?, awb_number = ?, updated_by = ?, estimated_courier_cost = ? WHERE id = ? AND booking_status = 'booking_pending' AND (awb_number IS NULL OR awb_number = '') AND order_id = ? AND booking_reference = ?"
+          : "UPDATE delhivery_shipments SET booking_status = ?, awb_number = ?, updated_by = ? WHERE id = ? AND booking_status = 'booking_pending' AND (awb_number IS NULL OR awb_number = '') AND order_id = ? AND booking_reference = ?",
+        persistEstimate
+          ? [status, awb, adminId, Math.round(estimate * 100) / 100, shipmentId, orderId, bookingReference]
+          : [status, awb, adminId, shipmentId, orderId, bookingReference]
       );
       const affected = readAffectedRows(update);
       if (affected !== 1) {
@@ -2159,6 +2168,7 @@ export async function runAdminDelhiveryBooking(request = {}, deps = {}) {
     };
   }
 
+  let estimatedCourierCost = null;
   if (controlledLive) {
     const route = assertProviderRouteAuthorization(serverEvidence);
     if (!route.ok) {
@@ -2278,6 +2288,10 @@ export async function runAdminDelhiveryBooking(request = {}, deps = {}) {
         },
         counters,
       };
+    }
+    // Persist quote-time estimate only (separate from actual billed courier cost).
+    if (typeof quoted.totalAmount === "number" && Number.isFinite(quoted.totalAmount)) {
+      estimatedCourierCost = Math.round(quoted.totalAmount * 100) / 100;
     }
   }
 
@@ -2601,21 +2615,34 @@ export async function runAdminDelhiveryBooking(request = {}, deps = {}) {
     expectedAttemptId: reserved.attemptId,
     mockBooking: bookingMode !== "live",
     dispatchOccurred,
+    estimatedCourierCost,
     runTransaction: deps.runTransaction,
   });
 
   const booked = finished.bookingStatus === "booked";
+  const paymentMethod = clean(order.payment_method || order.paymentMethod || "");
+  const customerName = clean(order.customer_name || order.customerName || "");
+  const address = clean(order.street_address || order.address || "");
   return {
     httpStatus: finished.httpStatus || (booked ? 201 : finished.bookingStatus === "reconciliation_required" ? 409 : finished.persistenceOutcome === "indeterminate" ? 409 : 422),
     body: {
       shipmentId: reserved.shipmentId,
+      id: reserved.shipmentId,
+      orderNumber: reserved.orderNumber || clean(order.order_number),
+      orderId: reserved.orderId || Number(order.id),
       bookingReference: reserved.bookingReference,
       attemptId: reserved.attemptId,
       bookingStatus: finished.bookingStatus,
       awbNumber: finished.awbNumber,
       paymentMode: reserved.decision?.paymentMode ?? eligibility.paymentMode,
+      paymentMethod: paymentMethod || (reserved.decision?.paymentMode ?? eligibility.paymentMode),
+      customerName,
+      address,
       codAmount: reserved.decision?.codAmount ?? eligibility.codAmount,
       packedWeightGrams: packing?.packed_weight_grams ?? null,
+      estimatedCourierCost: booked && estimatedCourierCost != null ? estimatedCourierCost : null,
+      estimatedCourierCharge: booked && estimatedCourierCost != null ? estimatedCourierCost : null,
+      actualCourierCost: null,
       pickupVerified: false,
       mock: bookingMode !== "live",
       changesOrder: false,

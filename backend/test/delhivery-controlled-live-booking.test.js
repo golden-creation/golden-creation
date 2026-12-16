@@ -176,11 +176,17 @@ function createReservationStore(seed = {}) {
           return { affectedRows: 1 };
         }
         if (text.startsWith("UPDATE delhivery_shipments SET booking_status = ?")) {
-          const [status, awb, , id, orderId, bookingReference] = params;
+          const hasEstimate = text.includes("estimated_courier_cost");
+          const status = params[0];
+          const awb = params[1];
+          const id = hasEstimate ? params[4] : params[3];
+          const orderId = hasEstimate ? params[5] : params[4];
+          const bookingReference = hasEstimate ? params[6] : params[5];
           if (Number(state.shipment.id) !== Number(id) || state.shipment.booking_status !== "booking_pending") return { affectedRows: 0 };
           if (Number(state.shipment.order_id) !== Number(orderId) || state.shipment.booking_reference !== bookingReference) return { affectedRows: 0 };
           state.shipment.booking_status = status;
           state.shipment.awb_number = awb;
+          if (hasEstimate) state.shipment.estimated_courier_cost = params[3];
           return { affectedRows: 1 };
         }
         if (text.startsWith("UPDATE delhivery_booking_attempts SET attempt_status = 'booked'")) {
@@ -313,7 +319,7 @@ async function book(options = {}) {
 
 test("only order 108 is authorized for controlled production booking", async () => {
   assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, true);
-  assert.equal(DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED, true);
+  assert.equal(DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED, false);
   assert.equal(DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER, "108");
   assert.equal(assertControlledProductionOrder({
     orderNumber: "106",
@@ -347,13 +353,12 @@ test("only order 108 is authorized for controlled production booking", async () 
   assert.equal(direct.errorCode, "RESERVATION_OWNERSHIP_REQUIRED");
   assert.equal(direct.fetchCalls, 0);
   assert.equal(direct.credentialLoaderCalls, 0);
-  // Explicit closed override still blocks Order 108 before reservation/provider (module gate is open).
+  // Module single-order gate stays closed and blocks Order 108 before reservation/provider.
   const result = await runAdminDelhiveryBooking({
     admin: admin(),
     body: { bookingMode: "live", orderNumber: "108", liveEnabled: true, activate: true },
   }, {
     now: () => NOW,
-    singleOrderBookingEnabled: false,
     loadOrder: async () => orderRow("108"),
     providerTransport: () => {
       throw new Error("provider transport must not run while the single-order gate is closed");
@@ -642,7 +647,7 @@ test("checkout and the other live gates stay closed", () => {
   const checkout = prepareProductionCheckoutStartup({});
   assert.equal(checkout.registered, false);
   assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, true);
-  assert.equal(DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED, true);
+  assert.equal(DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED, false);
   assert.equal(DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER, "108");
   assert.equal(DELHIVERY_STAGING_BOOKING_ENABLED, false);
   assert.equal(DELHIVERY_PRODUCTION_PILOT_ENABLED, false);
@@ -1060,15 +1065,21 @@ function order108Row(overrides = {}) {
   };
 }
 
-test("Order 108 is authorized by the open single-order gate; injected disable still blocks", async () => {
+test("Order 108 stays authorized only when single-order gate is injected open; module gate stays closed", async () => {
   assert.equal(DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER, "108");
-  assert.equal(DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED, true);
+  assert.equal(DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED, false);
   assert.equal(DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED, false);
   assert.deepEqual([...DELHIVERY_BLOCKED_PRODUCTION_BOOKING_ORDER_NUMBERS], ["106"]);
   assert.equal(assertControlledProductionOrder({
     orderNumber: "108",
     order: order108Row(),
     admin: admin(),
+  }).code, "SINGLE_ORDER_BOOKING_DISABLED");
+  assert.equal(assertControlledProductionOrder({
+    orderNumber: "108",
+    order: order108Row(),
+    admin: admin(),
+    enabled: true,
   }).ok, true);
   const closed = await book({
     orderNumber: "108",

@@ -290,7 +290,13 @@ function createRecoveredSqlHarness() {
       return { affectedRows: 1 };
     }
     if (text.startsWith("UPDATE delhivery_shipments SET booking_status = ?")) {
-      const [status, awb, , id, orderId, bookingReference] = params;
+      const hasEstimate = text.includes("estimated_courier_cost");
+      const status = params[0];
+      const awb = params[1];
+      const estimate = hasEstimate ? params[3] : null;
+      const id = hasEstimate ? params[4] : params[3];
+      const orderId = hasEstimate ? params[5] : params[4];
+      const bookingReference = hasEstimate ? params[6] : params[5];
       const row = state.shipments.find((item) => Number(item.id) === Number(id));
       if (
         !row
@@ -302,6 +308,7 @@ function createRecoveredSqlHarness() {
       }
       row.booking_status = status;
       row.awb_number = awb;
+      if (hasEstimate) row.estimated_courier_cost = estimate;
       return { affectedRows: 1 };
     }
     if (text.startsWith("UPDATE delhivery_shipments SET booking_status = 'reconciliation_required'")) {
@@ -399,13 +406,13 @@ function composeProductionDeps(harness, transport, overrides = {}) {
   });
 }
 
-test("F42 activation gates: SINGLE=true AUTH=108 ALL=false BLOCKED=[106]", () => {
+test("F42/F55 gates: SINGLE=false AUTH=108 ALL=false BLOCKED=[106]", () => {
   assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, true);
-  assert.equal(DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED, true);
+  assert.equal(DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED, false);
   assert.equal(DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER, "108");
   assert.equal(DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED, false);
   assert.deepEqual([...DELHIVERY_BLOCKED_PRODUCTION_BOOKING_ORDER_NUMBERS], ["106"]);
-  assert.match(adapterSource, /export const DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED = true/);
+  assert.match(adapterSource, /export const DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED = false/);
   assert.match(adapterSource, /export const DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER = "108"/);
   assert.match(adapterSource, /export const DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED = false/);
 });

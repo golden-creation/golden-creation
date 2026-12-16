@@ -16,6 +16,41 @@ export function formatCapabilityStatus(value) {
   return "Not verified";
 }
 
+/** Format timestamps for admin display in Asia/Kolkata (IST). */
+export function formatIstTimestamp(value) {
+  if (value == null || value === "") return "";
+  const raw = String(value).trim();
+  const date = new Date(raw.includes("T") || /Z|[+-]\d{2}:?\d{2}$/.test(raw) ? raw : raw.replace(" ", "T") + "+05:30");
+  if (Number.isNaN(date.getTime())) return raw;
+  return new Intl.DateTimeFormat("en-IN", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "short",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  }).format(date) + " IST";
+}
+
+/** Merge sparse booking response into prior eligibility preview without losing order identity. */
+export function mergeBookedPreview(previous = null, booked = null) {
+  const prior = previous && typeof previous === "object" ? previous : {};
+  const next = booked && typeof booked === "object" ? booked : {};
+  return {
+    ...prior,
+    ...next,
+    orderNumber: next.orderNumber || prior.orderNumber || "",
+    customerName: next.customerName || prior.customerName || "",
+    address: next.address || prior.address || "",
+    paymentMethod: next.paymentMethod || prior.paymentMethod || next.paymentMode || prior.paymentMode || "",
+    estimatedCourierCost: next.estimatedCourierCost ?? next.estimatedCourierCharge ?? prior.estimatedCourierCost ?? prior.estimatedCourierCharge ?? null,
+    shipmentId: next.shipmentId || next.id || prior.shipmentId || null,
+    id: next.id || next.shipmentId || prior.id || null,
+  };
+}
+
 export function describeTrackingCapabilities(status = null) {
   const gates = status?.releaseCandidateGates || {};
   const manual = status?.trackingExecutionEnabled ?? gates.trackingExecutionEnabled;
