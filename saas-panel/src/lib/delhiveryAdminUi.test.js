@@ -1115,6 +1115,50 @@ function eligibleBookInput(extra = {}) {
   };
 }
 
+test("F69 all-eligible status permits any non-blocked order and still blocks 106", () => {
+  const openStatus = {
+    productionBookingPathOpen: true,
+    singleOrderBookingEnabled: false,
+    allEligibleOrdersBookingEnabled: true,
+    authorizedBookingOrderNumber: "108",
+    blockedBookingOrderNumbers: ["106"],
+  };
+  const eligible = describeBookingAuthorization({
+    status: openStatus,
+    orderNumber: "120",
+    preview: eligiblePreview108({ orderNumber: "120" }),
+  });
+  assert.equal(eligible.permitted, true);
+  assert.equal(eligible.blocked, false);
+  assert.equal(evaluateBookShipmentUi(eligibleBookInput({
+    productionClosed: false,
+    previewOrderAuthorized: true,
+    authorization: eligible,
+    selectedOrderNumber: "120",
+    preview: eligiblePreview108({ orderNumber: "120" }),
+  })).disabled, false);
+
+  const blocked = describeBookingAuthorization({ status: openStatus, orderNumber: "106" });
+  assert.equal(blocked.blocked, true);
+  assert.equal(evaluateBookShipmentUi(eligibleBookInput({
+    productionClosed: false,
+    previewOrderAuthorized: false,
+    authorization: blocked,
+    selectedOrderNumber: "106",
+    preview: eligiblePreview108({ orderNumber: "106" }),
+  })).disabled, true);
+
+  const killSwitchClosed = describeBookingAuthorization({
+    status: {
+      ...openStatus,
+      productionBookingPathOpen: false,
+      allEligibleOrdersBookingEnabled: false,
+    },
+    orderNumber: "120",
+  });
+  assert.equal(killSwitchClosed.permitted, false);
+});
+
 test("F9 evaluateBookShipmentUi exposes exact blocking codes for every gate", () => {
   assert.equal(evaluateBookShipmentUi(eligibleBookInput({ pending: true })).code, "PENDING");
   assert.equal(evaluateBookShipmentUi(eligibleBookInput({ productionClosed: true })).code, "PRODUCTION_CLOSED");

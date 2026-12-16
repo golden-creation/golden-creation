@@ -1,5 +1,11 @@
 # Changelog
 
+## [Released to branch] STEP 29-F70 / F69 all-eligible orders manual booking activation
+
+16 December 2026. Commit/push of F69 activation to `release/delhivery-packaging-admin-b46` only. No production deployment, provider call, production DB write, pickup retry, claim release, or live shipment booking from Cursor.
+
+Opens `DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED=true` for routine manual Book Shipment of genuine eligible orders. Keeps `SINGLE_ORDER_BOOKING_ENABLED=false`, `BLOCKED=["106"]`, and independent duplicate/AWB/unresolved-attempt protection (blocks rebooking Order 108 once an AWB or active attempt exists). Adds runtime `DELHIVERY_BOOKING_GATE_CLOSED` kill-switch plus durable source-closure procedure. Pickup execution remains `false`; pickup request id 1 stays `reconciliation_required`. Tracking persist/scheduler, order-status sync, notifications, accounts, inventory-on-AWB, checkout shipping activation, automatic booking, and cancellation stay closed. Customer shipping policy unchanged. Admin UI copy updated for all-eligible path; eligibility and disabled-button reasons retained.
+
 ## [Released to branch] STEP 29-F67 finalize pickup diagnostics and closed-gate release
 
 16 December 2026. Commit/push of F66 corrections to `release/delhivery-packaging-admin-b46` only. No production deployment, provider retry, claim release, SQL write, or new booking.

@@ -263,6 +263,8 @@ async function book(options = {}) {
     },
     controlledProductionBooking: options.controlled !== false,
     singleOrderBookingEnabled: options.singleOrderEnabled !== false,
+    // F69 opens source ALL_ELIGIBLE; this harness stays single-order-scoped unless a test opts in.
+    allEligibleOrdersBookingEnabled: options.allEligibleOrdersBookingEnabled === true,
     authorizedBookingOrderNumber: options.authorizedOrderNumber === undefined ? ORDER_NUMBER : options.authorizedOrderNumber,
     readConfig: () => readDelhiveryConfig(options.configEnv || productionEnv()),
     providerEnv: options.providerEnv === undefined ? productionEnv() : options.providerEnv,
@@ -327,6 +329,7 @@ test("only order 108 is authorized for controlled production booking", async () 
     admin: admin(),
     enabled: true,
     authorizedOrderNumber: "108",
+    allEligibleOrdersEnabled: false,
   }).code, "ORDER_BOOKING_BLOCKED");
   assert.equal(assertControlledProductionOrder({
     orderNumber: "23",
@@ -334,6 +337,7 @@ test("only order 108 is authorized for controlled production booking", async () 
     admin: admin(),
     enabled: true,
     authorizedOrderNumber: "108",
+    allEligibleOrdersEnabled: false,
   }).code, "ORDER_NOT_AUTHORIZED");
   assert.equal(assertControlledProductionOrder({
     orderNumber: "108",
@@ -341,6 +345,7 @@ test("only order 108 is authorized for controlled production booking", async () 
     admin: admin(),
     enabled: true,
     authorizedOrderNumber: "108",
+    allEligibleOrdersEnabled: false,
   }).ok, true);
   assert.equal(assertControlledProductionOrder({
     orderNumber: "108",
@@ -348,17 +353,20 @@ test("only order 108 is authorized for controlled production booking", async () 
     admin: admin(),
     enabled: false,
     authorizedOrderNumber: "108",
+    allEligibleOrdersEnabled: false,
   }).code, "SINGLE_ORDER_BOOKING_DISABLED");
   const direct = await attemptDelhiveryBooking({ mode: "live", liveEnabled: true, activate: true, NODE_ENV: "production" });
   assert.equal(direct.errorCode, "RESERVATION_OWNERSHIP_REQUIRED");
   assert.equal(direct.fetchCalls, 0);
   assert.equal(direct.credentialLoaderCalls, 0);
-  // Module single-order gate stays closed and blocks Order 108 before reservation/provider.
+  // Isolated single-order-closed deps still block Order 108 before reservation/provider.
   const result = await runAdminDelhiveryBooking({
     admin: admin(),
     body: { bookingMode: "live", orderNumber: "108", liveEnabled: true, activate: true },
   }, {
     now: () => NOW,
+    allEligibleOrdersBookingEnabled: false,
+    singleOrderBookingEnabled: false,
     loadOrder: async () => orderRow("108"),
     providerTransport: () => {
       throw new Error("provider transport must not run while the single-order gate is closed");
@@ -390,6 +398,7 @@ test("an admin without shipping permission cannot use the authorized order", asy
     admin: { id: 4, role: "viewer", permissions: [] },
     enabled: true,
     authorizedOrderNumber: ORDER_NUMBER,
+    allEligibleOrdersEnabled: false,
   });
   assert.equal(restricted.code, "ADMIN_UNAUTHORIZED");
 });
@@ -1065,27 +1074,30 @@ function order108Row(overrides = {}) {
   };
 }
 
-test("Order 108 stays authorized only when single-order gate is injected open; module gate stays closed", async () => {
+test("Order 108 stays authorized only when single-order gate is injected open; module SINGLE stays closed", async () => {
   assert.equal(DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER, "108");
   assert.equal(DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED, false);
-  assert.equal(DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED, false);
+  assert.equal(DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED, true);
   assert.deepEqual([...DELHIVERY_BLOCKED_PRODUCTION_BOOKING_ORDER_NUMBERS], ["106"]);
   assert.equal(assertControlledProductionOrder({
     orderNumber: "108",
     order: order108Row(),
     admin: admin(),
+    allEligibleOrdersEnabled: false,
   }).code, "SINGLE_ORDER_BOOKING_DISABLED");
   assert.equal(assertControlledProductionOrder({
     orderNumber: "108",
     order: order108Row(),
     admin: admin(),
     enabled: true,
+    allEligibleOrdersEnabled: false,
   }).ok, true);
   const closed = await book({
     orderNumber: "108",
     order: order108Row(),
     authorizedOrderNumber: "108",
     singleOrderEnabled: false,
+    allEligibleOrdersBookingEnabled: false,
   });
   assert.equal(closed.result.httpStatus, 403);
   assert.equal(closed.result.body.code, "SINGLE_ORDER_BOOKING_DISABLED");
@@ -1100,6 +1112,7 @@ test("under isolated injected authorization only Order 108 qualifies", () => {
     admin: admin(),
     enabled: true,
     authorizedOrderNumber: DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER,
+    allEligibleOrdersEnabled: false,
   }).ok, true);
   assert.equal(assertControlledProductionOrder({
     orderNumber: "107",
@@ -1107,6 +1120,7 @@ test("under isolated injected authorization only Order 108 qualifies", () => {
     admin: admin(),
     enabled: true,
     authorizedOrderNumber: DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER,
+    allEligibleOrdersEnabled: false,
   }).code, "ORDER_NOT_AUTHORIZED");
   assert.equal(assertControlledProductionOrder({
     orderNumber: "24",
@@ -1114,6 +1128,7 @@ test("under isolated injected authorization only Order 108 qualifies", () => {
     admin: admin(),
     enabled: true,
     authorizedOrderNumber: DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER,
+    allEligibleOrdersEnabled: false,
   }).code, "ORDER_NOT_AUTHORIZED");
   assert.equal(assertControlledProductionOrder({
     orderNumber: "108",
@@ -1121,6 +1136,7 @@ test("under isolated injected authorization only Order 108 qualifies", () => {
     admin: admin(),
     enabled: true,
     authorizedOrderNumber: DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER,
+    allEligibleOrdersEnabled: false,
   }).ok, true);
 });
 
@@ -1140,6 +1156,7 @@ test("Order 106 remains independently blocked while Order 108 is authorized", ()
     packingSaved: true,
     shippingMode: "surface",
     singleOrderBookingEnabled: true,
+    allEligibleOrdersBookingEnabled: false,
   });
   assert.match(workflow.steps.find((step) => step.id === "booking").reason, /limited to order 108/);
   const blockedWorkflow = describeAdminShipmentWorkflow({
@@ -1148,6 +1165,7 @@ test("Order 106 remains independently blocked while Order 108 is authorized", ()
     packingSaved: true,
     shippingMode: "surface",
     singleOrderBookingEnabled: true,
+    allEligibleOrdersBookingEnabled: false,
   });
   assert.match(blockedWorkflow.steps.find((step) => step.id === "booking").reason, /Order 106 booking is temporarily blocked/);
 });
@@ -1158,6 +1176,7 @@ test("client cannot override server authorization for Order 108", async () => {
     order: orderRow("107"),
     authorizedOrderNumber: "108",
     singleOrderEnabled: true,
+    allEligibleOrdersBookingEnabled: false,
     body: {
       authorizedOrderNumber: "107",
       authorizedBookingOrderNumber: "107",
@@ -1177,6 +1196,7 @@ test("unauthorized admin cannot book Order 108", () => {
     admin: { id: 4, role: "viewer", permissions: [] },
     enabled: true,
     authorizedOrderNumber: "108",
+    allEligibleOrdersEnabled: false,
   }).code, "ADMIN_UNAUTHORIZED");
 });
 

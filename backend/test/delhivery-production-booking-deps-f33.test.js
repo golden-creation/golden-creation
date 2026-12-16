@@ -384,7 +384,7 @@ test("F33 production composition wires trusted reservation repository and quote 
   assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, true);
   assert.equal(DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED, false);
   assert.equal(DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER, "108");
-  assert.equal(DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED, false);
+  assert.equal(DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED, true);
   assert.deepEqual([...DELHIVERY_BLOCKED_PRODUCTION_BOOKING_ORDER_NUMBERS], ["106"]);
 });
 

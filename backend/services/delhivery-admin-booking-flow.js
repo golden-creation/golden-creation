@@ -20,9 +20,12 @@ import {
   ISOLATED_FAKE_BOOKING,
   issueDispatchGrant,
   productionProcessRuntime,
+  isAllEligibleOrdersBookingEnabled,
+  isBookingGateClosed,
   isMockAwb,
   prepareLiveShipmentPayload,
   validateBookingMode,
+  DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED,
 } from "./delhivery-live-booking-adapter.js";
 import {
   approvedDelhiveryUrl,
@@ -1955,19 +1958,37 @@ export async function runAdminDelhiveryBooking(request = {}, deps = {}) {
     void request.body?.allowInjectedLiveDispatch;
     // Independent order block and genuine-order checks run inside assertControlledProductionOrder.
     // Request-body and client deps cannot clear DELHIVERY_BLOCKED_PRODUCTION_BOOKING_ORDER_NUMBERS.
+    const bookingEnv = request.env || process.env;
+    const injectedAllEligible = Object.prototype.hasOwnProperty.call(deps, "allEligibleOrdersBookingEnabled");
+    const injectedSingle = Object.prototype.hasOwnProperty.call(deps, "singleOrderBookingEnabled");
+    if (isBookingGateClosed(bookingEnv) && !injectedAllEligible && !injectedSingle) {
+      return {
+        httpStatus: 403,
+        body: {
+          message: "Production booking is closed by the emergency kill-switch.",
+          code: "BOOKING_GATE_CLOSED",
+          providerRequest: false,
+          changesOrder: false,
+          category: "BLOCKED",
+          mock: false,
+          reservationCreated: false,
+        },
+        counters,
+      };
+    }
     const singleOrder = assertControlledProductionOrder({
       orderNumber: order.order_number || order.orderNumber,
       order,
       admin: request.admin,
-      enabled: Object.prototype.hasOwnProperty.call(deps, "singleOrderBookingEnabled")
+      enabled: injectedSingle
         ? deps.singleOrderBookingEnabled === true
-        : undefined,
+        : (!isBookingGateClosed(bookingEnv) && DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED === true),
       authorizedOrderNumber: Object.prototype.hasOwnProperty.call(deps, "authorizedBookingOrderNumber")
         ? deps.authorizedBookingOrderNumber
         : undefined,
-      allEligibleOrdersEnabled: Object.prototype.hasOwnProperty.call(deps, "allEligibleOrdersBookingEnabled")
+      allEligibleOrdersEnabled: injectedAllEligible
         ? deps.allEligibleOrdersBookingEnabled === true
-        : undefined,
+        : isAllEligibleOrdersBookingEnabled(bookingEnv),
     });
     if (!singleOrder.ok) {
       const authBlockedCodes = new Set([
@@ -1976,6 +1997,7 @@ export async function runAdminDelhiveryBooking(request = {}, deps = {}) {
         "ORDER_BOOKING_BLOCKED",
         "SINGLE_ORDER_BOOKING_DISABLED",
         "SINGLE_ORDER_UNCONFIGURED",
+        "BOOKING_GATE_CLOSED",
       ]);
       return {
         httpStatus: authBlockedCodes.has(singleOrder.code) ? 403 : 422,

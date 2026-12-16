@@ -282,15 +282,16 @@ test("B112 checkout shipping readiness stays deactivated and preserves policy", 
   assert.equal(startup.reason, "activation_withheld");
 });
 
-test("B107–B112 release candidate: single-order path closed; other execution gates stay closed", () => {
+test("B107–B112 release candidate: all-eligible manual booking open; other execution gates stay closed", () => {
   assert.equal(DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED, false);
-  assert.equal(DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED, false);
+  assert.equal(DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED, true);
   assert.deepEqual([...DELHIVERY_BLOCKED_PRODUCTION_BOOKING_ORDER_NUMBERS], ["106"]);
 
   const gates = describeReleaseCandidateGates({});
   assert.equal(gates.singleOrderBookingEnabled, false);
-  assert.equal(gates.allEligibleOrdersBookingEnabled, false);
-  assert.equal(gates.productionBookingPathOpen, false);
+  assert.equal(gates.allEligibleOrdersBookingEnabled, true);
+  assert.equal(gates.productionBookingPathOpen, true);
+  assert.equal(gates.bookingGateClosed, false);
   assert.equal(gates.pickupExecutionEnabled, false);
   assert.equal(gates.trackingSchedulerEnabled, false);
   assert.equal(gates.orderStatusSyncEnabled, false);
@@ -303,6 +304,8 @@ test("B107–B112 release candidate: single-order path closed; other execution g
   assert.equal(report.localDevelopmentComplete, true);
   assert.equal(report.productionVerificationComplete, false);
   assert.equal(report.milestones.b107.independentOrder106Block, true);
+  assert.equal(report.milestones.b107.productionBookingPathOpen, true);
+  assert.equal(report.milestones.b107.gatedExecution, "active_manual");
   assert.equal(report.milestones.b108.pickupExecutionEnabled, false);
   assert.equal(report.milestones.b109.orderStatusSyncEnabled, false);
   assert.equal(report.milestones.b110.notificationDispatchEnabled, false);
@@ -328,8 +331,9 @@ test("B107–B112 release candidate: single-order path closed; other execution g
   };
   handlers.status({}, res);
   assert.equal(res.body.singleOrderBookingEnabled, false);
-  assert.equal(res.body.allEligibleOrdersBookingEnabled, false);
-  assert.equal(res.body.productionBookingPathOpen, false);
+  assert.equal(res.body.allEligibleOrdersBookingEnabled, true);
+  assert.equal(res.body.productionBookingPathOpen, true);
+  assert.equal(res.body.bookingGateClosed, false);
   assert.equal(res.body.authorizedBookingOrderNumber, "108");
   assert.equal(res.body.pickupExecutionEnabled, false);
   assert.deepEqual(res.body.blockedBookingOrderNumbers, ["106"]);

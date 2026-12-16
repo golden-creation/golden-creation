@@ -215,7 +215,7 @@ test("F61-01 controlled pickup source gate is closed after F66; authorized IST s
   assert.equal(DELHIVERY_PICKUP_CONTRACT.retry, false);
 
   assert.equal(DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED, false);
-  assert.equal(DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED, false);
+  assert.equal(DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED, true);
   assert.deepEqual([...DELHIVERY_BLOCKED_PRODUCTION_BOOKING_ORDER_NUMBERS], ["106"]);
   assert.equal(DELHIVERY_TRACKING_PERSIST_ENABLED, false);
   assert.equal(DELHIVERY_ORDER_STATUS_SYNC_ENABLED, false);

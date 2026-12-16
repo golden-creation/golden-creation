@@ -318,7 +318,7 @@ export default function DelhiveryManagement() {
       {message ? <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{message}</p> : null}
       {loading ? <p className="text-sm text-gray-500">{loading}</p> : null}
       {pending ? <p className="text-sm text-gray-500">Action in progress. Repeated submission is blocked.</p> : null}
-      <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">B107–B112 release candidate: production booking path, tracking scheduler, order-status sync, customer notification dispatch, checkout Delhivery shipping, and cancellation execution stay disabled. Controlled pickup is available only for the authorized scoped shipment when the pickup gate is open. Order 106 remains independently blocked until genuine packing is verified.</p>
+      <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">B107–B112 release candidate: manual Book Shipment is enabled for eligible genuine customer orders when the booking path is open. Tracking scheduler, order-status sync, customer notification dispatch, checkout Delhivery shipping, automatic booking, and cancellation execution stay disabled. Controlled pickup stays closed unless separately activated. Order 106 remains independently blocked until genuine packing is verified.</p>
       <section className="space-y-3 rounded-xl border p-4">
         <h2 className="text-lg font-semibold">Shipment workflow</h2>
         <p className="text-sm text-gray-500">Manual booking uses the saved parcel measurements. Packaging Master assignment is not required. Checkout shipping, automatic booking, cancellation, and returns stay off.</p>

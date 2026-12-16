@@ -11,6 +11,9 @@ import {
   DELHIVERY_PRODUCTION_PILOT_ENABLED,
   DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED,
   DELHIVERY_STAGING_BOOKING_ENABLED,
+  isAllEligibleOrdersBookingEnabled,
+  isBookingGateClosed,
+  isProductionBookingPathOpen,
 } from "./delhivery-live-booking-adapter.js";
 import {
   DELHIVERY_CANCELLATION_EXECUTION_ENABLED,
@@ -46,12 +49,15 @@ export const DELHIVERY_INVENTORY_ON_AWB_ENABLED = false;
 export { DELHIVERY_TRACKING_SCHEDULER_ENABLED };
 
 export function describeReleaseCandidateGates(env = {}) {
-  const productionBookingPathOpen = flag(DELHIVERY_LIVE_BOOKING_ENABLED)
-    && (flag(DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED) || flag(DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED));
+  const productionBookingPathOpen = isProductionBookingPathOpen(env) === true;
+  const allEligibleEffective = isAllEligibleOrdersBookingEnabled(env) === true;
+  const singleEffective = flag(DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED) && isBookingGateClosed(env) !== true;
   return Object.freeze({
     liveBookingFrameworkEnabled: flag(DELHIVERY_LIVE_BOOKING_ENABLED),
-    singleOrderBookingEnabled: flag(DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED),
-    allEligibleOrdersBookingEnabled: flag(DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED),
+    singleOrderBookingEnabled: singleEffective,
+    allEligibleOrdersBookingEnabled: allEligibleEffective,
+    sourceAllEligibleOrdersBookingEnabled: flag(DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED),
+    bookingGateClosed: isBookingGateClosed(env) === true,
     productionBookingPathOpen,
     blockedBookingOrderNumbers: Object.freeze([...DELHIVERY_BLOCKED_PRODUCTION_BOOKING_ORDER_NUMBERS]),
     stagingBookingEnabled: flag(DELHIVERY_STAGING_BOOKING_ENABLED),
@@ -85,7 +91,7 @@ export function assessMilestoneReadiness(env = {}) {
       localImplementation: "complete",
       independentOrder106Block: gates.blockedBookingOrderNumbers.includes("106"),
       productionBookingPathOpen: gates.productionBookingPathOpen,
-      gatedExecution: "implemented_disabled",
+      gatedExecution: gates.productionBookingPathOpen ? "active_manual" : "implemented_disabled",
       fakeOnlyVerified: true,
       productionVerified: false,
     }),

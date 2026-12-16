@@ -43,14 +43,19 @@ import {
   DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED,
   DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER,
   DELHIVERY_BLOCKED_PRODUCTION_BOOKING_ORDER_NUMBERS,
+  DELHIVERY_BOOKING_GATE_CLOSED_ENV,
   DELHIVERY_LIVE_BOOKING_ENABLED,
   DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED,
   DELHIVERY_PRODUCTION_PILOT_ENABLED,
   DELHIVERY_STAGING_BOOKING_ENABLED,
   PRODUCTION_PILOT_ORDER_NUMBER,
   assertProductionPilotApproved,
+  describeAllEligibleBookingGateClosure,
   dispatchPreparedProductionPilot,
   dispatchPreparedStagingBooking,
+  isAllEligibleOrdersBookingEnabled,
+  isBookingGateClosed,
+  isProductionBookingPathOpen,
 } from "../services/delhivery-live-booking-adapter.js";
 import {
   cancelShipment,
@@ -82,10 +87,7 @@ const calls = new Map();
 
 /** Accurate module readiness for admin status footer — not a capability gate. */
 function describeFutureModuleStatuses(env = process.env) {
-  const bookingPathOpen = DELHIVERY_LIVE_BOOKING_ENABLED === true && (
-    DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED === true
-    || DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED === true
-  );
+  const bookingPathOpen = isProductionBookingPathOpen(env) === true;
   // Controlled F61 pickup: active only when source gate is open AND kill-switch is clear.
   const pickupActive = isPickupExecutionEnabled(env) === true;
   return [
@@ -155,16 +157,16 @@ function safeStatus(env = process.env) {
     credentialsEditable: false,
     trackingEnabled: ["1", "true", "yes", "on"].includes(String(env.DELHIVERY_TRACKING_ENABLED || "").trim().toLowerCase()),
     bookingExecutionEnabled: DELHIVERY_LIVE_BOOKING_ENABLED === true,
-    singleOrderBookingEnabled: DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED === true,
-    allEligibleOrdersBookingEnabled: DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED === true,
+    singleOrderBookingEnabled: DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED === true && isBookingGateClosed(env) !== true,
+    allEligibleOrdersBookingEnabled: isAllEligibleOrdersBookingEnabled(env),
     authorizedBookingOrderNumber: DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER,
     blockedBookingOrderNumbers: [...DELHIVERY_BLOCKED_PRODUCTION_BOOKING_ORDER_NUMBERS],
-    // Controlled path signal: true when live booking is on AND (single-order OR all-eligible) is on.
+    // Controlled path signal: live framework + (single-order OR all-eligible) + kill-switch clear.
     // Distinct from productionBookingClosed (legacy hard-closure when live and pilot are both off).
-    productionBookingPathOpen: DELHIVERY_LIVE_BOOKING_ENABLED === true && (
-      DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED === true
-      || DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED === true
-    ),
+    productionBookingPathOpen: isProductionBookingPathOpen(env),
+    bookingGateClosed: isBookingGateClosed(env),
+    bookingGateClosure: describeAllEligibleBookingGateClosure(),
+    bookingGateClosedEnv: DELHIVERY_BOOKING_GATE_CLOSED_ENV,
     pickupExecutionEnabled: isPickupExecutionEnabled(env),
     releaseCandidate: buildReleaseCandidateReport(env),
     releaseCandidateGates: describeReleaseCandidateGates(env),
@@ -1433,8 +1435,8 @@ export function buildProductionPostBookShipmentDeps({
   providerTransport,
   resolveServerServiceability,
   controlledProductionBooking = DELHIVERY_LIVE_BOOKING_ENABLED === true,
-  singleOrderBookingEnabled = DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED,
-  allEligibleOrdersBookingEnabled = DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED === true,
+  singleOrderBookingEnabled = DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED === true && isBookingGateClosed(env) !== true,
+  allEligibleOrdersBookingEnabled = isAllEligibleOrdersBookingEnabled(env),
   authorizedBookingOrderNumber = DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER,
   stagingBookingRequest = DELHIVERY_STAGING_BOOKING_ENABLED === true,
   liveBookingEnabled = DELHIVERY_LIVE_BOOKING_ENABLED,

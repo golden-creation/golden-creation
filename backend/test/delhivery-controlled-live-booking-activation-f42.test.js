@@ -406,15 +406,15 @@ function composeProductionDeps(harness, transport, overrides = {}) {
   });
 }
 
-test("F42/F55 gates: SINGLE=false AUTH=108 ALL=false BLOCKED=[106]", () => {
+test("F42/F69 gates: SINGLE=false AUTH=108 ALL=true BLOCKED=[106]", () => {
   assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, true);
   assert.equal(DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED, false);
   assert.equal(DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER, "108");
-  assert.equal(DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED, false);
+  assert.equal(DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED, true);
   assert.deepEqual([...DELHIVERY_BLOCKED_PRODUCTION_BOOKING_ORDER_NUMBERS], ["106"]);
   assert.match(adapterSource, /export const DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED = false/);
   assert.match(adapterSource, /export const DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER = "108"/);
-  assert.match(adapterSource, /export const DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED = false/);
+  assert.match(adapterSource, /export const DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED = true/);
 });
 
 test("F42 recovered historical records clear rebooking blockers for original 108-1", () => {

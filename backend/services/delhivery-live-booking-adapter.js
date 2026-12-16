@@ -30,10 +30,15 @@ export const DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED = false;
 export const DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER = "108";
 
 /**
- * Separate all-eligible-orders production booking gate.
- * Remains false until explicit owner approval.
+ * All-eligible-orders production booking gate (STEP 29-F69).
+ * Manual Book Shipment only. Request bodies cannot open or clear this flag.
+ * Immediate closure: DELHIVERY_BOOKING_GATE_CLOSED=true + worker restart.
+ * Durable closure: set this constant false, commit, push, redeploy.
  */
-export const DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED = false;
+export const DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED = true;
+
+/** Env kill-switch. When true/1/yes/on, production booking paths close even if source gates are open. */
+export const DELHIVERY_BOOKING_GATE_CLOSED_ENV = "DELHIVERY_BOOKING_GATE_CLOSED";
 
 /**
  * Independent server-owned production booking block. Applies to every live
@@ -43,6 +48,34 @@ export const DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED = false;
  */
 export const DELHIVERY_BLOCKED_PRODUCTION_BOOKING_ORDER_NUMBERS = Object.freeze(["106"]);
 export const PRODUCTION_PILOT_ORDER_NUMBER = "GC-PROD-PILOT-B34-001";
+
+export function isBookingGateClosed(env = process.env) {
+  const closed = clean(env?.[DELHIVERY_BOOKING_GATE_CLOSED_ENV]).toLowerCase();
+  return closed === "1" || closed === "true" || closed === "yes" || closed === "on";
+}
+
+/** Effective all-eligible gate: source flag open AND kill-switch clear. */
+export function isAllEligibleOrdersBookingEnabled(env = process.env) {
+  if (isBookingGateClosed(env)) return false;
+  return DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED === true;
+}
+
+/** Effective controlled booking path: live framework + (all-eligible or single-order) + kill-switch clear. */
+export function isProductionBookingPathOpen(env = process.env) {
+  if (DELHIVERY_LIVE_BOOKING_ENABLED !== true) return false;
+  if (isBookingGateClosed(env)) return false;
+  return DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED === true
+    || DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED === true;
+}
+
+export function describeAllEligibleBookingGateClosure() {
+  return Object.freeze({
+    immediate: `Set ${DELHIVERY_BOOKING_GATE_CLOSED_ENV}=true on the production host/process and restart Node workers. No code redeploy required.`,
+    durable: "Set DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED = false in backend/services/delhivery-live-booking-adapter.js, commit, push, and redeploy.",
+    action: `Immediate: set ${DELHIVERY_BOOKING_GATE_CLOSED_ENV}=true and restart workers. Durable: set DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED=false, commit, push, redeploy.`,
+    reopenRequiresOwnerApproval: true,
+  });
+}
 
 /** Explicit fake-only marker. A request body cannot contain this symbol. */
 export const ISOLATED_FAKE_BOOKING = Symbol("isolated-fake-delhivery-booking");

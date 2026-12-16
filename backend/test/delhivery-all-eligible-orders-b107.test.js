@@ -12,6 +12,7 @@ import {
   DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED,
   DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER,
   DELHIVERY_BLOCKED_PRODUCTION_BOOKING_ORDER_NUMBERS,
+  DELHIVERY_BOOKING_GATE_CLOSED_ENV,
   DELHIVERY_LIVE_BOOKING_ENABLED,
   DELHIVERY_PRODUCTION_PILOT_ENABLED,
   DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED,
@@ -23,9 +24,14 @@ import {
   assertControlledProductionOrder,
   assertIndependentProductionBookingBlock,
   consumeDispatchGrant,
+  describeAllEligibleBookingGateClosure,
   issueDispatchGrant,
+  isAllEligibleOrdersBookingEnabled,
+  isBookingGateClosed,
   isProductionBookingOrderBlocked,
+  isProductionBookingPathOpen,
 } from "../services/delhivery-live-booking-adapter.js";
+import { buildProductionPostBookShipmentDeps } from "../controllers/delhivery-admin.controller.js";
 import {
   DELHIVERY_CANCELLATION_EXECUTION_ENABLED,
   DELHIVERY_LABEL_EXECUTION_ENABLED,
@@ -312,11 +318,11 @@ async function runBooking(options = {}) {
   return { result, providerPosts, quoteCalls, reserveCalls };
 }
 
-test("B107-F-B single-order gate closed; all-eligible stays disabled", async () => {
+test("B107-F69 single-order closed; all-eligible source open; body cannot bypass server gates", async () => {
   assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, true);
   assert.equal(DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED, false);
   assert.equal(DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER, "108");
-  assert.equal(DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED, false);
+  assert.equal(DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED, true);
   assert.deepEqual([...DELHIVERY_BLOCKED_PRODUCTION_BOOKING_ORDER_NUMBERS], ["106"]);
   assert.equal(isProductionBookingOrderBlocked("106"), true);
   assert.equal(DELHIVERY_STAGING_BOOKING_ENABLED, false);
@@ -326,8 +332,10 @@ test("B107-F-B single-order gate closed; all-eligible stays disabled", async () 
   assert.equal(DELHIVERY_TRACKING_EXECUTION_ENABLED, true);
   assert.equal(checkoutEnabled({}), false);
 
-  // Module single-order gate stays closed; body cannot open booking for order 107.
+  // Explicit closed deps + body flags cannot reopen all-eligible or single-order.
   const blocked = await runBooking({
+    allEligibleOrdersBookingEnabled: false,
+    singleOrderBookingEnabled: false,
     order: customerOrder({ id: 702, order_number: "107" }),
     body: { allEligibleOrdersEnabled: true, allEligibleOrdersBookingEnabled: true, authorizedOrderNumber: "107", clearBookingBlock: true },
   });
@@ -622,6 +630,69 @@ test("B107 enforces saved packing, explicit mode, payment rules, pickup facility
   });
   assert.equal(strayAwb.result.httpStatus, 422);
   assert.equal(strayAwb.result.body.code, "DUPLICATE_BOOKING");
+
+  // Incomplete customer address / contact
+  const badAddress = await runBooking({
+    allEligibleOrdersBookingEnabled: true,
+    order: customerOrder({ street_address: "", city: "", customer_phone: "" }),
+  });
+  assert.equal(badAddress.result.httpStatus, 422);
+  assert.equal(["ADDRESS_INCOMPLETE", "MOBILE_MISSING"].includes(badAddress.result.body.code), true);
+  assert.equal(badAddress.providerPosts.length, 0);
+
+  // Concurrent / unresolved attempt blocks a second booking
+  const concurrent = await runBooking({
+    allEligibleOrdersBookingEnabled: true,
+    attempts: [{ attempt_status: "in_flight" }],
+  });
+  assert.equal(["DUPLICATE_BOOKING", "ATTEMPT_UNRESOLVED"].includes(concurrent.result.body.code), true);
+  assert.equal(concurrent.providerPosts.length, 0);
+});
+
+test("B107 provider rejection stays fail-closed without automatic retry", async () => {
+  const rejected = await runBooking({
+    allEligibleOrdersBookingEnabled: true,
+    dispatchResponse: () => ({
+      ok: true,
+      status: 200,
+      url: "https://track.delhivery.com/api/cmu/create.json",
+      text: async () => JSON.stringify({ success: false, rmk: "Rejected by provider" }),
+    }),
+  });
+  assert.equal(rejected.result.body.providerRequest, true);
+  assert.equal(rejected.result.body.retried, false);
+  assert.equal(["REJECTED", "UNKNOWN_REQUIRES_RECONCILIATION"].includes(rejected.result.body.category), true);
+  assert.notEqual(rejected.result.body.bookingStatus, "booked");
+});
+
+test("B107 emergency booking kill-switch closes path without source redeploy", async () => {
+  assert.equal(isAllEligibleOrdersBookingEnabled({}), true);
+  assert.equal(isProductionBookingPathOpen({}), true);
+  assert.equal(isBookingGateClosed({ [DELHIVERY_BOOKING_GATE_CLOSED_ENV]: "true" }), true);
+  assert.equal(isAllEligibleOrdersBookingEnabled({ [DELHIVERY_BOOKING_GATE_CLOSED_ENV]: "true" }), false);
+  assert.equal(isProductionBookingPathOpen({ [DELHIVERY_BOOKING_GATE_CLOSED_ENV]: "true" }), false);
+  const closure = describeAllEligibleBookingGateClosure();
+  assert.match(closure.immediate, /DELHIVERY_BOOKING_GATE_CLOSED/);
+  assert.match(closure.durable, /DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED = false/);
+
+  const closed = await runBooking({
+    requestEnv: productionEnv({ [DELHIVERY_BOOKING_GATE_CLOSED_ENV]: "true" }),
+    // No injected booking flags — production composition must honor the kill-switch.
+  });
+  assert.equal(closed.result.httpStatus, 403);
+  assert.equal(closed.result.body.code, "BOOKING_GATE_CLOSED");
+  assert.equal(closed.providerPosts.length, 0);
+  assert.equal(closed.reserveCalls, 0);
+
+  const deps = buildProductionPostBookShipmentDeps({
+    env: productionEnv({ [DELHIVERY_BOOKING_GATE_CLOSED_ENV]: "true" }),
+    query: async () => [],
+    getConnection: (cb) => cb(null, { query: () => {}, release: () => {} }),
+    providerTransport: async () => ({ ok: false, status: 500, text: async () => "" }),
+    isolatedFakeBooking: ISOLATED_FAKE_BOOKING,
+  });
+  assert.equal(deps.allEligibleOrdersBookingEnabled, false);
+  assert.equal(deps.singleOrderBookingEnabled, false);
 });
 
 test("B107 enforces fresh serviceability, server-side quote verification, dispatch grant, and ambiguous reconciliation", async () => {
@@ -707,13 +778,14 @@ test("B107 admin status, workflow, and UI pages stay consistent with backend gat
   assert.equal(res.statusCode, 200);
   assert.equal(res.body.bookingExecutionEnabled, true);
   assert.equal(res.body.singleOrderBookingEnabled, false);
-  assert.equal(res.body.allEligibleOrdersBookingEnabled, false);
-  assert.equal(res.body.productionBookingPathOpen, false);
+  assert.equal(res.body.allEligibleOrdersBookingEnabled, true);
+  assert.equal(res.body.productionBookingPathOpen, true);
+  assert.equal(res.body.bookingGateClosed, false);
   assert.equal(res.body.authorizedBookingOrderNumber, "108");
   assert.deepEqual(res.body.blockedBookingOrderNumbers, ["106"]);
   assert.equal(res.body.cancellationExecutionEnabled, false);
   const byName = Object.fromEntries((res.body.futureModules || []).map((m) => [m.name, m.status]));
-  assert.equal(byName["AWB and shipment booking"], "implemented_gated");
+  assert.equal(byName["AWB and shipment booking"], "active");
   assert.equal(byName["Shipping labels"], "active");
   assert.equal(byName["Multiple orders single manifest"], "implemented");
   // F66 closes controlled pickup source gate after failed live attempt.
@@ -725,7 +797,7 @@ test("B107 admin status, workflow, and UI pages stay consistent with backend gat
   assert.equal(byName["COD settlement"], "preview_gated");
 
   const closedHandlers = createDelhiveryAdminHandlers({
-    env: productionEnv({ [DELHIVERY_PICKUP_GATE_CLOSED_ENV]: "true" }),
+    env: productionEnv({ [DELHIVERY_PICKUP_GATE_CLOSED_ENV]: "true", DELHIVERY_BOOKING_GATE_CLOSED: "true" }),
     query: async () => [],
   });
   const closedRes = {
@@ -744,10 +816,25 @@ test("B107 admin status, workflow, and UI pages stay consistent with backend gat
   assert.equal(closedRes.body.pickupExecutionEnabled, false);
   const closedByName = Object.fromEntries((closedRes.body.futureModules || []).map((m) => [m.name, m.status]));
   assert.equal(closedByName["Pickup scheduling"], "implemented_gated");
+  assert.equal(closedByName["AWB and shipment booking"], "implemented_gated");
   assert.equal(closedRes.body.singleOrderBookingEnabled, false);
   assert.equal(closedRes.body.allEligibleOrdersBookingEnabled, false);
+  assert.equal(closedRes.body.productionBookingPathOpen, false);
+  assert.equal(closedRes.body.bookingGateClosed, true);
 
-  const workflowDisabled = describeAdminShipmentWorkflow({ orderNumber: "107", orderReceived: true, packingSaved: true, shippingMode: "surface" });
+  const workflowSourceOpen = describeAdminShipmentWorkflow({ orderNumber: "107", orderReceived: true, packingSaved: true, shippingMode: "surface" });
+  assert.equal(workflowSourceOpen.allEligibleOrdersBookingEnabled, true);
+  assert.equal(workflowSourceOpen.singleOrderBookingEnabled, false);
+  assert.equal(workflowSourceOpen.steps.find((s) => s.id === "booking").available, true);
+
+  const workflowDisabled = describeAdminShipmentWorkflow({
+    orderNumber: "107",
+    orderReceived: true,
+    packingSaved: true,
+    shippingMode: "surface",
+    allEligibleOrdersBookingEnabled: false,
+    singleOrderBookingEnabled: false,
+  });
   assert.equal(workflowDisabled.allEligibleOrdersBookingEnabled, false);
   assert.equal(workflowDisabled.singleOrderBookingEnabled, false);
   assert.equal(workflowDisabled.steps.find((s) => s.id === "booking").available, false);

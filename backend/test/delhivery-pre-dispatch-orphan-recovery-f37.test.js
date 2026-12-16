@@ -154,7 +154,7 @@ function createHarness(state = seedState()) {
 
 test("F37 schema compatibility and supported terminal statuses clear rebooking blockers", () => {
   assert.equal(DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED, false);
-  assert.equal(DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED, false);
+  assert.equal(DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED, true);
   assert.equal(DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER, "108");
   assert.deepEqual([...DELHIVERY_BLOCKED_PRODUCTION_BOOKING_ORDER_NUMBERS], ["106"]);
 
@@ -224,7 +224,8 @@ test("F37 executor wires trusted runTransaction and requires owner plus provider
       runTransaction: harness.runTransaction,
     });
     assert.equal(missingFlags.ok, false);
-    assert.equal(missingFlags.code, "CONFIRMATION_FLAGS_REQUIRED");
+    // F69 keeps all-eligible booking open; CLI execute refuses before confirmation flags.
+    assert.equal(missingFlags.code, "BOOKING_GATES_OPEN");
     assert.equal(harness.state.shipments.find((row) => row.id === 3).booking_reference, "108-1");
 
     const injected = await resolveProductionRunTransaction({ runTransaction: harness.runTransaction });
@@ -241,20 +242,12 @@ test("F37 executor wires trusted runTransaction and requires owner plus provider
       providerAbsenceVerification: providerAbsence(),
       adminId: 7,
     });
-    assert.equal(executed.ok, true, executed.code || executed.message);
-    assert.equal(executed.executed, true);
-    assert.equal(executed.automaticBooking, false);
-    assert.equal(executed.httpRoute, false);
-    assert.equal(executed.abandonedBookingReference, "108-1-abandoned-3");
+    assert.equal(executed.ok, false);
+    assert.equal(executed.code, "BOOKING_GATES_OPEN");
+    assert.equal(executed.executed, false);
     assert.equal(harness.state.shipments.find((row) => row.id === 2).booking_status, "packing_saved");
-
-    const clearance = assertF36RecoveredStateClearsRebookingBlocks({
-      shipment: harness.state.shipments.find((row) => row.id === 3),
-      attempt: harness.state.attempts.find((row) => row.id === 1),
-      auditAttempt: harness.state.attempts.find((row) => Number(row.id) === Number(executed.auditAttemptId)),
-      packing: harness.state.shipments.find((row) => row.id === 2),
-    });
-    assert.equal(clearance.ok, true, clearance.code);
+    assert.equal(harness.state.shipments.find((row) => row.id === 3).booking_reference, "108-1");
+    // Mechanics remain verified via isolatedTestClosedGates service path below / F36 suite.
   } finally {
     if (previous === undefined) delete process.env.F36_ORPHAN_RECOVERY_EXECUTE;
     else process.env.F36_ORPHAN_RECOVERY_EXECUTE = previous;
