@@ -10,6 +10,8 @@ import {
   describeNotificationCapabilities,
   describeShippingEligibility,
   describePickupReconciliationRow,
+  describeReturnsLifecycleSection,
+  describeRtoPhaseLabel,
   describeTrackingCapabilities,
   emptyPackingForm,
   filterNotificationRows,
@@ -119,7 +121,19 @@ test("manual tracking enabled while scheduler disabled", () => {
   assert.equal(caps.pickupExecution, "Disabled");
   assert.equal(caps.pickupReconciliationWrite, "Disabled");
   assert.equal(caps.cancellationExecution, "Disabled");
+  assert.equal(caps.ndrExecution, "Disabled");
+  assert.equal(caps.reverseExecution, "Disabled");
   assert.equal(caps.labelExecution, "Enabled");
+});
+
+test("F80 returns lifecycle sections stay preview-only when gates are closed", () => {
+  const cancel = describeReturnsLifecycleSection(
+    { id: "cancellation", title: "Cancellation", disabledReason: "Cancellation execution gate is closed." },
+    { cancellationExecutionEnabled: false }
+  );
+  assert.equal(cancel.mode, "preview_only");
+  assert.match(cancel.disabledReason, /closed/i);
+  assert.equal(describeRtoPhaseLabel("rto_delivered"), "RTO delivered to origin (not customer delivery)");
 });
 
 test("F79 pickup reconciliation UI requires evidence and keeps write gate closed", () => {

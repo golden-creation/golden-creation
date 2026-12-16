@@ -42,11 +42,34 @@ function schedulerAuthorized(options = {}) {
  * (Dispatched / In Transit / Delivered). NDR/RTO/Cancelled stay recorded in
  * tracking events without inventing incompatible order statuses.
  */
-export function mapProviderStatusToLifecycleEvent(statusType = "", rawStatus = "") {
+export function mapProviderStatusToLifecycleEvent(statusType = "", rawStatus = "", context = {}) {
   const type = String(statusType || "").trim().toUpperCase();
   const raw = String(rawStatus || "").trim().toLowerCase();
-  if (type === "DL" || raw.includes("delivered")) return "delivered";
-  if (type === "RT" || type === "RTO" || raw.includes("rto") || raw.includes("return to origin")) return "rto_initiated";
+  const shipmentType = String(context.shipmentType || context.shipment_type || "").trim().toLowerCase();
+  const deliveredToOrigin = raw.includes("delivered to origin")
+    || raw.includes("dto")
+    || (raw.includes("delivered") && raw.includes("origin"))
+    || Boolean(context.returnedDate);
+  const returnLane = type === "RT" || type === "RTO"
+    || raw.includes("rto")
+    || raw.includes("return to origin")
+    || deliveredToOrigin
+    || shipmentType === "reverse"
+    || shipmentType === "rto";
+
+  // RTO / reverse / origin-delivery must never map to customer "delivered".
+  if (returnLane) {
+    if (raw.includes("delivered") || raw.includes("returned") || deliveredToOrigin || Boolean(context.returnedDate)) {
+      return "rto_completed";
+    }
+    if (raw.includes("transit") || raw.includes("in transit") || raw.includes("out for")) {
+      return "rto_in_transit";
+    }
+    return "rto_initiated";
+  }
+
+  // Ambiguous/missing shipment_type: only forward customer delivery when not a return-looking status.
+  if (type === "DL" || (raw.includes("delivered") && !raw.includes("origin"))) return "delivered";
   if (raw.includes("ndr") || raw.includes("failed delivery") || raw.includes("undelivered")) return "failed_delivery";
   if (raw.includes("cancel")) return "";
   if (raw.includes("out for delivery") || raw.includes("out_for_delivery")) return "out_for_delivery";
@@ -124,7 +147,13 @@ export async function executeGuardedTrackingCycle(options = {}) {
   let persisted = false;
   const orderUpdates = [];
   const notificationResults = [];
+  const dueByAwb = new Map(
+    (Array.isArray(due) ? due : [])
+      .map((item) => [String(item.awb || item).trim(), item])
+      .filter(([awb]) => Boolean(awb))
+  );
   for (const row of trackedRows) {
+    const dueMeta = dueByAwb.get(String(row.awb || "").trim()) || {};
     const existing = typeof options.loadExistingEvents === "function"
       ? await options.loadExistingEvents(row.awb)
       : [];
@@ -140,14 +169,26 @@ export async function executeGuardedTrackingCycle(options = {}) {
       persisted = true;
     }
 
-    const event = mapProviderStatusToLifecycleEvent(merged.current?.statusType, merged.current?.rawStatus);
+    const shipmentType = String(
+      row.shipmentType
+      || row.shipment_type
+      || dueMeta.shipmentType
+      || dueMeta.shipment_type
+      || orderShipmentTypeHint(options, { ...row, ...dueMeta })
+      || ""
+    ).trim().toLowerCase();
+    const event = mapProviderStatusToLifecycleEvent(merged.current?.statusType, merged.current?.rawStatus, {
+      shipmentType,
+      returnedDate: merged.current?.returnedDate || row.returnedDate,
+    });
     const order = typeof options.loadOrderByAwb === "function"
       ? await options.loadOrderByAwb(row.awb)
       : null;
 
     // F76: enqueue stays gated off; duplicate In Transit shares event_reference.
     // Only consider newly verified current status after persist (not mock/stale).
-    if (persistEnabled && event && merged.events.length > beforeCount) {
+    // Never enqueue customer-delivered notifications from reverse/RTO lanes.
+    if (persistEnabled && event && merged.events.length > beforeCount && !["rto_initiated", "rto_in_transit", "rto_completed"].includes(event)) {
       const notified = await maybeEnqueueAfterVerifiedTracking({
         lifecycleEvent: event,
         awb: row.awb,
@@ -175,6 +216,14 @@ export async function executeGuardedTrackingCycle(options = {}) {
     if (!syncEnabled) continue;
     if (!event) continue;
     if (!order) continue;
+    // Reverse / RTO shipment identities never drive customer order Delivered.
+    if (["rto_initiated", "rto_in_transit", "rto_completed", "reverse_pickup"].includes(event)) continue;
+    if (shipmentType === "reverse" || shipmentType === "rto") continue;
+    if (merged.returnLane === true || merged.returnCompleted === true) continue;
+
+    const parcels = Array.isArray(order.parcels) && order.parcels.length
+      ? order.parcels
+      : [{ status: merged.delivered && !merged.returnLane ? "delivered" : "in_transit" }];
     const preview = lifecyclePreview({
       event,
       order: {
@@ -182,7 +231,7 @@ export async function executeGuardedTrackingCycle(options = {}) {
         deliveryMethod: order.deliveryMethod || order.delivery_method,
         codDue: order.codDue ?? order.cod_due,
       },
-      parcels: Array.isArray(order.parcels) ? order.parcels : [{ status: merged.delivered ? "delivered" : "in_transit" }],
+      parcels,
     });
     const applied = await applyLifecycleStatusChange(preview, {
       isolatedFakeLifecycle: options.isolatedFakeTracking === ISOLATED_FAKE_TRACKING
@@ -209,6 +258,13 @@ export async function executeGuardedTrackingCycle(options = {}) {
     notifications: Object.freeze(notificationResults),
     reason: "",
   };
+}
+
+function orderShipmentTypeHint(options = {}, row = {}) {
+  if (typeof options.resolveShipmentType === "function") {
+    return options.resolveShipmentType(row) || "";
+  }
+  return row.shipmentType || row.shipment_type || "";
 }
 
 let activeTimer = null;

@@ -1,5 +1,17 @@
 # Changelog
 
+## [Released to branch] STEP 29-F80-A consolidated cancellation/NDR/RTO/returns release candidate
+
+16 December 2026. Commit/push of F80 + F80-A tracking hardenings to `release/delhivery-packaging-admin-b46` only. No production SQL, deployment, provider calls, refunds, inventory writes, or gate activation.
+
+F80-A validates server-side cancellation/NDR/reverse/returns write gates remain false; expands tracking coverage so RTO Delivered, Delivered to Origin (including DL + origin text), reverse DL never mark customer Delivered while forward Delivered continues; multi-parcel partial delivery blocked; missing/ambiguous shipment type stays fail-safe for origin-delivery text and still allows plain forward DL. No migration required. Full backend suite: **1041 tests, 1032 pass, 0 fail, 9 skipped**. Admin UI suite: **82 pass / 0 fail**. Dist/reports/outputs excluded from commit.
+
+## [Corrected locally] STEP 29-F80 consolidated cancellation, NDR, RTO, reverse and returns
+
+Local only on 16 December 2026 until F80-A commit/push. No production SQL, provider calls, refunds, inventory writes, or gate activation.
+
+Reuses cancellation operations (`delhivery-shipment-lifecycle.js`), NDR/RTO/reverse helpers (`delhivery-returns.js`), returns tables, and tracking scheduler. Adds F80 operations module with execution gates default OFF; unbooked vs booked cancellation distinction; NDR/reverse/inspection previews; RTO phases that never count as customer delivery; protected Order 106/108 guards. **Tracking safety fix:** `mapProviderStatusToLifecycleEvent` no longer treats “RTO Delivered” / reverse DL as customer `delivered`; order sync skips reverse/RTO lanes; multi-parcel partial delivery still blocked. No new migration (existing returns/cancellation tables sufficient). Focused tests `delhivery-returns-lifecycle-f80.test.js` + related returns/tracking.
+
 ## [Released to branch] STEP 29-F79-A final pickup reconciliation release candidate
 
 16 December 2026. Commit/push of F79 + F79-A hardenings to `release/delhivery-packaging-admin-b46` only. No production SQL, provider call, pickup retry, claim release, deployment, or gate activation.

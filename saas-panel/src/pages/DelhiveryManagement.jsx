@@ -9,6 +9,8 @@ import {
   describeBusyActionFeedback,
   describeNotificationCapabilities,
   describePickupReconciliationRow,
+  describeReturnsLifecycleSection,
+  describeRtoPhaseLabel,
   describeShippingEligibility,
   describeTrackingCapabilities,
   emptyPackingForm,
@@ -570,6 +572,8 @@ export default function DelhiveryManagement() {
           <p>Pickup execution: {trackingCapabilities.pickupExecution}</p>
           <p>Pickup reconciliation write: {trackingCapabilities.pickupReconciliationWrite}</p>
           <p>Cancellation execution: {trackingCapabilities.cancellationExecution}</p>
+          <p>NDR execution: {trackingCapabilities.ndrExecution}</p>
+          <p>Reverse execution: {trackingCapabilities.reverseExecution}</p>
         </div>
         <p className="text-sm">Registered pickup facility: {status?.pickupFacilityMatched == null ? "Not verified" : (status.pickupFacilityMatched ? "Matched" : "Not matched")}</p>
         <div className="grid gap-3 sm:grid-cols-3">
@@ -723,12 +727,68 @@ export default function DelhiveryManagement() {
         </div>
       </section>
       <section className="space-y-3 rounded-xl border p-4">
-        <h2 className="text-lg font-semibold">NDR, RTO and reverse pickup</h2>
-        <p className="text-sm text-gray-500">Previews only. Provider NDR actions, reverse booking, stock restoration, and refunds stay disabled.</p>
-        <button className="rounded-lg border px-4 py-2" type="button" onClick={() => run(async () => setReconciliation((await listDelhiveryReconciliation()).rows || []))}>Load reconciliation</button>
+        <h2 className="text-lg font-semibold">Cancellation, NDR, RTO, reverse and returns</h2>
+        <p className="text-sm text-gray-500">F80 consolidated lifecycle previews. Live cancellation, NDR, reverse booking, refunds, and stock restoration stay disabled until separately approved. Order 106 blocked; Order 108 / AWB 48351010003194 protected.</p>
+        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 text-sm">
+          {(returnsPreview?.sections || [
+            { id: "cancellation", title: "Cancellation", disabledReason: "Cancellation execution gate is closed." },
+            { id: "ndr", title: "NDR cases and actions", disabledReason: "NDR execution gate is closed." },
+            { id: "rto", title: "RTO shipments", disabledReason: "RTO tracking-derived; inspection required before stock." },
+            { id: "returns", title: "Customer return requests", disabledReason: "Preview only." },
+            { id: "reverse", title: "Reverse pickup", disabledReason: "Reverse execution gate is closed." },
+            { id: "inspection", title: "Return inspection", disabledReason: "Inspection writes stay off." },
+          ]).map((section) => {
+            const view = describeReturnsLifecycleSection(section, status);
+            return (
+              <div className="rounded border bg-slate-50 p-2" key={view.id}>
+                <p className="font-medium">{view.title}</p>
+                <p>Mode: {view.mode}</p>
+                <p className="text-amber-800">{view.disabledReason || "Ready when gate is open."}</p>
+              </div>
+            );
+          })}
+        </div>
+        <ActionToolbar>
+          <button className="rounded-lg border px-4 py-2" type="button" onClick={() => run(async () => setReconciliation((await listDelhiveryReconciliation()).rows || []))}>Load booking reconciliation</button>
+          <button className="rounded-lg border px-4 py-2" type="button" onClick={() => run(async () => {
+            const shipment = shipments.find((item) => selected.includes(item.id));
+            setReturnsPreview(await previewDelhiveryReturns({
+              ndr: { action: "RE-ATTEMPT", awb: shipment?.awbNumber || "", statusCode: "EOD-74" },
+              tracking: { statusType: "RTO", rawStatus: "RTO In Transit" },
+              reverse: {
+                order: { orderStatus: "delivered", deliveryMethod: "Standard", orderNumber: shipment?.orderNumber || "" },
+                adminApproved: false,
+                pickupAddress: "12 Market Road",
+                returnLocation: "Warehouse",
+                forwardAwb: shipment?.awbNumber || "",
+                items: [{ quantity: 1, deliveredQuantity: 1 }],
+                packedWeightGrams: shipment?.packedWeightGrams || 500,
+                lengthCm: shipment?.lengthCm || 10,
+                widthCm: shipment?.widthCm || 10,
+                heightCm: shipment?.heightCm || 10,
+              },
+              cancellation: {
+                shipmentId: shipment?.id,
+                orderNumber: shipment?.orderNumber,
+                awb: shipment?.awbNumber,
+                bookingStatus: shipment?.bookingStatus || "booked",
+                shipmentType: "forward",
+                providerStatus: shipment?.providerStatus || "",
+                rawStatus: "Manifested",
+                confirm: false,
+                reason: "",
+              },
+              inspection: { physicalReceived: false, outcome: "accepted" },
+              cost: { forward: 99, rto: 40, reverse: 0, rtoIncludesForward: true },
+            }));
+          })}>Lifecycle returns preview</button>
+        </ActionToolbar>
         {reconciliation.map((item) => <p className="text-sm" key={item.id}>Shipment {item.id} {item.orderNumber} {item.bookingStatus}. Attempts {item.attempts?.map((attempt) => `${attempt.attemptStatus} ${attempt.errorCode}`).join(", ") || item.latestAttempt || "none"}. <button type="button" className="underline" onClick={() => run(async () => { const reviewed = await reviewDelhiveryReconciliation(item.id); setActionResult(`Review ${reviewed.bookingStatus}. Retried: ${reviewed.retried ? "yes" : "no"}.`); setReconciliation((await listDelhiveryReconciliation()).rows || []); })}>Review reconciliation</button></p>)}
-        <button className="rounded-lg border px-4 py-2" type="button" onClick={() => run(async () => setReturnsPreview(await previewDelhiveryReturns({ ndr: { action: "RE-ATTEMPT", awb: shipments.find((item) => selected.includes(item.id))?.awbNumber || "", statusCode: "EOD-74" }, tracking: { statusType: "RTO" }, reverse: { order: { orderStatus: "delivered", deliveryMethod: "Standard" }, adminApproved: false, pickupAddress: "12 Market Road", returnLocation: "Warehouse", items: [{ quantity: 1, deliveredQuantity: 1 }] }, cost: { forward: 99, rto: 40, reverse: 0, rtoIncludesForward: true } })))}>Returns preview</button>
-        {returnsPreview?.rto ? <p className="text-sm">RTO phase {returnsPreview.rto.phase}. Stock restored: no. Refunded: no.</p> : null}
+        {returnsPreview?.cancellation ? <p className="text-sm">Cancellation ({returnsPreview.cancellation.kind?.kind || "n/a"}): {returnsPreview.cancellation.ok ? "preview valid" : returnsPreview.cancellation.code}. Live: {returnsPreview.gates?.cancellationExecutionEnabled ? "ON" : "OFF"}. Refunded: no. Stock restored: no.</p> : null}
+        {returnsPreview?.ndrPreview || returnsPreview?.ndr ? <p className="text-sm">NDR preview action {returnsPreview.ndr?.act || returnsPreview.ndrPreview?.payload?.act || "n/a"}. Execution {returnsPreview.gates?.ndrExecutionEnabled ? "ON" : "OFF"}. Provider request: no.</p> : null}
+        {returnsPreview?.rto ? <p className="text-sm">RTO: {describeRtoPhaseLabel(returnsPreview.rto.phase)}. Customer delivery: {returnsPreview.rto.customerDelivery ? "yes" : "no"}. Stock restored: no. Refunded: no.</p> : null}
+        {returnsPreview?.reverse ? <p className="text-sm">Reverse eligible: {returnsPreview.reverse.eligible || returnsPreview.reverse.ok ? "yes/preview" : "no"}. Separate reverse identity: yes. Execution {returnsPreview.gates?.reverseExecutionEnabled ? "ON" : "OFF"}.</p> : null}
+        {returnsPreview?.inspection ? <p className="text-sm">Inspection: {returnsPreview.inspection.ok ? returnsPreview.inspection.outcome : returnsPreview.inspection.code}. Refunded: no. Inventory write: off.</p> : null}
         {returnsPreview?.message ? <p className="text-sm text-amber-700">{returnsPreview.message}</p> : null}
       </section>
       <section className="space-y-3 rounded-xl border p-4">

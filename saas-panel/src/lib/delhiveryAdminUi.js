@@ -66,7 +66,42 @@ export function describeTrackingCapabilities(status = null) {
     pickupExecution: formatCapabilityStatus(status?.pickupExecutionEnabled ?? gates.pickupExecutionEnabled),
     pickupReconciliationWrite: formatCapabilityStatus(status?.pickupReconciliationWriteEnabled === true),
     cancellationExecution: formatCapabilityStatus(status?.cancellationExecutionEnabled ?? gates.cancellationExecutionEnabled),
+    ndrExecution: formatCapabilityStatus(status?.ndrExecutionEnabled === true),
+    reverseExecution: formatCapabilityStatus(status?.reverseExecutionEnabled === true),
   };
+}
+
+/** F80 — Present cancellation / NDR / RTO / reverse / inspection rows with gate reasons. */
+export function describeReturnsLifecycleSection(section = {}, status = null) {
+  const gates = status?.returnsLifecycleGates || {};
+  const id = String(section.id || "");
+  const liveMap = {
+    cancellation: status?.cancellationExecutionEnabled === true || gates.cancellationExecutionEnabled === true,
+    ndr: status?.ndrExecutionEnabled === true || gates.ndrExecutionEnabled === true,
+    reverse: status?.reverseExecutionEnabled === true || gates.reverseExecutionEnabled === true,
+    rto: false,
+    returns: false,
+    inspection: false,
+  };
+  const liveEnabled = liveMap[id] === true;
+  return {
+    id,
+    title: section.title || id,
+    liveEnabled,
+    mode: liveEnabled ? "live" : "preview_only",
+    disabledReason: liveEnabled
+      ? ""
+      : (section.disabledReason || "Live execution is disabled. Preview and mock operations only."),
+  };
+}
+
+export function describeRtoPhaseLabel(phase = "") {
+  const value = String(phase || "").trim().toLowerCase();
+  if (value === "rto_initiated") return "RTO initiated";
+  if (value === "rto_in_transit") return "RTO in transit";
+  if (value === "rto_delivered" || value === "rto_delivered_to_origin") return "RTO delivered to origin (not customer delivery)";
+  if (value === "not_rto") return "Not RTO";
+  return value || "Unknown";
 }
 
 /**

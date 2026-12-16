@@ -21,6 +21,12 @@ import {
   previewPickupReconciliation,
 } from "../services/delhivery-pickup-reconciliation.js";
 import {
+  DELHIVERY_NDR_EXECUTION_ENABLED,
+  DELHIVERY_REVERSE_EXECUTION_ENABLED,
+  consolidateReturnsPreview,
+  describeReturnsLifecycleGates,
+} from "../services/delhivery-returns-operations-f80.js";
+import {
   buildProductionManualTrackingDeps,
   runManualLiveTracking,
 } from "../services/delhivery-admin-tracking-flow.js";
@@ -234,6 +240,9 @@ function safeStatus(env = process.env) {
     cancellationRequestContractVerified: DELHIVERY_CANCELLATION_REQUEST_CONTRACT_VERIFIED === true,
     cancellationResponseContractVerified: DELHIVERY_CANCELLATION_RESPONSE_CONTRACT_VERIFIED === true,
     cancellationExecutionEnabled: DELHIVERY_CANCELLATION_EXECUTION_ENABLED === true,
+    ndrExecutionEnabled: DELHIVERY_NDR_EXECUTION_ENABLED === true,
+    reverseExecutionEnabled: DELHIVERY_REVERSE_EXECUTION_ENABLED === true,
+    returnsLifecycleGates: describeReturnsLifecycleGates(),
     notificationGates: describeNotificationEffectiveGates(env),
     notificationGateClosure: describeNotificationGateClosure(),
     notificationAdapterReadiness: createShipmentNotificationAdapters({ env }).describeReadiness(),
@@ -2869,11 +2878,26 @@ export function createDelhiveryAdminHandlers({
     async returnsPreview(req, res) {
       if (rejectInjectedUrl(req.body)) return res.status(400).json({ message: "A provider URL is not accepted" });
       try {
-        const ndr = req.body?.ndr ? buildNdrAction(req.body.ndr) : null;
-        const reverse = reverseEligibility(req.body?.reverse || {});
-        const rto = classifyRto(req.body?.tracking || {});
-        const cost = returnExpense(req.body?.cost || {});
-        res.json({ ndr, reverse, rto, cost, providerRequest: false, stockRestored: false, refunded: false, changesOrder: false });
+        // F80 consolidated preview — keeps legacy ndr/reverse/rto/cost keys while adding gates/sections.
+        const consolidated = consolidateReturnsPreview(req.body || {});
+        const legacyNdr = req.body?.ndr ? buildNdrAction(req.body.ndr) : null;
+        const legacyReverse = reverseEligibility(req.body?.reverse || {});
+        const legacyRto = classifyRto(req.body?.tracking || {});
+        const legacyCost = returnExpense(req.body?.cost || {});
+        res.json({
+          ...consolidated,
+          ndr: consolidated.ndr?.payload || legacyNdr,
+          ndrPreview: consolidated.ndr,
+          reverse: { ...legacyReverse, ...(consolidated.reverse || {}) },
+          rto: consolidated.rto || legacyRto,
+          cost: consolidated.cost || legacyCost,
+          providerRequest: false,
+          stockRestored: false,
+          refunded: false,
+          changesOrder: false,
+          changesPayment: false,
+          changesAccounts: false,
+        });
       } catch (error) {
         res.status(422).json({ message: error.message, code: error.code, changesOrder: false, stockRestored: false, refunded: false });
       }
