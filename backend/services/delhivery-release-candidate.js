@@ -23,7 +23,7 @@ import {
   DELHIVERY_TRACKING_PERSIST_ENABLED,
   DELHIVERY_TRACKING_SCHEDULER_ENABLED,
 } from "./delhivery-lifecycle.js";
-import { DELHIVERY_PICKUP_EXECUTION_ENABLED } from "./delhivery-pickup.js";
+import { isPickupExecutionEnabled } from "./delhivery-pickup.js";
 import {
   DELHIVERY_ACCOUNTS_POSTING_ENABLED as ACCOUNTS_POSTING_MODULE_FLAG,
 } from "./delhivery-accounts.js";
@@ -58,7 +58,8 @@ export function describeReleaseCandidateGates(env = {}) {
     productionPilotEnabled: flag(DELHIVERY_PRODUCTION_PILOT_ENABLED),
     labelExecutionEnabled: flag(DELHIVERY_LABEL_EXECUTION_ENABLED),
     trackingExecutionEnabled: flag(DELHIVERY_TRACKING_EXECUTION_ENABLED),
-    pickupExecutionEnabled: flag(DELHIVERY_PICKUP_EXECUTION_ENABLED),
+    // Effective pickup gate: source activation AND emergency kill-switch clear.
+    pickupExecutionEnabled: isPickupExecutionEnabled(env) === true,
     cancellationExecutionEnabled: flag(DELHIVERY_CANCELLATION_EXECUTION_ENABLED),
     trackingPersistEnabled: flag(DELHIVERY_TRACKING_PERSIST_ENABLED),
     trackingSchedulerEnabled: flag(DELHIVERY_TRACKING_SCHEDULER_ENABLED),

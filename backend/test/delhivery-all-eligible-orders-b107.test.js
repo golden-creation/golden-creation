@@ -36,6 +36,10 @@ import {
   runAdminDelhiveryBooking,
 } from "../services/delhivery-admin-booking-flow.js";
 import { createDelhiveryAdminHandlers } from "../controllers/delhivery-admin.controller.js";
+import {
+  DELHIVERY_PICKUP_EXECUTION_ENABLED,
+  DELHIVERY_PICKUP_GATE_CLOSED_ENV,
+} from "../services/delhivery-pickup.js";
 
 const NOW = Date.parse("2026-12-15T06:00:00.000Z");
 const PICKUP = REGISTERED_DELHIVERY_PICKUP_FACILITY;
@@ -712,10 +716,36 @@ test("B107 admin status, workflow, and UI pages stay consistent with backend gat
   assert.equal(byName["AWB and shipment booking"], "implemented_gated");
   assert.equal(byName["Shipping labels"], "active");
   assert.equal(byName["Multiple orders single manifest"], "implemented");
-  assert.equal(byName["Pickup scheduling"], "implemented_gated");
+  // F61/F62 controlled pickup activation: source gate open and kill-switch clear → active.
+  assert.equal(DELHIVERY_PICKUP_EXECUTION_ENABLED, true);
+  assert.equal(res.body.pickupExecutionEnabled, true);
+  assert.equal(byName["Pickup scheduling"], "active");
   assert.equal(byName["Shipment tracking"], "manual_ready");
   assert.equal(byName["NDR and RTO"], "preview_only");
   assert.equal(byName["COD settlement"], "preview_gated");
+
+  const closedHandlers = createDelhiveryAdminHandlers({
+    env: productionEnv({ [DELHIVERY_PICKUP_GATE_CLOSED_ENV]: "true" }),
+    query: async () => [],
+  });
+  const closedRes = {
+    statusCode: 200,
+    body: null,
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+    json(payload) {
+      this.body = payload;
+      return this;
+    },
+  };
+  closedHandlers.status({}, closedRes);
+  assert.equal(closedRes.body.pickupExecutionEnabled, false);
+  const closedByName = Object.fromEntries((closedRes.body.futureModules || []).map((m) => [m.name, m.status]));
+  assert.equal(closedByName["Pickup scheduling"], "implemented_gated");
+  assert.equal(closedRes.body.singleOrderBookingEnabled, false);
+  assert.equal(closedRes.body.allEligibleOrdersBookingEnabled, false);
 
   const workflowDisabled = describeAdminShipmentWorkflow({ orderNumber: "107", orderReceived: true, packingSaved: true, shippingMode: "surface" });
   assert.equal(workflowDisabled.allEligibleOrdersBookingEnabled, false);

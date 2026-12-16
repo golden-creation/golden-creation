@@ -81,16 +81,18 @@ import ExcelJS from "exceljs";
 const calls = new Map();
 
 /** Accurate module readiness for admin status footer — not a capability gate. */
-function describeFutureModuleStatuses() {
+function describeFutureModuleStatuses(env = process.env) {
   const bookingPathOpen = DELHIVERY_LIVE_BOOKING_ENABLED === true && (
     DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED === true
     || DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED === true
   );
+  // Controlled F61 pickup: active only when source gate is open AND kill-switch is clear.
+  const pickupActive = isPickupExecutionEnabled(env) === true;
   return [
     { name: "AWB and shipment booking", status: bookingPathOpen ? "active" : "implemented_gated" },
     { name: "Shipping labels", status: DELHIVERY_LABEL_EXECUTION_ENABLED === true ? "active" : "implemented_gated" },
     { name: "Multiple orders single manifest", status: "implemented" },
-    { name: "Pickup scheduling", status: DELHIVERY_PICKUP_EXECUTION_ENABLED === true ? "active" : "implemented_gated" },
+    { name: "Pickup scheduling", status: pickupActive ? "active" : "implemented_gated" },
     { name: "Shipment tracking", status: DELHIVERY_TRACKING_EXECUTION_ENABLED === true ? "manual_ready" : "implemented_gated" },
     { name: "NDR and RTO", status: "preview_only" },
     { name: "COD settlement", status: "preview_gated" },
@@ -181,7 +183,7 @@ function safeStatus(env = process.env) {
       && String(env.DELHIVERY_ENV || "").trim().toLowerCase() !== "production",
     adminWorkflow: describeAdminShipmentWorkflow(),
     estimate: false,
-    futureModules: describeFutureModuleStatuses(),
+    futureModules: describeFutureModuleStatuses(env),
   };
 }
 

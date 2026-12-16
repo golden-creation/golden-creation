@@ -1,5 +1,11 @@
 # Changelog
 
+## [Corrected locally] STEP 29-F63-B align pickup status with controlled activation
+
+Local only on 16 December 2026 until commit/push. No production deployment, provider call, database change, booking, or pickup submission.
+
+Root cause: B107 still expected `Pickup scheduling=implemented_gated` while F61/F62 opened controlled pickup (`DELHIVERY_PICKUP_EXECUTION_ENABLED=true`), so admin status correctly reported `active`. Status calculation now uses `isPickupExecutionEnabled(env)` so the emergency kill-switch returns `implemented_gated` / `pickupExecutionEnabled=false` without weakening other safety assertions. B107 expectations updated for enabled + kill-switch-closed cases.
+
 ## [Corrected locally] STEP 29-F61 controlled production pickup activation
 
 Local only on 16 December 2026 until F62 commit/push of this activation package. No production database connection, SQL execution, provider API call, or pickup submission was performed in Cursor during packaging.
