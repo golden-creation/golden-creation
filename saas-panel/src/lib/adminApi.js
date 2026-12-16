@@ -1316,6 +1316,44 @@ export async function previewDelhiveryAccounts(payload) {
   return apiRequest("/admin/delhivery/accounts/preview", { method: "POST", body: JSON.stringify(payload) });
 }
 
+export async function previewDelhiveryWalletImport(payload) {
+  return apiRequest("/admin/delhivery/finance/wallet/preview", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function importDelhiveryWallet(payload) {
+  return apiRequest("/admin/delhivery/finance/wallet/import", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function listDelhiveryWalletTransactions(filter = {}) {
+  const query = new URLSearchParams(filter);
+  return apiRequest(`/admin/delhivery/finance/wallet?${query}`);
+}
+
+export async function previewDelhiverySettlementImport(payload) {
+  return apiRequest("/admin/delhivery/finance/settlements/preview", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function importDelhiverySettlements(payload) {
+  return apiRequest("/admin/delhivery/finance/settlements/import", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function listDelhiveryCodReceivables(filter = {}) {
+  const query = new URLSearchParams(filter);
+  return apiRequest(`/admin/delhivery/finance/cod-receivables?${query}`);
+}
+
+export async function listDelhiverySettlementDiscrepancies() {
+  return apiRequest("/admin/delhivery/finance/discrepancies");
+}
+
+export async function previewDelhiveryInvoiceImport(payload) {
+  return apiRequest("/admin/delhivery/finance/invoices/preview", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function importDelhiveryInvoices(payload) {
+  return apiRequest("/admin/delhivery/finance/invoices/import", { method: "POST", body: JSON.stringify(payload) });
+}
+
 export async function previewDelhiveryReturns(payload) {
   return apiRequest("/admin/delhivery/returns/preview", { method: "POST", body: JSON.stringify(payload) });
 }

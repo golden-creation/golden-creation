@@ -17,7 +17,38 @@ import {
 } from "../services/delhivery-admin-tracking-flow.js";
 import { applyTrackingEvents, normalizeStatusType, runTrackingCycle, selectDueTrackingShipments } from "../services/delhivery-tracking.js";
 import { buildNdrAction, classifyRto, returnExpense, reverseEligibility } from "../services/delhivery-returns.js";
-import { codReceivable, courierExpense, previewCodReconciliation, previewSettlementImport, settlementCsv } from "../services/delhivery-accounts.js";
+import {
+  codReceivable,
+  courierExpense,
+  previewCodReconciliation,
+  previewFinancePosting,
+  previewSettlementImport,
+  settlementCsv,
+  DELHIVERY_ACCOUNTS_POSTING_ENABLED,
+  DELHIVERY_AUTOMATIC_SETTLEMENT_IMPORT_ENABLED,
+} from "../services/delhivery-accounts.js";
+import {
+  exportWalletCsv,
+  listWalletTransactions,
+  persistWalletImport,
+  previewWalletImport,
+} from "../services/delhivery-wallet-reconciliation.js";
+import {
+  exportCodReceivablesCsv,
+  listCodReceivables,
+  listSettlementDiscrepancies,
+  persistCodSettlementImport,
+  previewCodSettlementImport,
+  deriveCodLifecycle,
+} from "../services/delhivery-cod-settlement.js";
+import {
+  persistInvoiceImport,
+  previewInvoiceImport,
+} from "../services/delhivery-invoice-import.js";
+import {
+  DELHIVERY_PROTECTED_LIVE_AWB,
+  DELHIVERY_PROTECTED_LIVE_ORDER_NUMBER,
+} from "../services/delhivery-finance-guards.js";
 import { enqueueShipmentNotification, lifecyclePreview, notificationPreview } from "../services/delhivery-lifecycle.js";
 import {
   describeNotificationEffectiveGates,
@@ -87,7 +118,14 @@ import {
 import { mapOfficialLabelSize, renderMockLabelPdf, safeOfficialLabelFilename } from "../services/delhivery-label.js";
 import { readOrderPacking, saveOrderPacking } from "../services/order-packing.js";
 import { listManifests, manifestDocument, renderManifestPdf, saveInternalManifest } from "../services/delhivery-manifest.js";
-import { filterCourierExpenses, insertCourierExpense, mapExpenseRow, expenseReportRows, updateCourierExpense } from "../services/courier-expenses.js";
+import {
+  filterCourierExpenses,
+  insertCourierExpense,
+  mapExpenseRow,
+  expenseReportRows,
+  updateCourierExpense,
+  exportCourierExpensesCsv,
+} from "../services/courier-expenses.js";
 import ExcelJS from "exceljs";
 
 const calls = new Map();
@@ -1359,18 +1397,29 @@ export async function putOrderPacking(req, res) {
 
 async function loadCourierExpenses(filter = {}) {
   const rows = await defaultQuery(
-    `SELECT id, state_name, pin, zone_code, shipping_mode, payment_mode, estimated_amount, actual_amount, cod_handling, express_recovered, rto_amount, rto_includes_forward, reverse_amount, gst_amount, gst_included, customer_shipping, expense_date, order_number, shipment_id, parcel_reference, awb_number, expense_source, verified
+    `SELECT id, state_name, pin, zone_code, shipping_mode, payment_mode, estimated_amount, actual_amount, cod_handling, express_recovered, rto_amount, rto_includes_forward, reverse_amount,
+            weight_adjustment, fuel_amount, gst_amount, gst_included, customer_shipping, expense_date, order_number, shipment_id, parcel_reference, awb_number, expense_source, verified,
+            invoice_reference, import_batch_id
        FROM delhivery_courier_expenses
       WHERE (? = '' OR state_name = ?)
         AND (? = '' OR pin = ?)
         AND (? = '' OR shipping_mode = ?)
         AND (? = '' OR order_number = ?)
+        AND (? = '' OR awb_number = ?)
         AND (? IS NULL OR expense_date >= ?)
         AND (? IS NULL OR expense_date <= ?)
       ORDER BY id DESC LIMIT 500`,
-    [filter.state || "", filter.state || "", filter.pin || "", filter.pin || "", filter.mode || "", filter.mode || "", filter.orderNumber || "", filter.orderNumber || "", filter.from || null, filter.from || null, filter.to || null, filter.to || null]
+    [
+      filter.state || "", filter.state || "",
+      filter.pin || "", filter.pin || "",
+      filter.mode || "", filter.mode || "",
+      filter.orderNumber || "", filter.orderNumber || "",
+      filter.awb || filter.awbNumber || "", filter.awb || filter.awbNumber || "",
+      filter.from || null, filter.from || null,
+      filter.to || null, filter.to || null,
+    ]
   );
-  return rows.map(mapExpenseRow);
+  return filterCourierExpenses(rows.map(mapExpenseRow), filter);
 }
 
 export async function getCourierExpenses(req, res) {
@@ -1978,13 +2027,26 @@ export async function downloadManifest(req, res) {
 export async function exportCourierExpenses(req, res) {
   try {
     const rows = await loadCourierExpenses(req.query || {});
+    const format = String(req.query?.format || "xlsx").toLowerCase();
+    if (format === "csv") {
+      res.setHeader("Content-Type", "text/csv; charset=utf-8");
+      res.setHeader("Content-Disposition", "attachment; filename=courier-expenses.csv");
+      return res.send(exportCourierExpensesCsv(rows));
+    }
     const workbook = new ExcelJS.Workbook();
     const sheet = workbook.addWorksheet("State expenses");
-    sheet.addRow(["State", "PIN", "Zone", "Mode", "Estimated", "Actual", "Difference", "COD handling", "GST", "Customer shipping", "Net expense", "Shipping surplus"]);
+    sheet.addRow(["State", "PIN", "Zone", "Mode", "Estimated", "Actual", "Difference", "COD handling", "Weight adj", "Fuel", "GST", "Customer shipping", "AWB", "Net expense", "Shipping surplus"]);
     const report = expenseReportRows(rows);
-    for (const row of report) sheet.addRow([row.state, row.pin, row.zone, row.mode, row.estimated, row.actual, row.estimateDifference, row.codHandling, row.gst, row.customerShipping, row.netExpense, row.shippingSurplus]);
+    for (const row of report) {
+      const detail = rows.find((item) => item.state === row.state && item.mode === row.mode) || {};
+      sheet.addRow([
+        row.state, row.pin, row.zone, row.mode, row.estimated, row.actual, row.estimateDifference,
+        row.codHandling, detail.weightAdjustment || "0.00", detail.fuel || "0.00", row.gst, row.customerShipping,
+        detail.awbNumber || "", row.netExpense, row.shippingSurplus,
+      ]);
+    }
     const sum = (key) => report.reduce((total, row) => total + Number(row[key] || 0), 0).toFixed(2);
-    sheet.addRow(["Total", "", "", "", sum("estimated"), sum("actual"), sum("estimateDifference"), sum("codHandling"), sum("gst"), sum("customerShipping"), sum("netExpense"), sum("shippingSurplus")]);
+    sheet.addRow(["Total", "", "", "", sum("estimated"), sum("actual"), sum("estimateDifference"), sum("codHandling"), "", "", sum("gst"), sum("customerShipping"), "", sum("netExpense"), sum("shippingSurplus")]);
     res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
     res.setHeader("Content-Disposition", "attachment; filename=courier-expenses.xlsx");
     await workbook.xlsx.write(res);
@@ -1992,6 +2054,162 @@ export async function exportCourierExpenses(req, res) {
   } catch (error) {
     if (error?.code === "ER_NO_SUCH_TABLE") return res.status(503).json({ message: "Courier expense storage is not installed." });
     res.status(500).json({ message: "Unable to export courier expenses" });
+  }
+}
+
+function financeError(res, error, fallback) {
+  if (error?.code === "ER_NO_SUCH_TABLE" || error?.code === "ER_BAD_FIELD_ERROR") {
+    return res.status(503).json({ message: "Finance reconciliation storage is not installed. Apply F78 migration.", code: error.code });
+  }
+  return res.status(500).json({ message: fallback });
+}
+
+export async function previewDelhiveryWalletImport(req, res) {
+  try {
+    const preview = previewWalletImport(req.body?.rows || [], {
+      knownAwbs: req.body?.knownAwbs || [],
+      knownWalletRefs: req.body?.knownWalletRefs || [],
+    });
+    res.json({ ...preview, providerRequest: false, changesAccounts: false });
+  } catch (error) {
+    res.status(422).json({ message: error.message, code: error.code });
+  }
+}
+
+export async function postDelhiveryWalletImport(req, res) {
+  try {
+    if (req.body?.automatic === true) {
+      return res.status(403).json({ code: "AUTOMATIC_WALLET_IMPORT_DISABLED", inserted: 0 });
+    }
+    // Ignore client providerFormatVerified / isolatedFake — server-owned gates only.
+    const result = await persistWalletImport(defaultQuery, req.body?.rows || [], {
+      adminId: req.admin?.id,
+      sourceFilename: req.body?.sourceFilename,
+      knownAwbs: req.body?.knownAwbs || [],
+      knownWalletRefs: req.body?.knownWalletRefs || [],
+    });
+    res.status(result.ok ? 200 : 409).json(result);
+  } catch (error) {
+    return financeError(res, error, "Unable to import wallet transactions");
+  }
+}
+
+export async function getDelhiveryWalletTransactions(req, res) {
+  try {
+    const rows = await listWalletTransactions(defaultQuery, req.query || {});
+    res.json({
+      rows,
+      unmatched: rows.filter((row) => row.unmatched),
+      providerRequest: false,
+    });
+  } catch (error) {
+    return financeError(res, error, "Unable to load wallet transactions");
+  }
+}
+
+export async function exportDelhiveryWalletTransactions(req, res) {
+  try {
+    const rows = await listWalletTransactions(defaultQuery, req.query || {});
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", "attachment; filename=delhivery-wallet-transactions.csv");
+    res.send(exportWalletCsv(rows));
+  } catch (error) {
+    return financeError(res, error, "Unable to export wallet transactions");
+  }
+}
+
+export async function previewDelhiverySettlementImport(req, res) {
+  try {
+    const preview = previewCodSettlementImport(req.body?.rows || [], {
+      knownAwbs: req.body?.knownAwbs || [],
+      ordersByAwb: req.body?.ordersByAwb || {},
+    });
+    res.json({ ...preview, providerRequest: false, marksPaid: false, changesAccounts: false });
+  } catch (error) {
+    res.status(422).json({ message: error.message, code: error.code });
+  }
+}
+
+export async function postDelhiverySettlementImport(req, res) {
+  try {
+    if (req.body?.automatic === true) {
+      return res.status(403).json({ code: "AUTOMATIC_SETTLEMENT_IMPORT_DISABLED", inserted: 0 });
+    }
+    // Ignore client providerFormatVerified / isolatedFake — server-owned gates only.
+    const result = await persistCodSettlementImport(defaultQuery, req.body?.rows || [], {
+      adminId: req.admin?.id,
+      sourceFilename: req.body?.sourceFilename,
+      settlementReference: req.body?.settlementReference,
+      settlementDate: req.body?.settlementDate,
+      knownAwbs: req.body?.knownAwbs || [],
+      ordersByAwb: req.body?.ordersByAwb || {},
+    });
+    res.status(result.ok ? 200 : 409).json(result);
+  } catch (error) {
+    return financeError(res, error, "Unable to import COD settlements");
+  }
+}
+
+export async function getDelhiveryCodReceivables(req, res) {
+  try {
+    const rows = await listCodReceivables(defaultQuery, req.query || {});
+    res.json({
+      rows,
+      discrepancies: rows.filter((row) => row.discrepancy),
+      protectedLiveAwb: DELHIVERY_PROTECTED_LIVE_AWB,
+      providerRequest: false,
+      marksPaid: false,
+    });
+  } catch (error) {
+    return financeError(res, error, "Unable to load COD receivables");
+  }
+}
+
+export async function exportDelhiveryCodReceivables(req, res) {
+  try {
+    const rows = await listCodReceivables(defaultQuery, req.query || {});
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", "attachment; filename=delhivery-cod-receivables.csv");
+    res.send(exportCodReceivablesCsv(rows));
+  } catch (error) {
+    return financeError(res, error, "Unable to export COD receivables");
+  }
+}
+
+export async function getDelhiverySettlementDiscrepancies(req, res) {
+  try {
+    const rows = await listSettlementDiscrepancies(defaultQuery);
+    res.json({ rows, providerRequest: false });
+  } catch (error) {
+    return financeError(res, error, "Unable to load settlement discrepancies");
+  }
+}
+
+export async function previewDelhiveryInvoiceImport(req, res) {
+  try {
+    const preview = previewInvoiceImport(req.body?.rows || [], {
+      knownInvoiceRefs: req.body?.knownInvoiceRefs || [],
+    });
+    res.json({ ...preview, providerRequest: false, changesAccounts: false });
+  } catch (error) {
+    res.status(422).json({ message: error.message, code: error.code });
+  }
+}
+
+export async function postDelhiveryInvoiceImport(req, res) {
+  try {
+    if (req.body?.automatic === true) {
+      return res.status(403).json({ code: "AUTOMATIC_INVOICE_IMPORT_DISABLED", inserted: 0 });
+    }
+    // Ignore client providerFormatVerified / isolatedFake — server-owned gates only.
+    const result = await persistInvoiceImport(defaultQuery, req.body?.rows || [], {
+      adminId: req.admin?.id,
+      sourceFilename: req.body?.sourceFilename,
+      knownInvoiceRefs: req.body?.knownInvoiceRefs || [],
+    });
+    res.status(result.ok ? 200 : 409).json(result);
+  } catch (error) {
+    return financeError(res, error, "Unable to import courier invoices");
   }
 }
 
@@ -2398,11 +2616,33 @@ export function createDelhiveryAdminHandlers({
         const expense = courierExpense(req.body?.expense || {});
         const imported = previewSettlementImport(req.body?.rows || [], req.body?.knownAwbs || []);
         const reconciliation = previewCodReconciliation(req.body?.reconciliation || req.body?.cod || {});
+        const postingPreview = previewFinancePosting(req.body || {}, {
+          alreadyPostedRefs: req.body?.alreadyPostedRefs || [],
+        });
+        const lifecycle = deriveCodLifecycle({
+          deliveryStatus: req.body?.deliveryStatus || "Delivered",
+          confirmedCollection: req.body?.cod?.collected || "0.00",
+          settledAmount: req.body?.cod?.providerRemittance || "0.00",
+          expectedCollection: cod.expectedCollection,
+          markCollectedFromDelivery: req.body?.markCollectedFromDelivery === true,
+        });
         res.json({
           cod,
           expense,
           imported,
           reconciliation,
+          postingPreview,
+          lifecycle,
+          protectedLive: {
+            orderNumber: DELHIVERY_PROTECTED_LIVE_ORDER_NUMBER,
+            awb: DELHIVERY_PROTECTED_LIVE_AWB,
+            estimateIsNotActual: true,
+            observedWalletIsNotActual: true,
+          },
+          gates: {
+            accountsPostingEnabled: DELHIVERY_ACCOUNTS_POSTING_ENABLED === true,
+            automaticSettlementImportEnabled: DELHIVERY_AUTOMATIC_SETTLEMENT_IMPORT_ENABLED === true,
+          },
           mock: true,
           providerRequest: false,
           changesOrder: false,

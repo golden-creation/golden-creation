@@ -1224,6 +1224,17 @@ import {
   postCourierExpense,
   putCourierExpense,
   exportCourierExpenses,
+  previewDelhiveryWalletImport,
+  postDelhiveryWalletImport,
+  getDelhiveryWalletTransactions,
+  exportDelhiveryWalletTransactions,
+  previewDelhiverySettlementImport,
+  postDelhiverySettlementImport,
+  getDelhiveryCodReceivables,
+  exportDelhiveryCodReceivables,
+  getDelhiverySettlementDiscrepancies,
+  previewDelhiveryInvoiceImport,
+  postDelhiveryInvoiceImport,
   postInternalManifest,
   postBookShipment,
   postCancelShipment,
@@ -1303,6 +1314,17 @@ router.get("/delhivery/expenses", requireFinanceAccess, getCourierExpenses);
 router.post("/delhivery/expenses", requireFinanceAccess, postCourierExpense);
 router.put("/delhivery/expenses/:id", requireFinanceAccess, putCourierExpense);
 router.get("/delhivery/expenses/export", requireFinanceAccess, exportCourierExpenses);
+router.post("/delhivery/finance/wallet/preview", requireFinanceAccess, previewDelhiveryWalletImport);
+router.post("/delhivery/finance/wallet/import", requireFinanceAccess, postDelhiveryWalletImport);
+router.get("/delhivery/finance/wallet", requireFinanceAccess, getDelhiveryWalletTransactions);
+router.get("/delhivery/finance/wallet/export", requireFinanceAccess, exportDelhiveryWalletTransactions);
+router.post("/delhivery/finance/settlements/preview", requireFinanceAccess, previewDelhiverySettlementImport);
+router.post("/delhivery/finance/settlements/import", requireFinanceAccess, postDelhiverySettlementImport);
+router.get("/delhivery/finance/cod-receivables", requireFinanceAccess, getDelhiveryCodReceivables);
+router.get("/delhivery/finance/cod-receivables/export", requireFinanceAccess, exportDelhiveryCodReceivables);
+router.get("/delhivery/finance/discrepancies", requireFinanceAccess, getDelhiverySettlementDiscrepancies);
+router.post("/delhivery/finance/invoices/preview", requireFinanceAccess, previewDelhiveryInvoiceImport);
+router.post("/delhivery/finance/invoices/import", requireFinanceAccess, postDelhiveryInvoiceImport);
 router.post("/delhivery/bookings", requireShippingAccess, postBookShipment);
 router.post("/delhivery/shipments/:id/cancel", requireShippingAccess, postCancelShipment);
 router.post("/delhivery/shipments/:id/tracking", requireShippingAccess, postMockTracking);

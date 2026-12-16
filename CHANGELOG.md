@@ -1,5 +1,17 @@
 # Changelog
 
+## [Released to branch] STEP 29-F78-A gated courier finance and COD reconciliation
+
+16 December 2026. Commit/push of F78 + F78-A finance safety to `release/delhivery-packaging-admin-b46` only. No production migration, deployment, provider API call, financial posting, or gate activation.
+
+F78-A safety: separate manual finance import persist gate `DELHIVERY_FINANCE_IMPORT_PERSIST_ENABLED=false`; server-owned `DELHIVERY_FINANCE_PROVIDER_FORMAT_VERIFIED=false` (client boolean ignored; controllers never forward `isolatedFake`); persist rejected with `PROVIDER_FORMAT_UNVERIFIED` / `FINANCE_IMPORT_PERSIST_DISABLED`; atomic import TX via `withFinanceImportTransaction`; INR-only currency; previews remain for `requireFinanceAccess`; automatic import and accounts posting remain OFF. Collision: operational ledger stays `delhivery_courier_expenses`; invoice lines use non-colliding `delhivery_invoice_charge_lines` (accounts-migration sketch that reused the ledger name must not overwrite production ledger). Order 106 blocked; Order 108 AWB 48351010003194 protected from estimate/wallet-as-actual; Delivered alone never marks COD collected. Migration SHA256 `72DEEC6BDB2DE84B685F64F740CB31088EC0DBA2C0EECC306FD0DCBBBDDA7446`, 18418 bytes; additive only, no historical backfill. Full backend suite: **1022 tests, 1013 pass, 0 fail, 9 skipped**. Admin UI suite: **80 pass / 0 fail**. Production admin build OK. Dist/reports/outputs excluded from commit.
+
+## [Corrected locally] STEP 29-F78 courier expenses, wallet and COD reconciliation
+
+Local only on 16 December 2026 until F78-A commit/push. No production DB access, provider API calls, accounts posting, or gate activation.
+
+Reuses B111 preview math (`delhivery-accounts.js`), courier expense ledger (`courier-expenses.js`), finance-gated admin routes, and closed posting gates. Implements operational gaps: additive F78 migration (`delhivery-finance-reconciliation-f78-migration.sql`) for wallet/COD/settlement/invoice charge-line columns; wallet import/list/export; COD receivable lifecycle (Delivered ≠ Collected ≠ Settled); settlement/invoice import preview+persist with duplicate protection; finance posting preview with duplicate refs blocked; admin finance UI sections; Order 108 / AWB 48351010003194 protected from estimate/wallet-as-actual backfill. Accounts posting, automatic settlement import, pickup, notifications, and checkout shipping remain OFF. Focused tests: `delhivery-finance-reconciliation-f78.test.js` + accounts/courier-expenses → **17 pass / 0 fail** including isolated MariaDB dual-apply.
+
 ## [Released to branch] STEP 29-F77-B commit verified notification migration corrections
 
 16 December 2026. Commit/push of F77-A migration hardenings to `release/delhivery-packaging-admin-b46` only. No production migration, deployment, real customer messages, API access, or gate activation.

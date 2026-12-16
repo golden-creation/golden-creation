@@ -91,8 +91,44 @@ export function previewSettlementImport(rows = [], knownAwbs = []) {
 /** Production accounts posting. Remains false until separate owner approval. */
 export const DELHIVERY_ACCOUNTS_POSTING_ENABLED = false;
 
+/** Automatic settlement import (cron/provider pull). Remains false. */
+export const DELHIVERY_AUTOMATIC_SETTLEMENT_IMPORT_ENABLED = false;
+
 /** Explicit fake-only marker for accounts posting tests. */
 export const ISOLATED_FAKE_ACCOUNTS = Symbol("isolated-fake-delhivery-accounts");
+
+/**
+ * Verified courier expense + COD settlement posting preview.
+ * Never writes BUSY / ledger. Duplicate refs blocked when deps supply alreadyPostedRefs.
+ */
+export function previewFinancePosting(input = {}, deps = {}) {
+  const reconciliation = previewCodReconciliation(input.reconciliation || input.cod || {});
+  const expense = courierExpense(input.expense || {});
+  const settlementKey = String(input.settlementReference || input.settlement_reference || "").trim();
+  const expenseKey = String(input.expenseReference || input.expense_reference || "").trim();
+  const postedRefs = new Set(Array.isArray(deps.alreadyPostedRefs) ? deps.alreadyPostedRefs : []);
+  const duplicateSettlement = Boolean(settlementKey && postedRefs.has(`settlement:${settlementKey}`));
+  const duplicateExpense = Boolean(expenseKey && postedRefs.has(`expense:${expenseKey}`));
+  return {
+    ok: reconciliation.ok === true && !duplicateSettlement && !duplicateExpense,
+    code: !reconciliation.ok
+      ? reconciliation.code
+      : (duplicateSettlement
+        ? "ACCOUNTS_DUPLICATE_SETTLEMENT"
+        : (duplicateExpense ? "ACCOUNTS_DUPLICATE_EXPENSE" : "")),
+    reconciliation,
+    expense,
+    settlementKey,
+    expenseKey,
+    posted: false,
+    postingEnabled: DELHIVERY_ACCOUNTS_POSTING_ENABLED === true,
+    automaticSettlementImportEnabled: DELHIVERY_AUTOMATIC_SETTLEMENT_IMPORT_ENABLED === true,
+    marksPaid: false,
+    changesAccounts: false,
+    changesInventory: false,
+    busyIntegration: "HOLD",
+  };
+}
 
 export function previewCodReconciliation(input = {}) {
   const mode = String(input.paymentMode || input.payment_method || "").trim();
