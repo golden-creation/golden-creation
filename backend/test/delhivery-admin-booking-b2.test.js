@@ -425,14 +425,14 @@ test("B2-B01 actual B1 source gate remains FALSE", () => {
   assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, true);
 });
 
-test("B2-B02 unauthorized live request blocked before reservation", async () => {
+test("B2-B02 disabled live request blocked before reservation", async () => {
   const store = createFakeStore();
   const result = await runAdminDelhiveryBooking({
     body: { orderNumber: "GC-B2-100", mode: "surface", liveEnabled: true },
     admin: shippingAdmin,
   }, mockDeps(store));
   assert.equal(result.httpStatus, 403);
-  assert.equal(result.body.code, "ORDER_NOT_AUTHORIZED");
+  assert.equal(result.body.code, "SINGLE_ORDER_BOOKING_DISABLED");
   assert.equal(result.body.fellBackToMock, false);
   assert.equal(result.body.reservationCreated, false);
   assert.equal(result.counters.reserveCalls, 0);
@@ -453,7 +453,7 @@ test("B2-B03 reservation call count zero for disabled live", async () => {
   assert.equal(reserveCalls, 0);
 });
 
-test("B2-B04 adapter provider-dispatch count zero for unauthorized live order", async () => {
+test("B2-B04 adapter provider-dispatch count zero when live disabled", async () => {
   const store = createFakeStore();
   let providerDispatchCalls = 0;
   const result = await runAdminDelhiveryBooking({
@@ -468,12 +468,12 @@ test("B2-B04 adapter provider-dispatch count zero for unauthorized live order", 
       },
     }),
   }));
-  assert.equal(result.body.code, "ORDER_NOT_AUTHORIZED");
+  assert.equal(result.body.code, "SINGLE_ORDER_BOOKING_DISABLED");
   assert.equal(providerDispatchCalls, 0);
   assert.equal(result.counters.providerDispatchCalls, 0);
 });
 
-test("B2-B05 no credential resolution for unauthorized live order", async () => {
+test("B2-B05 no credential resolution when live disabled", async () => {
   const store = createFakeStore();
   let credentialLoaderCalls = 0;
   const result = await runAdminDelhiveryBooking({
@@ -488,7 +488,7 @@ test("B2-B05 no credential resolution for unauthorized live order", async () => 
       },
     }),
   }));
-  assert.equal(result.body.code, "ORDER_NOT_AUTHORIZED");
+  assert.equal(result.body.code, "SINGLE_ORDER_BOOKING_DISABLED");
   assert.equal(credentialLoaderCalls, 0);
 });
 
@@ -518,7 +518,7 @@ test("B2-B08 mock AWB cannot represent live AWB", () => {
   assert.equal(isMockAwb("1234567890"), false);
 });
 
-test("B2-B09 client override fields cannot authorize an unauthorized order", async () => {
+test("B2-B09 client override fields cannot bypass the gate", async () => {
   const store = createFakeStore();
   const result = await runAdminDelhiveryBooking({
     body: {
@@ -531,7 +531,7 @@ test("B2-B09 client override fields cannot authorize an unauthorized order", asy
     },
     admin: shippingAdmin,
   }, mockDeps(store));
-  assert.equal(result.body.code, "ORDER_NOT_AUTHORIZED");
+  assert.equal(result.body.code, "SINGLE_ORDER_BOOKING_DISABLED");
   assert.equal(result.counters.reserveCalls, 0);
 });
 
@@ -1745,12 +1745,12 @@ test("B2-K08 shipment update not committed when attempt insert fails under contr
 
 // --- Group L: Regression ---
 
-test("B2-L01 injected closed single-order gate blocks live before reservation", async () => {
+test("B2-L01 gate FALSE blocks live before reservation", async () => {
   const store = createFakeStore();
   const result = await runAdminDelhiveryBooking({
     body: { orderNumber: "GC-B2-100", mode: "surface" },
     admin: shippingAdmin,
-  }, mockDeps(store, { deps: { singleOrderBookingEnabled: false } }));
+  }, mockDeps(store));
   assert.equal(result.body.code, "SINGLE_ORDER_BOOKING_DISABLED");
   assert.equal(result.counters.reserveCalls, 0);
 });
@@ -2996,7 +2996,7 @@ test("B2-B31-08 request fields cannot enable injected live dispatch or mock fall
       },
     },
   }));
-  assert.equal(result.body.code, "ORDER_NOT_AUTHORIZED");
+  assert.equal(result.body.code, "SINGLE_ORDER_BOOKING_DISABLED");
   assert.equal(result.body.fellBackToMock, false);
   assert.equal(result.counters.reserveCalls, 0);
   assert.equal(calls, 0);
@@ -3320,7 +3320,7 @@ test("B2-B32-10 staging host accepted and production or arbitrary host rejected"
   await assert.rejects(() => redirected(`${DELHIVERY_STAGING_ORIGIN}${PINCODE_PATH}`, { redirect: "error" }), (error) => error.code === "DELHIVERY_REDIRECT_BLOCKED");
 });
 
-test("B2-B32-11 unauthorized live order prevents serviceability credential resolution and transport", async () => {
+test("B2-B32-11 disabled live gate prevents serviceability credential resolution and transport", async () => {
   let credentialReads = 0;
   let transportCalls = 0;
   const blocked = await resolveLiveServerServiceability({
@@ -3352,7 +3352,7 @@ test("B2-B32-11 unauthorized live order prevents serviceability credential resol
     body: { orderNumber: "GC-B2-100", mode: "surface", bookingMode: "live", allowInjectedServiceability: true },
     admin: shippingAdmin,
   }, mockDeps(store, { order: liveOrder() }));
-  assert.equal(live.body.code, "ORDER_NOT_AUTHORIZED");
+  assert.equal(live.body.code, "SINGLE_ORDER_BOOKING_DISABLED");
   assert.equal(live.counters.reserveCalls, 0);
 });
 
@@ -3461,7 +3461,7 @@ test("B2-B33-02 disabled staging request stops before credential resolution and 
   assert.equal(fetchCalls, 0);
 });
 
-test("B2-B33-03 client fields cannot activate staging booking for unauthorized order", async () => {
+test("B2-B33-03 client fields cannot activate staging booking", async () => {
   const store = createFakeStore();
   const result = await runAdminDelhiveryBooking({
     body: {
@@ -3475,7 +3475,7 @@ test("B2-B33-03 client fields cannot activate staging booking for unauthorized o
     admin: shippingAdmin,
     env: { DELHIVERY_ENV: "staging" },
   }, mockDeps(store, { order: stagingOrder() }));
-  assert.equal(result.body.code, "ORDER_NOT_AUTHORIZED");
+  assert.equal(result.body.code, "SINGLE_ORDER_BOOKING_DISABLED");
   assert.equal(result.counters.reserveCalls, 0);
 });
 
@@ -5097,11 +5097,12 @@ test("B2-B34DA admin label tracking and cancellation stay protected", async () =
   assert.equal(ui.includes("Print A4 Label"), true);
   assert.equal(ui.includes("Reprint Shipping Label"), true);
   assert.equal(ui.includes("TEST ONLY"), true);
-  // Book shipment stays gated through isBookShipmentUiDisabled(productionClosed, authorization, …)
+  // Book shipment stays gated through evaluateBookShipmentUi(productionClosed, authorization, …)
   // rather than the prior inline disabled={productionClosed || !previewOrderAuthorized || …} expression.
-  assert.equal(ui.includes("isBookShipmentUiDisabled"), true);
+  assert.equal(ui.includes("evaluateBookShipmentUi"), true);
   assert.equal(ui.includes("disabled={bookShipmentDisabled}"), true);
-  assert.match(ui, /isBookShipmentUiDisabled\(\{\s*productionClosed/);
+  assert.match(ui, /evaluateBookShipmentUi\(\{\s*productionClosed/);
+  assert.equal(ui.includes("book-shipment-feedback"), true);
   assert.equal(ui.includes("previewOrderAuthorized"), true);
   assert.equal(ui.includes("Shipping eligibility is not permission to execute shipment booking."), true);
   assert.equal(ui.includes("Order 106 booking is temporarily blocked until genuine packing is verified."), true);

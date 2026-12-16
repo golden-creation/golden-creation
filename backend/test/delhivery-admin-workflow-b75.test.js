@@ -83,7 +83,7 @@ test("B75 admin workflow stays closed and independent of Packaging Master", () =
   assert.match(prepared.steps.find((step) => step.id === "packing_saved").reason, /Packaging Master assignment is not required/);
   assert.equal(prepared.steps.find((step) => step.id === "mode_selected").available, true);
   assert.equal(prepared.steps.find((step) => step.id === "booking").available, false);
-  assert.match(prepared.steps.find((step) => step.id === "booking").reason, /limited to order 108/);
+  assert.match(prepared.steps.find((step) => step.id === "booking").reason, /Controlled production booking is closed/);
   assert.equal(prepared.steps.find((step) => step.id === "awb_persisted").available, true);
   assert.equal(prepared.steps.find((step) => step.id === "dispatch_preparation").available, true);
   assert.match(prepared.steps.find((step) => step.id === "dispatch_preparation").reason, /does not submit the shipment/);
@@ -251,7 +251,7 @@ test("B75 execution gates and admin reasons stay disabled", () => {
   assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, true);
   assert.equal(DELHIVERY_STAGING_BOOKING_ENABLED, false);
   assert.equal(DELHIVERY_PRODUCTION_PILOT_ENABLED, false);
-  assert.equal(DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED, true);
+  assert.equal(DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED, false);
   assert.equal(DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER, "108");
   assert.equal(DELHIVERY_LABEL_EXECUTION_ENABLED, true);
   assert.equal(DELHIVERY_TRACKING_EXECUTION_ENABLED, true);
@@ -267,11 +267,12 @@ test("B75 execution gates and admin reasons stay disabled", () => {
   assert.match(managementSource, /downloadOfficialLabel\(id, "A4", "preview"\)/);
   assert.match(managementSource, /Print Thermal Label – 4x6/);
   assert.match(managementSource, /Packaging Master assignment is not required/);
-  // Booking disable wiring moved from inline productionClosed expression to
-  // isBookShipmentUiDisabled({ productionClosed, … }) → disabled={bookShipmentDisabled}.
-  assert.equal(managementSource.includes("isBookShipmentUiDisabled"), true);
+  // Booking disable wiring uses evaluateBookShipmentUi → disabled={bookShipmentDisabled}
+  // with colocated #book-shipment-feedback for the exact blocking reason.
+  assert.equal(managementSource.includes("evaluateBookShipmentUi"), true);
   assert.equal(managementSource.includes("disabled={bookShipmentDisabled}"), true);
-  assert.match(managementSource, /isBookShipmentUiDisabled\(\{\s*productionClosed/);
+  assert.match(managementSource, /evaluateBookShipmentUi\(\{\s*productionClosed/);
+  assert.equal(managementSource.includes("book-shipment-feedback"), true);
   assert.equal(managementSource.includes("previewOrderAuthorized"), true);
   assert.equal(managementSource.includes("Shipping eligibility is not permission to execute shipment booking."), true);
   assert.equal(managementSource.includes("Order 106 booking is temporarily blocked until genuine packing is verified."), true);

@@ -209,11 +209,11 @@ export function describeBookingStatus(preview = null, shipment = null) {
 }
 
 /**
- * Fail-closed Book Shipment enablement.
+ * Fail-closed Book Shipment enablement with an exact blocking reason.
  * Controlled permission (gates) is required but not sufficient.
  * Preview bookingAuthorized:false alone must not disable a permitted order.
  */
-export function isBookShipmentUiDisabled({
+export function evaluateBookShipmentUi({
   productionClosed = true,
   previewOrderAuthorized = false,
   pending = false,
@@ -223,52 +223,131 @@ export function isBookShipmentUiDisabled({
   shippingMode = "",
   hasSavedPacking = false,
 } = {}) {
-  if (pending) return true;
-  if (productionClosed) return true;
-  if (!previewOrderAuthorized) return true;
-  if (authorization == null || typeof authorization !== "object") return true;
-  if (authorization.blocked === true) return true;
-  if (authorization.label === "Not verified" && authorization.permitted !== true) return true;
-  if (authorization.label === "Not authorized" && authorization.permitted !== true) return true;
+  const blocked = (code, reason) => ({ disabled: true, code, reason });
+
+  if (pending) {
+    return blocked("PENDING", "A booking or related action is already in progress. Repeated submission is blocked.");
+  }
+  if (productionClosed) {
+    return blocked("PRODUCTION_CLOSED", "Controlled production booking is currently closed.");
+  }
+  if (!previewOrderAuthorized) {
+    return blocked("ORDER_NOT_PERMITTED", "This order is not permitted by the current controlled booking gates.");
+  }
+  if (authorization == null || typeof authorization !== "object") {
+    return blocked("STATUS_UNAVAILABLE", "Booking status is missing or invalid. Refresh status before booking.");
+  }
+  if (authorization.blocked === true) {
+    return blocked(
+      "ORDER_106_BLOCKED",
+      authorization.reason || "Order 106 booking is temporarily blocked until genuine packing is verified.",
+    );
+  }
+  if (authorization.label === "Not verified" && authorization.permitted !== true) {
+    return blocked("NOT_VERIFIED", authorization.reason || "Booking authorization has not been verified.");
+  }
+  if (authorization.label === "Not authorized" && authorization.permitted !== true) {
+    return blocked("NOT_AUTHORIZED", authorization.reason || "Shipment booking is not authorized for this order.");
+  }
 
   const controlledOk = authorization.permitted === true
     || authorization.executionAuthorized === true
     || authorization.authorized === true
     || authorization.label === "Authorized"
     || authorization.label === "Permitted for controlled booking";
-  if (!controlledOk) return true;
+  if (!controlledOk) {
+    return blocked("CONTROLLED_PERMISSION_DENIED", authorization.reason || "Controlled booking permission is not available.");
+  }
 
-  if (!preview || typeof preview !== "object") return true;
-  if (preview.eligible !== true) return true;
+  if (!preview || typeof preview !== "object") {
+    return blocked("PREVIEW_REQUIRED", "Run Preview eligibility for this order before booking.");
+  }
+  if (preview.eligible !== true) {
+    return blocked("NOT_ELIGIBLE", "Shipping eligibility is false or unverified. Booking stays disabled.");
+  }
 
   const selected = String(selectedOrderNumber || "").trim();
   const previewOrder = String(preview.orderNumber || "").trim();
-  if (!selected || !previewOrder || selected !== previewOrder) return true;
+  if (!selected) {
+    return blocked("ORDER_REQUIRED", "Enter the order number before booking.");
+  }
+  if (!previewOrder || selected !== previewOrder) {
+    return blocked("PREVIEW_IDENTITY_MISMATCH", "Selected order does not match the current eligibility preview. Re-run Preview eligibility.");
+  }
 
   const mode = String(shippingMode || "").trim().toLowerCase();
-  if (mode !== "surface" && mode !== "express") return true;
+  if (mode !== "surface" && mode !== "express") {
+    return blocked("MODE_REQUIRED", "Select Surface or Express before booking.");
+  }
 
   const weight = preview.parcel?.weightGrams ?? preview.actualPackedWeightGrams ?? preview.packedWeightGrams;
   const packingPresent = hasSavedPacking === true
     || (weight != null && weight !== "" && Number(weight) > 0);
-  if (!packingPresent) return true;
+  if (!packingPresent) {
+    return blocked("PACKING_REQUIRED", "Saved packed weight and dimensions are required before booking.");
+  }
 
   const awb = String(preview.awbNumber || "").trim();
-  if (awb) return true;
+  if (awb) {
+    return blocked("EXISTING_AWB", "An existing AWB is present. Duplicate booking is blocked.");
+  }
   const bookingStatus = String(preview.bookingStatus || "").trim().toLowerCase();
   if (bookingStatus === "booked"
     || bookingStatus === "reconciliation_required"
     || bookingStatus === "booking_pending"
     || bookingStatus === "in_flight") {
-    return true;
+    return blocked("ACTIVE_BOOKING", "An existing or unresolved booking attempt blocks a new booking.");
   }
 
   // Preview never grants execution by itself; server re-checks on POST /bookings.
   if (preview.bookingAuthorized === true && authorization.executionAuthorized !== true) {
-    return true;
+    return blocked("PREVIEW_EXECUTION_MISMATCH", "Preview execution authorization is inconsistent. Refresh and retry.");
   }
 
-  return false;
+  return {
+    disabled: false,
+    code: "",
+    reason: "Final shipment authorization is checked by the server when booking is requested.",
+  };
+}
+
+export function isBookShipmentUiDisabled(input = {}) {
+  return evaluateBookShipmentUi(input).disabled === true;
+}
+
+/** Explicit busy-guard feedback; never silently ignore a repeated click. */
+export function describeBusyActionFeedback(pendingKey = "", requestedKey = "") {
+  if (!requestedKey || !pendingKey) return "";
+  return "This action is already in progress. Repeated submission is blocked.";
+}
+
+/**
+ * Exact Book Shipment click handler used by DelhiveryManagement.
+ * Transport is injected (production: bookDelhiveryShipment → POST /admin/delhivery/bookings).
+ * UI enablement is evaluated separately via evaluateBookShipmentUi before this runs.
+ */
+export async function executeBookShipmentHandler({
+  bookingMode = "",
+  previewOrderBlocked = false,
+  previewOrderAuthorized = false,
+  previewOrder = "",
+  bookShipment,
+} = {}) {
+  if (!bookingMode) throw new Error("Select Surface or Express.");
+  if (previewOrderBlocked) {
+    throw new Error("Order 106 booking is temporarily blocked until genuine packing is verified.");
+  }
+  if (!previewOrderAuthorized) {
+    throw new Error("Controlled production booking is unavailable for this order.");
+  }
+  if (typeof bookShipment !== "function") {
+    throw new Error("Booking transport is required.");
+  }
+  const booked = await bookShipment(previewOrder, bookingMode);
+  if (booked?.bookingStatus !== "booked" || !booked?.awbNumber) {
+    throw new Error(booked?.code || booked?.message || "Booking was not confirmed.");
+  }
+  return booked;
 }
 
 export function normalizeOrderNumber(value) {

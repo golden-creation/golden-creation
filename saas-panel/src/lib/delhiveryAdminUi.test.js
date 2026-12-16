@@ -6,9 +6,11 @@ import {
   describeAwbDisplay,
   describeBookingAuthorization,
   describeBookingStatus,
+  describeBusyActionFeedback,
   describeShippingEligibility,
   describeTrackingCapabilities,
   emptyPackingForm,
+  evaluateBookShipmentUi,
   executeGuardedPackingLoad,
   formatCapabilityStatus,
   isBookShipmentUiDisabled,
@@ -17,6 +19,58 @@ import {
   packingFormsEqual,
   resolveReadOnlyOrderIdentity,
 } from "./delhiveryAdminUi.js";
+
+/** Fake-only Book click session mirroring DelhiveryManagement run("book") + evaluateBookShipmentUi. */
+function createFakeBookShipmentSession({ bookPost } = {}) {
+  let pending = "";
+  const posts = [];
+  const feedback = [];
+  return {
+    get pending() { return pending; },
+    get posts() { return posts.slice(); },
+    get feedback() { return feedback.slice(); },
+    evaluate(input) {
+      return evaluateBookShipmentUi({
+        ...input,
+        pending: pending ? true : Boolean(input?.pending),
+      });
+    },
+    async attemptBook(input) {
+      const ui = this.evaluate(input);
+      if (ui.disabled) {
+        feedback.push({ kind: "blocked", code: ui.code, reason: ui.reason });
+        return { posted: false, ui };
+      }
+      if (pending) {
+        const busy = describeBusyActionFeedback(pending, "book");
+        feedback.push({ kind: "busy", reason: busy });
+        return { posted: false, ui, busy };
+      }
+      pending = "book";
+      feedback.push({ kind: "progress", reason: "Booking request in progress…" });
+      try {
+        const result = await bookPost({
+          orderNumber: input.selectedOrderNumber,
+          shippingMode: input.shippingMode,
+        });
+        posts.push(result);
+        feedback.push({
+          kind: "success",
+          reason: `Booking ${result.bookingStatus}. AWB ${result.awbNumber}.`,
+        });
+        return { posted: true, ui, result };
+      } catch (error) {
+        const text = error.code
+          ? `${error.code}: ${error.message || "Request failed"}`
+          : (error.message || "Request failed");
+        feedback.push({ kind: "error", reason: text, code: error.code || "" });
+        return { posted: false, ui, error };
+      } finally {
+        pending = "";
+      }
+    },
+  };
+}
 
 function deferred() {
   let resolve;
@@ -995,4 +1049,206 @@ test("F2 legacy productionBookingClosed and productionBookingPathOpen stay disti
   assert.match(auth.reason, /currently closed/);
   assert.equal(closedPath.productionBookingClosed, false);
   assert.equal(closedPath.productionBookingPathOpen, false);
+});
+
+function permitted108Auth() {
+  return describeBookingAuthorization({
+    status: openSingleOrderStatus(),
+    orderNumber: "108",
+    preview: eligiblePreview108(),
+  });
+}
+
+function eligibleBookInput(extra = {}) {
+  return {
+    productionClosed: false,
+    previewOrderAuthorized: true,
+    pending: false,
+    authorization: permitted108Auth(),
+    preview: eligiblePreview108(),
+    selectedOrderNumber: "108",
+    shippingMode: "surface",
+    hasSavedPacking: true,
+    ...extra,
+  };
+}
+
+test("F9 evaluateBookShipmentUi exposes exact blocking codes for every gate", () => {
+  assert.equal(evaluateBookShipmentUi(eligibleBookInput({ pending: true })).code, "PENDING");
+  assert.equal(evaluateBookShipmentUi(eligibleBookInput({ productionClosed: true })).code, "PRODUCTION_CLOSED");
+  assert.equal(evaluateBookShipmentUi(eligibleBookInput({ previewOrderAuthorized: false })).code, "ORDER_NOT_PERMITTED");
+  assert.equal(evaluateBookShipmentUi(eligibleBookInput({ authorization: null })).code, "STATUS_UNAVAILABLE");
+  assert.equal(evaluateBookShipmentUi(eligibleBookInput({
+    authorization: describeBookingAuthorization({
+      status: openSingleOrderStatus(),
+      orderNumber: "106",
+      preview: eligiblePreview108({ orderNumber: "106" }),
+    }),
+    preview: eligiblePreview108({ orderNumber: "106" }),
+    selectedOrderNumber: "106",
+    previewOrderAuthorized: false,
+  })).code, "ORDER_NOT_PERMITTED");
+  assert.equal(evaluateBookShipmentUi(eligibleBookInput({
+    authorization: { label: "Not authorized", permitted: false, blocked: true, reason: "Order 106 booking is temporarily blocked until genuine packing is verified." },
+    previewOrderAuthorized: true,
+  })).code, "ORDER_106_BLOCKED");
+  assert.equal(evaluateBookShipmentUi(eligibleBookInput({
+    authorization: { label: "Not verified", permitted: false, blocked: false },
+  })).code, "NOT_VERIFIED");
+  assert.equal(evaluateBookShipmentUi(eligibleBookInput({
+    authorization: { label: "Not authorized", permitted: false, blocked: false, reason: "Closed." },
+  })).code, "NOT_AUTHORIZED");
+  assert.equal(evaluateBookShipmentUi(eligibleBookInput({ preview: null })).code, "PREVIEW_REQUIRED");
+  assert.equal(evaluateBookShipmentUi(eligibleBookInput({
+    preview: eligiblePreview108({ eligible: false }),
+  })).code, "NOT_ELIGIBLE");
+  assert.equal(evaluateBookShipmentUi(eligibleBookInput({ selectedOrderNumber: "" })).code, "ORDER_REQUIRED");
+  assert.equal(evaluateBookShipmentUi(eligibleBookInput({
+    preview: eligiblePreview108({ orderNumber: "999" }),
+  })).code, "PREVIEW_IDENTITY_MISMATCH");
+  assert.equal(evaluateBookShipmentUi(eligibleBookInput({ shippingMode: "" })).code, "MODE_REQUIRED");
+  assert.equal(evaluateBookShipmentUi(eligibleBookInput({
+    hasSavedPacking: false,
+    preview: eligiblePreview108({ parcel: { shippingMode: "surface" }, actualPackedWeightGrams: null }),
+  })).code, "PACKING_REQUIRED");
+  assert.equal(evaluateBookShipmentUi(eligibleBookInput({
+    preview: eligiblePreview108({ awbNumber: "123456789012" }),
+  })).code, "EXISTING_AWB");
+  assert.equal(evaluateBookShipmentUi(eligibleBookInput({
+    preview: eligiblePreview108({ bookingStatus: "booking_pending" }),
+  })).code, "ACTIVE_BOOKING");
+  const enabled = evaluateBookShipmentUi(eligibleBookInput());
+  assert.equal(enabled.disabled, false);
+  assert.equal(enabled.code, "");
+  assert.match(enabled.reason, /Final shipment authorization is checked by the server/);
+  assert.equal(eligiblePreview108().bookingAuthorized, false);
+});
+
+test("F9 closed gates, Order 106, stale preview, packing, pending, and AWB prevent booking", () => {
+  const closed = evaluateBookShipmentUi(eligibleBookInput({ productionClosed: true, previewOrderAuthorized: false }));
+  assert.equal(closed.disabled, true);
+  assert.equal(closed.code, "PRODUCTION_CLOSED");
+
+  const blocked106 = evaluateBookShipmentUi(eligibleBookInput({
+    previewOrderAuthorized: false,
+    authorization: describeBookingAuthorization({
+      status: openSingleOrderStatus(),
+      orderNumber: "106",
+      preview: eligiblePreview108({ orderNumber: "106" }),
+    }),
+    preview: eligiblePreview108({ orderNumber: "106" }),
+    selectedOrderNumber: "106",
+  }));
+  assert.equal(blocked106.disabled, true);
+  assert.ok(blocked106.code === "ORDER_NOT_PERMITTED" || blocked106.code === "ORDER_106_BLOCKED");
+
+  assert.equal(evaluateBookShipmentUi(eligibleBookInput({
+    preview: eligiblePreview108({ orderNumber: "200" }),
+    selectedOrderNumber: "108",
+  })).code, "PREVIEW_IDENTITY_MISMATCH");
+
+  assert.equal(evaluateBookShipmentUi(eligibleBookInput({
+    hasSavedPacking: false,
+    preview: eligiblePreview108({ parcel: { shippingMode: "surface" }, actualPackedWeightGrams: null }),
+  })).code, "PACKING_REQUIRED");
+
+  assert.equal(evaluateBookShipmentUi(eligibleBookInput({ pending: true })).code, "PENDING");
+  assert.equal(evaluateBookShipmentUi(eligibleBookInput({
+    preview: eligiblePreview108({ awbNumber: "998877665544" }),
+  })).code, "EXISTING_AWB");
+});
+
+test("F9 eligible Order 108 with Surface and saved packing posts exactly once (fake-only)", async () => {
+  let bookCalls = 0;
+  const session = createFakeBookShipmentSession({
+    bookPost: async ({ orderNumber, shippingMode }) => {
+      bookCalls += 1;
+      assert.equal(orderNumber, "108");
+      assert.equal(shippingMode, "surface");
+      return {
+        orderNumber: "108",
+        bookingStatus: "booked",
+        awbNumber: "FAKE108AWB001",
+        bookingAuthorized: false,
+      };
+    },
+  });
+  const input = eligibleBookInput();
+  assert.equal(input.preview.bookingAuthorized, false);
+  assert.equal(session.evaluate(input).disabled, false);
+
+  const first = await session.attemptBook(input);
+  assert.equal(first.posted, true);
+  assert.equal(bookCalls, 1);
+  assert.equal(session.posts.length, 1);
+  assert.match(session.feedback.at(-1).reason, /Booking booked\. AWB FAKE108AWB001/);
+
+  // Second click while already booked (existing AWB on preview) must not POST again.
+  const afterBook = eligibleBookInput({
+    preview: eligiblePreview108({ awbNumber: "FAKE108AWB001", bookingStatus: "booked" }),
+  });
+  const second = await session.attemptBook(afterBook);
+  assert.equal(second.posted, false);
+  assert.equal(second.ui.code, "EXISTING_AWB");
+  assert.equal(bookCalls, 1);
+});
+
+test("F9 pending click shows explicit busy feedback without a duplicate POST", async () => {
+  const gate = deferred();
+  let bookCalls = 0;
+  const session = createFakeBookShipmentSession({
+    bookPost: async () => {
+      bookCalls += 1;
+      await gate.promise;
+      return { bookingStatus: "booked", awbNumber: "FAKE108AWB002" };
+    },
+  });
+  const input = eligibleBookInput();
+  const inFlight = session.attemptBook(input);
+  await Promise.resolve();
+  assert.equal(session.pending, "book");
+  const raced = await session.attemptBook(input);
+  assert.equal(raced.posted, false);
+  assert.ok(raced.busy || raced.ui.code === "PENDING");
+  assert.match(describeBusyActionFeedback("book", "book"), /already in progress/);
+  gate.resolve();
+  const done = await inFlight;
+  assert.equal(done.posted, true);
+  assert.equal(bookCalls, 1);
+});
+
+test("F9 fake booking surfaces server rejection and network failure beside controls", async () => {
+  const rejectSession = createFakeBookShipmentSession({
+    bookPost: async () => {
+      const error = new Error("Controlled booking is closed.");
+      error.code = "ORDER_NOT_AUTHORIZED";
+      throw error;
+    },
+  });
+  const rejected = await rejectSession.attemptBook(eligibleBookInput());
+  assert.equal(rejected.posted, false);
+  assert.match(rejectSession.feedback.at(-1).reason, /ORDER_NOT_AUTHORIZED/);
+
+  const networkSession = createFakeBookShipmentSession({
+    bookPost: async () => {
+      throw new Error("Failed to fetch");
+    },
+  });
+  const failed = await networkSession.attemptBook(eligibleBookInput());
+  assert.equal(failed.posted, false);
+  assert.match(networkSession.feedback.at(-1).reason, /Failed to fetch/);
+});
+
+test("F9 preview.bookingAuthorized false never grants execution authorization", () => {
+  const preview = eligiblePreview108({ bookingAuthorized: false });
+  const auth = describeBookingAuthorization({
+    status: openSingleOrderStatus(),
+    orderNumber: "108",
+    preview,
+  });
+  assert.equal(preview.bookingAuthorized, false);
+  assert.equal(auth.executionAuthorized, false);
+  assert.equal(auth.authorized, false);
+  assert.equal(auth.permitted, true);
+  assert.equal(evaluateBookShipmentUi(eligibleBookInput({ preview, authorization: auth })).disabled, false);
 });

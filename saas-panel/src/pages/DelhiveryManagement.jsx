@@ -6,10 +6,12 @@ import {
   describeAwbDisplay,
   describeBookingAuthorization,
   describeBookingStatus,
+  describeBusyActionFeedback,
   describeShippingEligibility,
   describeTrackingCapabilities,
   emptyPackingForm,
-  isBookShipmentUiDisabled,
+  evaluateBookShipmentUi,
+  executeBookShipmentHandler,
   isPackingSaveBlocked,
   mapPackingResponseToForm,
   packingFormsEqual,
@@ -53,6 +55,7 @@ export default function DelhiveryManagement() {
   const [expenseRows, setExpenseRows] = useState([]);
   const [reconciliation, setReconciliation] = useState([]);
   const [actionResult, setActionResult] = useState("");
+  const [bookingFeedback, setBookingFeedback] = useState("");
   const [pending, setPending] = useState("");
   const [loading, setLoading] = useState("");
   const [orderView, setOrderView] = useState(null);
@@ -126,7 +129,7 @@ export default function DelhiveryManagement() {
   const trackingCapabilities = describeTrackingCapabilities(status);
   const bookingAuthorization = describeBookingAuthorization({ status, orderNumber: previewOrderText, preview });
   const shippingEligibility = describeShippingEligibility(preview);
-  const bookShipmentDisabled = isBookShipmentUiDisabled({
+  const bookShipmentUi = evaluateBookShipmentUi({
     productionClosed,
     previewOrderAuthorized,
     pending: Boolean(pending),
@@ -136,6 +139,7 @@ export default function DelhiveryManagement() {
     shippingMode: bookingMode,
     hasSavedPacking: packingMeta.hasSavedPacking === true,
   });
+  const bookShipmentDisabled = bookShipmentUi.disabled === true;
   const workflow = status?.adminWorkflow;
   const selectedShipment = shipments.find((item) => item.id === selected[0]);
   const officialLabelReason = status?.labelExecutionEnabled !== true
@@ -198,6 +202,7 @@ export default function DelhiveryManagement() {
     clearPackingState();
     setOrderView(null);
     setPreview(null);
+    setBookingFeedback("");
   }, [previewOrder]);
 
   useEffect(() => () => {
@@ -205,14 +210,22 @@ export default function DelhiveryManagement() {
   }, []);
 
   async function run(action, key = "") {
-    if (key && pending) return;
-    setMessage("");
+    if (key && pending) {
+      const busy = describeBusyActionFeedback(pending, key);
+      if (key === "book") setBookingFeedback(busy);
+      else setMessage(busy);
+      return;
+    }
+    if (key === "book") setBookingFeedback("Booking request in progress…");
+    else setMessage("");
     if (key) setPending(key);
     else setLoading("Loading");
     try {
       await action();
     } catch (error) {
-      setMessage(error.code ? `${error.code}: ${error.message || "Request failed"}` : (error.message || "Request failed"));
+      const text = error.code ? `${error.code}: ${error.message || "Request failed"}` : (error.message || "Request failed");
+      if (key === "book") setBookingFeedback(text);
+      else setMessage(text);
     } finally {
       if (key) setPending("");
       else setLoading("");
@@ -418,13 +431,24 @@ export default function DelhiveryManagement() {
           heightCm: String(packingView.packing.heightCm ?? ""),
         }) ? " (inputs differ from last loaded saved packing)" : ""}</p> : null}
         <form className="flex flex-col gap-3 sm:flex-row" onSubmit={(event) => { event.preventDefault(); run(async () => setPreview(await previewDelhiveryBooking(previewOrder, { parcel: "1", mode: bookingMode, weightGrams: packingForm.packedWeightGrams || undefined, lengthCm: packingForm.lengthCm || undefined, widthCm: packingForm.widthCm || undefined, heightCm: packingForm.heightCm || undefined }))); }}>
-          <input aria-label="Preview order number" className="rounded-lg border p-2" value={previewOrder} onChange={(event) => { setPreviewOrder(event.target.value); setPreview(null); }} placeholder="Order number" />
+          <input aria-label="Preview order number" className="rounded-lg border p-2" value={previewOrder} onChange={(event) => { setPreviewOrder(event.target.value); setPreview(null); setBookingFeedback(""); }} placeholder="Order number" />
           <select aria-label="Shipping mode" className="rounded-lg border p-2" value={bookingMode} onChange={(event) => setBookingMode(event.target.value)}><option value="">Mode</option><option value="surface">Surface</option><option value="express">Express</option></select>
           <button className="rounded-lg border px-4 py-2" type="submit">Preview eligibility</button>
-          <button className="rounded-lg border px-4 py-2" type="button" disabled={bookShipmentDisabled} title={bookingAuthorization.reason || (bookShipmentDisabled ? "Shipment booking is not authorized." : "")} onClick={() => run(async () => { if (!bookingMode) throw new Error("Select Surface or Express."); if (previewOrderBlocked) throw new Error("Order 106 booking is temporarily blocked until genuine packing is verified."); if (!previewOrderAuthorized) throw new Error("Controlled production booking is unavailable for this order."); const booked = await bookDelhiveryShipment(previewOrder, bookingMode); if (booked.bookingStatus !== "booked" || !booked.awbNumber) throw new Error(booked.code || booked.message || "Booking was not confirmed."); setPreview(booked); setActionResult(`Booking ${booked.bookingStatus}. AWB ${booked.awbNumber}.`); }, "book")}>Book shipment</button>
+          <button className="rounded-lg border px-4 py-2" type="button" disabled={bookShipmentDisabled} title={bookShipmentUi.reason || ""} aria-describedby="book-shipment-feedback" onClick={() => run(async () => { const booked = await executeBookShipmentHandler({ bookingMode, previewOrderBlocked, previewOrderAuthorized, previewOrder, bookShipment: bookDelhiveryShipment }); setPreview(booked); const ok = `Booking ${booked.bookingStatus}. AWB ${booked.awbNumber}.`; setActionResult(ok); setBookingFeedback(ok); }, "book")}>Book shipment</button>
           {status?.mockControlsVisible === true ? <button className="rounded-lg border px-4 py-2" type="button" disabled={Boolean(pending)} onClick={() => run(async () => { if (!bookingMode) throw new Error("Select Surface or Express."); const booked = await bookMockDelhiveryShipment(previewOrder, bookingMode); if (!String(booked.awbNumber || "").startsWith("MOCK-")) throw new Error(booked.code || "Mock booking was not confirmed."); setPreview(booked); setActionResult(`TEST ONLY. Mock booking ${booked.bookingStatus}. AWB ${booked.awbNumber}.`); }, "book-mock")}>Book mock shipment</button> : null}
         </form>
-        {actionResult ? <p className="text-sm">{actionResult}</p> : null}
+        <p
+          id="book-shipment-feedback"
+          className={`text-sm ${pending === "book" || bookShipmentDisabled || (bookingFeedback && !/^Booking\b.+\bAWB\b/i.test(bookingFeedback))
+            ? "text-amber-800"
+            : "text-gray-700"}`}
+          role="status"
+        >
+          {pending === "book"
+            ? (bookingFeedback || "Booking request in progress…")
+            : (bookingFeedback || bookShipmentUi.reason || "")}
+        </p>
+        {actionResult && actionResult !== bookingFeedback ? <p className="text-sm">{actionResult}</p> : null}
         {preview ? <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4"><Value label="Order" value={preview.orderNumber} /><Value label="Customer" value={preview.customerName} /><Value label="Delivery" value={preview.address} /><Value label="Payment" value={preview.paymentMethod} /><Value label="COD amount" value={preview.codAmount} /><Value label="Parcel" value={`${preview.parcel?.weightGrams || preview.packedWeightGrams || preview.actualPackedWeightGrams || ""} g`} /><Value label="PIN serviceability" value={preview.documentedPinServiceable ? "PIN serviceable according to documented remarks" : "Documented PIN serviceability is not established"} /><Value label="Payment mode support" value={preview.paymentModeSupported ? "Supported" : "Not confirmed"} /><Value label="Restriction metadata" value={preview.covidZone === "G" ? "Undocumented covid_zone G preserved" : preview.restrictionMetadataUnresolved ? "Unresolved" : "None reported"} /><Value label="Shipping eligibility" value={shippingEligibility.label} /><Value label="Booking permission" value={bookingAuthorization.label} /><Value label="Authorization reason" value={bookingAuthorization.reason || ""} /><Value label="Estimated courier cost" value={preview.estimatedCourierCost} /><Value label="Shipment booking status" value={describeBookingStatus(preview)} /><Value label="AWB" value={describeAwbDisplay({ awbNumber: preview.awbNumber, bookingStatus: preview.bookingStatus })} />{preview.warnings?.length ? <p className="text-sm text-amber-700 sm:col-span-2">{preview.warnings.join(" ")}</p> : null}{preview.message ? <p className="text-sm text-amber-700 sm:col-span-2">{preview.message}</p> : null}<p className="text-sm text-amber-800 sm:col-span-2">Shipping eligibility is not permission to execute shipment booking.</p></div> : null}
       </section>
       <section className="space-y-3 rounded-xl border p-4">

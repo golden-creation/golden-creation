@@ -26,7 +26,7 @@ export const DELHIVERY_PRODUCTION_PILOT_ENABLED = false;
  * approval opens the gate for the authorized order only. Request bodies
  * cannot enable it.
  */
-export const DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED = true;
+export const DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED = false;
 export const DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER = "108";
 
 /**
