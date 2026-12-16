@@ -6,7 +6,7 @@ import { calculateParcelWeight, readVolumetricDivisor } from "../services/shippi
 import { auditCsv, buildAuditRows, filterAuditRows } from "../services/shipping-data-audit.js";
 import { shipmentEligibility } from "../services/shipment-eligibility.js";
 import { buildInternalManifest, renderTestLabel } from "../services/delhivery-label.js";
-import { buildPickupRequest, prepareLocalPickupRequest, DELHIVERY_PICKUP_EXECUTION_ENABLED } from "../services/delhivery-pickup.js";
+import { buildPickupRequest, prepareLocalPickupRequest, DELHIVERY_PICKUP_EXECUTION_ENABLED, isPickupExecutionEnabled } from "../services/delhivery-pickup.js";
 import {
   buildProductionPickupRequestDeps,
   runAdminDelhiveryPickup,
@@ -163,7 +163,7 @@ function safeStatus(env = process.env) {
       DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED === true
       || DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED === true
     ),
-    pickupExecutionEnabled: DELHIVERY_PICKUP_EXECUTION_ENABLED === true,
+    pickupExecutionEnabled: isPickupExecutionEnabled(env),
     releaseCandidate: buildReleaseCandidateReport(env),
     releaseCandidateGates: describeReleaseCandidateGates(env),
     checkoutShippingReadiness: describeCheckoutShippingReadiness(env),
@@ -2309,11 +2309,11 @@ export function createDelhiveryAdminHandlers({
           ...req.body,
           pickupLocation: req.body?.pickupLocation || readDelhiveryConfig(env).pickupLocation,
           activeRequest: false,
-        });
+        }, { env });
         res.json({
           ...prepared.payload,
           manifestReference: req.body?.manifestReference || "",
-          executionEnabled: DELHIVERY_PICKUP_EXECUTION_ENABLED === true,
+          executionEnabled: isPickupExecutionEnabled(env),
           code: prepared.code,
           providerRequest: false,
           submitted: false,
@@ -2326,12 +2326,15 @@ export function createDelhiveryAdminHandlers({
     },
     async pickupRequest(req, res) {
       if (rejectInjectedUrl(req.body)) return res.status(400).json({ message: "A provider URL is not accepted", providerRequest: false, pickedUp: false });
+      // Production composition: trusted transaction runner + server-owned provider transport.
+      // Scope enforcement lives in runAdminDelhiveryPickup (authorized manifest/shipment/IST window).
       const deps = buildProductionPickupRequestDeps({
         env,
         query,
         runTransaction: createProductionBookingRunTransaction(),
+        providerTransport: createServerOwnedProductionFetch(env),
         readConfig: () => readDelhiveryConfig(env),
-        pickupExecutionEnabled: DELHIVERY_PICKUP_EXECUTION_ENABLED === true,
+        pickupExecutionEnabled: isPickupExecutionEnabled(env),
       });
       const result = await runAdminDelhiveryPickup({
         admin: req.admin,

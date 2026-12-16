@@ -3,8 +3,28 @@ import { labelEligibility } from "./delhivery-label.js";
 
 export const PICKUP_REQUEST_PATH = "/fm/request/new/";
 
-/** Live provider pickup submission. Remains false until separate owner approval. */
-export const DELHIVERY_PICKUP_EXECUTION_ENABLED = false;
+/**
+ * Controlled production pickup activation (STEP 29-F61).
+ * Open only for the exact authorized manifest / shipment / IST window below.
+ * Immediate closure: set process env DELHIVERY_PICKUP_GATE_CLOSED=true and restart workers.
+ * Durable closure: restore this flag to false, commit, push, redeploy.
+ * Request bodies cannot widen the authorized scope.
+ */
+export const DELHIVERY_PICKUP_EXECUTION_ENABLED = true;
+
+/** Env kill-switch. When true/1/yes, pickup execution is closed even if the source flag is open. */
+export const DELHIVERY_PICKUP_GATE_CLOSED_ENV = "DELHIVERY_PICKUP_GATE_CLOSED";
+
+/** Exact production activation target. Request bodies cannot change these values. */
+export const DELHIVERY_AUTHORIZED_PICKUP_MANIFEST_REFERENCE = "GC-MF-20261216T09250";
+export const DELHIVERY_AUTHORIZED_PICKUP_SHIPMENT_ID = 4;
+export const DELHIVERY_AUTHORIZED_PICKUP_ORDER_NUMBER = "108";
+export const DELHIVERY_AUTHORIZED_PICKUP_AWB = "48351010003194";
+/** IST wall-clock date/time for Delhivery `/fm/request/new/` — no UTC conversion. */
+export const DELHIVERY_AUTHORIZED_PICKUP_DATE = "2026-12-17";
+export const DELHIVERY_AUTHORIZED_PICKUP_TIME = "12:00:00";
+export const DELHIVERY_AUTHORIZED_PICKUP_PACKAGE_COUNT = 1;
+export const DELHIVERY_AUTHORIZED_PICKUP_TIMEZONE = "Asia/Kolkata";
 
 /** Explicit fake-only marker. Request bodies cannot contain this symbol. */
 export const ISOLATED_FAKE_PICKUP = Symbol("isolated-fake-delhivery-pickup");
@@ -12,6 +32,7 @@ export const ISOLATED_FAKE_PICKUP = Symbol("isolated-fake-delhivery-pickup");
 /**
  * Documented Delhivery pickup contract used by the guarded execution path.
  * Fields match buildPickupRequest / PICKUP_REQUEST_PATH only.
+ * pickup_date / pickup_time are IST facility wall-clock values (not UTC).
  */
 export const DELHIVERY_PICKUP_CONTRACT = Object.freeze({
   path: PICKUP_REQUEST_PATH,
@@ -19,10 +40,113 @@ export const DELHIVERY_PICKUP_CONTRACT = Object.freeze({
   fields: Object.freeze(["pickup_location", "pickup_date", "pickup_time", "expected_package_count"]),
   responseReferenceField: "pickup_id",
   retry: false,
+  timezone: DELHIVERY_AUTHORIZED_PICKUP_TIMEZONE,
 });
 
 function clean(value) {
   return String(value ?? "").trim();
+}
+
+/**
+ * Server-owned activation scope. Bodies and deps cannot enlarge it.
+ * When the pickup gate is closed, scope checks are skipped (execution stays blocked).
+ */
+export function assertControlledPickupActivationScope(input = {}) {
+  if (DELHIVERY_PICKUP_EXECUTION_ENABLED !== true) {
+    return { ok: true, enforced: false };
+  }
+  const manifestReference = clean(input.manifestReference);
+  const pickupDate = clean(input.pickupDate);
+  const pickupTime = clean(input.pickupTime);
+  const ids = Array.isArray(input.shipmentIds)
+    ? input.shipmentIds.map(Number).filter((id) => Number.isInteger(id) && id > 0)
+    : [];
+  const shipments = Array.isArray(input.shipments) ? input.shipments : [];
+
+  if (manifestReference !== DELHIVERY_AUTHORIZED_PICKUP_MANIFEST_REFERENCE) {
+    return {
+      ok: false,
+      code: "PICKUP_MANIFEST_NOT_AUTHORIZED",
+      message: "Pickup is restricted to the authorized production manifest only.",
+    };
+  }
+  if (pickupDate !== DELHIVERY_AUTHORIZED_PICKUP_DATE || pickupTime !== DELHIVERY_AUTHORIZED_PICKUP_TIME) {
+    return {
+      ok: false,
+      code: "PICKUP_WINDOW_NOT_AUTHORIZED",
+      message: "Pickup is restricted to the authorized IST date and time window only.",
+    };
+  }
+  if (ids.length !== DELHIVERY_AUTHORIZED_PICKUP_PACKAGE_COUNT || ids[0] !== DELHIVERY_AUTHORIZED_PICKUP_SHIPMENT_ID) {
+    return {
+      ok: false,
+      code: "PICKUP_SHIPMENT_NOT_AUTHORIZED",
+      message: "Pickup is restricted to the authorized production shipment only.",
+    };
+  }
+  if (shipments.length !== DELHIVERY_AUTHORIZED_PICKUP_PACKAGE_COUNT) {
+    return {
+      ok: false,
+      code: "PICKUP_SHIPMENT_NOT_AUTHORIZED",
+      message: "Pickup is restricted to the authorized production shipment only.",
+    };
+  }
+  const shipment = shipments[0] || {};
+  if (Number(shipment.id) !== DELHIVERY_AUTHORIZED_PICKUP_SHIPMENT_ID) {
+    return {
+      ok: false,
+      code: "PICKUP_SHIPMENT_NOT_AUTHORIZED",
+      message: "Pickup is restricted to the authorized production shipment only.",
+    };
+  }
+  if (clean(shipment.awbNumber) !== DELHIVERY_AUTHORIZED_PICKUP_AWB) {
+    return {
+      ok: false,
+      code: "PICKUP_AWB_NOT_AUTHORIZED",
+      message: "Pickup is restricted to the authorized production AWB only.",
+    };
+  }
+  const orderNumber = clean(shipment.orderNumber || shipment.order_number);
+  if (orderNumber && orderNumber !== DELHIVERY_AUTHORIZED_PICKUP_ORDER_NUMBER) {
+    return {
+      ok: false,
+      code: "PICKUP_ORDER_NOT_AUTHORIZED",
+      message: "Pickup is restricted to the authorized production order only.",
+    };
+  }
+  return {
+    ok: true,
+    enforced: true,
+    timezone: DELHIVERY_AUTHORIZED_PICKUP_TIMEZONE,
+    manifestReference: DELHIVERY_AUTHORIZED_PICKUP_MANIFEST_REFERENCE,
+    shipmentId: DELHIVERY_AUTHORIZED_PICKUP_SHIPMENT_ID,
+    awb: DELHIVERY_AUTHORIZED_PICKUP_AWB,
+    pickupDate: DELHIVERY_AUTHORIZED_PICKUP_DATE,
+    pickupTime: DELHIVERY_AUTHORIZED_PICKUP_TIME,
+    packageCount: DELHIVERY_AUTHORIZED_PICKUP_PACKAGE_COUNT,
+  };
+}
+
+/**
+ * Effective pickup execution state. Kill-switch closes the gate without a code redeploy.
+ * Request bodies cannot clear the kill-switch.
+ */
+export function isPickupExecutionEnabled(env = process.env) {
+  const closed = clean(env?.[DELHIVERY_PICKUP_GATE_CLOSED_ENV]).toLowerCase();
+  if (closed === "1" || closed === "true" || closed === "yes") return false;
+  return DELHIVERY_PICKUP_EXECUTION_ENABLED === true;
+}
+
+/** Immediate + durable closure procedure for operators after the single attempt. */
+export function describeControlledPickupGateClosure() {
+  return {
+    immediate: `Set ${DELHIVERY_PICKUP_GATE_CLOSED_ENV}=true on the production host/process and restart Node workers. No code redeploy required.`,
+    durable: "Set DELHIVERY_PICKUP_EXECUTION_ENABLED = false in backend/services/delhivery-pickup.js, commit, push, and redeploy.",
+    action: `Immediate: set ${DELHIVERY_PICKUP_GATE_CLOSED_ENV}=true and restart workers. Durable: set DELHIVERY_PICKUP_EXECUTION_ENABLED=false, commit, push, redeploy.`,
+    keepAuthorizedConstants: true,
+    reopenRequiresOwnerApproval: true,
+    afterOutcome: "Close immediately whether the attempt returns requested, duplicate, ambiguous/reconciliation, or failure.",
+  };
 }
 
 export function buildPickupRequest(input = {}) {
@@ -63,23 +187,24 @@ export function classifyPickupResponse(body) {
 /**
  * Validates and materializes a pickup payload without provider submission.
  */
-export function prepareLocalPickupRequest(input = {}) {
+export function prepareLocalPickupRequest(input = {}, options = {}) {
   const payload = buildPickupRequest(input);
+  const executionEnabled = isPickupExecutionEnabled(options.env || process.env);
   return {
     ok: true,
     payload,
-    executionEnabled: DELHIVERY_PICKUP_EXECUTION_ENABLED === true,
+    executionEnabled,
     providerRequest: false,
     submitted: false,
     changesOrder: false,
     pickedUp: false,
-    code: DELHIVERY_PICKUP_EXECUTION_ENABLED === true ? "" : "PICKUP_EXECUTION_DISABLED",
+    code: executionEnabled ? "" : "PICKUP_EXECUTION_DISABLED",
   };
 }
 
 function pickupExecutionAuthorized(options = {}) {
   if (options.isolatedFakePickup === ISOLATED_FAKE_PICKUP) return true;
-  return DELHIVERY_PICKUP_EXECUTION_ENABLED === true;
+  return isPickupExecutionEnabled(options.env || process.env);
 }
 
 /**
@@ -88,7 +213,7 @@ function pickupExecutionAuthorized(options = {}) {
  * Never retries. Ambiguous responses require reconciliation.
  */
 export async function createPickupRequest(input, options = {}) {
-  const prepared = prepareLocalPickupRequest(input);
+  const prepared = prepareLocalPickupRequest(input, { env: options.env });
   if (!pickupExecutionAuthorized(options)) {
     return {
       outcome: "not_sent",

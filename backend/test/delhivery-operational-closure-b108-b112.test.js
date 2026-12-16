@@ -58,12 +58,14 @@ const pickupInput = {
   activeRequest: false,
 };
 
-test("B108 disabled pickup has zero provider side effects; fake path executes contract", async () => {
-  assert.equal(DELHIVERY_PICKUP_EXECUTION_ENABLED, false);
+test("B108 pickup without transport stays not-sent; fake path executes contract", async () => {
+  // F61 opens the source gate; createPickupRequest still blocks without a fetchImpl.
+  assert.equal(DELHIVERY_PICKUP_EXECUTION_ENABLED, true);
   const disabled = await createPickupRequest(pickupInput);
   assert.equal(disabled.outcome, "not_sent");
   assert.equal(disabled.requests, 0);
   assert.equal(disabled.providerRequest, false);
+  assert.equal(["DELHIVERY_LIVE_BLOCKED", "DELHIVERY_DISABLED", "DELHIVERY_TOKEN_MISSING"].includes(disabled.errorCode), true);
   assert.equal(disabled.contract.path, "/fm/request/new/");
 
   let calls = 0;

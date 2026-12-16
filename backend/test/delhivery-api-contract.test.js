@@ -287,8 +287,8 @@ test("without an injected transport, live booking, pickup, and NDR stay blocked"
     }],
   }, { env: stagingEnv() });
   assert.equal(pickup.outcome, "not_sent");
-  // Execution gate remains false; live transport is never reached.
-  assert.equal(pickup.errorCode, "PICKUP_EXECUTION_DISABLED");
+  // F61 opens the gate; without fetchImpl the live transport still does not run.
+  assert.equal(["DELHIVERY_LIVE_BLOCKED", "DELHIVERY_DISABLED", "DELHIVERY_TOKEN_MISSING"].includes(pickup.errorCode), true);
   assert.equal(pickup.providerRequest, false);
   assert.equal(pickup.pickedUp, false);
   assert.equal(pickup.changesOrder, false);

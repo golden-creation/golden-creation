@@ -70,7 +70,8 @@ test("B108 dispatch prep and local pickup stay provider-safe", async () => {
   assert.equal(ready.ready, true);
   assert.equal(ready.providerRequest, false);
 
-  assert.equal(DELHIVERY_PICKUP_EXECUTION_ENABLED, false);
+  // F61 opens controlled pickup execution; low-level create still refuses without transport.
+  assert.equal(DELHIVERY_PICKUP_EXECUTION_ENABLED, true);
   const prepared = prepareLocalPickupRequest({
     pickupLocation: PICKUP,
     pickupDate: "2026-12-16",
@@ -85,7 +86,8 @@ test("B108 dispatch prep and local pickup stay provider-safe", async () => {
   });
   assert.equal(prepared.ok, true);
   assert.equal(prepared.submitted, false);
-  assert.equal(prepared.code, "PICKUP_EXECUTION_DISABLED");
+  assert.equal(prepared.executionEnabled, true);
+  assert.equal(prepared.code, "");
 
   const created = await createPickupRequest({
     pickupLocation: PICKUP,
@@ -100,7 +102,7 @@ test("B108 dispatch prep and local pickup stay provider-safe", async () => {
     activeRequest: false,
   });
   assert.equal(created.outcome, "not_sent");
-  assert.equal(created.errorCode, "PICKUP_EXECUTION_DISABLED");
+  assert.equal(["DELHIVERY_LIVE_BLOCKED", "DELHIVERY_DISABLED", "DELHIVERY_TOKEN_MISSING"].includes(created.errorCode), true);
   assert.equal(created.requests, 0);
   assert.equal(created.providerRequest, false);
 });
@@ -289,7 +291,7 @@ test("B107–B112 release candidate: single-order path closed; other execution g
   assert.equal(gates.singleOrderBookingEnabled, false);
   assert.equal(gates.allEligibleOrdersBookingEnabled, false);
   assert.equal(gates.productionBookingPathOpen, false);
-  assert.equal(gates.pickupExecutionEnabled, false);
+  assert.equal(gates.pickupExecutionEnabled, true);
   assert.equal(gates.trackingSchedulerEnabled, false);
   assert.equal(gates.orderStatusSyncEnabled, false);
   assert.equal(gates.notificationDispatchEnabled, false);
@@ -301,7 +303,7 @@ test("B107–B112 release candidate: single-order path closed; other execution g
   assert.equal(report.localDevelopmentComplete, true);
   assert.equal(report.productionVerificationComplete, false);
   assert.equal(report.milestones.b107.independentOrder106Block, true);
-  assert.equal(report.milestones.b108.pickupExecutionEnabled, false);
+  assert.equal(report.milestones.b108.pickupExecutionEnabled, true);
   assert.equal(report.milestones.b109.orderStatusSyncEnabled, false);
   assert.equal(report.milestones.b110.notificationDispatchEnabled, false);
   assert.equal(report.milestones.b111.accountsPostingEnabled, false);
@@ -329,7 +331,7 @@ test("B107–B112 release candidate: single-order path closed; other execution g
   assert.equal(res.body.allEligibleOrdersBookingEnabled, false);
   assert.equal(res.body.productionBookingPathOpen, false);
   assert.equal(res.body.authorizedBookingOrderNumber, "108");
-  assert.equal(res.body.pickupExecutionEnabled, false);
+  assert.equal(res.body.pickupExecutionEnabled, true);
   assert.deepEqual(res.body.blockedBookingOrderNumbers, ["106"]);
   assert.equal(res.body.releaseCandidate.localDevelopmentComplete, true);
   assert.equal(res.body.releaseCandidate.productionVerificationComplete, false);

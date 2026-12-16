@@ -1,5 +1,11 @@
 # Changelog
 
+## [Corrected locally] STEP 29-F61 controlled production pickup activation
+
+Local only on 16 December 2026 until F62 commit/push of this activation package. No production database connection, SQL execution, provider API call, or pickup submission was performed in Cursor during packaging.
+
+Opens `DELHIVERY_PICKUP_EXECUTION_ENABLED=true` with server-owned restriction to manifest `GC-MF-20261216T09250`, shipment `4`, AWB `48351010003194`, order `108`, IST window `2026-12-17` / `12:00:00`, package count `1`. Scope validation runs before provider submission. Durable pre-provider claim uses `reconciliation_required` + `active_location_key` uniqueness so concurrent callers cannot both dispatch; the loser returns `PICKUP_DUPLICATE` with zero provider call. Ambiguous or interrupted responses stay `reconciliation_required` / fail-closed with `retried: false` and never auto-retry (`DELHIVERY_PICKUP_CONTRACT.retry=false`). Confirmed `pickup_id` is written only after acceptance. Pickup never marks the shipment picked up or dispatched. Production `pickupRequest` composes `createProductionBookingRunTransaction` plus `createServerOwnedProductionFetch`. Immediate closure: set `DELHIVERY_PICKUP_GATE_CLOSED=true` and restart workers (no code redeploy). Durable closure: set `DELHIVERY_PICKUP_EXECUTION_ENABLED=false`, commit, push, redeploy. Booking, tracking persist/scheduler/sync, notifications, accounts, checkout, and cancellation gates remain closed. Existing AWB/shipment/manifest/packing/payment/inventory/financial records preserved.
+
 ## [Verified locally] STEP 29-F56 final pre-deployment verification
 
 Local only on 16 December 2026. Not committed, pushed, or deployed. No production database connection, SQL execution, provider API call, pickup submission, booking, recovery, or AWB creation was performed in Cursor.

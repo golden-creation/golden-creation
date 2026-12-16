@@ -132,6 +132,20 @@ function createPickupHarness() {
       });
       return { insertId: state.pickupAttempts.length, affectedRows: 1 };
     }
+    if (text.startsWith("UPDATE delhivery_pickup_requests")) {
+      const row = state.pickups.find((item) => Number(item.id) === Number(params[params.length - 1]));
+      if (!row) return { affectedRows: 0 };
+      if (text.includes("request_status = 'failed'")) {
+        if (row.request_status !== "reconciliation_required" || row.provider_reference) return { affectedRows: 0 };
+        row.request_status = "failed";
+        row.provider_reference = null;
+        return { affectedRows: 1 };
+      }
+      if (row.request_status !== "reconciliation_required" || row.provider_reference) return { affectedRows: 0 };
+      row.request_status = params[0];
+      row.provider_reference = params[1];
+      return { affectedRows: 1 };
+    }
     throw new Error(`Unexpected F55 pickup SQL: ${text}`);
   }
 
@@ -142,12 +156,13 @@ function createPickupHarness() {
   };
 }
 
-test("F55 safety gates remain closed after operational completion packaging", () => {
+test("F55 safety gates keep booking and post-pickup modules closed", () => {
   assert.equal(DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED, false);
   assert.equal(DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER, "108");
   assert.equal(DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED, false);
   assert.deepEqual([...DELHIVERY_BLOCKED_PRODUCTION_BOOKING_ORDER_NUMBERS], ["106"]);
-  assert.equal(DELHIVERY_PICKUP_EXECUTION_ENABLED, false);
+  // F61 opens controlled pickup execution for one authorized window only.
+  assert.equal(DELHIVERY_PICKUP_EXECUTION_ENABLED, true);
   assert.equal(DELHIVERY_TRACKING_PERSIST_ENABLED, false);
   assert.equal(DELHIVERY_ORDER_STATUS_SYNC_ENABLED, false);
   assert.equal(DELHIVERY_TRACKING_SCHEDULER_ENABLED, false);
@@ -182,7 +197,7 @@ test("F55 production pickup composition books one synthetic request and rejects 
     body: {
       pickupLocation: FACILITY,
       pickupDate: "2026-12-17",
-      pickupTime: "14:00:00",
+      pickupTime: "12:00:00",
       manifestReference: "GC-MF-20261216T09250",
       shipmentIds: [4],
     },
@@ -204,7 +219,7 @@ test("F55 production pickup composition books one synthetic request and rejects 
     body: {
       pickupLocation: FACILITY,
       pickupDate: "2026-12-17",
-      pickupTime: "15:00:00",
+      pickupTime: "12:00:00",
       manifestReference: "GC-MF-20261216T09250",
       shipmentIds: [4],
     },
@@ -217,12 +232,13 @@ test("F55 production pickup composition books one synthetic request and rejects 
   assert.equal(harness.state.pickups.length, 1);
 });
 
-test("F55 source pickup gate stays closed without isolated fake marker", async () => {
+test("F55 injected closed pickup gate still refuses provider dispatch", async () => {
   const harness = createPickupHarness();
   const deps = buildProductionPickupRequestDeps({
     query: harness.query,
     runTransaction: harness.runTransaction,
     readConfig: () => ({ pickupLocation: FACILITY }),
+    pickupExecutionEnabled: false,
     providerTransport: async () => {
       throw new Error("provider must not run while pickup gate is closed");
     },
@@ -232,7 +248,7 @@ test("F55 source pickup gate stays closed without isolated fake marker", async (
     body: {
       pickupLocation: FACILITY,
       pickupDate: "2026-12-17",
-      pickupTime: "14:00:00",
+      pickupTime: "12:00:00",
       manifestReference: "GC-MF-20261216T09250",
       shipmentIds: [4],
     },
