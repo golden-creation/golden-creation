@@ -9,10 +9,12 @@ import {
   describeBusyActionFeedback,
   describeNotificationCapabilities,
   describeShippingEligibility,
+  describePickupReconciliationRow,
   describeTrackingCapabilities,
   emptyPackingForm,
   filterNotificationRows,
   evaluateBookShipmentUi,
+  evaluatePickupReconciliationUi,
   evaluateSubmitPickupUi,
   executeGuardedPackingLoad,
   formatCapabilityStatus,
@@ -115,8 +117,54 @@ test("manual tracking enabled while scheduler disabled", () => {
   assert.equal(caps.trackingPersistence, "Disabled");
   assert.equal(caps.automaticOrderStatusSync, "Disabled");
   assert.equal(caps.pickupExecution, "Disabled");
+  assert.equal(caps.pickupReconciliationWrite, "Disabled");
   assert.equal(caps.cancellationExecution, "Disabled");
   assert.equal(caps.labelExecution, "Enabled");
+});
+
+test("F79 pickup reconciliation UI requires evidence and keeps write gate closed", () => {
+  const row = describePickupReconciliationRow({
+    id: 1,
+    requestReference: "PU-1797419946890-1",
+    requestStatus: "reconciliation_required",
+    manifestReference: "GC-MF-20261216T09250",
+    providerReference: null,
+    expectedPackageCount: 1,
+    pickupDate: "2026-12-17",
+    pickupTime: "12:00:00",
+    shipments: [{ orderNumber: "108", awbNumber: "48351010003194" }],
+    attempts: [{ attemptStatus: "reconciliation_required", errorCode: "DELHIVERY_REQUEST_FAILED:HTTP_500" }],
+    actions: {
+      canPersistReconciliation: false,
+      portalWorkflowRequired: true,
+      nextActions: ["Open Delhivery One portal"],
+    },
+  });
+  assert.equal(row.statusLabel, "Reconciliation required");
+  assert.deepEqual(row.awbs, ["48351010003194"]);
+  assert.equal(row.canPersist, false);
+  assert.equal(row.retryAllowed, false);
+
+  const blockedWrite = evaluatePickupReconciliationUi({
+    pickupReconciliationWriteEnabled: false,
+    requestStatus: "reconciliation_required",
+    outcome: "provider_confirmed_exists",
+    evidenceType: "portal_pickup_id",
+    evidenceRef: "PX-9",
+    reason: "Confirmed in Delhivery One portal",
+  });
+  assert.equal(blockedWrite.disabled, true);
+  assert.equal(blockedWrite.code, "PICKUP_RECONCILIATION_WRITE_DISABLED");
+
+  const missingRef = evaluatePickupReconciliationUi({
+    pickupReconciliationWriteEnabled: true,
+    requestStatus: "reconciliation_required",
+    outcome: "provider_confirmed_exists",
+    evidenceType: "portal_pickup_id",
+    evidenceRef: "",
+    reason: "Confirmed in Delhivery One portal",
+  });
+  assert.equal(missingRef.code, "PROVIDER_REFERENCE_REQUIRED");
 });
 
 test("F76 notification row presentation and filters", () => {

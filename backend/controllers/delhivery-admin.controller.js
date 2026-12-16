@@ -12,6 +12,15 @@ import {
   runAdminDelhiveryPickup,
 } from "../services/delhivery-admin-pickup-flow.js";
 import {
+  DELHIVERY_PICKUP_RECONCILIATION_WRITE_ENABLED,
+  describeDelhiveryOnePortalReconciliationWorkflow,
+  describePickupReconciliationGates,
+  evidenceRequiredToResolvePickupRequestOne,
+  listPickupRequestsForReconciliation,
+  persistPickupReconciliation,
+  previewPickupReconciliation,
+} from "../services/delhivery-pickup-reconciliation.js";
+import {
   buildProductionManualTrackingDeps,
   runManualLiveTracking,
 } from "../services/delhivery-admin-tracking-flow.js";
@@ -214,6 +223,8 @@ function safeStatus(env = process.env) {
     bookingGateClosure: describeAllEligibleBookingGateClosure(),
     bookingGateClosedEnv: DELHIVERY_BOOKING_GATE_CLOSED_ENV,
     pickupExecutionEnabled: isPickupExecutionEnabled(env),
+    pickupReconciliationWriteEnabled: DELHIVERY_PICKUP_RECONCILIATION_WRITE_ENABLED === true,
+    pickupPortalReconciliationRequired: true,
     releaseCandidate: buildReleaseCandidateReport(env),
     releaseCandidateGates: describeReleaseCandidateGates(env),
     checkoutShippingReadiness: describeCheckoutShippingReadiness(env),
@@ -1856,6 +1867,78 @@ export async function postReviewReconciliation(req, res) {
     res.status(result.status).json(result);
   } catch (error) {
     res.status(500).json({ message: "Unable to review reconciliation" });
+  }
+}
+
+export async function getDelhiveryPickupRequests(req, res) {
+  try {
+    const rows = await listPickupRequestsForReconciliation(defaultQuery, {
+      status: req.query?.status || "reconciliation_required",
+    });
+    res.json({
+      rows,
+      gates: describePickupReconciliationGates(),
+      portalWorkflow: describeDelhiveryOnePortalReconciliationWorkflow(),
+      protectedRequestEvidence: evidenceRequiredToResolvePickupRequestOne(),
+      providerRequest: false,
+      pickedUp: false,
+      changesOrder: false,
+    });
+  } catch (error) {
+    if (error?.code === "ER_NO_SUCH_TABLE" || error?.code === "ER_BAD_FIELD_ERROR") {
+      return res.status(503).json({
+        message: "Pickup reconciliation storage is not installed. Apply F79 migration.",
+        code: error.code,
+        providerRequest: false,
+      });
+    }
+    res.status(500).json({ message: "Unable to load pickup requests", providerRequest: false });
+  }
+}
+
+export async function previewDelhiveryPickupReconciliation(req, res) {
+  try {
+    const preview = previewPickupReconciliation({
+      requestStatus: req.body?.requestStatus || "reconciliation_required",
+      requestReference: req.body?.requestReference || "",
+      providerReference: req.body?.providerReference || null,
+    }, req.body || {});
+    res.json({
+      ...preview,
+      portalWorkflow: describeDelhiveryOnePortalReconciliationWorkflow(),
+      providerRequest: false,
+      pickedUp: false,
+      changesOrder: false,
+    });
+  } catch (error) {
+    res.status(422).json({ message: error.message, code: error.code, providerRequest: false });
+  }
+}
+
+export async function postDelhiveryPickupReconciliation(req, res) {
+  try {
+    // Ignore client write-gate / isolatedFake flags — server-owned only.
+    // authorizedReviewConfirmed is accepted only from an authenticated shipping admin body checkbox.
+    const result = await persistPickupReconciliation(
+      defaultQuery,
+      req.params?.id || req.body?.pickupRequestId,
+      {
+        ...(req.body || {}),
+        authorizedReviewConfirmed: req.body?.authorizedReviewConfirmed === true && Number(req.admin?.id) > 0,
+      },
+      { adminId: req.admin?.id }
+    );
+    const status = result.ok ? 200 : (result.code === "PICKUP_RECONCILIATION_WRITE_DISABLED" ? 403 : 409);
+    res.status(status).json(result);
+  } catch (error) {
+    if (error?.code === "ER_NO_SUCH_TABLE" || error?.code === "ER_BAD_FIELD_ERROR") {
+      return res.status(503).json({
+        message: "Pickup reconciliation storage is not installed. Apply F79 migration.",
+        code: error.code,
+        providerRequest: false,
+      });
+    }
+    res.status(500).json({ message: "Unable to persist pickup reconciliation", providerRequest: false });
   }
 }
 

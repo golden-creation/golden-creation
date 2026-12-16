@@ -64,7 +64,99 @@ export function describeTrackingCapabilities(status = null) {
     automaticOrderStatusSync: formatCapabilityStatus(orderSync),
     labelExecution: formatCapabilityStatus(status?.labelExecutionEnabled ?? gates.labelExecutionEnabled),
     pickupExecution: formatCapabilityStatus(status?.pickupExecutionEnabled ?? gates.pickupExecutionEnabled),
+    pickupReconciliationWrite: formatCapabilityStatus(status?.pickupReconciliationWriteEnabled === true),
     cancellationExecution: formatCapabilityStatus(status?.cancellationExecutionEnabled ?? gates.cancellationExecutionEnabled),
+  };
+}
+
+/**
+ * F79 — Present pickup reconciliation row for admin UI (IST schedule, evidence, next actions).
+ */
+export function describePickupReconciliationRow(row = {}) {
+  const status = String(row.requestStatus || "").trim() || "unknown";
+  const actions = row.actions || {};
+  const attempts = Array.isArray(row.attempts) ? row.attempts : [];
+  return {
+    id: row.id,
+    requestReference: row.requestReference || "",
+    status,
+    statusLabel: status === "reconciliation_required"
+      ? "Reconciliation required"
+      : status === "requested"
+        ? "Provider pickup recorded"
+        : status === "resolved_absent"
+          ? "Confirmed absent (claim released)"
+          : status,
+    manifestReference: row.manifestReference || "",
+    providerReference: row.providerReference || "",
+    packageCount: row.expectedPackageCount ?? "",
+    scheduleIst: [row.pickupDate, row.pickupTime].filter(Boolean).join(" ") || "",
+    timezone: row.timezone || "Asia/Kolkata",
+    awbs: (Array.isArray(row.shipments) ? row.shipments : []).map((s) => s.awbNumber).filter(Boolean),
+    orderNumbers: (Array.isArray(row.shipments) ? row.shipments : []).map((s) => s.orderNumber).filter(Boolean),
+    evidence: {
+      outcome: row.reconciliationOutcome || "",
+      type: row.reconciliationEvidenceType || "",
+      ref: row.reconciliationEvidenceRef || "",
+      reason: row.reconciliationReason || "",
+      by: row.reconciledBy || "",
+      at: row.reconciledAt || "",
+    },
+    attemptSummary: attempts.map((a) => `${a.attemptStatus || ""}${a.errorCode ? ` (${a.errorCode})` : ""}`).join(" · ") || "none",
+    nextActions: Array.isArray(actions.nextActions) ? actions.nextActions : [],
+    canPersist: actions.canPersistReconciliation === true,
+    portalWorkflowRequired: actions.portalWorkflowRequired !== false,
+    retryAllowed: false,
+  };
+}
+
+export function evaluatePickupReconciliationUi({
+  pending = false,
+  pickupReconciliationWriteEnabled = false,
+  requestStatus = "",
+  outcome = "",
+  evidenceType = "",
+  evidenceRef = "",
+  reason = "",
+} = {}) {
+  const blocked = (code, message) => ({ disabled: true, code, reason: message });
+  if (pending) return blocked("PENDING", "A reconciliation action is already in progress.");
+  if (String(requestStatus || "").trim() !== "reconciliation_required") {
+    return blocked("PICKUP_NOT_AWAITING_RECONCILIATION", "Only reconciliation_required pickup requests can be reconciled.");
+  }
+  if (!String(outcome || "").trim()) return blocked("OUTCOME_REQUIRED", "Select a reconciliation outcome.");
+  if (!String(evidenceType || "").trim()) return blocked("EVIDENCE_TYPE_REQUIRED", "Select an evidence type.");
+  if (!String(reason || "").trim() || String(reason).trim().length < 8) {
+    return blocked("RECONCILIATION_REASON_REQUIRED", "Enter a reconciliation reason (at least 8 characters).");
+  }
+  if (outcome === "provider_confirmed_exists" && !String(evidenceRef || "").trim()) {
+    return blocked("PROVIDER_REFERENCE_REQUIRED", "Provider pickup_id / portal pickup id is required when confirming existence.");
+  }
+  if (outcome === "provider_confirmed_absent") {
+    const type = String(evidenceType || "").trim();
+    if (type !== "portal_screen_ref" && type !== "portal_support_ticket") {
+      return blocked(
+        "ABSENCE_EVIDENCE_TYPE_REQUIRED",
+        "Confirming absence requires a portal screen or support ticket reference — not attestation alone.",
+      );
+    }
+    if (!String(evidenceRef || "").trim() || String(evidenceRef).trim().length < 8) {
+      return blocked(
+        "ABSENCE_EVIDENCE_NOT_AUTHORITATIVE",
+        "Absence evidence must be an authoritative, request-specific portal screen or ticket reference.",
+      );
+    }
+  }
+  if (pickupReconciliationWriteEnabled !== true) {
+    return blocked(
+      "PICKUP_RECONCILIATION_WRITE_DISABLED",
+      "Reconciliation persistence is disabled. Preview only — use Delhivery One portal evidence; do not duplicate pickup.",
+    );
+  }
+  return {
+    disabled: false,
+    code: "",
+    reason: "Server will re-check evidence, concurrency, and write gate on submit.",
   };
 }
 

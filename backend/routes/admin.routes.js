@@ -1206,6 +1206,9 @@ import {
   previewDelhiveryManifest,
   previewDelhiveryPickup,
   postPickupRequest,
+  getDelhiveryPickupRequests,
+  previewDelhiveryPickupReconciliation,
+  postDelhiveryPickupReconciliation,
   previewDelhiveryDispatchPrep,
   previewDelhiveryTracking,
   previewDelhiveryReturns,
@@ -1300,6 +1303,9 @@ router.post("/delhivery/labels/preview", requireShippingAccess, previewDelhivery
 router.post("/delhivery/manifests/preview", requireShippingAccess, previewDelhiveryManifest);
 router.post("/delhivery/pickups/preview", requireShippingAccess, previewDelhiveryPickup);
 router.post("/delhivery/pickups", requireShippingAccess, postPickupRequest);
+router.get("/delhivery/pickups", requireShippingAccess, getDelhiveryPickupRequests);
+router.post("/delhivery/pickups/reconciliation/preview", requireShippingAccess, previewDelhiveryPickupReconciliation);
+router.post("/delhivery/pickups/:id/reconcile", requireShippingAccess, postDelhiveryPickupReconciliation);
 router.post("/delhivery/dispatch-prep/preview", requireShippingAccess, previewDelhiveryDispatchPrep);
 router.post("/delhivery/tracking/preview", requireShippingAccess, previewDelhiveryTracking);
 router.post("/delhivery/returns/preview", requireShippingAccess, previewDelhiveryReturns);

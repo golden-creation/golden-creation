@@ -1,5 +1,17 @@
 # Changelog
 
+## [Released to branch] STEP 29-F79-A final pickup reconciliation release candidate
+
+16 December 2026. Commit/push of F79 + F79-A hardenings to `release/delhivery-packaging-admin-b46` only. No production SQL, provider call, pickup retry, claim release, deployment, or gate activation.
+
+F79-A: `provider_confirmed_absent` requires portal screen/ticket evidence anchored to the request (reference/AWB/manifest), `authorizedReviewConfirmed`, and rejects empty portal search / generic support / arbitrary refs / attestation-alone. Isolated MariaDB 10.11 (`127.0.0.1:3312`) dual-applied F79 migration with pre-seeded pickup requests/attempts; seed rows, active location claims, and indexes preserved. Live isolated checks cover write-gate denial, stale evidence rejection, unresolved claim retention, exists without picked-up/order mutation, concurrent single-winner, admin authorization, authoritative absence claim release + audit columns. Source gates remain OFF for pickup execution and reconciliation write.
+
+## [Corrected locally] STEP 29-F79 final pickup reconciliation and operational closure
+
+Local only on 16 December 2026 until F79-A commit/push. No production DB write, provider call, pickup retry, claim release, or gate activation.
+
+Completes gated manual pickup reconciliation for uncertain requests (production request id 1 / `PU-1797419946890-1`, Order 108 AWB `48351010003194`). Reuses durable pickup request/attempt tables, `/fm/request/new/` create contract only (no invented lookup API), and shipping-role admin routes. Adds evidence-validated outcomes: provider confirmed exists / confirmed absent / unresolved; portal Delhivery One workflow copy; atomic persist behind `DELHIVERY_PICKUP_RECONCILIATION_WRITE_ENABLED=false`; concurrency via `WHERE request_status='reconciliation_required'`; history preserved; no blind claim release; no shipment picked-up marking; booking/tracking preserved; notifications/finance persist/auto settlement/accounts/checkout shipping remain OFF. Additive migration `delhivery-pickup-reconciliation-f79-migration.sql` prepared locally (not executed on production).
+
 ## [Released to branch] STEP 29-F78-A gated courier finance and COD reconciliation
 
 16 December 2026. Commit/push of F78 + F78-A finance safety to `release/delhivery-packaging-admin-b46` only. No production migration, deployment, provider API call, financial posting, or gate activation.

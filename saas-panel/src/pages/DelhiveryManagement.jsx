@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { calculateDelhiveryWeight, checkDelhiveryPins, getDelhiveryAudit, getDelhiveryStatus, listDelhiveryShipments, previewDelhiveryBooking, bookDelhiveryShipment, bookMockDelhiveryShipment, getAdminOrders, getAdminOrderDetail, getOrderPacking, saveOrderPacking, downloadDelhiveryLabel, openOfficialLabelBlob, listDelhiveryReconciliation, reviewDelhiveryReconciliation, previewDelhiveryLabels, previewDelhiveryManifest, previewDelhiveryPickup, submitDelhiveryPickup, previewDelhiveryAccounts, previewDelhiveryLifecycle, listDelhiveryNotifications, retryDelhiveryNotification, previewDelhiveryPolicy, previewDelhiveryReturns, previewDelhiveryTracking, quoteDelhiveryAdminShipping, reportDelhiveryExpenses, listCourierExpenses, saveCourierExpense, updateCourierExpense, saveDelhiveryManifest, listDelhiveryManifests, previewDelhiveryWalletImport, listDelhiveryWalletTransactions, previewDelhiverySettlementImport, listDelhiveryCodReceivables, listDelhiverySettlementDiscrepancies, previewDelhiveryInvoiceImport } from "../lib/adminApi";
+import { calculateDelhiveryWeight, checkDelhiveryPins, getDelhiveryAudit, getDelhiveryStatus, listDelhiveryShipments, previewDelhiveryBooking, bookDelhiveryShipment, bookMockDelhiveryShipment, getAdminOrders, getAdminOrderDetail, getOrderPacking, saveOrderPacking, downloadDelhiveryLabel, openOfficialLabelBlob, listDelhiveryReconciliation, reviewDelhiveryReconciliation, previewDelhiveryLabels, previewDelhiveryManifest, previewDelhiveryPickup, submitDelhiveryPickup, listDelhiveryPickupRequests, previewDelhiveryPickupReconciliation, reconcileDelhiveryPickup, previewDelhiveryAccounts, previewDelhiveryLifecycle, listDelhiveryNotifications, retryDelhiveryNotification, previewDelhiveryPolicy, previewDelhiveryReturns, previewDelhiveryTracking, quoteDelhiveryAdminShipping, reportDelhiveryExpenses, listCourierExpenses, saveCourierExpense, updateCourierExpense, saveDelhiveryManifest, listDelhiveryManifests, previewDelhiveryWalletImport, listDelhiveryWalletTransactions, previewDelhiverySettlementImport, listDelhiveryCodReceivables, listDelhiverySettlementDiscrepancies, previewDelhiveryInvoiceImport } from "../lib/adminApi";
 import { API_BASE_URL, getAdminToken } from "../lib/api";
 import {
   createDelhiveryPackingViewSession,
@@ -8,10 +8,12 @@ import {
   describeBookingStatus,
   describeBusyActionFeedback,
   describeNotificationCapabilities,
+  describePickupReconciliationRow,
   describeShippingEligibility,
   describeTrackingCapabilities,
   emptyPackingForm,
   evaluateBookShipmentUi,
+  evaluatePickupReconciliationUi,
   evaluateSubmitPickupUi,
   executeBookShipmentHandler,
   filterNotificationRows,
@@ -72,6 +74,17 @@ export default function DelhiveryManagement() {
   const [discrepancyRows, setDiscrepancyRows] = useState([]);
   const [invoicePreview, setInvoicePreview] = useState(null);
   const [reconciliation, setReconciliation] = useState([]);
+  const [pickupRequests, setPickupRequests] = useState([]);
+  const [pickupPortalWorkflow, setPickupPortalWorkflow] = useState(null);
+  const [pickupReconcileForm, setPickupReconcileForm] = useState({
+    pickupRequestId: "",
+    outcome: "unresolved_insufficient_evidence",
+    evidenceType: "operator_attestation",
+    evidenceRef: "",
+    reason: "",
+    authorizedReviewConfirmed: false,
+  });
+  const [pickupReconcilePreview, setPickupReconcilePreview] = useState(null);
   const [actionResult, setActionResult] = useState("");
   const [bookingFeedback, setBookingFeedback] = useState("");
   const [pending, setPending] = useState("");
@@ -186,6 +199,16 @@ export default function DelhiveryManagement() {
     selectedShipments: selectedPickupShipments,
   });
   const submitPickupDisabled = submitPickupUi.disabled === true;
+  const pickupReconcileUi = evaluatePickupReconciliationUi({
+    pending: Boolean(pending),
+    pickupReconciliationWriteEnabled: status?.pickupReconciliationWriteEnabled === true,
+    requestStatus: pickupRequests.find((row) => String(row.id) === String(pickupReconcileForm.pickupRequestId))?.requestStatus
+      || (pickupReconcileForm.pickupRequestId ? "reconciliation_required" : ""),
+    outcome: pickupReconcileForm.outcome,
+    evidenceType: pickupReconcileForm.evidenceType,
+    evidenceRef: pickupReconcileForm.evidenceRef,
+    reason: pickupReconcileForm.reason,
+  });
   const packingSaveBlocked = isPackingSaveBlocked({
     pending,
     packingFrozen: packingView?.packingFrozen === true,
@@ -545,6 +568,7 @@ export default function DelhiveryManagement() {
           <p>Automatic order status sync: {trackingCapabilities.automaticOrderStatusSync}</p>
           <p>Label execution: {trackingCapabilities.labelExecution}</p>
           <p>Pickup execution: {trackingCapabilities.pickupExecution}</p>
+          <p>Pickup reconciliation write: {trackingCapabilities.pickupReconciliationWrite}</p>
           <p>Cancellation execution: {trackingCapabilities.cancellationExecution}</p>
         </div>
         <p className="text-sm">Registered pickup facility: {status?.pickupFacilityMatched == null ? "Not verified" : (status.pickupFacilityMatched ? "Matched" : "Not matched")}</p>
@@ -608,6 +632,95 @@ export default function DelhiveryManagement() {
         {pickupPreview?.pickup_date ? <p className="text-sm">Pickup {pickupPreview.pickup_date} {pickupPreview.pickup_time}. Packages {pickupPreview.expected_package_count}. Requested pickup is not picked up.</p> : null}
         {pickupPreview?.requestStatus ? <p className="text-sm">Last pickup request status: {pickupPreview.requestStatus}. Provider reference: {pickupPreview.providerReference || "none"}. Picked up: {pickupPreview.pickedUp ? "yes" : "no"}.</p> : null}
         {trackingPreview?.current ? <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm"><p className="font-medium">Mock tracking preview only</p><p>Mock status {trackingPreview.current.rawStatus || trackingPreview.current.statusType} at {formatIstTimestamp(trackingPreview.current.scannedAt) || trackingPreview.current.scannedAt}. Scheduler {trackingPreview.scheduler?.reason || "not running"}. This is not a provider scan.</p></div> : null}
+        <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
+          <h3 className="font-medium">Pickup reconciliation (manual Delhivery One portal)</h3>
+          <p className="text-sm text-gray-600">No verified provider pickup lookup API. Confirm existence or absence in Delhivery One, then record evidence. Persistence stays disabled until owner approval. Never duplicate pickup while request id 1 remains active.</p>
+          <ActionToolbar>
+            <button className="rounded-lg border px-4 py-2" type="button" onClick={() => run(async () => {
+              const listed = await listDelhiveryPickupRequests({ status: "reconciliation_required" });
+              setPickupRequests(listed.rows || []);
+              setPickupPortalWorkflow(listed.portalWorkflow || null);
+              if ((listed.rows || [])[0]) {
+                setPickupReconcileForm((prior) => ({ ...prior, pickupRequestId: String(listed.rows[0].id) }));
+              }
+            })}>Load pickup requests</button>
+            <button className="rounded-lg border px-4 py-2" type="button" onClick={() => run(async () => {
+              const previewResult = await previewDelhiveryPickupReconciliation({
+                requestStatus: "reconciliation_required",
+                ...pickupReconcileForm,
+              });
+              setPickupReconcilePreview(previewResult);
+              setPickupPortalWorkflow(previewResult.portalWorkflow || pickupPortalWorkflow);
+            })}>Preview reconciliation</button>
+            <button
+              className={`rounded-lg border px-4 py-2 ${pickupReconcileUi.disabled ? "text-gray-400" : ""}`}
+              type="button"
+              disabled={pickupReconcileUi.disabled}
+              title={pickupReconcileUi.reason || ""}
+              onClick={() => run(async () => {
+                if (pickupReconcileUi.disabled) {
+                  throw Object.assign(new Error(pickupReconcileUi.reason || "Reconciliation blocked."), { code: pickupReconcileUi.code });
+                }
+                const result = await reconcileDelhiveryPickup(pickupReconcileForm.pickupRequestId, pickupReconcileForm);
+                setPickupReconcilePreview(result);
+                setActionResult(result?.ok
+                  ? `Pickup ${result.pickupRequestId} → ${result.requestStatus}. History preserved. Picked up: no.`
+                  : (result?.message || result?.code || "Reconciliation not persisted."));
+                const listed = await listDelhiveryPickupRequests({ status: "all" });
+                setPickupRequests(listed.rows || []);
+              }, "pickup-reconcile")}
+            >
+              Persist reconciliation
+            </button>
+          </ActionToolbar>
+          <p className="text-sm text-amber-800" role="status">{pickupReconcileUi.reason}</p>
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            <input aria-label="Pickup request id" className="rounded-lg border p-2" placeholder="Pickup request id" value={pickupReconcileForm.pickupRequestId} onChange={(event) => setPickupReconcileForm({ ...pickupReconcileForm, pickupRequestId: event.target.value })} />
+            <select aria-label="Reconciliation outcome" className="rounded-lg border p-2" value={pickupReconcileForm.outcome} onChange={(event) => setPickupReconcileForm({ ...pickupReconcileForm, outcome: event.target.value })}>
+              <option value="provider_confirmed_exists">Provider confirmed pickup exists</option>
+              <option value="provider_confirmed_absent">Provider confirmed pickup does not exist</option>
+              <option value="unresolved_insufficient_evidence">Unresolved / insufficient evidence</option>
+            </select>
+            <select aria-label="Evidence type" className="rounded-lg border p-2" value={pickupReconcileForm.evidenceType} onChange={(event) => setPickupReconcileForm({ ...pickupReconcileForm, evidenceType: event.target.value })}>
+              <option value="provider_reference">Provider reference</option>
+              <option value="portal_pickup_id">Portal pickup id</option>
+              <option value="portal_screen_ref">Portal screen reference</option>
+              <option value="portal_support_ticket">Portal support ticket</option>
+              <option value="operator_attestation">Operator attestation</option>
+            </select>
+            <input aria-label="Evidence reference" className="rounded-lg border p-2" placeholder="Evidence / pickup_id / ticket" value={pickupReconcileForm.evidenceRef} onChange={(event) => setPickupReconcileForm({ ...pickupReconcileForm, evidenceRef: event.target.value })} />
+            <input aria-label="Reconciliation reason" className="rounded-lg border p-2 sm:col-span-2" placeholder="Reconciliation reason" value={pickupReconcileForm.reason} onChange={(event) => setPickupReconcileForm({ ...pickupReconcileForm, reason: event.target.value })} />
+            <label className="flex items-center gap-2 text-sm sm:col-span-3">
+              <input
+                type="checkbox"
+                checked={pickupReconcileForm.authorizedReviewConfirmed === true}
+                onChange={(event) => setPickupReconcileForm({ ...pickupReconcileForm, authorizedReviewConfirmed: event.target.checked })}
+              />
+              Authorized review confirmed (required to release claim on confirmed absence; empty portal search is insufficient)
+            </label>
+          </div>
+          {pickupPortalWorkflow?.steps ? (
+            <ol className="list-decimal pl-5 text-sm text-gray-700">
+              {pickupPortalWorkflow.steps.map((step) => <li key={step}>{step}</li>)}
+            </ol>
+          ) : null}
+          {pickupRequests.map((row) => {
+            const view = describePickupReconciliationRow(row);
+            return (
+              <div className="rounded border bg-white p-2 text-sm" key={row.id}>
+                <p className="font-medium">Request {view.id} · {view.requestReference} · {view.statusLabel}</p>
+                <p>Manifest {view.manifestReference || "none"}. AWB {(view.awbs || []).join(", ") || "none"}. Packages {view.packageCount}. IST {view.scheduleIst} ({view.timezone}).</p>
+                <p>Provider reference: {view.providerReference || "none"}. Attempts: {view.attemptSummary}.</p>
+                <p>Evidence: {view.evidence.outcome || "none"} {view.evidence.type} {view.evidence.ref}</p>
+                <p>Next: {(view.nextActions || []).join(" · ") || "none"}</p>
+                <button type="button" className="underline" onClick={() => setPickupReconcileForm((prior) => ({ ...prior, pickupRequestId: String(row.id) }))}>Select for reconciliation</button>
+              </div>
+            );
+          })}
+          {pickupReconcilePreview?.code || pickupReconcilePreview?.nextStatus ? (
+            <p className="text-sm">Preview: {pickupReconcilePreview.ok ? "valid" : "blocked"} · {pickupReconcilePreview.code || pickupReconcilePreview.outcome || ""} → {pickupReconcilePreview.nextStatus || "n/a"}. Write {pickupReconcilePreview.wouldWrite ? "would persist" : "preview only"}.</p>
+          ) : null}
+        </div>
       </section>
       <section className="space-y-3 rounded-xl border p-4">
         <h2 className="text-lg font-semibold">NDR, RTO and reverse pickup</h2>

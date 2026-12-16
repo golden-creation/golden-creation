@@ -1274,6 +1274,25 @@ export async function submitDelhiveryPickup(payload) {
   return apiRequest("/admin/delhivery/pickups", { method: "POST", body: JSON.stringify(payload) });
 }
 
+export async function listDelhiveryPickupRequests(filter = {}) {
+  const query = new URLSearchParams(filter);
+  return apiRequest(`/admin/delhivery/pickups?${query}`);
+}
+
+export async function previewDelhiveryPickupReconciliation(payload) {
+  return apiRequest("/admin/delhivery/pickups/reconciliation/preview", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function reconcileDelhiveryPickup(id, payload) {
+  return apiRequest(`/admin/delhivery/pickups/${id}/reconcile`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
 export async function previewDelhiveryPolicy(payload) {
   return apiRequest("/admin/delhivery/policy/preview", { method: "POST", body: JSON.stringify(payload) });
 }
