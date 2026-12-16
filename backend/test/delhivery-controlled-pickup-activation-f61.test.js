@@ -27,7 +27,9 @@ import {
   ISOLATED_FAKE_PICKUP,
   assertControlledPickupActivationScope,
   classifyPickupResponse,
+  createPickupRequest,
   describeControlledPickupGateClosure,
+  formatPickupAttemptErrorCode,
   isPickupExecutionEnabled,
 } from "../services/delhivery-pickup.js";
 import {
@@ -200,8 +202,8 @@ function productionDeps(harness, fetchImpl) {
   });
 }
 
-test("F61-01 controlled pickup gate is open with exact authorized IST scope", () => {
-  assert.equal(DELHIVERY_PICKUP_EXECUTION_ENABLED, true);
+test("F61-01 controlled pickup source gate is closed after F66; authorized IST scope constants remain", () => {
+  assert.equal(DELHIVERY_PICKUP_EXECUTION_ENABLED, false);
   assert.equal(DELHIVERY_AUTHORIZED_PICKUP_MANIFEST_REFERENCE, "GC-MF-20261216T09250");
   assert.equal(DELHIVERY_AUTHORIZED_PICKUP_SHIPMENT_ID, 4);
   assert.equal(DELHIVERY_AUTHORIZED_PICKUP_AWB, "48351010003194");
@@ -227,8 +229,57 @@ test("F61-01 controlled pickup gate is open with exact authorized IST scope", ()
   assert.match(closure.immediate, /DELHIVERY_PICKUP_GATE_CLOSED/);
   assert.match(closure.durable, /DELHIVERY_PICKUP_EXECUTION_ENABLED = false/);
   assert.equal(closure.reopenRequiresOwnerApproval, true);
-  assert.equal(isPickupExecutionEnabled({}), true);
+  assert.equal(isPickupExecutionEnabled({}), false);
   assert.equal(isPickupExecutionEnabled({ [DELHIVERY_PICKUP_GATE_CLOSED_ENV]: "true" }), false);
+});
+
+test("F66 pickup attempt error codes retain HTTP status without provider secrets", async () => {
+  const withStatus = formatPickupAttemptErrorCode({ code: "DELHIVERY_REQUEST_FAILED", statusCode: 400 });
+  assert.equal(withStatus, "DELHIVERY_REQUEST_FAILED:HTTP_400");
+  assert.ok(withStatus.length <= 80);
+  assert.equal(formatPickupAttemptErrorCode({ code: "DELHIVERY_TIMEOUT" }), "DELHIVERY_TIMEOUT");
+
+  let seenBody = null;
+  const failed = await createPickupRequest({
+    pickupLocation: FACILITY,
+    pickupDate: DELHIVERY_AUTHORIZED_PICKUP_DATE,
+    pickupTime: DELHIVERY_AUTHORIZED_PICKUP_TIME,
+    expectedPackageCount: 1,
+    shipments: [{
+      id: DELHIVERY_AUTHORIZED_PICKUP_SHIPMENT_ID,
+      awbNumber: DELHIVERY_AUTHORIZED_PICKUP_AWB,
+      bookingStatus: "booked",
+      pickupLocation: FACILITY,
+    }],
+    activeRequest: false,
+  }, {
+    env: fakeEnv(),
+    isolatedFakePickup: ISOLATED_FAKE_PICKUP,
+    fetchImpl: async (_url, options = {}) => {
+      seenBody = options.body;
+      return {
+        ok: false,
+        status: 400,
+        text: async () => JSON.stringify({
+          pickup_location: ["Invalid Pickup Location ClientWarehouse matching query does not exist."],
+          Authorization: "Token super-secret-token-value",
+          phone: "9876543210",
+          email: "customer@example.com",
+        }),
+      };
+    },
+  });
+  assert.equal(failed.outcome, "reconciliation_required");
+  assert.equal(failed.errorCode, "DELHIVERY_REQUEST_FAILED:HTTP_400");
+  assert.ok(String(failed.errorCode).length <= 80);
+  assert.equal(failed.httpStatus, 400);
+  assert.equal(failed.retried, false);
+  assert.match(failed.providerDetail, /Invalid Pickup Location|ClientWarehouse/i);
+  assert.equal(failed.providerDetail.includes("super-secret-token-value"), false);
+  assert.equal(failed.providerDetail.includes("9876543210"), false);
+  assert.equal(failed.providerDetail.includes("customer@example.com"), false);
+  assert.equal(String(seenBody || "").includes("pickup_location"), true);
+  assert.equal(String(seenBody || "").includes("Token"), false);
 });
 
 test("F61-02 production controller wires trusted transaction and server-owned transport", () => {

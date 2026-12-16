@@ -1,16 +1,15 @@
-import { delhiveryRequest } from "./delhivery-client.js";
+import { delhiveryRequest, sanitizeProviderDetail } from "./delhivery-client.js";
 import { labelEligibility } from "./delhivery-label.js";
 
 export const PICKUP_REQUEST_PATH = "/fm/request/new/";
 
 /**
- * Controlled production pickup activation (STEP 29-F61).
- * Open only for the exact authorized manifest / shipment / IST window below.
- * Immediate closure: set process env DELHIVERY_PICKUP_GATE_CLOSED=true and restart workers.
- * Durable closure: restore this flag to false, commit, push, redeploy.
- * Request bodies cannot widen the authorized scope.
+ * Controlled production pickup activation (STEP 29-F61 / F66).
+ * Closed after production request id 1 returned DELHIVERY_REQUEST_FAILED.
+ * Immediate closure remains available via DELHIVERY_PICKUP_GATE_CLOSED=true.
+ * Request bodies cannot widen the authorized scope or reopen this flag.
  */
-export const DELHIVERY_PICKUP_EXECUTION_ENABLED = true;
+export const DELHIVERY_PICKUP_EXECUTION_ENABLED = false;
 
 /** Env kill-switch. When true/1/yes, pickup execution is closed even if the source flag is open. */
 export const DELHIVERY_PICKUP_GATE_CLOSED_ENV = "DELHIVERY_PICKUP_GATE_CLOSED";
@@ -49,12 +48,10 @@ function clean(value) {
 
 /**
  * Server-owned activation scope. Bodies and deps cannot enlarge it.
- * When the pickup gate is closed, scope checks are skipped (execution stays blocked).
+ * Always validates the frozen authorized target so injected execution paths cannot widen scope
+ * even while the source gate is closed.
  */
 export function assertControlledPickupActivationScope(input = {}) {
-  if (DELHIVERY_PICKUP_EXECUTION_ENABLED !== true) {
-    return { ok: true, enforced: false };
-  }
   const manifestReference = clean(input.manifestReference);
   const pickupDate = clean(input.pickupDate);
   const pickupTime = clean(input.pickupTime);
@@ -117,6 +114,7 @@ export function assertControlledPickupActivationScope(input = {}) {
   return {
     ok: true,
     enforced: true,
+    sourceGateEnabled: DELHIVERY_PICKUP_EXECUTION_ENABLED === true,
     timezone: DELHIVERY_AUTHORIZED_PICKUP_TIMEZONE,
     manifestReference: DELHIVERY_AUTHORIZED_PICKUP_MANIFEST_REFERENCE,
     shipmentId: DELHIVERY_AUTHORIZED_PICKUP_SHIPMENT_ID,
@@ -212,6 +210,16 @@ function pickupExecutionAuthorized(options = {}) {
  * Disabled by default. Isolated fake tests may authorize via ISOLATED_FAKE_PICKUP.
  * Never retries. Ambiguous responses require reconciliation.
  */
+/** Compact attempt error_code for DB (VARCHAR 80). Never includes tokens or raw bodies. */
+export function formatPickupAttemptErrorCode(error = {}) {
+  const code = clean(error?.code) || "DELHIVERY_REQUEST_FAILED";
+  const status = Number(error?.statusCode);
+  if (Number.isInteger(status) && status > 0) {
+    return `${code}:HTTP_${status}`.slice(0, 80);
+  }
+  return code.slice(0, 80);
+}
+
 export async function createPickupRequest(input, options = {}) {
   const prepared = prepareLocalPickupRequest(input, { env: options.env });
   if (!pickupExecutionAuthorized(options)) {
@@ -228,6 +236,7 @@ export async function createPickupRequest(input, options = {}) {
   }
   let calls = 0;
   try {
+    // Documented contract: JSON POST /fm/request/new/ with the four pickup fields.
     const response = await delhiveryRequest({
       env: options.env,
       path: DELHIVERY_PICKUP_CONTRACT.path,
@@ -245,6 +254,8 @@ export async function createPickupRequest(input, options = {}) {
       ...classified,
       requests: calls,
       payload: prepared.payload,
+      httpStatus: Number(response.status) || 0,
+      providerDetail: "",
       changesOrder: false,
       pickedUp: false,
       providerRequest: true,
@@ -253,12 +264,16 @@ export async function createPickupRequest(input, options = {}) {
     };
   } catch (error) {
     const code = error?.code || "DELHIVERY_REQUEST_FAILED";
+    const errorCode = formatPickupAttemptErrorCode(error);
+    const providerDetail = sanitizeProviderDetail(error?.providerDetail, [], 240);
     if (["DELHIVERY_DISABLED", "DELHIVERY_TOKEN_MISSING", "DELHIVERY_LIVE_BLOCKED", "PICKUP_EXECUTION_DISABLED"].includes(code)) {
       return {
         outcome: "not_sent",
         requests: calls,
         payload: prepared.payload,
-        errorCode: code,
+        errorCode,
+        httpStatus: Number(error?.statusCode) || 0,
+        providerDetail,
         changesOrder: false,
         pickedUp: false,
         providerRequest: false,
@@ -270,7 +285,9 @@ export async function createPickupRequest(input, options = {}) {
       outcome: "reconciliation_required",
       requests: calls,
       payload: prepared.payload,
-      errorCode: code,
+      errorCode,
+      httpStatus: Number(error?.statusCode) || 0,
+      providerDetail,
       changesOrder: false,
       pickedUp: false,
       providerRequest: calls > 0,

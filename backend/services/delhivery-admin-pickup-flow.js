@@ -16,6 +16,7 @@ import {
   isPickupExecutionEnabled,
   prepareLocalPickupRequest,
 } from "./delhivery-pickup.js";
+import { sanitizeProviderDetail } from "./delhivery-client.js";
 import { REGISTERED_DELHIVERY_PICKUP_FACILITY } from "./delhivery-serviceability.js";
 
 function clean(value) {
@@ -489,6 +490,23 @@ export async function runAdminDelhiveryPickup(request = {}, deps = {}) {
       };
     });
 
+    const safeProviderDetail = sanitizeProviderDetail(created.providerDetail, [], 240);
+
+    if (requestStatus !== "requested") {
+      // Sanitized operator diagnostic only — no tokens, phones, or full provider payloads.
+      console.warn(
+        JSON.stringify({
+          event: "delhivery_pickup_reconciliation",
+          pickupRequestId: persisted.pickupRequestId,
+          requestReference: persisted.requestReference,
+          errorCode: created.errorCode || "PICKUP_RESPONSE_AMBIGUOUS",
+          httpStatus: Number(created.httpStatus) || 0,
+          providerDetail: safeProviderDetail,
+          retried: false,
+        })
+      );
+    }
+
     return {
       httpStatus: requestStatus === "requested" ? 201 : 409,
       body: {
@@ -500,6 +518,8 @@ export async function runAdminDelhiveryPickup(request = {}, deps = {}) {
         requestStatus: persisted.requestStatus,
         providerRequest: created.providerRequest === true,
         submitted: created.providerRequest === true,
+        httpStatus: Number(created.httpStatus) || 0,
+        providerDetail: safeProviderDetail,
         retried: false,
         pickedUp: false,
         dispatched: false,

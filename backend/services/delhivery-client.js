@@ -121,6 +121,25 @@ export function redactDelhiverySecrets(value, secrets = []) {
   return text.replace(/Authorization:\s*Token\s+\S+/gi, "Authorization: Token [redacted]");
 }
 
+/**
+ * Short operator-safe provider body excerpt for pickup diagnostics.
+ * Never retains tokens, Authorization headers, phones, emails, or address-like PII.
+ * Not persisted to error_code (VARCHAR 80); only for logs / API diagnostic fields.
+ */
+export function sanitizeProviderDetail(value, secrets = [], maxLength = 240) {
+  let text = redactDelhiverySecrets(String(value ?? "").replace(/\s+/g, " ").trim(), secrets);
+  text = text
+    .replace(/\bAuthorization["\s:=]*Token\s+[^\s"',}\\]+/gi, "Authorization: Token [redacted]")
+    .replace(/\bToken\s+[A-Za-z0-9._\-]{8,}/gi, "Token [redacted]")
+    .replace(/(Bearer\s+)[^\s"'\\]+/gi, "$1[redacted]")
+    .replace(/(token|password|authorization|api[_-]?key)(["\s]*)(=|:)\s*["']?[^\s&"',}]+/gi, "$1$2$3[redacted]")
+    .replace(/(phone|mobile|customer_phone|phone_number)(["\s]*)(=|:)\s*["']?\d{6,}["']?/gi, "$1$2$3[redacted]")
+    .replace(/\b(?:\+?91[\s-]?)?[6-9]\d{9}\b/g, "[redacted-phone]")
+    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[redacted-email]");
+  const limit = Number.isInteger(maxLength) && maxLength > 0 ? maxLength : 240;
+  return text.slice(0, limit);
+}
+
 function failure(message, code, statusCode = 0) {
   const error = new Error(message);
   error.code = code;
@@ -235,7 +254,16 @@ body,
         throw failure("Delhivery rejected the request.", "DELHIVERY_UNAUTHORIZED", response.status);
       }
       if (!response.ok) {
+        // Capture a short sanitized body for diagnostics. Never log or return the token.
+        let providerDetail = "";
+        try {
+          const raw = await response.text();
+          providerDetail = sanitizeProviderDetail(raw, [config.token], 240);
+        } catch (_readError) {
+          providerDetail = "";
+        }
         const error = failure("Delhivery request failed.", "DELHIVERY_REQUEST_FAILED", response.status);
+        error.providerDetail = providerDetail;
         if (readOnly && RETRYABLE_STATUS.has(response.status) && attempt < attempts) {
           lastError = error;
           continue;

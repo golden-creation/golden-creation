@@ -1,5 +1,17 @@
 # Changelog
 
+## [Released to branch] STEP 29-F67 finalize pickup diagnostics and closed-gate release
+
+16 December 2026. Commit/push of F66 corrections to `release/delhivery-packaging-admin-b46` only. No production deployment, provider retry, claim release, SQL write, or new booking.
+
+Verifies `error_code` fits `VARCHAR(80)` via `formatPickupAttemptErrorCode` (`DELHIVERY_REQUEST_FAILED:HTTP_<status>`). `sanitizeProviderDetail` strips tokens, Authorization headers, phones, emails, and address-like spans before logs/API fields. Source `DELHIVERY_PICKUP_EXECUTION_ENABLED=false`; runtime `DELHIVERY_PICKUP_GATE_CLOSED` kill-switch retained. Pickup request id 1 and its active claim preserved. Booking/tracking-persist/scheduler/notifications/accounts/checkout/cancellation gates remain closed. AWB “Ready to ship” alone must not infer provider pickup absence — reconcile only with authoritative Delhivery confirmation for the registered facility and requested date.
+
+## [Corrected locally] STEP 29-F66 pickup reconciliation diagnostics and source gate closure
+
+Local only on 16 December 2026 until F67 commit/push. No provider retry, claim release, or production DB write from Cursor.
+
+Production pickup request id 1 ended `reconciliation_required` with attempt error `DELHIVERY_REQUEST_FAILED` after a durable pre-provider claim. Trace: provider transport was invoked; `delhiveryRequest` throws `DELHIVERY_REQUEST_FAILED` on non-2xx (not 401/403); HTTP status and provider body were discarded so the exact Delhivery remark could not be reconstructed from DB alone. JSON `POST /fm/request/new/` matches the documented contract. Fixes: persist `DELHIVERY_REQUEST_FAILED:HTTP_<status>` plus short sanitized `providerDetail` on future attempts; emit sanitized reconciliation log line; always enforce frozen activation scope even while the source gate is closed; set `DELHIVERY_PICKUP_EXECUTION_ENABLED=false`. Existing claim id 1 untouched.
+
 ## [Corrected locally] STEP 29-F64-C enable Submit Pickup UI for controlled activation
 
 Local only on 16 December 2026. Not committed, pushed, or deployed. No provider call, production DB write, or pickup submission from Cursor.
