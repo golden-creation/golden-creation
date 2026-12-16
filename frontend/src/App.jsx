@@ -88,6 +88,7 @@ function App() {
             <Route path="/login" element={<Login />} />
             <Route path="/home" element={<Navigate to="/" replace />} />
             <Route path="/writing-essentials" element={<WritingEssentials />} />
+            <Route path="/branded-pens" element={<WritingEssentials />} />
             <Route path="/all-products" element={<WritingEssentials />} />
             <Route path="/category/:slug" element={<WritingEssentials />} />
             <Route path="/brands" element={<Brands />} />

@@ -1,5 +1,23 @@
 # Changelog
 
+## [Released to branch] STEP 31-D dynamic navbar and branded pen catalog navigation
+
+17 December 2026. Commit/push of STEP 31-A/B/C to `release/delhivery-packaging-admin-b46` only. No production SQL execution, schema migration, deployment, provider calls, or gate activation.
+
+Website navbar: dropdowns limited to Shop By Brand; other items are direct links. Branded Pen route `/branded-pens` with dynamic category+brand eligibility (excludes pencils/notebooks/refills/cartridges/inks/nibs/markers/highlighters; includes fountain/ballpoint/rollerball/gel/fineliner/calligraphy/pen sets). Server-side branded-pens pagination `{ products, pagination }` with brand/category/price/availability/search/sort; max page size remains 120. Local activation verified on `goldencreation_local` (eligible **1244**, brands **108**). Production activation SQL prepared (identity-guarded, no hardcoded local IDs): `backend/scripts/branded-pen-menu-activation-production.sql` — not executed. Validation reused: backend **1060 / 1051 pass / 0 fail / 9 skipped**; frontend/admin builds OK. Delhivery/checkout/Razorpay/inventory/accounts untouched. STEP 30-B1 dependency overrides remain local/uncommitted.
+
+## [Corrected locally] STEP 31-C dynamic menu activation and Branded Pen corrections
+
+17 December 2026. Local only on `goldencreation_local` until 31-D commit/push. No production SQL, schema migration, or deployment.
+
+Activated local Branded Pen → `custom` `/branded-pens`; hid legacy Brand Pen; reordered visible top nav. Eligibility excludes cartridges/inks/nibs; actual eligible count **1244**. Branded-pens API pagination + filters. Image mismatch report only.
+
+## [Corrected locally] STEP 31-A dynamic menu bar and Branded Pen navigation
+
+17 December 2026. Local only until 31-D commit/push. No production SQL or deployment.
+
+Website navbar dropdowns limited to Shop By Brand. Added `/branded-pens` listing and eligibility service. Dev navbar fallback includes Branded Pen after School Stationery.
+
 ## [Released to branch] STEP 29-F81-B checkout shipping integration and pricing alignment
 
 17 December 2026. Commit/push of F81 + F81-A to `release/delhivery-packaging-admin-b46` only. No production SQL, deployment, provider calls, checkout activation, or financial posting.

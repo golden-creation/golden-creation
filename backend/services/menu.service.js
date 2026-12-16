@@ -5,6 +5,7 @@ export { cleanString, dbQuery };
 const staticPages = {
   home: "/home",
   products: "/writing-essentials",
+  "branded-pens": "/branded-pens",
   brands: "/brands",
   cart: "/cart",
   orders: "/orders",

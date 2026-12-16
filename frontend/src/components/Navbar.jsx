@@ -22,34 +22,42 @@ import {
 import { brandMenuChildren } from "../lib/brandCatalog";
 
 const staticNavItems = [
+  { id: "branded-pen", title: "Branded Pen", url: "/branded-pens", children: [] },
   { id: "all", title: "All Products", url: "/writing-essentials", children: [] },
   { id: "bundles", title: "Shop Bundles", url: "/bundles", children: [] },
   { id: "corporate", title: "Corporate Orders", url: "/corporate-orders", children: [] },
   { id: "brands", title: "Shop By Brand", url: "/brands", mega_menu: true, children: [] },
 ];
 
-function removeBrandPenMenuItems(items) {
+/** Strip only the legacy broken "Brand Pen" entry. Keep "Branded Pen". */
+function removeLegacyBrandPenMenuItems(items) {
   if (!Array.isArray(items)) return [];
 
   return items
     .filter((item) => {
       const title = String(item?.title || "").trim().toLowerCase();
       const url = String(item?.url || "").toLowerCase();
+      if (title === "branded pen") return true;
       return title !== "brand pen" && !url.includes("category=440");
     })
     .map((item) => ({
       ...item,
       children: Array.isArray(item.children)
-        ? removeBrandPenMenuItems(item.children)
+        ? removeLegacyBrandPenMenuItems(item.children)
         : [],
     }));
 }
 
 function isBrandMenuItem(item) {
-  return (
-    String(item?.title || "").toLowerCase().includes("brand") ||
-    String(item?.url || "").replace(/\/$/, "") === "/brands"
-  );
+  const title = String(item?.title || "").trim().toLowerCase();
+  const url = String(item?.url || "").replace(/\/$/, "").toLowerCase();
+  if (title === "branded pen") return false;
+  return title === "shop by brand" || title.includes("shop by brand") || url === "/brands";
+}
+
+/** Customer website dropdowns are limited to Shop By Brand only. */
+function menuSupportsDropdown(item) {
+  return isBrandMenuItem(item);
 }
 
 function hydrateBrandMenus(items, brands) {
@@ -131,7 +139,7 @@ const Navbar = () => {
     ])
       .then(([items, brandResult]) => {
         if (ignore) return;
-        const sourceItems = removeBrandPenMenuItems(items);
+        const sourceItems = removeLegacyBrandPenMenuItems(items);
         const brandChildren = brandResult.ok
           ? null
           : [{ id: "brand-error", title: "Brands could not be loaded", url: "/brands", children: [] }];
@@ -268,7 +276,7 @@ const Navbar = () => {
   const profileImageUrl = currentUser?.profileImage || currentUser?.profile_image || currentUser?.image;
 
   const navItemClass =
-    "w-full max-w-full rounded-full px-2 py-1.5 text-center text-[10px] font-semibold leading-tight tracking-wide text-white transition-all duration-200 hover:bg-white hover:text-[#A06422] border border-transparent hover:border-white/40 lg:text-[11px] xl:px-2.5";
+    "rounded-full px-2 py-1.5 text-center text-[11px] font-semibold leading-tight tracking-wide text-white transition-all duration-200 hover:bg-white hover:text-[#A06422] border border-transparent hover:border-white/40 xl:px-2.5 xl:text-xs";
 
   const handleMenuNavigate = (item) => {
     if (!item?.url) return;
@@ -502,7 +510,7 @@ const Navbar = () => {
       {/* SECONDARY MENU */}
 
       <div className="relative z-[3000] hidden border-t border-[#d39a4a] bg-[#1B332F] px-2 shadow-sm lg:block lg:px-4">
-        <div className="flex w-full flex-wrap items-center gap-1 overflow-visible px-1 py-2">
+        <div className="flex w-full items-center gap-1 overflow-x-auto overflow-y-visible px-1 py-2 [scrollbar-width:thin]">
           {menuState === "loading" && (
             <p className="px-3 py-2 text-sm text-[#F6E7C1]">Loading menu…</p>
           )}
@@ -535,7 +543,8 @@ function DesktopMenuItem({
   onActivate,
   onNavigate,
 }) {
-  const hasChildren = Array.isArray(item.children) && item.children.length > 0;
+  const supportsDropdown = menuSupportsDropdown(item);
+  const hasChildren = supportsDropdown && Array.isArray(item.children) && item.children.length > 0;
   const isOpen = activeMenuId === item.id;
   const scrollableMenu = item.mega_menu || isBrandMenuItem(item) || item.children?.length > 12;
   const menuPanelRef = useRef(null);
@@ -547,7 +556,7 @@ function DesktopMenuItem({
 
   return (
     <div
-      className="relative max-w-[11rem] shrink-0"
+      className="relative shrink-0"
       onMouseEnter={() => hasChildren && onActivate(item.id)}
       onMouseLeave={() => hasChildren && onActivate(null)}
       onKeyDown={(event) => {
@@ -562,12 +571,12 @@ function DesktopMenuItem({
       <button
         type="button"
         onClick={() => (hasChildren ? onActivate(isOpen ? null : item.id) : onNavigate(item))}
-        className={`${navItemClass} flex items-center justify-center gap-1`}
+        className={`${navItemClass} flex items-center justify-center gap-1 whitespace-nowrap`}
         title={item.title}
         aria-expanded={hasChildren ? isOpen : undefined}
       >
         {item.icon && <img src={item.icon} alt="" className="h-4 w-4 object-contain" />}
-        <span className="min-w-0 truncate">{item.title}</span>
+        <span>{item.title}</span>
         {hasChildren && <img src={caretDown} className="h-3 w-3 object-contain brightness-0 invert" />}
       </button>
 
@@ -624,7 +633,8 @@ function MenuBranch({ item, onNavigate }) {
 
 function MobileMenuItem({ item, onNavigate, depth = 0 }) {
   const [expanded, setExpanded] = useState(false);
-  const hasChildren = Array.isArray(item.children) && item.children.length > 0;
+  const supportsDropdown = menuSupportsDropdown(item);
+  const hasChildren = supportsDropdown && Array.isArray(item.children) && item.children.length > 0;
 
   return (
     <div>

@@ -750,10 +750,43 @@ export async function getProducts(
       `/products${query}`
     );
 
-  return Array.isArray(payload)
-    ? payload.map(
-        normaliseProduct
-      )
+  const withMeta =
+    Boolean(options && typeof options === "object" && options.withMeta) ||
+    String(options?.view || "").trim().toLowerCase() === "branded-pens";
+
+  if (Array.isArray(payload)) {
+    const products = payload.map(normaliseProduct);
+    return withMeta
+      ? {
+          products,
+          pagination: {
+            total: products.length,
+            page: Number(options?.page) || 1,
+            limit: Number(options?.limit) || products.length || 1,
+            totalPages: 1,
+          },
+        }
+      : products;
+  }
+
+  if (payload && Array.isArray(payload.products)) {
+    const products = payload.products.map(normaliseProduct);
+    if (withMeta) {
+      return {
+        products,
+        pagination: payload.pagination || {
+          total: products.length,
+          page: Number(options?.page) || 1,
+          limit: Number(options?.limit) || products.length || 1,
+          totalPages: 1,
+        },
+      };
+    }
+    return products;
+  }
+
+  return withMeta
+    ? { products: [], pagination: { total: 0, page: 1, limit: Number(options?.limit) || 9, totalPages: 1 } }
     : [];
 }
 

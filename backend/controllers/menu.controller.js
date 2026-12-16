@@ -19,18 +19,20 @@ import {
 
 function clearMenuCache() {}
 
-function removeBrandPenItems(items) {
+/** Strip only the legacy broken "Brand Pen" entry (category=440). Keep "Branded Pen". */
+function removeLegacyBrandPenItems(items) {
   if (!Array.isArray(items)) return [];
 
   return items
     .filter((item) => {
       const title = String(item?.title || "").trim().toLowerCase();
       const url = String(item?.url || "").toLowerCase();
+      if (title === "branded pen") return true;
       return title !== "brand pen" && !url.includes("category=440");
     })
     .map((item) => ({
       ...item,
-      children: removeBrandPenItems(item.children),
+      children: removeLegacyBrandPenItems(item.children),
     }));
 }
 
@@ -67,7 +69,7 @@ export async function getNavbarMenus(_req, res) {
         WHERE COALESCE(status, 'Active') = 'Active'`
     );
     const menus = mergeCategoryChildren(
-      removeBrandPenItems(buildMenuTree(rows, { promoteOrphans: false })),
+      removeLegacyBrandPenItems(buildMenuTree(rows, { promoteOrphans: false })),
       categories
     );
     res.set("Cache-Control", "no-store");
