@@ -127,6 +127,38 @@ test("F76 event matrix and content exclude secrets; MailerCloud quota is non-ret
   assert.equal(readiness.mailerCloud.preservesOtpAndOrderMail, true);
 });
 
+test("F76 consent and approved SMS template remain mandatory before channel send", async () => {
+  const adapters = createShipmentNotificationAdapters({
+    sendTransactionalEmail: async () => ({ ok: true, messageId: "m1" }),
+    sendNimbusSms: async () => ({ ok: true }),
+  });
+  const emailBlocked = await adapters.sendEmail({
+    recipientEmail: "customer@example.com",
+    event_type: "delivered",
+    order_number: "108",
+  });
+  assert.equal(emailBlocked.code, "NOTIFICATION_CONSENT_REQUIRED");
+  assert.equal(emailBlocked.skipped, true);
+
+  const smsNoConsent = await adapters.sendSms({
+    recipientPhone: "9999999999",
+    event_type: "delivered",
+    order_number: "108",
+  });
+  assert.equal(smsNoConsent.code, "NOTIFICATION_CONSENT_REQUIRED");
+
+  const smsNoTemplate = await adapters.sendSms({
+    recipientPhone: "9999999999",
+    event_type: "delivered",
+    order_number: "108",
+    smsConsent: true,
+  });
+  assert.equal(smsNoTemplate.code, "NOTIFICATION_SMS_TEMPLATE_REQUIRED");
+
+  const whatsapp = await adapters.sendWhatsapp({ recipientPhone: "9999999999" });
+  assert.equal(whatsapp.code, "NOTIFICATION_WHATSAPP_DISABLED");
+});
+
 test("F76 enqueue rejects mock/historical; duplicates and kill-switch; worker stays off", async () => {
   const inserts = [];
   const query = async (sql, params) => {
@@ -336,6 +368,7 @@ test("F76 durable claim recovers expired ownership without blind resent of sent 
     attempt_count: 0,
     claim_owner: "old-worker",
     claim_expires_at: "2026-12-16 11:00:00",
+    provider_accepted_at: null,
   }];
   const query = async (sql, params = []) => {
     const text = String(sql);
@@ -351,20 +384,44 @@ test("F76 durable claim recovers expired ownership without blind resent of sent 
         { name: "provider_accepted_at" },
       ];
     }
+    if (text.includes("provider_accepted_at IS NOT NULL") && text.includes("reconciliation_required")) {
+      let affected = 0;
+      for (const row of rows) {
+        if (row.delivery_status !== "pending" || !row.provider_accepted_at) continue;
+        if (row.claim_owner && row.claim_expires_at && row.claim_expires_at > params[1]) continue;
+        row.delivery_status = "reconciliation_required";
+        row.claim_owner = null;
+        row.claim_expires_at = null;
+        affected += 1;
+      }
+      return { affectedRows: affected };
+    }
     if (text.startsWith("UPDATE") && text.includes("INNER JOIN")) {
       const owner = params[3];
       const expires = params[4];
+      let affected = 0;
       for (const row of rows) {
         if (row.delivery_status !== "pending") continue;
+        if (row.provider_accepted_at) continue;
         if (!row.claim_owner || row.claim_expires_at <= params[1]) {
           row.claim_owner = owner;
           row.claim_expires_at = expires;
+          affected += 1;
         }
       }
-      return { affectedRows: 1 };
+      return { affectedRows: affected };
     }
-    if (text.includes("claim_owner = ?") && text.includes("claim_expires_at = ?")) {
+    if (text.includes("claim_owner = ?") && text.includes("claim_expires_at = ?") && text.startsWith("SELECT")) {
       return rows.filter((row) => row.claim_owner === params[0] && row.claim_expires_at === params[1]);
+    }
+    if (text.includes("NOTIFICATION_CLAIM_LOST") && text.includes("reconciliation_required")) {
+      const row = rows.find((item) => item.id === params[params.length - 1] && item.delivery_status === "pending");
+      if (!row) return { affectedRows: 0 };
+      row.delivery_status = "reconciliation_required";
+      row.provider_accepted_at = row.provider_accepted_at || "2026-12-16 12:00:00";
+      row.claim_owner = null;
+      row.claim_expires_at = null;
+      return { affectedRows: 1 };
     }
     if (text.startsWith("UPDATE") && text.includes("claim_owner = ?")) {
       const row = rows.find((item) => item.id === params[params.length - 2] && item.claim_owner === params[params.length - 1]);
@@ -386,15 +443,6 @@ test("F76 durable claim recovers expired ownership without blind resent of sent 
   assert.equal(claimed.claimed, 1);
   assert.equal(claimed.rows[0].claim_owner, "worker-b");
 
-  const lost = await repo.markDelivery({
-    id: 1,
-    deliveryStatus: "sent",
-    attemptCount: 1,
-    claimOwner: "stale-worker",
-  });
-  assert.equal(lost.code, "NOTIFICATION_CLAIM_LOST");
-  assert.equal(lost.ambiguous, true);
-
   const ok = await repo.markDelivery({
     id: 1,
     deliveryStatus: "sent",
@@ -405,6 +453,153 @@ test("F76 durable claim recovers expired ownership without blind resent of sent 
   assert.equal(ok.ok, true);
   assert.equal(rows[0].delivery_status, "sent");
   assert.equal(rows[0].claim_owner, null);
+
+  rows.push({
+    id: 2,
+    event_reference: "109|5|delivered|email",
+    order_id: 109,
+    shipment_id: 5,
+    event_type: "delivered",
+    channel: "email",
+    template_reference: "shipment_delivered",
+    delivery_status: "pending",
+    attempt_count: 0,
+    claim_owner: "worker-b",
+    claim_expires_at: "2026-12-16 12:05:00",
+    provider_accepted_at: null,
+  });
+  const lost = await repo.markDelivery({
+    id: 2,
+    deliveryStatus: "sent",
+    attemptCount: 1,
+    claimOwner: "stale-worker",
+    providerAccepted: true,
+  });
+  assert.equal(lost.code, "NOTIFICATION_CLAIM_LOST");
+  assert.equal(lost.ambiguous, true);
+  assert.equal(lost.deliveryStatus, "reconciliation_required");
+  assert.equal(rows[1].delivery_status, "reconciliation_required");
+  assert.equal(rows[1].claim_owner, null);
+});
+
+test("F76 expired claim with provider acceptance quarantines instead of reclaim/resend", async () => {
+  const now = Date.parse("2026-12-16T12:00:00.000Z");
+  const rows = [{
+    id: 3,
+    event_reference: "110|6|delivered|email",
+    order_id: 110,
+    shipment_id: 6,
+    event_type: "delivered",
+    channel: "email",
+    template_reference: "shipment_delivered",
+    delivery_status: "pending",
+    attempt_count: 1,
+    claim_owner: "crashed-worker",
+    claim_expires_at: "2026-12-16 11:00:00",
+    provider_accepted_at: "2026-12-16 10:55:00",
+    last_error_code: null,
+  }, {
+    id: 4,
+    event_reference: "111|7|delivered|email",
+    order_id: 111,
+    shipment_id: 7,
+    event_type: "delivered",
+    channel: "email",
+    template_reference: "shipment_delivered",
+    delivery_status: "pending",
+    attempt_count: 0,
+    claim_owner: "crashed-after-accept",
+    claim_expires_at: "2026-12-16 11:00:00",
+    provider_accepted_at: null,
+    last_error_code: "NOTIFICATION_DISPATCH_IN_FLIGHT",
+  }];
+  const query = async (sql, params = []) => {
+    const text = String(sql);
+    if (text.includes("information_schema.COLUMNS")) {
+      return [
+        { name: "claim_owner" },
+        { name: "claim_expires_at" },
+        { name: "provider_accepted_at" },
+        { name: "last_error_code" },
+        { name: "last_error_detail" },
+      ];
+    }
+    if (text.includes("reconciliation_required") && (text.includes("provider_accepted_at IS NOT NULL") || text.includes("NOTIFICATION_DISPATCH_IN_FLIGHT"))) {
+      let affected = 0;
+      for (const row of rows) {
+        if (row.delivery_status !== "pending") continue;
+        const uncertain = Boolean(row.provider_accepted_at) || row.last_error_code === "NOTIFICATION_DISPATCH_IN_FLIGHT";
+        if (!uncertain) continue;
+        if (row.claim_owner && row.claim_expires_at && row.claim_expires_at > params[1]) continue;
+        row.delivery_status = "reconciliation_required";
+        row.claim_owner = null;
+        row.claim_expires_at = null;
+        affected += 1;
+      }
+      return { affectedRows: affected };
+    }
+    if (text.startsWith("UPDATE") && text.includes("INNER JOIN")) {
+      let affected = 0;
+      for (const row of rows) {
+        if (row.delivery_status !== "pending" || row.provider_accepted_at) continue;
+        if (row.last_error_code === "NOTIFICATION_DISPATCH_IN_FLIGHT") continue;
+        if (!row.claim_owner || row.claim_expires_at <= params[1]) {
+          row.claim_owner = params[3];
+          row.claim_expires_at = params[4];
+          affected += 1;
+        }
+      }
+      return { affectedRows: affected };
+    }
+    if (text.startsWith("SELECT") && text.includes("claim_owner = ?")) {
+      return rows.filter((row) => row.claim_owner === params[0] && row.claim_expires_at === params[1]);
+    }
+    return [];
+  };
+  const repo = createNotificationOutboxRepository(query);
+  const claimed = await repo.claimPendingBatch({ owner: "worker-c", nowMs: now, limit: 5 });
+  assert.equal(claimed.ok, true);
+  assert.equal(claimed.claimed, 0);
+  assert.equal(rows[0].delivery_status, "reconciliation_required");
+  assert.equal(rows[0].claim_owner, null);
+  assert.equal(rows[1].delivery_status, "reconciliation_required");
+  assert.equal(rows[1].claim_owner, null);
+});
+
+test("F76 markDispatchInFlight stamps before provider call so crash cannot auto-resend", async () => {
+  const row = {
+    id: 5,
+    delivery_status: "pending",
+    claim_owner: "worker-d",
+    last_error_code: null,
+  };
+  const query = async (sql, params = []) => {
+    const text = String(sql);
+    if (text.includes("information_schema.COLUMNS")) {
+      return [
+        { name: "claim_owner" },
+        { name: "claim_expires_at" },
+        { name: "last_error_code" },
+        { name: "last_error_detail" },
+        { name: "provider_accepted_at" },
+      ];
+    }
+    if (text.startsWith("UPDATE") && text.includes("last_error_code = ?") && text.includes("claim_owner = ?")) {
+      if (row.claim_owner !== params[params.length - 1] || row.delivery_status !== "pending") {
+        return { affectedRows: 0 };
+      }
+      row.last_error_code = params[0];
+      return { affectedRows: 1 };
+    }
+    return [];
+  };
+  const repo = createNotificationOutboxRepository(query);
+  const stamped = await repo.markDispatchInFlight({ id: 5, claimOwner: "worker-d" });
+  assert.equal(stamped.ok, true);
+  assert.equal(row.last_error_code, "NOTIFICATION_DISPATCH_IN_FLIGHT");
+  const lost = await repo.markDispatchInFlight({ id: 5, claimOwner: "other-worker" });
+  assert.equal(lost.code, "NOTIFICATION_CLAIM_LOST");
+  assert.equal(lost.ambiguous, true);
 });
 
 test("F76 tracking composition does not enqueue while gate closed; repeated transit dedupes when forced", async () => {

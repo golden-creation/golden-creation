@@ -6,9 +6,11 @@
 -- Purpose:
 --   Enable durable multi-process worker claims, sanitized failure reporting,
 --   and AWB/order_number display without joining.
+--   Widen delivery_status so reconciliation_required fits (was VARCHAR(20)).
 --
 -- Safety:
---   Additive NULL columns only. Existing outbox rows are preserved.
+--   Additive NULL columns + one non-destructive MODIFY widen.
+--   Existing outbox rows are preserved.
 --   Unique key uq_delhivery_notification_event is untouched.
 --   No historical notification backfill / no status rewrites.
 --
@@ -27,6 +29,20 @@
 --   Confirm no rows changed delivery_status.
 
 SET @db := DATABASE();
+
+-- reconciliation_required (23) exceeds original VARCHAR(20); widen before status writes.
+SET @len_delivery_status := (
+  SELECT CHARACTER_MAXIMUM_LENGTH FROM information_schema.COLUMNS
+  WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'delhivery_notification_outbox' AND COLUMN_NAME = 'delivery_status'
+);
+SET @sql_delivery_status := IF(
+  @len_delivery_status IS NOT NULL AND @len_delivery_status < 40,
+  'ALTER TABLE delhivery_notification_outbox MODIFY COLUMN delivery_status VARCHAR(40) NOT NULL DEFAULT ''pending''',
+  'SELECT 1'
+);
+PREPARE stmt_delivery_status FROM @sql_delivery_status;
+EXECUTE stmt_delivery_status;
+DEALLOCATE PREPARE stmt_delivery_status;
 
 SET @col_order_number := (
   SELECT COUNT(*) FROM information_schema.COLUMNS

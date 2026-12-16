@@ -24,6 +24,8 @@ import {
 export const NOTIFICATION_OUTBOX_BATCH_DEFAULT = 20;
 export const NOTIFICATION_OUTBOX_MAX_ATTEMPTS = 3;
 export const NOTIFICATION_CLAIM_TTL_MS = 120_000;
+/** Durable in-flight stamp set before provider call; expired ⇒ reconciliation, never auto-resend. */
+export const NOTIFICATION_DISPATCH_IN_FLIGHT = "NOTIFICATION_DISPATCH_IN_FLIGHT";
 
 function clean(value) {
   return String(value ?? "").trim();
@@ -106,6 +108,9 @@ export const NOTIFICATION_OUTBOX_SQL = Object.freeze({
        SET delivery_status = 'pending',
            claim_owner = NULL,
            claim_expires_at = NULL,
+           last_error_code = NULL,
+           last_error_detail = NULL,
+           provider_accepted_at = NULL,
            updated_at = CURRENT_TIMESTAMP
      WHERE id = ?
        AND delivery_status IN ('failed', 'blocked', 'reconciliation_required')
@@ -202,7 +207,9 @@ export function createNotificationOutboxRepository(query, options = {}) {
 
     /**
      * Atomically claim a bounded pending batch for one worker owner.
-     * Recovers expired claims without releasing rows already marked sent.
+     * Recovers expired pre-dispatch claims only. Rows with uncertain
+     * provider acceptance (provider_accepted_at set) are quarantined to
+     * reconciliation_required instead of automatic resend.
      */
     async claimPendingBatch({
       owner,
@@ -227,6 +234,41 @@ export function createNotificationOutboxRepository(query, options = {}) {
       const nowSql = sqlTimestamp(nowMs);
       const expiresSql = sqlTimestamp(nowMs + Math.max(30_000, Number(ttlMs) || NOTIFICATION_CLAIM_TTL_MS));
 
+      // Crash after provider accept (or after in-flight stamp) must not auto-resend.
+      const uncertainPredicate = [
+        meta.providerAcceptedColumn ? "provider_accepted_at IS NOT NULL" : null,
+        meta.errorColumns ? `last_error_code = '${NOTIFICATION_DISPATCH_IN_FLIGHT}'` : null,
+      ].filter(Boolean).join(" OR ");
+      if (uncertainPredicate) {
+        await query(
+          `UPDATE delhivery_notification_outbox
+              SET delivery_status = 'reconciliation_required',
+                  last_error_code = 'NOTIFICATION_AMBIGUOUS',
+                  last_error_detail = ?,
+                  last_attempt_at = ?,
+                  claim_owner = NULL,
+                  claim_expires_at = NULL,
+                  updated_at = CURRENT_TIMESTAMP
+            WHERE delivery_status = 'pending'
+              AND (${uncertainPredicate})
+              AND (
+                claim_owner IS NULL
+                OR claim_owner = ''
+                OR claim_expires_at IS NULL
+                OR claim_expires_at <= ?
+              )`,
+          [
+            sanitizeFailureReason("Expired claim after uncertain provider acceptance"),
+            nowSql,
+            nowSql,
+          ]
+        );
+      }
+
+      const acceptedGuard = [
+        meta.providerAcceptedColumn ? "AND provider_accepted_at IS NULL" : "",
+        meta.errorColumns ? `AND (last_error_code IS NULL OR last_error_code <> '${NOTIFICATION_DISPATCH_IN_FLIGHT}')` : "",
+      ].join(" ");
       await query(
         `UPDATE delhivery_notification_outbox AS o
             INNER JOIN (
@@ -240,6 +282,7 @@ export function createNotificationOutboxRepository(query, options = {}) {
                    OR claim_expires_at IS NULL
                    OR claim_expires_at <= ?
                  )
+                 ${acceptedGuard}
                ORDER BY id ASC
                LIMIT ?
             ) AS due ON due.id = o.id
@@ -270,6 +313,46 @@ export function createNotificationOutboxRepository(query, options = {}) {
         owner: claimOwner,
         expiresAt: expiresSql,
       };
+    },
+
+    /**
+     * Stamp dispatch in-flight under the active claim BEFORE the provider call.
+     * If the process crashes after provider acceptance, reclaim quarantines
+     * this row to reconciliation_required instead of automatic resend.
+     */
+    async markDispatchInFlight({ id, claimOwner = "", nowMs = Date.now() } = {}) {
+      const meta = await schema();
+      const owner = clean(claimOwner);
+      if (!meta.claimColumns || !meta.errorColumns || !owner) {
+        return { ok: false, code: "NOTIFICATION_CLAIM_SCHEMA_REQUIRED", stamped: false };
+      }
+      const result = await query(
+        `UPDATE delhivery_notification_outbox
+            SET last_error_code = ?,
+                last_error_detail = ?,
+                last_attempt_at = ?,
+                updated_at = CURRENT_TIMESTAMP
+          WHERE id = ?
+            AND delivery_status = 'pending'
+            AND claim_owner = ?`,
+        [
+          NOTIFICATION_DISPATCH_IN_FLIGHT,
+          sanitizeFailureReason("Provider dispatch started; awaiting acknowledgement"),
+          sqlTimestamp(nowMs),
+          Number(id),
+          owner,
+        ]
+      );
+      const affected = Number(result?.affectedRows || 0);
+      if (affected < 1) {
+        return {
+          ok: false,
+          code: "NOTIFICATION_CLAIM_LOST",
+          stamped: false,
+          ambiguous: true,
+        };
+      }
+      return { ok: true, stamped: true, code: "" };
     },
 
     async loadPending({ limit = NOTIFICATION_OUTBOX_BATCH_DEFAULT, owner, nowMs, ttlMs } = {}) {
@@ -331,6 +414,41 @@ export function createNotificationOutboxRepository(query, options = {}) {
         );
         const affected = Number(result?.affectedRows || 0);
         if (affected < 1) {
+          // Successful provider accept + lost claim: quarantine, do not leave pending for resend.
+          if (status === "sent" || providerAccepted === true) {
+            const acceptedStamp = meta.providerAcceptedColumn
+              ? "provider_accepted_at = COALESCE(provider_accepted_at, CURRENT_TIMESTAMP),"
+              : "";
+            await query(
+              `UPDATE delhivery_notification_outbox
+                  SET delivery_status = 'reconciliation_required',
+                      attempt_count = ?,
+                      last_error_code = 'NOTIFICATION_CLAIM_LOST',
+                      last_error_detail = ?,
+                      last_attempt_at = CURRENT_TIMESTAMP,
+                      ${acceptedStamp}
+                      claim_owner = NULL,
+                      claim_expires_at = NULL,
+                      updated_at = CURRENT_TIMESTAMP
+                WHERE id = ?
+                  AND delivery_status = 'pending'`,
+              [
+                attempts,
+                sanitizeFailureReason(detail || "Claim lost after uncertain provider acceptance"),
+                Number(id),
+              ]
+            );
+            return {
+              ok: false,
+              code: "NOTIFICATION_CLAIM_LOST",
+              id: Number(id),
+              deliveryStatus: "reconciliation_required",
+              attemptCount: attempts,
+              reversesBooking: false,
+              changesOrder: false,
+              ambiguous: true,
+            };
+          }
           return {
             ok: false,
             code: "NOTIFICATION_CLAIM_LOST",
@@ -547,6 +665,13 @@ export async function runNotificationOutboxWorkerTick(deps = {}) {
       dispatchEnabledOverride: true,
       limit: deps.limit || NOTIFICATION_OUTBOX_BATCH_DEFAULT,
       loadPending,
+      beginDispatch: requireDurableClaim
+        ? async (row) => repository.markDispatchInFlight({
+          id: row.id,
+          claimOwner: owner,
+          nowMs: deps.nowMs || Date.now(),
+        })
+        : undefined,
       markDelivery: async (payload) => {
         const attempts = Number(payload.attemptCount || 0);
         let status = payload.deliveryStatus;

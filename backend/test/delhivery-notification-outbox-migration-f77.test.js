@@ -24,12 +24,15 @@ test("F77 migration SQL is additive, idempotent, and preserves unique event_refe
   assert.match(migration, /awb_number/);
   assert.match(migration, /order_number/);
   assert.match(migration, /idx_delhivery_notification_claim/);
+  assert.match(migration, /CHARACTER_MAXIMUM_LENGTH/);
+  assert.match(migration, /delivery_status VARCHAR\(40\)/);
   assert.doesNotMatch(migration, /DROP TABLE/i);
   assert.doesNotMatch(migration, /DROP COLUMN/i);
   assert.doesNotMatch(migration, /DROP INDEX|DROP KEY/i);
   assert.doesNotMatch(migration, /UPDATE\s+delhivery_notification_outbox\s+SET/i);
   assert.doesNotMatch(migration, /INSERT\s+INTO\s+delhivery_notification_outbox/i);
   assert.match(base, /UNIQUE KEY uq_delhivery_notification_event/);
+  assert.match(base, /delivery_status VARCHAR\(40\)/);
   assert.match(migration, /Preserve unique event_reference/i);
   // MariaDB 10.11-safe: no multi-add IF NOT EXISTS bundle.
   assert.doesNotMatch(migration, /ADD COLUMN IF NOT EXISTS/);
@@ -83,7 +86,7 @@ test("F77 isolated MariaDB 10.11 applies notification migration twice without da
     SELECT COLUMN_NAME FROM information_schema.COLUMNS
      WHERE TABLE_SCHEMA = '${database}'
        AND TABLE_NAME = 'delhivery_notification_outbox'
-       AND COLUMN_NAME IN ('claim_owner','claim_expires_at','last_error_code','awb_number','order_number')
+       AND COLUMN_NAME IN ('claim_owner','claim_expires_at','last_error_code','awb_number','order_number','provider_accepted_at','last_error_detail','last_attempt_at')
      ORDER BY COLUMN_NAME
   `);
   assert.equal(columns.status, 0, columns.stderr);
@@ -91,7 +94,18 @@ test("F77 isolated MariaDB 10.11 applies notification migration twice without da
   assert.match(columns.stdout, /claim_expires_at/);
   assert.match(columns.stdout, /claim_owner/);
   assert.match(columns.stdout, /last_error_code/);
+  assert.match(columns.stdout, /last_error_detail/);
+  assert.match(columns.stdout, /last_attempt_at/);
   assert.match(columns.stdout, /order_number/);
+  assert.match(columns.stdout, /provider_accepted_at/);
+
+  const statusLen = runDb(`
+    SELECT CHARACTER_MAXIMUM_LENGTH FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = '${database}'
+       AND TABLE_NAME = 'delhivery_notification_outbox'
+       AND COLUMN_NAME = 'delivery_status'
+  `);
+  assert.ok(Number(statusLen.stdout.trim()) >= 40, "delivery_status must fit reconciliation_required");
 
   const preserved = runDb("SELECT event_reference, delivery_status, attempt_count FROM delhivery_notification_outbox");
   assert.equal(preserved.stdout.replace(/\r/g, "").trim(), "108|4|delivered|email\tpending\t0");
@@ -110,4 +124,13 @@ test("F77 isolated MariaDB 10.11 applies notification migration twice without da
     VALUES ('108|4|delivered|email', 108, 'delivered', 'email', 'shipment_delivered')
   `);
   assert.notEqual(dup.status, 0, "unique event_reference must still reject duplicates");
+
+  const recon = runDb(`
+    UPDATE delhivery_notification_outbox
+       SET delivery_status = 'reconciliation_required'
+     WHERE event_reference = '108|4|delivered|email'
+  `);
+  assert.equal(recon.status, 0, "reconciliation_required must fit delivery_status");
+  const reconRow = runDb("SELECT delivery_status FROM delhivery_notification_outbox WHERE event_reference = '108|4|delivered|email'");
+  assert.equal(reconRow.stdout.replace(/\r/g, "").trim(), "reconciliation_required");
 });

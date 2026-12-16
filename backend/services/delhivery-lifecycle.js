@@ -370,6 +370,15 @@ export async function dispatchPendingShipmentNotifications(deps = {}) {
       continue;
     }
     try {
+      // Stamp in-flight before provider I/O so a crash after acceptance cannot auto-resend.
+      if (typeof deps.beginDispatch === "function") {
+        const started = await deps.beginDispatch(row);
+        if (started && started.ok === false) {
+          throw Object.assign(new Error(started.code || "NOTIFICATION_DISPATCH_START_FAILED"), {
+            code: started.code || "NOTIFICATION_DISPATCH_START_FAILED",
+          });
+        }
+      }
       if (String(row.channel).toLowerCase() === "sms") {
         if (typeof deps.sendSms !== "function") throw Object.assign(new Error("SMS adapter missing"), { code: "SMS_ADAPTER_REQUIRED" });
         const smsResult = await deps.sendSms(row);
@@ -387,9 +396,12 @@ export async function dispatchPendingShipmentNotifications(deps = {}) {
       });
       sent += 1;
     } catch (error) {
+      const ambiguous = error?.code === "NOTIFICATION_CLAIM_LOST" || error?.code === "NOTIFICATION_AMBIGUOUS";
       await deps.markDelivery({
         id: row.id,
-        deliveryStatus: attempts + 1 >= MAX_NOTIFICATION_ATTEMPTS ? "failed" : "pending",
+        deliveryStatus: ambiguous
+          ? "reconciliation_required"
+          : (attempts + 1 >= MAX_NOTIFICATION_ATTEMPTS ? "failed" : "pending"),
         attemptCount: attempts + 1,
         errorCode: error?.code || "NOTIFICATION_DISPATCH_FAILED",
       });

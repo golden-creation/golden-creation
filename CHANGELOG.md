@@ -1,5 +1,21 @@
 # Changelog
 
+## [Released to branch] STEP 29-F77-B commit verified notification migration corrections
+
+16 December 2026. Commit/push of F77-A migration hardenings to `release/delhivery-packaging-admin-b46` only. No production migration, deployment, real customer messages, API access, or gate activation.
+
+Safety before commit: durable workers stamp `NOTIFICATION_DISPATCH_IN_FLIGHT` under the claim before provider I/O; expired in-flight / `provider_accepted_at` / claim-lost-after-accept paths quarantine to `reconciliation_required` only (no automatic duplicate send). Full backend suite: **1013 tests, 1005 pass, 0 fail, 8 skipped**. UI suites reused (no UI file changes). All notification gates remain false.
+
+## [Corrected locally] STEP 29-F77-A isolated MariaDB notification migration verification
+
+Local only on 16 December 2026 until F77-B commit/push. No production access, production migration, real messages, or notification gate activation.
+
+Isolated MariaDB **10.11.14** on `127.0.0.1:3312` (`D:\gc-test-environments\mariadb-10.11.14-step370`, datadir under that tree; separate from local app DB on 3306). Recreated known production outbox schema (`delivery_status VARCHAR(20)`) in dedicated `gc_notif_f77_itest`, applied `delhivery-notification-outbox-f76-migration.sql` twice (both exit 0). Existing seed row preserved; unique `event_reference` still rejects duplicates; claim/failure columns present; concurrent claims single-owner; expired pre-dispatch claims recoverable; no historical backfill.
+
+**Defect found and fixed locally:** `reconciliation_required` (23 chars) did not fit `delivery_status VARCHAR(20)`. Migration now widens to `VARCHAR(40)` via `information_schema` length check. Claim path quarantines expired rows with `provider_accepted_at` set to `reconciliation_required` instead of reclaim/resend; claim-lost mark after provider accept also quarantines. Greenfield lifecycle CREATE aligned to VARCHAR(40). Durable workers stamp `NOTIFICATION_DISPATCH_IN_FLIGHT` under the claim **before** provider I/O so a crash after provider acceptance but before DB acknowledgement cannot auto-resend (expired in-flight → reconciliation-only). Consent + approved SMS template still mandatory; all notification gates remain false.
+
+Focused tests: `delhivery-notification-outbox-migration-f77.test.js` + `delhivery-notification-integration-f76.test.js` (plus in-flight stamp coverage). Production migration still optional until worker activation; prerequisite: apply F76 SQL (incl. status widen) on production outbox before enabling multi-process worker claims.
+
 ## [Released to branch] STEP 29-F77 finalize gated notification package and push
 
 16 December 2026. Commit/push of F76 notification integration plus F77 verification fixes to `release/delhivery-packaging-admin-b46` only. No production deployment, real customer messages, production migration, or notification activation.
