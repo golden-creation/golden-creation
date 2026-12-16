@@ -45,6 +45,7 @@ import {
 import {
   assertCheckoutShippingPaymentAllowed,
   checkoutEnabled,
+  checkoutShippingIntegrationEnabled,
 } from "../services/delhivery-shipping-policy.js";
 import {
   assertCheckoutPaymentReconciliation,
@@ -81,7 +82,7 @@ function checkoutQuoteOptions() {
 async function assertShippingReadyForPayment(quote, context = {}) {
   const env = context.env || process.env;
   assertCheckoutShippingPaymentAllowed(quote, env);
-  if (checkoutEnabled(env) && quote.deliveryMethod !== "Porter") {
+  if (checkoutShippingIntegrationEnabled(env) && quote.deliveryMethod !== "Porter") {
     let packagingCheck;
     if (context.packagingTrustMode === "staff" && context.trustedPackaging) {
       packagingCheck = assertTrustedPackagingForPayment({

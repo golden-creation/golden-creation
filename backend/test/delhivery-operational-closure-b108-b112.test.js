@@ -405,8 +405,8 @@ test("B112 disabled checkout calc has zero side effects; fake path preserves pol
     merchandise: "1000.00",
     courierCharge: "120.00",
   }, { isolatedFakeCheckout: ISOLATED_FAKE_CHECKOUT });
-  assert.equal(commercial.customerShipping, "21.00");
-  assert.equal(commercial.gcContribution, "99.00");
+  assert.equal(commercial.customerShipping, "0.00");
+  assert.equal(commercial.gcContribution, "120.00");
 
   const porter = executeGuardedCheckoutShippingCalculation({
     deliveryMethod: "Porter",
@@ -427,9 +427,11 @@ test("B112 disabled checkout calc has zero side effects; fake path preserves pol
     expressCost: "150.00",
     mode: "express",
     paymentMode: "prepaid",
+    codHandlingSeparated: true,
   }, { isolatedFakeCheckout: ISOLATED_FAKE_CHECKOUT });
   assert.equal(express.expressAvailable, true);
   assert.equal(express.expressSurcharge, "50.00");
+  assert.equal(express.customerShipping, "149.00"); // ₹99 + ₹50
   assert.equal(express.codCourierExpenseBearer, "golden_creation");
   assert.equal(express.volumetricDivisorSurface, 5000);
 });

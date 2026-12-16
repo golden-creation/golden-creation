@@ -13,7 +13,10 @@ import {
 } from "../../frontend/src/lib/checkoutTotals.js";
 
 const FLAG_OFF = { DELHIVERY_CHECKOUT_ENABLED: "0" };
-const FLAG_ON = { DELHIVERY_CHECKOUT_ENABLED: "1" };
+const FLAG_ON = {
+  DELHIVERY_CHECKOUT_ENABLED: "1",
+  DELHIVERY_CHECKOUT_SHIPPING_VERIFICATION_TEST: "1",
+};
 
 function publicQuoteShape(quote) {
   return {
@@ -121,7 +124,7 @@ test("flag ON + serviceability failure blocks payment", () => {
     deliveryMethod: "Standard",
     shippingFee: 0,
     courierCharge: "150.00",
-    customerShipping: "51.00",
+    customerShipping: "99.00",
     shippingQuoteRequired: false,
     shippingVerified: true,
     shippingServiceable: false,
@@ -137,7 +140,7 @@ test("flag ON + missing or stale quote fingerprint blocks payment", () => {
   const stale = {
     deliveryMethod: "Standard",
     courierCharge: "150.00",
-    customerShipping: "51.00",
+    customerShipping: "99.00",
     shippingQuoteRequired: false,
     shippingVerified: true,
     shippingFingerprintAccepted: false,
@@ -221,7 +224,7 @@ test("Porter and verified commercial quotes remain payable when Delhivery flag i
   const verified = {
     deliveryMethod: "Standard",
     courierCharge: "150.00",
-    customerShipping: "51.00",
+    customerShipping: "99.00",
     shippingQuoteRequired: false,
     shippingVerified: true,
     shippingFingerprintAccepted: true,

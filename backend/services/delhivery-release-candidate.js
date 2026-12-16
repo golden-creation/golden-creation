@@ -43,7 +43,10 @@ import {
 } from "./delhivery-accounts.js";
 import {
   checkoutEnabled,
+  DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED,
   DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED,
+  checkoutShippingIntegrationEnabled,
+  isCheckoutShippingGateClosed,
 } from "./delhivery-shipping-policy.js";
 import { assessProductionCheckoutConfig, prepareProductionCheckoutStartup } from "./checkout-production-startup.js";
 
@@ -52,7 +55,7 @@ function flag(value) {
 }
 
 /** Explicit automation / activation gates for the B108–B112 release candidate. */
-export const DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED = false;
+export { DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED } from "./delhivery-shipping-policy.js";
 export const DELHIVERY_ACCOUNTS_POSTING_ENABLED = ACCOUNTS_POSTING_MODULE_FLAG === true
   ? true
   : false;
@@ -96,6 +99,8 @@ export function describeReleaseCandidateGates(env = {}) {
     checkoutShippingEnabled: checkoutEnabled(env) === true,
     checkoutShippingActivationEnabled: flag(DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED),
     checkoutShippingExecutionEnabled: flag(DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED),
+    checkoutShippingGateClosed: isCheckoutShippingGateClosed(env) === true,
+    checkoutShippingLiveEnabled: checkoutShippingIntegrationEnabled(env) === true,
     automaticBooking: false,
     internalParcelModule: "HOLD",
   });

@@ -374,7 +374,7 @@ test("payment is blocked when parcel measurement fails", () => {
           courierCharge: null,
           customerShipping: null,
         },
-        { DELHIVERY_CHECKOUT_ENABLED: "1" }
+        { DELHIVERY_CHECKOUT_ENABLED: "1", DELHIVERY_CHECKOUT_SHIPPING_VERIFICATION_TEST: "1" }
       ),
     (error) => error.code === "SHIPPING_QUOTE_REQUIRED"
   );

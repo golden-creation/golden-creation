@@ -13,8 +13,9 @@ import {
 } from "./services/delhivery-tracking-scheduler-startup.js";
 import { isTrackingSchedulerEnabled } from "./services/delhivery-lifecycle.js";
 
-// Checkout courier registration stays withheld unless the owner later sets
-// DELHIVERY_CHECKOUT_ACTIVATE together with both courier flags. Default is off.
+// Checkout courier registration stays withheld unless source activation/execution
+// gates are opened and the owner later sets DELHIVERY_CHECKOUT_ACTIVATE with both
+// courier flags. Default is off. Emergency: DELHIVERY_CHECKOUT_SHIPPING_GATE_CLOSED=true.
 const checkoutActivate = ["1", "true", "yes", "on"].includes(String(process.env.DELHIVERY_CHECKOUT_ACTIVATE || "").trim().toLowerCase());
 prepareProductionCheckoutStartup({
   env: process.env,

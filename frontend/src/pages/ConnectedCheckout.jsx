@@ -738,16 +738,30 @@ function ConnectedCheckout() {
                   <span>-{formatCurrency(checkoutDiscount)}</span>
                 </div>
               )}
-              {form.deliveryMethod !== "Porter" && (quote?.shippingQuoteRequired || amounts.courierCharge != null || amounts.gcContribution != null) && (
-                <>
-                <div className="flex justify-between"><span>Courier charge</span><span>{amounts.courierCharge == null ? "Unconfirmed" : formatCurrency(amounts.courierCharge)}</span></div>
-                <div className="flex justify-between"><span>Golden Creation contribution</span><span>{amounts.gcContribution == null ? "Unconfirmed" : formatCurrency(amounts.gcContribution)}</span></div>
-                </>
-              )}
               <div className="flex justify-between">
-                <span>{form.deliveryMethod === "Porter" ? "Porter delivery" : "Standard delivery"}</span>
-                <span>{form.deliveryMethod === "Porter" ? "Paid by you to Porter" : amounts.shippingConfirmed ? formatCurrency(amounts.customerShipping ?? amounts.shippingAmount) : "Unconfirmed"}</span>
+                <span>
+                  {form.deliveryMethod === "Porter"
+                    ? "Porter delivery"
+                    : amounts.shippingConfirmed && Number(amounts.customerShipping ?? amounts.shippingAmount) === 0
+                      ? "Standard delivery (free shipping)"
+                      : "Standard delivery"}
+                </span>
+                <span>
+                  {form.deliveryMethod === "Porter"
+                    ? "Paid by you to Porter"
+                    : amounts.shippingConfirmed
+                      ? formatCurrency(amounts.customerShipping ?? amounts.shippingAmount)
+                      : "Unconfirmed"}
+                </span>
               </div>
+              {form.deliveryMethod !== "Porter"
+                && amounts.shippingConfirmed
+                && Number(amounts.expressSurcharge) > 0 && (
+                <div className="flex justify-between">
+                  <span>Express delivery surcharge</span>
+                  <span>{formatCurrency(amounts.expressSurcharge)}</span>
+                </div>
+              )}
               {shippingPending && (
                 <p className="text-xs text-[#7a4d18]">{shippingPendingMessage}</p>
               )}

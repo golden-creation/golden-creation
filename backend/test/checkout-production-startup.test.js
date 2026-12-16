@@ -118,6 +118,8 @@ function asPaymentQuote(result, merchandise) {
     shippingVerified: true,
     shippingQuoteRequired: false,
     deliveryMethod: "Standard",
+    mode: result.mode || "surface",
+    surfaceCost: result.surfaceCost ?? result.courierCharge,
     discountedSubtotal: merchandise,
     taxAmount: 0,
     totalAmount: total,
@@ -162,8 +164,10 @@ test("flags off and missing startup dependencies do not register a provider", ()
     fetchImpl: async () => { throw new Error("fetch"); },
   });
   assert.equal(incomplete.registered, false);
-  assert.equal(incomplete.reason, "config_incomplete");
+  // Source activation/execution stay OFF for F81 — registration never reaches config checks.
+  assert.equal(incomplete.reason, "source_activation_disabled");
   assert.equal(assessProductionCheckoutConfig(ENV).ok, true);
+  assert.equal(assessProductionCheckoutConfig({ ...ENV, DELHIVERY_PRODUCTION_API_TOKEN: "" }).missing.includes("token"), true);
   const globalFetch = prepareProductionCheckoutStartup({ env: ENV, activate: true, fetchImpl: globalThis.fetch });
   assert.equal(globalFetch.reason, "global_fetch_forbidden");
   const fromRequest = prepareProductionCheckoutStartup({ env: ENV, activate: true, body: { register: true } });
@@ -172,7 +176,7 @@ test("flags off and missing startup dependencies do not register a provider", ()
   assert.equal(setter.reason, "test_setter_forbidden");
   const withheld = prepareProductionCheckoutStartup({ env: ENV, activate: false, fetchImpl: async () => { throw new Error("fetch"); } });
   assert.equal(withheld.registered, false);
-  assert.equal(withheld.reason, "activation_withheld");
+  assert.equal(withheld.reason, "source_activation_disabled");
   assert.equal(getSurfaceCheckoutRegistration(), null);
 });
 
@@ -208,8 +212,8 @@ test("a valid Surface quote keeps independent PIN evidence and the shipping poli
 
   const below = await quoted(999);
   const boundary = await quoted(1000);
-  assert.equal(below.result.customerShipping, "42.74");
-  assert.equal(below.result.gcContribution, "0.00");
+  assert.equal(below.result.customerShipping, "99.00");
+  assert.equal(below.result.gcContribution, "-56.26");
   assert.equal(boundary.result.customerShipping, "0.00");
   assert.equal(boundary.result.gcContribution, "42.74");
 });
@@ -288,14 +292,15 @@ test("the stored snapshot, COD allowlist, and Razorpay paise come from the serve
     amountOnline: quote.totalAmount,
     nowMs: NOW,
   }, ENV);
-  assert.equal(initiated.amountPaise, 104174);
-  assert.equal(initiated.amountPaise, razorpayAmountPaise(1041.74));
+  // ₹999 merchandise + ₹99 approved Standard shipping
+  assert.equal(initiated.amountPaise, 109800);
+  assert.equal(initiated.amountPaise, razorpayAmountPaise(1098));
   assert.equal(
     assertCheckoutPaymentReconciliation(quote, { paymentMethod: "Full Online", amountOnline: quote.totalAmount, nowMs: NOW }, ENV).ok,
     true
   );
 
-  const paid = { payment_status: "Paid", payment_method: "Full Online", total_amount: 1041.74, razorpay_order_id: "order_test", razorpay_payment_id: "pay_test", order_status: "Processing" };
+  const paid = { payment_status: "Paid", payment_method: "Full Online", total_amount: 1098, razorpay_order_id: "order_test", razorpay_payment_id: "pay_test", order_status: "Processing" };
   const plan = planCapturedPayment({
     order: paid,
     providerOrderId: "order_test",
@@ -305,7 +310,7 @@ test("the stored snapshot, COD allowlist, and Razorpay paise come from the serve
   });
   assert.equal(plan.action, "already_paid");
   assert.equal(plan.amount, null);
-  assert.equal(paid.total_amount, 1041.74);
+  assert.equal(paid.total_amount, 1098);
 });
 
 test("bundles, mixed packaging, stale packaging, and booking paths fail closed", async () => {

@@ -22,6 +22,9 @@ test("a confirmed quote can show zero shipping and a stale response is ignored",
   const ready = presentCheckoutAmounts({ subtotal: 800, discountAmount: 80, shippingFee: 0, taxAmount: 144, totalAmount: 864 });
   assert.equal(ready.shippingConfirmed, true);
   assert.equal(ready.shippingAmount, 0);
+  assert.equal(ready.freeStandardShipping, true);
+  assert.equal(ready.courierCharge, undefined);
+  assert.equal(ready.gcContribution, undefined);
   assert.equal(ready.taxAmount, 144);
   assert.equal(ready.totalAmount, 864);
   assert.equal(acceptLatestQuote(1, 2, { totalAmount: 1 }), null);

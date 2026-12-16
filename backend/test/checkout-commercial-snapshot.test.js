@@ -21,6 +21,7 @@ import { revalidateServerPackagingAssignment } from "../services/packaging-eligi
 
 const FLAG_ON = {
   DELHIVERY_CHECKOUT_ENABLED: "1",
+  DELHIVERY_CHECKOUT_SHIPPING_VERIFICATION_TEST: "1",
   DELHIVERY_ENABLED: "0",
   DELHIVERY_ENV: "production",
   DELHIVERY_ORIGIN_PIN: CHECKOUT_ORIGIN_PIN,
@@ -227,28 +228,28 @@ test("missing provider, measurements, PIN, tax, and expiry fail closed", async (
   assert.equal(expired.reason, "expired_quote");
 });
 
-test("contribution boundary charges the customer in full below ₹1,000 and caps Golden Creation at ₹99", async () => {
+test("approved customer shipping is ₹99 below ₹1,000 and free from ₹1,000 regardless of courier", async () => {
   const below = await quoteSurface(999);
   const cappedSmall = await quoteSurface(1000);
-  assert.equal(below.customerShipping, "42.74");
-  assert.equal(below.gcContribution, "0.00");
+  assert.equal(below.customerShipping, "99.00");
+  assert.equal(below.gcContribution, "-56.26");
   assert.equal(cappedSmall.customerShipping, "0.00");
   assert.equal(cappedSmall.gcContribution, "42.74");
 
   const highBelow = applyShippingContribution({ merchandise: "999.00", courierCharge: "150.00" });
   const highAbove = applyShippingContribution({ merchandise: "1000.00", courierCharge: "150.00" });
-  assert.equal(highBelow.customerShipping, "150.00");
-  assert.equal(highBelow.gcContribution, "0.00");
-  assert.equal(highAbove.customerShipping, "51.00");
-  assert.equal(highAbove.gcContribution, "99.00");
+  assert.equal(highBelow.customerShipping, "99.00");
+  assert.equal(highBelow.gcContribution, "51.00");
+  assert.equal(highAbove.customerShipping, "0.00");
+  assert.equal(highAbove.gcContribution, "150.00");
 
   const priced = await quoteSurface(999, highCourierRecord());
-  assert.equal(priced.customerShipping, "150.00");
+  assert.equal(priced.customerShipping, "99.00");
   assert.equal(priced.chargeComponents.gst, "22.88");
   const payment = asPaymentQuote(priced, { merchandise: 999, tax: 10 });
-  assert.equal(payment.totalAmount, 1159);
+  assert.equal(payment.totalAmount, 1108); // 999 + 99 + 10
   assert.equal(
-    assertCheckoutPaymentReconciliation(payment, { paymentMethod: "Full Online", amountOnline: 1159 }, FLAG_ON).ok,
+    assertCheckoutPaymentReconciliation(payment, { paymentMethod: "Full Online", amountOnline: 1108 }, FLAG_ON).ok,
     true
   );
   const doubled = { ...payment, totalAmount: Number((payment.totalAmount + Number(payment.chargeComponents.gst)).toFixed(2)) };
@@ -273,7 +274,7 @@ test("forged customer shipping and a client snapshot cannot pass payment revalid
   const forged = { ...quoted, customerShipping: "1.00", shippingFee: 1, totalAmount: 1501 };
   assert.throws(
     () => assertCheckoutPaymentReconciliation(forged, { paymentMethod: "Full Online", amountOnline: 1501 }, FLAG_ON),
-    (error) => error.code === "CONTRIBUTION_MISMATCH" || error.code === "CONTRIBUTION_POLICY_MISMATCH"
+    (error) => error.code === "CONTRIBUTION_MISMATCH" || error.code === "CUSTOMER_SHIPPING_POLICY_MISMATCH" || error.code === "CONTRIBUTION_POLICY_MISMATCH"
   );
   assert.throws(
     () => assertCheckoutPaymentReconciliation(quoted, { paymentMethod: "Full Online", clientSnapshot: { total: 1 } }, FLAG_ON),

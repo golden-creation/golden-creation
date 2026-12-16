@@ -83,11 +83,11 @@ test("startup passes the guarded fetch and does not call it while activation is 
     fetchImpl: async () => { throw new Error("open fetch"); },
   });
   assert.equal(withheld.registered, false);
-  assert.equal(withheld.reason, "activation_withheld");
+  assert.equal(withheld.reason, "source_activation_disabled");
   assert.equal(flagsOff.reason, "flags_required");
-  assert.equal(incomplete.reason, "config_incomplete");
-  assert.equal(missing.reason, "fetch_required");
-  assert.equal(untrusted.reason, "fetch_untrusted");
+  assert.equal(incomplete.reason, "source_activation_disabled");
+  assert.equal(missing.reason, "source_activation_disabled");
+  assert.equal(untrusted.reason, "source_activation_disabled");
   assert.equal(calls, 0);
   assert.equal(getSurfaceCheckoutRegistration(), null);
   const legacy = checkoutShippingDecision({
@@ -148,8 +148,8 @@ test("Surface charge and PIN serviceability are separate allowed GET requests", 
     parcel: { packagingId: "BOX-S", measurementVersion: 2, packagingWeight: 20, packedDimensions: { length: 20, width: 15, height: 10, unit: "cm" } },
   }, { quoteProvider: prepared.quoteProvider, env: ENV, now: () => NOW });
   assert.equal(quoted.ok, true);
-  assert.equal(quoted.customerShipping, "42.74");
-  assert.equal(quoted.gcContribution, "0.00");
+  assert.equal(quoted.customerShipping, "99.00");
+  assert.equal(quoted.gcContribution, "-56.26");
   assert.equal(calls.some((url) => url.includes(SHIPPING_CHARGE_PATH)), true);
   assert.equal(calls.some((url) => url.includes(PINCODE_PATH)), false);
 

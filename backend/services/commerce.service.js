@@ -15,6 +15,7 @@ import { eligiblePinSet, pinIsEligible } from "./ncr-pins.js";
 import {
   attachCheckoutShippingVerification,
   checkoutEnabled,
+  checkoutShippingIntegrationEnabled,
   SHIPPING_VERIFICATION_MESSAGE,
 } from "./delhivery-shipping-policy.js";
 import {
@@ -596,7 +597,10 @@ export async function buildCheckoutQuote(payload, connection = db, options = {})
   const contactCustomer = payload.customer || payload;
   assertCheckoutCustomerContact(contactCustomer);
   const env = options.env || process.env;
-  const delhiveryCheckoutOn = checkoutEnabled(env);
+  // Live commercial checkout shipping requires activation + execution + env flag + clear kill-switch.
+  // Focused tests may opt in via options.checkoutShippingLive without opening durable source gates.
+  const delhiveryCheckoutOn = options.checkoutShippingLive === true
+    || checkoutShippingIntegrationEnabled(env);
   const items = await normalizeCartItems(payload.items, connection);
   const subtotal = toMoney(items.reduce((sum, item) => sum + item.lineTotal, 0));
   const customer = payload.customer || payload;

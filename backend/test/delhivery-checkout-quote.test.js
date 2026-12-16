@@ -21,6 +21,7 @@ import { checkoutShippingDecision } from "../services/payment-policy.js";
 
 const FLAG_ON = {
   DELHIVERY_CHECKOUT_ENABLED: "1",
+  DELHIVERY_CHECKOUT_SHIPPING_VERIFICATION_TEST: "1",
   DELHIVERY_ENABLED: "0",
   DELHIVERY_ENV: "production",
   DELHIVERY_ORIGIN_PIN: CHECKOUT_ORIGIN_PIN,
@@ -86,7 +87,7 @@ test("Surface and Express use provider total_amount including charge_DPH", async
   assert.equal(surface.mode, "surface");
   assert.equal(surface.originPin, CHECKOUT_ORIGIN_PIN);
 
-  const express = await resolveCheckoutCommercialShipping(
+  const expressBlocked = await resolveCheckoutCommercialShipping(
     {
       mode: "express",
       destinationPin: "476001",
@@ -97,24 +98,40 @@ test("Surface and Express use provider total_amount including charge_DPH", async
     },
     { quoteProvider: surfaceProvider(), env: FLAG_ON, now: () => 1_700_000_000_000 }
   );
+  assert.equal(expressBlocked.ok, false);
+  assert.equal(expressBlocked.reason, "express_requires_verified_surface_quote");
+
+  const express = await resolveCheckoutCommercialShipping(
+    {
+      mode: "express",
+      destinationPin: "476001",
+      merchandiseAfterDiscount: 1500,
+      surfaceCost: "42.74",
+      cartItems: CART,
+      weightItems: PARCEL.items,
+      parcel: PARCEL,
+    },
+    { quoteProvider: surfaceProvider(), env: FLAG_ON, now: () => 1_700_000_000_000 }
+  );
   assert.equal(express.ok, true);
   assert.equal(express.providerTotal, "45.10");
   assert.equal(express.mode, "express");
-  assert.equal(express.customerShipping, "0.00");
+  // Free standard (₹1500) + max(0, 45.10 − 42.74) = 2.36
+  assert.equal(express.customerShipping, "2.36");
 });
 
-test("₹999 and ₹1000 contribution thresholds", async () => {
+test("₹999 and ₹1000 approved customer shipping thresholds", async () => {
   const below = applyShippingContribution({ merchandise: "999.00", courierCharge: "42.74" });
-  assert.equal(below.gcContribution, "0.00");
-  assert.equal(below.customerShipping, "42.74");
+  assert.equal(below.customerShipping, "99.00");
+  assert.equal(below.gcContribution, "-56.26");
 
   const at = applyShippingContribution({ merchandise: "1000.00", courierCharge: "42.74" });
   assert.equal(at.gcContribution, "42.74");
   assert.equal(at.customerShipping, "0.00");
 
   const highCourier = applyShippingContribution({ merchandise: "1000.00", courierCharge: "150.00" });
-  assert.equal(highCourier.gcContribution, "99.00");
-  assert.equal(highCourier.customerShipping, "51.00");
+  assert.equal(highCourier.gcContribution, "150.00");
+  assert.equal(highCourier.customerShipping, "0.00");
 
   const quotedBelow = await resolveCheckoutCommercialShipping(
     {
@@ -127,8 +144,8 @@ test("₹999 and ₹1000 contribution thresholds", async () => {
     },
     { quoteProvider: surfaceProvider(), env: FLAG_ON, now: () => 1_700_000_000_000 }
   );
-  assert.equal(quotedBelow.customerShipping, "42.74");
-  assert.equal(quotedBelow.shippingFee, 42.74);
+  assert.equal(quotedBelow.customerShipping, "99.00");
+  assert.equal(quotedBelow.shippingFee, 99);
 });
 
 test("failed or unserviceable PIN blocks verification", async () => {
@@ -305,8 +322,8 @@ test("payment amount stays consistent with customer shipping after contribution"
   const merchandise = 999;
   const tax = 0;
   const total = Number((merchandise + Number(quoted.customerShipping) + tax).toFixed(2));
-  assert.equal(quoted.customerShipping, "42.74");
-  assert.equal(total, 1041.74);
+  assert.equal(quoted.customerShipping, "99.00");
+  assert.equal(total, 1098);
   assert.equal(Number(quoted.courierCharge) - Number(quoted.gcContribution), Number(quoted.customerShipping));
 });
 

@@ -8,6 +8,11 @@ import { CHECKOUT_DELHIVERY_FETCH } from "./checkout-delhivery-fetch.js";
 import { createGuardedPinServiceabilityProvider } from "./checkout-pin-serviceability.js";
 import { registeredPickupFacilityMatches } from "./delhivery-serviceability.js";
 import { registerSurfaceCheckoutProvider } from "./delhivery-surface-checkout-provider.js";
+import {
+  DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED,
+  DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED,
+  isCheckoutShippingGateClosed,
+} from "./delhivery-shipping-policy.js";
 
 function clean(value) {
   return String(value ?? "").trim();
@@ -58,6 +63,15 @@ export function prepareProductionCheckoutStartup(deps = {}) {
   const env = deps.env || {};
   if (!flagOn(env.DELHIVERY_ENABLED) || !flagOn(env.DELHIVERY_CHECKOUT_ENABLED)) {
     return withheld("flags_required");
+  }
+  if (isCheckoutShippingGateClosed(env)) {
+    return withheld("checkout_shipping_gate_closed");
+  }
+  if (DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED !== true) {
+    return withheld("source_activation_disabled");
+  }
+  if (DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED !== true) {
+    return withheld("source_execution_disabled");
   }
   const config = assessProductionCheckoutConfig(env);
   if (!config.ok) return withheld("config_incomplete", { missing: config.missing });

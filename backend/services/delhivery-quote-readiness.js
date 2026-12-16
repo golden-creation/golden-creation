@@ -279,7 +279,10 @@ export function reconcileDelhiveryQuotes({
     withinTolerance,
     gcContribution: contribution.gcContribution,
     customerShipping: contribution.customerShipping,
-    contributionCap: "99.00",
+    // Customer billing uses approved ₹99 / free bands; residual is expense identity only.
+    contributionCap: null,
+    approvedStandardCustomerShipping: "99.00",
+    freeStandardFrom: "1000.00",
     rtoDtoExcludedFromCheckout: true,
     message: withinTolerance === false
       ? "Provider and contract totals differ beyond tolerance; investigate before enabling checkout."

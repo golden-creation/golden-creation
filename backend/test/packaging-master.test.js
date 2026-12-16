@@ -203,7 +203,7 @@ test("multiple products with verified packaging and no invented measurements", (
         shippingVerified: false,
         shippingStatus: PENDING_MEASUREMENT,
       },
-      { DELHIVERY_CHECKOUT_ENABLED: "1" }
+      { DELHIVERY_CHECKOUT_ENABLED: "1", DELHIVERY_CHECKOUT_SHIPPING_VERIFICATION_TEST: "1" }
     )
   );
 });

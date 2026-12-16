@@ -1,5 +1,19 @@
 # Changelog
 
+## [Released to branch] STEP 29-F81-B checkout shipping integration and pricing alignment
+
+17 December 2026. Commit/push of F81 + F81-A to `release/delhivery-packaging-admin-b46` only. No production SQL, deployment, provider calls, checkout activation, or financial posting.
+
+F81 gate hardening plus F81-A authoritative customer shipping: Standard ₹99 below ₹1000 / ₹0 from ₹1000; Express = Standard + max(0, verified Express − Surface); Porter ₹0; COD handling borne by GC; signed `gcContribution` is accounting residual only (not billing authority or auto-posting). Checkout activation/execution remain OFF with emergency kill-switch. No migration. Validation reused: backend **1055 / 1046 pass / 0 fail / 9 skipped**; focused pricing **69/69**; frontend checkout **3/3**; admin UI **82/82**; frontend/admin builds OK. Dist/reports/outputs excluded.
+
+## [Corrected locally] STEP 29-F81-A checkout pricing alignment release candidate
+
+Local only until F81-B commit/push. Aligns commercial customer shipping to the approved Golden Creation formula; removes ₹99 contribution-cap billing from customer payable.
+
+## [Corrected locally] STEP 29-F81 final checkout shipping integration release candidate
+
+Local only until F81-B commit/push. Gate hardening, kill-switch, legacy preservation while gates closed, customer UI hides internal courier costs.
+
 ## [Released to branch] STEP 29-F80-A consolidated cancellation/NDR/RTO/returns release candidate
 
 16 December 2026. Commit/push of F80 + F80-A tracking hardenings to `release/delhivery-packaging-admin-b46` only. No production SQL, deployment, provider calls, refunds, inventory writes, or gate activation.

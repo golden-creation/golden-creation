@@ -441,10 +441,19 @@ export async function resolveCheckoutCommercialShipping(input = {}, deps = {}) {
   }
 
   const courierCharge = commercial.amounts.total;
+  // Express customer pricing requires a verified Surface quote as well. Website checkout is Surface-only.
+  if (mode === "express" && (input.surfaceCost == null || input.surfaceCost === "")) {
+    return failed("pending_verification", "express_requires_verified_surface_quote", {
+      shippingServiceable: true,
+    });
+  }
   const contribution = applyShippingContribution({
     merchandise,
     courierCharge,
     couponShippingOff: Boolean(input.couponFreeShipping),
+    mode,
+    surfaceCost: mode === "express" ? input.surfaceCost : courierCharge,
+    expressCost: mode === "express" ? courierCharge : input.expressCost,
   });
 
   const expiresAt = new Date(nowMs + (deps.ttlMs || CHECKOUT_QUOTE_TTL_MS)).toISOString();
@@ -497,8 +506,12 @@ export async function resolveCheckoutCommercialShipping(input = {}, deps = {}) {
     courierCharge: contribution.courierCharge,
     gcContribution: contribution.gcContribution,
     customerShipping: contribution.customerShipping,
+    standardCharge: contribution.standardCharge ?? null,
+    expressSurcharge: contribution.expressSurcharge ?? null,
     shippingFee: Number(contribution.customerShipping),
     providerTotal: courierCharge,
+    surfaceCost: mode === "express" ? input.surfaceCost : courierCharge,
+    expressCost: mode === "express" ? courierCharge : null,
     booksShipment: false,
     shippingQuoteExpiresAt: expiresAt,
     shippingFingerprint: fingerprint,
@@ -979,7 +992,9 @@ export function assertCheckoutPaymentReconciliation(quote = {}, payment = {}, en
   const merchandise = amountPaise(quote.discountedSubtotal);
   const tax = amountPaise(quote.taxAmount || 0);
   const total = amountPaise(quote.totalAmount);
-  if ([customer, fee, courier, contribution, merchandise, tax, total].some((value) => value == null || value < 0)) {
+  // gcContribution may be negative when approved customer charge exceeds courier cost.
+  if ([customer, fee, courier, merchandise, tax, total].some((value) => value == null || value < 0)
+    || contribution == null) {
     throw reconciliationError("AMOUNT_INCOMPLETE");
   }
   if (customer !== fee) throw reconciliationError("CUSTOMER_SHIPPING_MISMATCH");
@@ -995,13 +1010,21 @@ export function assertCheckoutPaymentReconciliation(quote = {}, payment = {}, en
     }
   }
   if (merchandise + fee + tax !== total) throw reconciliationError("GRAND_TOTAL_MISMATCH");
+  // GC-borne residual must equal courier − customer (expense identity, not a billing cap).
   if (customer + contribution !== courier) throw reconciliationError("CONTRIBUTION_MISMATCH");
+  const quoteMode = String(quote.shippingMode || quote.mode || "surface").toLowerCase() === "express"
+    ? "express"
+    : "surface";
   const expected = applyShippingContribution({
     merchandise: (merchandise / 100).toFixed(2),
     courierCharge: (courier / 100).toFixed(2),
+    mode: quoteMode,
+    surfaceCost: quote.surfaceCost != null ? String(quote.surfaceCost) : (quoteMode === "surface" ? (courier / 100).toFixed(2) : undefined),
+    expressCost: quote.expressCost != null ? String(quote.expressCost) : (quoteMode === "express" ? (courier / 100).toFixed(2) : undefined),
+    couponShippingOff: Boolean(quote.couponFreeShipping),
   });
   if (amountPaise(expected.customerShipping) !== customer || amountPaise(expected.gcContribution) !== contribution) {
-    throw reconciliationError("CONTRIBUTION_POLICY_MISMATCH");
+    throw reconciliationError("CUSTOMER_SHIPPING_POLICY_MISMATCH");
   }
   if (method === "Full COD" || method === "COD" || method === "Cash on Delivery") {
     if (quote.paymentOptions?.fullCod?.enabled !== true) throw reconciliationError("COD_ALLOWLIST_REQUIRED");

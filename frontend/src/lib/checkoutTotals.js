@@ -42,9 +42,14 @@ export function presentCheckoutAmounts(quote, { loading = false, error = "" } = 
     shippingConfirmed: !pending && Number.isFinite(shippingAmount),
     shippingVerificationPending: pending,
     shippingVerificationMessage: verificationMessage,
-    courierCharge: quote.courierCharge ?? null,
-    gcContribution: quote.gcContribution ?? null,
+    // Internal courier / contribution amounts stay off the customer summary.
     customerShipping: quote.customerShipping ?? null,
+    expressSurcharge: quote.expressSurcharge ?? null,
+    freeStandardShipping:
+      !pending
+      && Number.isFinite(Number(quote.shippingFee))
+      && Number(quote.shippingFee) === 0
+      && String(quote.deliveryMethod || "Standard") !== "Porter",
     shippingLabel: pending
       ? verificationMessage
       : Number.isFinite(shippingAmount)

@@ -287,7 +287,9 @@ test("B112 checkout shipping readiness stays deactivated and preserves policy", 
     activate: false,
   });
   assert.equal(startup.registered, false);
-  assert.equal(startup.reason, "activation_withheld");
+  assert.equal(startup.reason, "source_activation_disabled");
+  assert.equal(readiness.checkoutShippingLiveEnabled, false);
+  assert.equal(readiness.checkoutShippingExecutionEnabled, false);
 });
 
 test("B107–B112 release candidate: all-eligible manual booking open; other execution gates stay closed", () => {

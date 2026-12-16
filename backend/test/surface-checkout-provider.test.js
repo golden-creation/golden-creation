@@ -194,8 +194,8 @@ test("GST mismatch, forged fee, contribution boundary, and booking paths", async
 
   const below = await quoteWith(providerFor([]), 999);
   const above = await quoteWith(providerFor([]), 1000);
-  assert.equal(below.customerShipping, "42.74");
-  assert.equal(below.gcContribution, "0.00");
+  assert.equal(below.customerShipping, "99.00");
+  assert.equal(below.gcContribution, "-56.26");
   assert.equal(above.customerShipping, "0.00");
   assert.equal(above.gcContribution, "42.74");
 
