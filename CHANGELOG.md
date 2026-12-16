@@ -1,5 +1,23 @@
 # Changelog
 
+## [Corrected locally] STEP 29-F37 finalize recovery executor and commit package
+
+Local only on 16 December 2026 until commit/push of this packaging step. No production database connection, SQL execution, recovery execution, provider API call, deployment, or booking was performed in Cursor.
+
+F37 finalizes the restricted recovery CLI: static/injected dry-run stays read-only; separately authorized execute wires `createProductionBookingRunTransaction`, requires owner token, provider-absence verification, exact target confirmation, and closed booking gates; schema/terminal-status/rebooking-clearance checks are explicit; no HTTP route and no startup/deploy auto-recovery or auto-booking. Focused F36+F37 fake-only tests: 15 pass. F33 production booking dependency wiring and closed gates remain included in the same commit package.
+
+## [Corrected locally] STEP 29-F36 guarded pre-dispatch orphan recovery
+
+Local only on 16 December 2026. Not committed, pushed, or deployed. No production SQL, provider API, or booking retry was executed.
+
+Implemented a restricted one-time recovery service for the confirmed Order 108 pre-dispatch orphan (shipment 3 / attempt 1 / ref 108-1) left by `RESERVATION_REPOSITORY_REQUIRED` before dispatch grant. Recovery requires owner Symbol authorization, verified provider absence, closed booking gates, exact identity checks, and a trusted `runTransaction` with row locks. It audits the original booking reference, closes the `in_flight` attempt to `failed`, renames the reference to `108-1-abandoned-3`, sets shipment status to `failed` (releasing `active_parcel_key`), preserves packing shipment 2, and rejects AWB/provider-reference/dispatch-grant/ambiguous/repeat cases with atomic rollback. Operational command `backend/scripts/run-pre-dispatch-orphan-recovery-f36.mjs` is unrouted and hard-blocks real DB execution in this step. Fake-only tests: 10 pass. F33 wiring and closed gates preserved. Payment, inventory, accounts, checkout untouched.
+
+## [Corrected locally] STEP 29-F33 production booking dependency audit
+
+Local only on 16 December 2026. Not committed, pushed, or deployed. No production DB, provider API, or AWB request was made.
+
+Production `postBookShipment` left `runTransaction` undefined after the quote-transport fix, so controlled live booking failed at dispatch claim with `RESERVATION_REPOSITORY_REQUIRED` after reservation. The production dependency composition is now centralized in `buildProductionPostBookShipmentDeps` / `createProductionBookingRunTransaction`: trusted MySQL transaction runner for reserve/claim/finish, server-owned provider transport for fresh quotes and dispatch, fail-closed before reserve when the repository is missing, and reserve clock binding via `nowMs`. `DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED` restored to `false` with companions; `AUTHORIZED=108`, `ALL_ELIGIBLE=false`, `BLOCKED=["106"]` preserved. Fake-only F33 integration exercises the real production deps builder through synthetic AWB persistence, duplicate rejection, provider rejection, and ambiguous response. Files: `backend/controllers/delhivery-admin.controller.js`, `backend/services/delhivery-admin-booking-flow.js`, `backend/services/delhivery-booking-save.js`, `backend/services/delhivery-live-booking-adapter.js`, companion tests, `backend/test/delhivery-production-booking-deps-f33.test.js`. Checkout shipping, payment, inventory, and accounts were not changed.
+
 ## [Corrected locally] Legacy checkout and CI sequence guard
 
 Local only on 08 December 2026. Not committed, pushed, or deployed. No production request was sent.

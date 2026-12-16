@@ -1393,59 +1393,99 @@ export async function postInternalManifest(req, res) {
   }
 }
 
-export async function postBookShipment(req, res) {
-  try {
-    // Production mock booking stays blocked. A future live source gate still cannot
-    // authorize every order; the controlled single-order path enforces that.
-    void DELHIVERY_STAGING_BOOKING_ENABLED;
-    const productionRuntime = String(process.env.NODE_ENV || "").toLowerCase() === "production"
-      || String(process.env.DELHIVERY_ENV || "").toLowerCase() === "production";
-    const mockRequested = req.body?.mock != null && typeof req.body.mock === "object";
-    if (productionRuntime && (mockRequested || DELHIVERY_LIVE_BOOKING_ENABLED !== true)) {
-      return res.status(403).json({ message: "Mock booking is disabled in production.", providerRequest: false });
+/**
+ * Trusted MySQL transaction runner for production booking reserve/claim/finish.
+ * Claim and guarded AWB persistence require this repository; they cannot fall back
+ * to an unbound pool helper without RESERVATION_REPOSITORY_REQUIRED.
+ */
+export function createProductionBookingRunTransaction(getConnection = (cb) => db.getConnection(cb)) {
+  return (work) => runMysqlStyleTransaction(
+    getConnection,
+    async (connection) => {
+      const query = (sql, params = []) => new Promise((resolve, reject) => {
+        connection.query(sql, params, (error, rows) => (error ? reject(error) : resolve(rows)));
+      });
+      return work(query);
     }
-    const bookingDeps = {
-      loadOrder: async (orderNumber) => {
-        const orders = await defaultQuery(
-          `SELECT id, order_number, customer_name, customer_phone, customer_email, street_address, city, state, zip_code,
-                  payment_method, payment_status, amount_paid, cod_due, order_status, delivery_method, subtotal, total_amount, shipping_fee
-             FROM orders WHERE order_number = ? LIMIT 1`,
-          [String(orderNumber || "")]
-        );
-        const order = orders[0];
-        if (!order) return null;
-        const items = await defaultQuery(
-          "SELECT product_name, quantity FROM order_items WHERE order_id = ?",
-          [order.id]
-        );
-        return { ...order, items: Array.isArray(items) ? items : [] };
-      },
-      loadPacking: async (orderId) => {
-        const packing = await defaultQuery(
-          "SELECT packed_weight_grams, length_cm, width_cm, height_cm FROM delhivery_shipments WHERE order_id = ? AND booking_status = 'packing_saved' LIMIT 1",
-          [orderId]
-        );
-        return packing[0] || null;
-      },
-      loadBookings: async (orderId) => defaultQuery(
-        "SELECT parcel_reference, booking_status, awb_number FROM delhivery_shipments WHERE order_id = ? AND booking_status <> 'packing_saved'",
+  );
+}
+
+/**
+ * Production postBookShipment dependency composition.
+ * Tests must exercise this builder (with fake query/connection/transport) rather than
+ * a separately constructed booking flow.
+ */
+export function buildProductionPostBookShipmentDeps({
+  env = process.env,
+  query = defaultQuery,
+  getConnection = (cb) => db.getConnection(cb),
+  readConfig = readDelhiveryConfig,
+  providerTransport,
+  resolveServerServiceability,
+  controlledProductionBooking = DELHIVERY_LIVE_BOOKING_ENABLED === true,
+  singleOrderBookingEnabled = DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED,
+  allEligibleOrdersBookingEnabled = DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED === true,
+  authorizedBookingOrderNumber = DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER,
+  stagingBookingRequest = DELHIVERY_STAGING_BOOKING_ENABLED === true,
+  liveBookingEnabled = DELHIVERY_LIVE_BOOKING_ENABLED,
+  isolatedFakeBooking,
+  now,
+} = {}) {
+  const runTransaction = createProductionBookingRunTransaction(getConnection);
+  let resolvedTransport = providerTransport;
+  if (resolvedTransport === undefined) {
+    // Fresh pre-reservation quote requires the same server-owned production transport
+    // used for live serviceability and dispatch. Missing this yields QUOTE_TRANSPORT_REQUIRED.
+    try {
+      resolvedTransport = createServerOwnedProductionFetch(env);
+    } catch {
+      resolvedTransport = undefined;
+    }
+  }
+
+  const deps = {
+    loadOrder: async (orderNumber) => {
+      const orders = await query(
+        `SELECT id, order_number, customer_name, customer_phone, customer_email, street_address, city, state, zip_code,
+                payment_method, payment_status, amount_paid, cod_due, order_status, delivery_method, subtotal, total_amount, shipping_fee
+           FROM orders WHERE order_number = ? LIMIT 1`,
+        [String(orderNumber || "")]
+      );
+      const order = orders[0];
+      if (!order) return null;
+      const items = await query(
+        "SELECT product_name, quantity FROM order_items WHERE order_id = ?",
+        [order.id]
+      );
+      return { ...order, items: Array.isArray(items) ? items : [] };
+    },
+    loadPacking: async (orderId) => {
+      const packing = await query(
+        "SELECT packed_weight_grams, length_cm, width_cm, height_cm FROM delhivery_shipments WHERE order_id = ? AND booking_status = 'packing_saved' LIMIT 1",
         [orderId]
-      ),
-      loadAttempts: async (orderId) => defaultQuery(
-        "SELECT a.attempt_status FROM delhivery_booking_attempts a JOIN delhivery_shipments s ON s.id = a.shipment_id WHERE s.order_id = ? AND a.attempt_status IN ('reconciliation_required','in_flight')",
-        [orderId]
-      ),
-      loadEligiblePins: async () => {
-        const settings = await defaultQuery("SELECT eligible_pins FROM payment_settings WHERE id = 1");
-        return settings[0]?.eligible_pins;
-      },
-      readConfig: () => readDelhiveryConfig(),
-      resolveServerServiceability: async ({ bookingMode, order, originPin, destinationPin, nowMs }) => {
+      );
+      return packing[0] || null;
+    },
+    loadBookings: async (orderId) => query(
+      "SELECT parcel_reference, booking_status, awb_number FROM delhivery_shipments WHERE order_id = ? AND booking_status <> 'packing_saved'",
+      [orderId]
+    ),
+    loadAttempts: async (orderId) => query(
+      "SELECT a.attempt_status FROM delhivery_booking_attempts a JOIN delhivery_shipments s ON s.id = a.shipment_id WHERE s.order_id = ? AND a.attempt_status IN ('reconciliation_required','in_flight')",
+      [orderId]
+    ),
+    loadEligiblePins: async () => {
+      const settings = await query("SELECT eligible_pins FROM payment_settings WHERE id = 1");
+      return settings[0]?.eligible_pins;
+    },
+    readConfig,
+    resolveServerServiceability: typeof resolveServerServiceability === "function"
+      ? resolveServerServiceability
+      : async ({ bookingMode, order, originPin, destinationPin, nowMs }) => {
         if (bookingMode === "mock") {
           return buildServerMockServiceabilityEvidence({ nowMs, destinationPin, originPin });
         }
-        // Live gate remains FALSE. Do not resolve credentials or invoke provider transport.
-        if (DELHIVERY_LIVE_BOOKING_ENABLED !== true) {
+        if (liveBookingEnabled !== true) {
           return resolveLiveServerServiceability({
             bookingMode,
             order,
@@ -1457,7 +1497,7 @@ export async function postBookShipment(req, res) {
         }
         let fetchImpl;
         try {
-          fetchImpl = createServerOwnedProductionFetch(process.env);
+          fetchImpl = createServerOwnedProductionFetch(env);
         } catch (error) {
           return {
             serverOwned: true,
@@ -1473,51 +1513,66 @@ export async function postBookShipment(req, res) {
           order,
           originPin,
           destinationPin,
-          pickupLocation: readDelhiveryConfig().pickupLocation,
+          pickupLocation: readConfig().pickupLocation,
           nowMs,
-          env: process.env,
+          env,
           fetchImpl,
           fresh: true,
           allowInjectedServiceability: false,
         });
       },
-      reserve: (args) => reserveShipmentBooking(args),
-      finishWithGuards: async (args) => {
-        if (typeof args?.runTransaction === "function") {
-          return finalizeShipmentBookingWithGuards(args);
-        }
-        return finishShipmentBooking(args.shipmentId, args.classified, args.adminId, {
-          expectedOwnerId: args.expectedOwnerId,
-          expectedOrderId: args.expectedOrderId,
-          expectedOrderNumber: args.expectedOrderNumber,
-          expectedBookingReference: args.expectedBookingReference,
-          expectedAttemptId: args.expectedAttemptId,
-          mockBooking: args.mockBooking === true,
-          dispatchOccurred: args.dispatchOccurred === true,
+    reserve: (args) => reserveShipmentBooking({
+      ...args,
+      runTransaction: args.runTransaction || runTransaction,
+    }),
+    finishWithGuards: async (args) => {
+      if (typeof (args?.runTransaction || runTransaction) === "function") {
+        return finalizeShipmentBookingWithGuards({
+          ...args,
+          runTransaction: args.runTransaction || runTransaction,
         });
-      },
-      attemptLiveBooking: attemptDelhiveryBooking,
-      controlledProductionBooking: DELHIVERY_LIVE_BOOKING_ENABLED === true,
-      singleOrderBookingEnabled: DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED,
-      allEligibleOrdersBookingEnabled: DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED === true,
-      authorizedBookingOrderNumber: DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER,
-      providerEnv: process.env,
-      // Fresh pre-reservation quote requires the same server-owned production transport
-      // used for live serviceability and dispatch. Missing this yields QUOTE_TRANSPORT_REQUIRED.
-      providerTransport: (() => {
-        try {
-          return createServerOwnedProductionFetch(process.env);
-        } catch {
-          return undefined;
-        }
-      })(),
-      stagingBookingRequest: DELHIVERY_STAGING_BOOKING_ENABLED === true,
-      allowInjectedStagingDispatch: false,
-      dispatchStagingBooking: dispatchPreparedStagingBooking,
-      stagingDatabaseIdentity: null,
-      stagingConnectionId: null,
-      runTransaction: undefined,
-    };
+      }
+      return finishShipmentBooking(args.shipmentId, args.classified, args.adminId, {
+        expectedOwnerId: args.expectedOwnerId,
+        expectedOrderId: args.expectedOrderId,
+        expectedOrderNumber: args.expectedOrderNumber,
+        expectedBookingReference: args.expectedBookingReference,
+        expectedAttemptId: args.expectedAttemptId,
+        mockBooking: args.mockBooking === true,
+        dispatchOccurred: args.dispatchOccurred === true,
+      });
+    },
+    attemptLiveBooking: attemptDelhiveryBooking,
+    controlledProductionBooking,
+    singleOrderBookingEnabled,
+    allEligibleOrdersBookingEnabled,
+    authorizedBookingOrderNumber,
+    providerEnv: env,
+    providerTransport: resolvedTransport,
+    stagingBookingRequest,
+    allowInjectedStagingDispatch: false,
+    dispatchStagingBooking: dispatchPreparedStagingBooking,
+    stagingDatabaseIdentity: null,
+    stagingConnectionId: null,
+    runTransaction,
+  };
+  if (isolatedFakeBooking !== undefined) deps.isolatedFakeBooking = isolatedFakeBooking;
+  if (typeof now === "function") deps.now = now;
+  return deps;
+}
+
+export async function postBookShipment(req, res) {
+  try {
+    // Production mock booking stays blocked. A future live source gate still cannot
+    // authorize every order; the controlled single-order path enforces that.
+    void DELHIVERY_STAGING_BOOKING_ENABLED;
+    const productionRuntime = String(process.env.NODE_ENV || "").toLowerCase() === "production"
+      || String(process.env.DELHIVERY_ENV || "").toLowerCase() === "production";
+    const mockRequested = req.body?.mock != null && typeof req.body.mock === "object";
+    if (productionRuntime && (mockRequested || DELHIVERY_LIVE_BOOKING_ENABLED !== true)) {
+      return res.status(403).json({ message: "Mock booking is disabled in production.", providerRequest: false });
+    }
+    const bookingDeps = buildProductionPostBookShipmentDeps();
     let stagingConnection = null;
     try {
       if (bookingDeps.stagingBookingRequest === true) {

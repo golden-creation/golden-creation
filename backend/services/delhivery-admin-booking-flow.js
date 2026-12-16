@@ -2323,6 +2323,24 @@ export async function runAdminDelhiveryBooking(request = {}, deps = {}) {
     };
   }
 
+  // Controlled live claim/finish cannot proceed without the trusted reservation repository.
+  // Fail before reserve so a booking_pending row is not left without a claimable runner.
+  if (controlledLive && typeof deps.runTransaction !== "function") {
+    return {
+      httpStatus: 503,
+      body: {
+        message: "The trusted reservation repository is required.",
+        code: "RESERVATION_REPOSITORY_REQUIRED",
+        providerRequest: false,
+        changesOrder: false,
+        category: "BLOCKED",
+        mock: false,
+        reservationCreated: false,
+      },
+      counters,
+    };
+  }
+
   if (typeof deps.reserve !== "function") {
     return {
       httpStatus: 500,
@@ -2347,6 +2365,7 @@ export async function runAdminDelhiveryBooking(request = {}, deps = {}) {
       pickupLocation: config.pickupLocation,
       originPin: config.originPin,
       adminId: request.admin.id,
+      nowMs,
     });
   } catch (reserveError) {
     if (isIndeterminatePersistenceError(reserveError)) {

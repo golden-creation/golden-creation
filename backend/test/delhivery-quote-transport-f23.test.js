@@ -132,6 +132,8 @@ function baseDeps(overrides = {}) {
     authorizedBookingOrderNumber: "108",
     isolatedFakeBooking: ISOLATED_FAKE_BOOKING,
     providerEnv: productionEnv(),
+    // Controlled live fails closed before reserve without a trusted reservation repository.
+    runTransaction: async (work) => work(async () => []),
     readConfig: () => ({ pickupLocation: PICKUP, originPin: "122001" }),
     loadOrder: async () => order108(),
     loadPacking: async () => packing108(),
@@ -144,11 +146,12 @@ function baseDeps(overrides = {}) {
 }
 
 test("F23 production postBookShipment wires providerTransport for fresh quotes", () => {
-  assert.match(bookingHandler, /providerTransport:\s*\(\(\)\s*=>\s*\{/);
-  assert.match(bookingHandler, /createServerOwnedProductionFetch\(process\.env\)/);
-  assert.match(bookingHandler, /Fresh pre-reservation quote requires the same server-owned production transport/);
+  assert.match(controllerSource, /export function buildProductionPostBookShipmentDeps/);
+  assert.match(controllerSource, /createServerOwnedProductionFetch\(env\)/);
+  assert.match(controllerSource, /Fresh pre-reservation quote requires the same server-owned production transport/);
+  assert.match(bookingHandler, /buildProductionPostBookShipmentDeps\(/);
   assert.equal(DELHIVERY_LIVE_BOOKING_ENABLED, true);
-  assert.equal(DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED, true);
+  assert.equal(DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED, false);
   assert.equal(DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER, "108");
   assert.deepEqual([...DELHIVERY_BLOCKED_PRODUCTION_BOOKING_ORDER_NUMBERS], ["106"]);
 });

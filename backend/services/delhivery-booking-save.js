@@ -47,10 +47,11 @@ export function classifyMockBooking(mock) {
   return classified;
 }
 
-export async function reserveShipmentBooking({ order, packing, bookings, attempts, pickupLocation, originPin, adminId, runTransaction }) {
+export async function reserveShipmentBooking({ order, packing, bookings, attempts, pickupLocation, originPin, adminId, runTransaction, nowMs } = {}) {
   if (adminId == null || !Number.isFinite(Number(adminId)) || Number(adminId) <= 0) {
     return { status: 403, code: "OWNER_REQUIRED", message: "Reservation owner identity is required.", pickupVerified: false };
   }
+  const eligibilityClock = Number.isFinite(Number(nowMs)) ? Number(nowMs) : undefined;
   const decision = shipmentEligibility({
     order,
     parcel: {
@@ -67,6 +68,7 @@ export async function reserveShipmentBooking({ order, packing, bookings, attempt
     serviceability: order.serviceability,
     bookings,
     attempts,
+    nowMs: eligibilityClock,
   });
   if (!decision.eligible) return { status: 422, code: decision.blocks[0]?.code, message: decision.blocks[0]?.message, pickupVerified: false };
   const reference = `${order.order_number}-1`.slice(0, 80);
@@ -126,6 +128,7 @@ export async function reserveShipmentBooking({ order, packing, bookings, attempt
         serviceability: order.serviceability,
         bookings: lockedBookings.map((row) => ({ parcel_reference: row.parcel_reference, booking_status: row.booking_status })),
         attempts: Array.isArray(lockedAttempts) ? lockedAttempts : [],
+        nowMs: eligibilityClock,
       });
       if (!lockedDecision.eligible) {
         const error = new Error(lockedDecision.blocks[0]?.message || "Shipment is not eligible");
