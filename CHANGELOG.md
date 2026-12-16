@@ -1,5 +1,11 @@
 # Changelog
 
+## [Corrected locally] STEP 29-F64-C enable Submit Pickup UI for controlled activation
+
+Local only on 16 December 2026. Not committed, pushed, or deployed. No provider call, production DB write, or pickup submission from Cursor.
+
+Root cause: `DelhiveryManagement.jsx` hard-coded `Submit pickup` as `disabled` with a stale title (“pending separate owner approval”), ignoring `status.pickupExecutionEnabled`. Minimal fix: `evaluateSubmitPickupUi` + `submitDelhiveryPickup` wire the button to effective gate, facility match, date/time (HH:MM→HH:MM:SS), manifest, and one booked real AWB; visible disabled reason in UI; server still enforces authorized scope and duplicate protection.
+
 ## [Corrected locally] STEP 29-F63-B align pickup status with controlled activation
 
 Local only on 16 December 2026 until commit/push. No production deployment, provider call, database change, booking, or pickup submission.

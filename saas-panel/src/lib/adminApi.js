@@ -1270,6 +1270,10 @@ export async function previewDelhiveryPickup(payload) {
   return apiRequest("/admin/delhivery/pickups/preview", { method: "POST", body: JSON.stringify(payload) });
 }
 
+export async function submitDelhiveryPickup(payload) {
+  return apiRequest("/admin/delhivery/pickups", { method: "POST", body: JSON.stringify(payload) });
+}
+
 export async function previewDelhiveryPolicy(payload) {
   return apiRequest("/admin/delhivery/policy/preview", { method: "POST", body: JSON.stringify(payload) });
 }

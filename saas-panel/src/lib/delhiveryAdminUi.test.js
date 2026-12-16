@@ -11,11 +11,13 @@ import {
   describeTrackingCapabilities,
   emptyPackingForm,
   evaluateBookShipmentUi,
+  evaluateSubmitPickupUi,
   executeGuardedPackingLoad,
   formatCapabilityStatus,
   isBookShipmentUiDisabled,
   isPackingSaveBlocked,
   mapPackingResponseToForm,
+  normalizePickupTime,
   packingFormsEqual,
   resolveReadOnlyOrderIdentity,
 } from "./delhiveryAdminUi.js";
@@ -113,6 +115,46 @@ test("manual tracking enabled while scheduler disabled", () => {
   assert.equal(caps.pickupExecution, "Disabled");
   assert.equal(caps.cancellationExecution, "Disabled");
   assert.equal(caps.labelExecution, "Enabled");
+});
+
+test("submit pickup UI stays disabled when execution gate is off and enables for valid scoped selection", () => {
+  assert.equal(normalizePickupTime("12:00"), "12:00:00");
+  assert.equal(normalizePickupTime("12:00:00"), "12:00:00");
+  assert.equal(normalizePickupTime("25:00"), "");
+
+  const gated = evaluateSubmitPickupUi({
+    pickupExecutionEnabled: false,
+    pickupFacilityMatched: true,
+    pickupDate: "2026-12-17",
+    pickupTime: "12:00",
+    manifestReference: "GC-MF-20261216T09250",
+    selectedShipments: [{ id: 4, awbNumber: "48351010003194", bookingStatus: "booked" }],
+  });
+  assert.equal(gated.disabled, true);
+  assert.equal(gated.code, "PICKUP_EXECUTION_DISABLED");
+
+  const missingShipment = evaluateSubmitPickupUi({
+    pickupExecutionEnabled: true,
+    pickupFacilityMatched: true,
+    pickupDate: "2026-12-17",
+    pickupTime: "12:00:00",
+    manifestReference: "GC-MF-20261216T09250",
+    selectedShipments: [],
+  });
+  assert.equal(missingShipment.disabled, true);
+  assert.equal(missingShipment.code, "SHIPMENT_SELECTION_REQUIRED");
+
+  const ready = evaluateSubmitPickupUi({
+    pickupExecutionEnabled: true,
+    pickupFacilityMatched: true,
+    pickupDate: "2026-12-17",
+    pickupTime: "12:00",
+    manifestReference: "GC-MF-20261216T09250",
+    selectedShipments: [{ id: 4, awbNumber: "48351010003194", bookingStatus: "booked" }],
+  });
+  assert.equal(ready.disabled, false);
+  assert.equal(ready.normalizedPickupTime, "12:00:00");
+  assert.match(ready.reason, /Server will re-check/);
 });
 
 test("missing capability data shown as unverified", () => {

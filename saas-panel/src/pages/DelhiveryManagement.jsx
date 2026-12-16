@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { calculateDelhiveryWeight, checkDelhiveryPins, getDelhiveryAudit, getDelhiveryStatus, listDelhiveryShipments, previewDelhiveryBooking, bookDelhiveryShipment, bookMockDelhiveryShipment, getAdminOrders, getAdminOrderDetail, getOrderPacking, saveOrderPacking, downloadDelhiveryLabel, openOfficialLabelBlob, listDelhiveryReconciliation, reviewDelhiveryReconciliation, previewDelhiveryLabels, previewDelhiveryManifest, previewDelhiveryPickup, previewDelhiveryAccounts, previewDelhiveryLifecycle, previewDelhiveryPolicy, previewDelhiveryReturns, previewDelhiveryTracking, quoteDelhiveryAdminShipping, reportDelhiveryExpenses, listCourierExpenses, saveCourierExpense, updateCourierExpense, saveDelhiveryManifest, listDelhiveryManifests } from "../lib/adminApi";
+import { calculateDelhiveryWeight, checkDelhiveryPins, getDelhiveryAudit, getDelhiveryStatus, listDelhiveryShipments, previewDelhiveryBooking, bookDelhiveryShipment, bookMockDelhiveryShipment, getAdminOrders, getAdminOrderDetail, getOrderPacking, saveOrderPacking, downloadDelhiveryLabel, openOfficialLabelBlob, listDelhiveryReconciliation, reviewDelhiveryReconciliation, previewDelhiveryLabels, previewDelhiveryManifest, previewDelhiveryPickup, submitDelhiveryPickup, previewDelhiveryAccounts, previewDelhiveryLifecycle, previewDelhiveryPolicy, previewDelhiveryReturns, previewDelhiveryTracking, quoteDelhiveryAdminShipping, reportDelhiveryExpenses, listCourierExpenses, saveCourierExpense, updateCourierExpense, saveDelhiveryManifest, listDelhiveryManifests } from "../lib/adminApi";
 import { API_BASE_URL, getAdminToken } from "../lib/api";
 import {
   createDelhiveryPackingViewSession,
@@ -11,6 +11,7 @@ import {
   describeTrackingCapabilities,
   emptyPackingForm,
   evaluateBookShipmentUi,
+  evaluateSubmitPickupUi,
   executeBookShipmentHandler,
   formatIstTimestamp,
   isPackingSaveBlocked,
@@ -161,6 +162,17 @@ export default function DelhiveryManagement() {
     ? "Provider tracking execution is disabled. Stored status can be viewed without a provider refresh."
     : "";
   const officialLabelDisabled = Boolean(pending) || status?.labelExecutionEnabled !== true || !selectedShipment || String(selectedShipment.awbNumber || "").startsWith("MOCK-") || selectedShipment.bookingStatus !== "booked";
+  const selectedPickupShipments = shipments.filter((item) => selected.includes(item.id));
+  const submitPickupUi = evaluateSubmitPickupUi({
+    pending: Boolean(pending),
+    pickupExecutionEnabled: status?.pickupExecutionEnabled === true,
+    pickupFacilityMatched: status?.pickupFacilityMatched,
+    pickupDate: pickup.pickupDate,
+    pickupTime: pickup.pickupTime,
+    manifestReference: pickup.manifestReference,
+    selectedShipments: selectedPickupShipments,
+  });
+  const submitPickupDisabled = submitPickupUi.disabled === true;
   const packingSaveBlocked = isPackingSaveBlocked({
     pending,
     packingFrozen: packingView?.packingFrozen === true,
@@ -306,7 +318,7 @@ export default function DelhiveryManagement() {
       {message ? <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{message}</p> : null}
       {loading ? <p className="text-sm text-gray-500">{loading}</p> : null}
       {pending ? <p className="text-sm text-gray-500">Action in progress. Repeated submission is blocked.</p> : null}
-      <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">B107–B112 release candidate: production booking path, pickup submission, tracking scheduler, order-status sync, customer notification dispatch, checkout Delhivery shipping, and cancellation execution stay disabled. Order 106 remains independently blocked until genuine packing is verified.</p>
+      <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">B107–B112 release candidate: production booking path, tracking scheduler, order-status sync, customer notification dispatch, checkout Delhivery shipping, and cancellation execution stay disabled. Controlled pickup is available only for the authorized scoped shipment when the pickup gate is open. Order 106 remains independently blocked until genuine packing is verified.</p>
       <section className="space-y-3 rounded-xl border p-4">
         <h2 className="text-lg font-semibold">Shipment workflow</h2>
         <p className="text-sm text-gray-500">Manual booking uses the saved parcel measurements. Packaging Master assignment is not required. Checkout shipping, automatic booking, cancellation, and returns stay off.</p>
@@ -512,7 +524,7 @@ export default function DelhiveryManagement() {
       </section>
       <section className="space-y-3 rounded-xl border p-4">
         <h2 className="text-lg font-semibold">Pickup and tracking</h2>
-        <p className="text-sm text-gray-500">Pickup submission stays gated. A requested pickup is not a completed pickup. Mock tracking preview is separate from Fetch Live Tracking.</p>
+        <p className="text-sm text-gray-500">Controlled pickup submission uses the server authorized scope. A requested pickup is not a completed pickup. Mock tracking preview is separate from Fetch Live Tracking.</p>
         <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 text-sm">
           <p>Manual tracking execution: {trackingCapabilities.manualTrackingExecution}</p>
           <p>Automatic tracking scheduler: {trackingCapabilities.automaticTrackingScheduler}</p>
@@ -542,9 +554,46 @@ export default function DelhiveryManagement() {
             setTracking({ ...next, liveFetch: true, mock: false });
             setActionResult(`Live tracking fetched for AWB ${next.awb || ""}. Persistence ${next.persisted ? "on" : "off"}.`);
           }, "live-track")}>Fetch Live Tracking</button>
-          <button className="rounded-lg border px-4 py-2 text-gray-400" type="button" disabled title="Pickup execution remains disabled pending separate owner approval.">Submit pickup</button>
+          <button
+            className={`rounded-lg border px-4 py-2 ${submitPickupDisabled ? "text-gray-400" : ""}`}
+            type="button"
+            disabled={submitPickupDisabled}
+            title={submitPickupUi.reason || ""}
+            aria-describedby="submit-pickup-feedback"
+            onClick={() => run(async () => {
+              if (submitPickupUi.disabled) throw Object.assign(new Error(submitPickupUi.reason || "Pickup submit is blocked."), { code: submitPickupUi.code });
+              const shipment = selectedPickupShipments[0];
+              if (!shipment) throw new Error("Select the authorized booked shipment.");
+              const payload = {
+                pickupLocation: shipment.pickupLocation || "",
+                pickupDate: String(pickup.pickupDate || "").trim(),
+                pickupTime: submitPickupUi.normalizedPickupTime || pickup.pickupTime,
+                manifestReference: String(pickup.manifestReference || "").trim(),
+                shipmentIds: [shipment.id],
+              };
+              const result = await submitDelhiveryPickup(payload);
+              setPickupPreview(result);
+              if (result?.ok === false || result?.pickedUp === true) {
+                throw Object.assign(new Error(result.message || result.code || "Pickup request was not accepted."), { code: result.code });
+              }
+              const base = result?.requestStatus === "requested"
+                ? `Pickup requested. Provider reference ${result.providerReference || "none"}. Shipment not marked picked up.`
+                : `Pickup requires reconciliation (${result?.code || result?.requestStatus || "unknown"}). No automatic retry.`;
+              setActionResult(result?.closeGateAfterAttempt
+                ? `${base} Close the pickup gate immediately after this attempt.`
+                : base);
+            }, "submit-pickup")}
+          >
+            Submit pickup
+          </button>
         </ActionToolbar>
+        <p id="submit-pickup-feedback" className="text-sm text-amber-800" role="status">
+          {submitPickupDisabled
+            ? (submitPickupUi.reason || "Submit pickup is disabled.")
+            : "Ready to submit. Server will re-check authorized scope and duplicates."}
+        </p>
         {pickupPreview?.pickup_date ? <p className="text-sm">Pickup {pickupPreview.pickup_date} {pickupPreview.pickup_time}. Packages {pickupPreview.expected_package_count}. Requested pickup is not picked up.</p> : null}
+        {pickupPreview?.requestStatus ? <p className="text-sm">Last pickup request status: {pickupPreview.requestStatus}. Provider reference: {pickupPreview.providerReference || "none"}. Picked up: {pickupPreview.pickedUp ? "yes" : "no"}.</p> : null}
         {trackingPreview?.current ? <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm"><p className="font-medium">Mock tracking preview only</p><p>Mock status {trackingPreview.current.rawStatus || trackingPreview.current.statusType} at {formatIstTimestamp(trackingPreview.current.scannedAt) || trackingPreview.current.scannedAt}. Scheduler {trackingPreview.scheduler?.reason || "not running"}. This is not a provider scan.</p></div> : null}
       </section>
       <section className="space-y-3 rounded-xl border p-4">

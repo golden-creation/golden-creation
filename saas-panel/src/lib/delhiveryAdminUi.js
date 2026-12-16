@@ -350,6 +350,98 @@ export function isBookShipmentUiDisabled(input = {}) {
   return evaluateBookShipmentUi(input).disabled === true;
 }
 
+/** Normalize HH:MM or HH:MM:SS to Delhivery contract HH:MM:SS. Empty when invalid. */
+export function normalizePickupTime(value) {
+  const raw = String(value ?? "").trim();
+  if (/^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(raw)) return raw;
+  if (/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(raw)) return `${raw}:00`;
+  return "";
+}
+
+/**
+ * Submit Pickup UI gate. Preview never grants execution.
+ * Server re-checks authorized scope, facility, duplicates, and kill-switch on POST.
+ */
+export function evaluateSubmitPickupUi({
+  pending = false,
+  pickupExecutionEnabled = false,
+  pickupFacilityMatched = null,
+  pickupDate = "",
+  pickupTime = "",
+  manifestReference = "",
+  selectedShipments = [],
+} = {}) {
+  const blocked = (code, reason) => ({
+    disabled: true,
+    code,
+    reason,
+    normalizedPickupTime: normalizePickupTime(pickupTime),
+  });
+
+  if (pending) {
+    return blocked("PENDING", "A pickup or related action is already in progress. Repeated submission is blocked.");
+  }
+  if (pickupExecutionEnabled !== true) {
+    return blocked(
+      "PICKUP_EXECUTION_DISABLED",
+      "Pickup execution is disabled (source gate closed or emergency kill-switch active).",
+    );
+  }
+  if (pickupFacilityMatched !== true) {
+    return blocked(
+      "PICKUP_FACILITY_UNVERIFIED",
+      pickupFacilityMatched === false
+        ? "Registered pickup facility does not match. Pickup submission stays blocked."
+        : "Registered pickup facility has not been verified. Refresh status before submitting pickup.",
+    );
+  }
+
+  const date = String(pickupDate || "").trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    return blocked("PICKUP_DATE_REQUIRED", "Enter the authorized pickup date (YYYY-MM-DD) before submitting.");
+  }
+  const normalizedPickupTime = normalizePickupTime(pickupTime);
+  if (!normalizedPickupTime) {
+    return blocked("PICKUP_TIME_REQUIRED", "Enter the authorized pickup time as HH:MM or HH:MM:SS.");
+  }
+  if (!String(manifestReference || "").trim()) {
+    return blocked("MANIFEST_REQUIRED", "Enter the saved internal manifest reference before submitting pickup.");
+  }
+
+  const shipments = Array.isArray(selectedShipments) ? selectedShipments.filter(Boolean) : [];
+  if (shipments.length !== 1) {
+    return blocked(
+      "SHIPMENT_SELECTION_REQUIRED",
+      shipments.length === 0
+        ? "Select the booked shipment with the authorized real AWB before submitting pickup."
+        : "Controlled pickup accepts exactly one authorized shipment. Clear extra selections.",
+    );
+  }
+
+  const shipment = shipments[0];
+  const awb = String(shipment.awbNumber || "").trim();
+  if (!awb) {
+    return blocked("AWB_REQUIRED", "Selected shipment has no persisted AWB.");
+  }
+  if (awb.startsWith("MOCK-")) {
+    return blocked("MOCK_AWB", "A mock AWB cannot be submitted for live pickup.");
+  }
+  if (String(shipment.bookingStatus || "").trim() !== "booked") {
+    return blocked("BOOKING_REQUIRED", "Pickup requires a booked shipment with a persisted real AWB.");
+  }
+
+  return {
+    disabled: false,
+    code: "",
+    reason: "Server will re-check authorized scope, duplicates, and provider acceptance on submit.",
+    normalizedPickupTime,
+  };
+}
+
+export function isSubmitPickupUiDisabled(input = {}) {
+  return evaluateSubmitPickupUi(input).disabled === true;
+}
+
 /** Explicit busy-guard feedback; never silently ignore a repeated click. */
 export function describeBusyActionFeedback(pendingKey = "", requestedKey = "") {
   if (!requestedKey || !pendingKey) return "";
