@@ -124,10 +124,15 @@ import {
 } from "../controllers/menu.controller.js";
 import {
   getAdminHomepageBestsellers,
+  getAdminHomepageImage,
+  getAdminHomepageImageLibrary,
+  getAdminHomepageImages,
   getAdminHomepageSection,
   getAdminHomepageSections,
   updateAdminHomepageBestsellers,
+  updateAdminHomepageImage,
   updateAdminHomepageSection,
+  uploadAdminHomepageImage,
 } from "../controllers/homepage-bestsellers.controller.js";
 import {
   approveStockMovement,
@@ -1054,12 +1059,21 @@ router.delete(
 );
 
 
-/* HOMEPAGE — product sections (STEP 39-M / 39-O2) */
+/* HOMEPAGE — Our Bestsellers (STEP 39-M) + sections (39-O2) + images (40-A) */
 router.get("/homepage/bestsellers", getAdminHomepageBestsellers);
 router.put("/homepage/bestsellers", updateAdminHomepageBestsellers);
 router.get("/homepage/sections", getAdminHomepageSections);
 router.get("/homepage/sections/:sectionKey", getAdminHomepageSection);
 router.put("/homepage/sections/:sectionKey", updateAdminHomepageSection);
+router.get("/homepage/images", getAdminHomepageImages);
+router.get("/homepage/images/library", getAdminHomepageImageLibrary);
+router.get("/homepage/images/:slotKey", getAdminHomepageImage);
+router.put("/homepage/images/:slotKey", updateAdminHomepageImage);
+router.post(
+  "/homepage/images/:slotKey/upload",
+  uploadMiddleware.single("file"),
+  uploadAdminHomepageImage
+);
 
 /* MENUS */
 

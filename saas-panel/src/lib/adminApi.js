@@ -719,6 +719,53 @@ export async function getAdminHomepageSection(sectionKey) {
   return apiRequest(`/admin/homepage/sections/${encodeURIComponent(sectionKey)}`);
 }
 
+/** STEP 40-A — Homepage hero / curated image slots */
+export async function getAdminHomepageImages() {
+  return apiRequest("/admin/homepage/images");
+}
+
+export async function getAdminHomepageImage(slotKey) {
+  return apiRequest(`/admin/homepage/images/${encodeURIComponent(slotKey)}`);
+}
+
+export async function saveAdminHomepageImage(slotKey, payload) {
+  return apiRequest(`/admin/homepage/images/${encodeURIComponent(slotKey)}`, {
+    method: "PUT",
+    body: JSON.stringify(payload || {}),
+  });
+}
+
+export async function uploadAdminHomepageImage(slotKey, file) {
+  if (!file) throw new Error("File is required");
+  const token = getAdminToken();
+  const formData = new FormData();
+  formData.append("file", file);
+  const response = await fetch(
+    `${API_BASE_URL}/admin/homepage/images/${encodeURIComponent(slotKey)}/upload`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+      body: formData,
+    }
+  );
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(payload?.message || "Unable to upload homepage image");
+  }
+  return payload.media;
+}
+
+export async function getAdminHomepageImageLibrary(params = {}) {
+  const query = new URLSearchParams();
+  if (params.slot) query.set("slot", params.slot);
+  if (params.q) query.set("q", params.q);
+  if (params.limit) query.set("limit", String(params.limit));
+  const suffix = query.toString() ? `?${query}` : "";
+  return apiRequest(`/admin/homepage/images/library${suffix}`);
+}
+
 export async function saveAdminHomepageSection(sectionKey, payload) {
   return apiRequest(`/admin/homepage/sections/${encodeURIComponent(sectionKey)}`, {
     method: "PUT",

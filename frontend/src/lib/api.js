@@ -1032,6 +1032,26 @@ export async function getHomepageSections() {
   };
 }
 
+/** STEP 40-A — published homepage hero / curated images */
+export async function getHomepageImages() {
+  const payload = await request("/homepage/images").catch(() => ({ images: {} }));
+  const images = payload?.images || {};
+  const pick = (key) => {
+    const slot = images[key] || {};
+    const url = String(slot.imageUrl || "").trim();
+    return {
+      key,
+      imageUrl: url || null,
+      isDefault: slot.isDefault !== false && !url,
+      alt: slot.alt || "",
+    };
+  };
+  return {
+    "hero-banner": pick("hero-banner"),
+    "curated-bundles": pick("curated-bundles"),
+  };
+}
+
 export async function getGoogleReviews() {
   const payload = await request("/google-reviews");
 

@@ -22,6 +22,7 @@ import {
   getCategories,
   getCollections,
   getGoogleReviews,
+  getHomepageImages,
   getHomepageSections,
   getProducts,
   productPath,
@@ -86,6 +87,12 @@ function ConnectedHome() {
     desk: { visible: true, products: [] },
     art: { visible: true, products: [] },
   });
+  const [homepageImages, setHomepageImages] = useState({
+    "hero-banner": { imageUrl: null, isDefault: true },
+    "curated-bundles": { imageUrl: null, isDefault: true },
+  });
+  const [heroSrc, setHeroSrc] = useState(heroImg);
+  const [curatedSrc, setCuratedSrc] = useState(curatedImg);
   const [brands, setBrands] = useState([]);
   const [brandMessage, setBrandMessage] = useState("");
   const [collections, setCollections] = useState([]);
@@ -107,7 +114,7 @@ function ConnectedHome() {
     const loadStorefront = async () => {
       try {
         setLoading(true);
-        const [categoryResponse, productResponse, brandResponse, collectionResponse, sectionsResponse] =
+        const [categoryResponse, productResponse, brandResponse, collectionResponse, sectionsResponse, imagesResponse] =
           await Promise.all([
             getCategories(),
             getProducts(),
@@ -118,6 +125,10 @@ function ConnectedHome() {
               writing: { visible: false, products: [] },
               desk: { visible: false, products: [] },
               art: { visible: false, products: [] },
+            })),
+            getHomepageImages().catch(() => ({
+              "hero-banner": { imageUrl: null, isDefault: true },
+              "curated-bundles": { imageUrl: null, isDefault: true },
             })),
           ]);
 
@@ -130,6 +141,14 @@ function ConnectedHome() {
             desk: sectionsResponse?.desk || { visible: false, products: [] },
             art: sectionsResponse?.art || { visible: false, products: [] },
           });
+          const nextImages = {
+            "hero-banner": imagesResponse?.["hero-banner"] || { imageUrl: null, isDefault: true },
+            "curated-bundles":
+              imagesResponse?.["curated-bundles"] || { imageUrl: null, isDefault: true },
+          };
+          setHomepageImages(nextImages);
+          setHeroSrc(nextImages["hero-banner"].imageUrl || heroImg);
+          setCuratedSrc(nextImages["curated-bundles"].imageUrl || curatedImg);
           setBrands(Array.isArray(brandResponse) ? brandResponse : []);
           setBrandMessage(brandResponse === null ? "Brands could not be loaded." : brandResponse.length ? "" : "No brands available.");
           setCollections(collectionResponse);
@@ -338,9 +357,10 @@ function ConnectedHome() {
               New collections weekly
             </div>
             <img
-              src={heroImg}
+              src={heroSrc}
               alt="Curated stationery desk layout"
               className="h-[250px] w-full rounded-3xl object-cover object-center shadow-2xl sm:h-[380px] md:h-[460px]"
+              onError={() => setHeroSrc(heroImg)}
             />
             <div className="absolute bottom-4 left-4 rounded-2xl bg-white/90 px-4 py-3 shadow-lg backdrop-blur">
               <p className="text-xs uppercase tracking-wide text-gray-500">Curated Range</p>
@@ -583,9 +603,10 @@ function ConnectedHome() {
         </div>
         <div className="flex-1">
           <img
-            src={curatedImg}
-            alt="bundle"
+            src={curatedSrc}
+            alt={homepageImages["curated-bundles"]?.alt || "bundle"}
             className="w-full max-w-sm rounded-xl object-cover shadow-lg"
+            onError={() => setCuratedSrc(curatedImg)}
           />
         </div>
         </div>

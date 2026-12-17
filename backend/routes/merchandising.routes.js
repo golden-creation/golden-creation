@@ -9,6 +9,7 @@ import {
 import { getNavbarMenus } from "../controllers/menu.controller.js";
 import {
   getPublicHomepageBestsellers,
+  getPublicHomepageImages,
   getPublicHomepageSection,
   getPublicHomepageSections,
 } from "../controllers/homepage-bestsellers.controller.js";
@@ -23,5 +24,6 @@ router.get("/menus/navbar", getNavbarMenus);
 router.get("/homepage/bestsellers", getPublicHomepageBestsellers);
 router.get("/homepage/sections", getPublicHomepageSections);
 router.get("/homepage/sections/:sectionKey", getPublicHomepageSection);
+router.get("/homepage/images", getPublicHomepageImages);
 
 export default router;
