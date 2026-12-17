@@ -138,8 +138,34 @@ export const getProducts = async (req, res) => {
     }
   }
 
+  const wantsCatalogPagination =
+    !brandedPens &&
+    (req.query.page ||
+      req.query.limit ||
+      ["1", "true", "yes", "on"].includes(String(req.query.paginate || "").trim().toLowerCase()));
+
+  if (wantsCatalogPagination) {
+    filters.includePagination = true;
+    if (!filters.limit) filters.limit = 9;
+    const selectedCategory = Number(req.query.category);
+    if (selectedCategory > 0) {
+      try {
+        const categories = await dbQuery(
+          `SELECT id, parent_id, name, status
+             FROM categories
+            WHERE COALESCE(status, 'Active') = 'Active'`
+        );
+        filters.categoryIds = [...descendantCategoryIdSet(categories, selectedCategory)];
+        delete filters.category;
+      } catch (error) {
+        return res.status(500).json({ message: "Failed to resolve category filter" });
+      }
+    }
+  }
+
   const hasAdvancedFilters =
     brandedPens ||
+    wantsCatalogPagination ||
     req.query.q ||
     req.query.search ||
     req.query.brands ||
@@ -155,7 +181,13 @@ export const getProducts = async (req, res) => {
     req.query.availability;
 
   if (hasAdvancedFilters && typeof Product.search === "function") {
-    Product.search(filters, handler);
+    const respond = (err, results) => {
+      if (!err && filters.includePagination) {
+        res.set("Cache-Control", "no-store");
+      }
+      handler(err, results);
+    };
+    Product.search(filters, respond);
     return;
   }
 

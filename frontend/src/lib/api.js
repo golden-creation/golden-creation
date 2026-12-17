@@ -752,7 +752,8 @@ export async function getProducts(
 
   const withMeta =
     Boolean(options && typeof options === "object" && options.withMeta) ||
-    String(options?.view || "").trim().toLowerCase() === "branded-pens";
+    String(options?.view || "").trim().toLowerCase() === "branded-pens" ||
+    Boolean(options && typeof options === "object" && (options.page || options.limit || options.paginate));
 
   if (Array.isArray(payload)) {
     const products = payload.map(normaliseProduct);

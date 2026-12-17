@@ -4,6 +4,11 @@
 
 :root {
   --announcement-offset: calc(32px + env(safe-area-inset-bottom));
+  --gc-green: #1b332f;
+  --gc-green-hover: #142621;
+  --gc-price: #1b332f;
+  --gc-ribbon: #ffa500;
+  --gc-on-green: #ffffff;
 }
 
 @media (min-width: 768px) {
@@ -28,8 +33,8 @@ body {
   height: var(--announcement-offset);
   padding-bottom: env(safe-area-inset-bottom);
   overflow: hidden;
-  background: #f28c28;
-  color: #000000;
+  background: var(--gc-ribbon, #ffa500);
+  color: #1a1a1a;
 }
 
 .announcement-track {

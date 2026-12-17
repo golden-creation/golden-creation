@@ -81,7 +81,7 @@ function ConnectedWishlist() {
                     {product.categoryName}
                   </p>
                   <h3 className="text-sm font-semibold">{product.name}</h3>
-                  <p className="mt-1 font-semibold text-[#C2863F]">
+                  <p className="mt-1 font-semibold text-[color:var(--gc-price,#1B332F)]">
                     {formatCurrency(product.price)}
                   </p>
                   <div className="mt-3 flex gap-2">
@@ -130,7 +130,7 @@ function ConnectedWishlist() {
                         {product.categoryName}
                       </p>
                       <h3 className="text-sm font-semibold">{product.name}</h3>
-                      <p className="mt-1 font-semibold text-[#C2863F]">
+                      <p className="mt-1 font-semibold text-[color:var(--gc-price,#1B332F)]">
                         {formatCurrency(product.price)}
                       </p>
                       <button

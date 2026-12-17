@@ -86,7 +86,7 @@ function BundleDetail() {
             <p className="text-xs font-semibold uppercase tracking-wide text-[#8A541E]">Bundle product</p>
             <div className="mt-3">
               {bundle.comparePrice > bundle.price && <p className="text-sm text-gray-400 line-through">{formatCurrency(bundle.comparePrice)}</p>}
-              <p className="text-3xl font-bold text-[#C2863F]">{formatCurrency(bundle.price)}</p>
+              <p className="text-3xl font-bold text-[color:var(--gc-price,#1B332F)]">{formatCurrency(bundle.price)}</p>
             </div>
             <button onClick={addBundle} className="mt-5 w-full rounded-lg bg-[#C2863F] px-5 py-3 text-sm font-semibold text-white">Add Bundle to Cart</button>
 

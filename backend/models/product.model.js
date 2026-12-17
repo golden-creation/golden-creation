@@ -108,7 +108,13 @@ function buildProductSearchWhere(filters = {}) {
     where.push(publicProductSql);
   }
 
-  if (categoryId) {
+  const categoryIds = Array.isArray(filters.categoryIds)
+    ? filters.categoryIds.map(Number).filter((id) => id > 0)
+    : [];
+  if (categoryIds.length) {
+    where.push(`p.category_id IN (${categoryIds.map(() => "?").join(", ")})`);
+    values.push(...categoryIds);
+  } else if (categoryId) {
     where.push("p.category_id = ?");
     values.push(categoryId);
   }

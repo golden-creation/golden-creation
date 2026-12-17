@@ -32,23 +32,6 @@ const priceRanges = [
   { label: "Above ₹3,000", min: 3000, max: Infinity },
 ];
 
-function descendantCategoryIds(categories, rootId) {
-  const ids = new Set([Number(rootId)]);
-  let grew = true;
-  while (grew) {
-    grew = false;
-    categories.forEach((category) => {
-      const id = Number(category.id);
-      const parentId = Number(category.parent_id);
-      if (ids.has(parentId) && !ids.has(id)) {
-        ids.add(id);
-        grew = true;
-      }
-    });
-  }
-  return ids;
-}
-
 function WritingEssentials() {
   const [products, setProducts] = useState([]);
   const [categories, setCategories] = useState([]);
@@ -161,49 +144,38 @@ function WritingEssentials() {
     async function loadProducts() {
       try {
         setLoading(true);
-        if (brandedPensMode) {
-          const priceMax =
-            selectedPrice && Number.isFinite(selectedPrice.max) ? selectedPrice.max : undefined;
-          const response = await getProducts({
-            view: "branded-pens",
-            withMeta: true,
+        const priceMax =
+          selectedPrice && Number.isFinite(selectedPrice.max) ? selectedPrice.max : undefined;
+        const response = await getProducts({
+          ...(brandedPensMode ? { view: "branded-pens" } : { paginate: true }),
+          withMeta: true,
+          page,
+          limit: itemsPerPage,
+          brands: selectedBrands,
+          category: selectedCategory || undefined,
+          q: searchTerm || undefined,
+          sort: sortBy === "featured" ? "featured" : sortBy,
+          price_min: selectedPrice ? selectedPrice.min : undefined,
+          price_max: priceMax,
+          availability: selectedAvailability || undefined,
+          tags: selectedTags,
+        });
+        if (!isMounted || seq !== productRequestSeq.current) return;
+        const apiProducts = Array.isArray(response) ? response : response.products || [];
+        setProducts(
+          apiProducts.map((product, index) => ({
+            ...product,
+            img: product.imageUrl || fallbackImages[index % fallbackImages.length],
+          }))
+        );
+        setListMeta(
+          response?.pagination || {
+            total: apiProducts.length,
             page,
             limit: itemsPerPage,
-            brands: selectedBrands,
-            category: selectedCategory || undefined,
-            q: searchTerm || undefined,
-            sort: sortBy === "featured" ? "featured" : sortBy,
-            price_min: selectedPrice ? selectedPrice.min : undefined,
-            price_max: priceMax,
-            availability: selectedAvailability || undefined,
-          });
-          if (!isMounted || seq !== productRequestSeq.current) return;
-          const apiProducts = Array.isArray(response) ? response : response.products || [];
-          setProducts(
-            apiProducts.map((product, index) => ({
-              ...product,
-              img: product.imageUrl || fallbackImages[index % fallbackImages.length],
-            }))
-          );
-          setListMeta(
-            response?.pagination || {
-              total: apiProducts.length,
-              page,
-              limit: itemsPerPage,
-              totalPages: Math.max(1, Math.ceil(apiProducts.length / itemsPerPage)),
-            }
-          );
-        } else {
-          const apiProducts = await getProducts();
-          if (!isMounted || seq !== productRequestSeq.current) return;
-          setProducts(
-            apiProducts.map((product, index) => ({
-              ...product,
-              img: product.imageUrl || fallbackImages[index % fallbackImages.length],
-            }))
-          );
-          setListMeta({ total: 0, page: 1, limit: itemsPerPage, totalPages: 1 });
-        }
+            totalPages: Math.max(1, Math.ceil(apiProducts.length / itemsPerPage) || 1),
+          }
+        );
         setError("");
       } catch (loadError) {
         if (isMounted && seq === productRequestSeq.current) {
@@ -225,6 +197,7 @@ function WritingEssentials() {
     page,
     selectedBrands,
     selectedCategory,
+    selectedTags,
     searchTerm,
     sortBy,
     selectedPriceRange,
@@ -245,163 +218,47 @@ function WritingEssentials() {
     }`;
 
   const availableBrands = useMemo(() => {
-    if (brandedPensMode) {
-      return brands
-        .map((brand) => ({
-          name: brand.name,
-          slug: brand.slug,
-          count: Number(brand.product_count || brand.productCount || 0) || 0,
-          logo: brand.logo,
-        }))
-        .filter((brand) => brand.slug)
-        .sort((left, right) => left.name.localeCompare(right.name, "en", { sensitivity: "base" }));
-    }
-
-    const brandCounts = catalogProducts.reduce((counts, product) => {
-      const key = getProductBrandSlug(product);
-
-      counts.set(key, (counts.get(key) || 0) + 1);
-      return counts;
-    }, new Map());
-
-    const apiBrands = brands.map((brand) => ({
-      name: brand.name,
-      slug: brand.slug,
-      count: brandCounts.get(brand.slug) || brand.product_count || 0,
-      logo: brand.logo,
-    }));
-    const productOnlyBrands = [...brandCounts.entries()]
-      .filter(([slug]) => !apiBrands.some((brand) => brand.slug === slug))
-      .map(([slug, count]) => ({ slug, name: slug.replace(/-/g, " "), count }));
-
-    return [...apiBrands, ...productOnlyBrands]
-      .filter((brand) => brand.count > 0)
-      .sort((left, right) => left.name.localeCompare(right.name));
-  }, [brandedPensMode, brands, catalogProducts, getProductBrandSlug]);
+    return brands
+      .map((brand) => ({
+        name: brand.name,
+        slug: brand.slug,
+        count: Number(brand.product_count || brand.productCount || 0) || 0,
+        logo: brand.logo,
+      }))
+      .filter((brand) => brand.slug && (brandedPensMode || brand.count > 0))
+      .sort((left, right) => left.name.localeCompare(right.name, "en", { sensitivity: "base" }));
+  }, [brandedPensMode, brands]);
 
   const filteredProducts = useMemo(() => {
-    if (brandedPensMode) {
-      // Server already applied brand/category/price/availability/search/sort.
-      // Keep only lightweight client-side extras that are not sent to the API yet.
-      const filtered = catalogProducts.filter((product) => {
-        const matchesTags =
-          selectedTags.length === 0 ||
-          selectedTags.some((tag) => (product.tagSlugs || []).includes(tag));
-        const matchesRating =
-          selectedRatings.length === 0 ||
-          Number(product.rating || 0) >= Math.max(...selectedRatings);
-        const activeVariantFilters = Object.entries(selectedVariantFilters).filter(([, values]) => values?.length);
-        const matchesVariantFilters =
-          activeVariantFilters.length === 0 ||
-          activeVariantFilters.every(([optionName, values]) =>
-            (product.variants || []).some((variant) =>
-              (variant.options || []).some(
-                (option) =>
-                  String(option.optionName || option.name).toLowerCase() === optionName.toLowerCase() &&
-                  values.includes(String(option.value).toLowerCase())
-              )
+    // Server already applied brand/category/price/availability/search/sort/tags pagination.
+    // Keep only lightweight client-side extras that are not sent to the API yet.
+    return catalogProducts.filter((product) => {
+      const matchesRating =
+        selectedRatings.length === 0 ||
+        Number(product.rating || 0) >= Math.max(...selectedRatings);
+      const activeVariantFilters = Object.entries(selectedVariantFilters).filter(([, values]) => values?.length);
+      const matchesVariantFilters =
+        activeVariantFilters.length === 0 ||
+        activeVariantFilters.every(([optionName, values]) =>
+          (product.variants || []).some((variant) =>
+            (variant.options || []).some(
+              (option) =>
+                String(option.optionName || option.name).toLowerCase() === optionName.toLowerCase() &&
+                values.includes(String(option.value).toLowerCase())
             )
-          );
-        return matchesTags && matchesRating && matchesVariantFilters;
-      });
-      return filtered;
-    }
-
-    const filtered = catalogProducts.filter((product) => {
-    const categoryIds = selectedCategory == null ? null : descendantCategoryIds(categories, selectedCategory);
-    const matchesCategory =
-      categoryIds == null || categoryIds.has(Number(product.categoryId));
-    const matchesSearch =
-      !searchTerm ||
-      product.name.toLowerCase().includes(searchTerm) ||
-      product.categoryName.toLowerCase().includes(searchTerm) ||
-      getProductBrand(product).toLowerCase().includes(searchTerm) ||
-      (product.tags || []).join(" ").toLowerCase().includes(searchTerm) ||
-      (product.variants || [])
-        .some((variant) =>
-          `${variant.sku} ${variant.optionSummary} ${(variant.options || []).map((option) => option.value).join(" ")}`
-            .toLowerCase()
-            .includes(searchTerm)
-        );
-    const matchesBrand =
-      selectedBrands.length === 0 || selectedBrands.includes(getProductBrandSlug(product));
-    const matchesTags =
-      selectedTags.length === 0 ||
-      selectedTags.some((tag) => (product.tagSlugs || []).includes(tag));
-    const matchesRating =
-      selectedRatings.length === 0 ||
-      Number(product.rating || 0) >= Math.max(...selectedRatings);
-    const productPrice = Number(product.price) || 0;
-    const matchesPrice =
-      !selectedPrice ||
-      (productPrice >= selectedPrice.min && productPrice <= selectedPrice.max);
-    const stock = Number(product.stock ?? product.stock_quantity ?? 0) || 0;
-    const matchesAvailability =
-      !selectedAvailability ||
-      (selectedAvailability === "in-stock" && stock > 0) ||
-      (selectedAvailability === "out-of-stock" && stock <= 0);
-    const activeVariantFilters = Object.entries(selectedVariantFilters).filter(([, values]) => values?.length);
-    const matchesVariantFilters =
-      activeVariantFilters.length === 0 ||
-      activeVariantFilters.every(([optionName, values]) =>
-        (product.variants || []).some((variant) =>
-          (variant.options || []).some(
-            (option) =>
-              String(option.optionName || option.name).toLowerCase() === optionName.toLowerCase() &&
-              values.includes(String(option.value).toLowerCase())
           )
-        )
-      );
-
-    return matchesCategory && matchesSearch && matchesBrand && matchesTags && matchesRating && matchesPrice && matchesAvailability && matchesVariantFilters;
+        );
+      return matchesRating && matchesVariantFilters;
     });
+  }, [catalogProducts, selectedRatings, selectedVariantFilters]);
 
-    if (sortBy === "price-low") {
-      return [...filtered].sort((left, right) => left.price - right.price);
-    }
-
-    if (sortBy === "price-high") {
-      return [...filtered].sort((left, right) => right.price - left.price);
-    }
-
-    if (sortBy === "name") {
-      return [...filtered].sort((left, right) =>
-        left.name.localeCompare(right.name)
-      );
-    }
-
-    return filtered;
-  }, [
-    catalogProducts,
-    brandedPensMode,
-    searchTerm,
-    selectedCategory,
-    categories,
-    selectedBrands,
-    selectedTags,
-    selectedVariantFilters,
-    selectedRatings,
-    selectedPrice,
-    selectedAvailability,
-    getProductBrand,
-    getProductBrandSlug,
-    sortBy,
-  ]);
-
-  const totalMatching = brandedPensMode
-    ? Number(listMeta.total) || filteredProducts.length
-    : filteredProducts.length;
-  const totalPages = brandedPensMode
-    ? Math.max(1, Number(listMeta.totalPages) || Math.ceil(totalMatching / itemsPerPage) || 1)
-    : Math.max(1, Math.ceil(filteredProducts.length / itemsPerPage));
+  const totalMatching = Number(listMeta.total) || filteredProducts.length;
+  const totalPages = Math.max(
+    1,
+    Number(listMeta.totalPages) || Math.ceil(totalMatching / itemsPerPage) || 1
+  );
   const currentPage = Math.min(page, totalPages);
-  const pagedProducts = useMemo(() => {
-    if (brandedPensMode) return filteredProducts;
-    return filteredProducts.slice(
-      (currentPage - 1) * itemsPerPage,
-      currentPage * itemsPerPage
-    );
-  }, [brandedPensMode, currentPage, filteredProducts]);
+  const pagedProducts = filteredProducts;
 
   const handleClear = () => {
     setSelectedCategory(null);
@@ -591,12 +448,7 @@ function WritingEssentials() {
                     brandedPenCategoryMap.eligibleCategoryIds.includes(Number(category.id))
                   )
                 : categories
-              ).map((category) => {
-                const count = catalogProducts.filter(
-                  (product) => Number(product.categoryId) === Number(category.id)
-                ).length;
-
-                return (
+              ).map((category) => (
                   <label key={category.id} className="mb-2 flex justify-between text-sm">
                     <div className="flex gap-2">
                       <input
@@ -612,10 +464,8 @@ function WritingEssentials() {
                       />
                       {category.name}
                     </div>
-                    <span className="text-xs text-gray-400">({count})</span>
                   </label>
-                );
-              })}
+              ))}
               <label className="mt-2 flex justify-between text-sm">
                 <div className="flex gap-2">
                   <input
@@ -631,9 +481,7 @@ function WritingEssentials() {
                   />
                   {brandedPensMode ? "All pen types" : "All Categories"}
                 </div>
-                <span className="text-xs text-gray-400">
-                  ({brandedPensMode ? totalMatching : catalogProducts.length})
-                </span>
+                <span className="text-xs text-gray-400">({totalMatching})</span>
               </label>
             </div>
 
@@ -735,7 +583,10 @@ function WritingEssentials() {
               </div>
               <select
                 value={sortBy}
-                onChange={(event) => setSortBy(event.target.value)}
+                onChange={(event) => {
+                  setSortBy(event.target.value);
+                  setPage(1);
+                }}
                 className="w-full rounded border p-2 text-sm"
               >
                 <option value="featured">Featured</option>

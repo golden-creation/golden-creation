@@ -187,7 +187,7 @@ function BundleShopping() {
                 <div className="mt-4 flex items-center justify-between">
                   <div>
                     {bundle.comparePrice > bundle.price && <p className="text-xs text-gray-400 line-through">{formatCurrency(bundle.comparePrice)}</p>}
-                    <p className="text-lg font-bold text-[#C2863F]">{formatCurrency(bundle.price)}</p>
+                    <p className="text-lg font-bold text-[color:var(--gc-price,#1B332F)]">{formatCurrency(bundle.price)}</p>
                   </div>
                   <div className="flex gap-2">
                     <button onClick={() => navigate(`/bundles/${bundle.slug}`)} className="rounded-lg border px-3 py-2 text-sm font-semibold text-[#8A541E]">Details</button>
@@ -220,7 +220,7 @@ function BundleShopping() {
                     </div>
                     <p className="mt-2 line-clamp-2 text-sm font-semibold">{product.name}</p>
                     <p className="text-xs text-gray-500">{product.categoryName}</p>
-                    <p className="mt-1 text-sm font-bold text-[#C2863F]">{formatCurrency(product.price)}</p>
+                    <p className="mt-1 text-sm font-bold text-[color:var(--gc-price,#1B332F)]">{formatCurrency(product.price)}</p>
                   </button>
                 );
               }) : (

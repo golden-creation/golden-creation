@@ -778,7 +778,7 @@ function SearchResults({
                   Collection
                 </span>
               ) : (
-                <span className="shrink-0 text-xs font-semibold text-[#C2863F]">
+                <span className="shrink-0 text-xs font-semibold text-[color:var(--gc-price,#1B332F)]">
                   {formatCurrency(product.price)}
                 </span>
               )}
@@ -888,8 +888,8 @@ function MiniItemList({ items = [], emptyText, showQuantity = false }) {
           </div>
           <div className="min-w-0 flex-1">
             <p className="truncate text-xs font-semibold text-[#242414]">{item.name}</p>
-            <p className="text-[11px] text-gray-500">
-              {showQuantity ? `Qty ${item.quantity || 1} - ` : ""}
+            <p className="text-[11px] text-[color:var(--gc-price,#1B332F)]">
+              {showQuantity ? <span className="text-gray-500">Qty {item.quantity || 1} - </span> : null}
               {formatCurrency(item.price)}
             </p>
           </div>

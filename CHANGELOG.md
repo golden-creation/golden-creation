@@ -1,5 +1,11 @@
 # Changelog
 
+## [Released to branch] STEP 33-A / STEP 32 homepage UI, catalog pagination and storefront colour alignment
+
+17 December 2026. Commit/push of STEP 32 (with STEP 31-E3 already on branch) to `release/delhivery-packaging-admin-b46` only. No production SQL execution, schema migration, deployment, provider calls, or gate activation.
+
+Homepage hero: Shop All Products button `#1B332F` / white text; announcement ribbon `#FFA500`; left hero logo white-corner root cause fixed via oval `clip-path` (source JPEG has opaque white corners outside the oval). Shop by Category no longer slices to 10 — all **15** active top-level categories; brands carousel retains all **108** active brands with View All Brands. Tailored for Your Workflow section restyled to `#1B332F` with white titles. Selling price colour token `--gc-price: #1B332F` via `PriceOffer` and storefront price surfaces (MRP strikethrough preserved). All Products reuses server-side pagination (`paginate` / page / limit, max 120) with descendant category filters and `Cache-Control: no-store`; local eligible active products **3890**. Branded Pen pagination preserved (**1244**). Focused tests **11 pass**; backend **1066 / 1057 pass / 0 fail / 9 skipped**; frontend production build OK. Screenshots: `outputs/step32-screenshots/`. Delhivery/checkout/Razorpay/inventory/accounts untouched. STEP 30-B1 and STEP 31 navbar work preserved.
+
 ## [Released to branch] STEP 31-E3 / 31-E4 admin-controlled dynamic navbar management
 
 17 December 2026. Commit/push of STEP 31-E3 to `release/delhivery-packaging-admin-b46` only. No production SQL execution, schema migration, deployment, provider calls, or gate activation.

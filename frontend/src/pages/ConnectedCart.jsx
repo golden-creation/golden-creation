@@ -174,7 +174,7 @@ function ConnectedCart() {
             <div className="mb-4 space-y-3 text-sm">
               <div className="flex justify-between">
                 <span>Subtotal</span>
-                <span className="text-[#C2863F]">{formatCurrency(cartSubtotal)}</span>
+                <span className="text-[color:var(--gc-price,#1B332F)]">{formatCurrency(cartSubtotal)}</span>
               </div>
               {discountAmount > 0 && (
                 <div className="flex justify-between text-green-700">
@@ -194,7 +194,7 @@ function ConnectedCart() {
               </div>
               <div className="flex justify-between border-t pt-3 text-base font-semibold">
                 <span>Merchandise total</span>
-                <span className="text-[#C2863F]">{formatCurrency(discountedSubtotal)}</span>
+                <span className="text-[color:var(--gc-price,#1B332F)]">{formatCurrency(discountedSubtotal)}</span>
               </div>
               <PaymentEligibility items={cartItems.map((item) => ({ productId: item.productId || item.id, variantId: item.variantId || 0, quantity: item.quantity }))} />
             </div>
