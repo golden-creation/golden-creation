@@ -698,10 +698,11 @@ export async function previewAdminCollection(collection) {
   );
 }
 
-export async function getAdminMenus() {
-  return apiRequest(
-    "/admin/menus"
-  );
+export async function getAdminMenus(options = {}) {
+  const params = new URLSearchParams();
+  if (options.includeDeleted) params.set("includeDeleted", "1");
+  const query = params.toString() ? `?${params.toString()}` : "";
+  return apiRequest(`/admin/menus${query}`);
 }
 
 export async function getAdminMenuReferences() {
@@ -756,6 +757,12 @@ export async function deleteAdminMenu(id) {
       method: "DELETE",
     }
   );
+}
+
+export async function restoreAdminMenu(id) {
+  return apiRequest(`/admin/menus/${id}/restore`, {
+    method: "POST",
+  });
 }
 
 export async function getAdminCorporateEnquiries(filters = {}) {

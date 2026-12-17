@@ -20,44 +20,14 @@ import {
   pushDataLayer,
 } from "../lib/api";
 import { brandMenuChildren } from "../lib/brandCatalog";
+import {
+  isBrandDropdownMenu,
+  removeLegacyBrandPenMenuItems,
+} from "../lib/menuBrandDropdown";
 
-const staticNavItems = [
-  { id: "branded-pen", title: "Branded Pen", url: "/branded-pens", children: [] },
-  { id: "all", title: "All Products", url: "/writing-essentials", children: [] },
-  { id: "bundles", title: "Shop Bundles", url: "/bundles", children: [] },
-  { id: "corporate", title: "Corporate Orders", url: "/corporate-orders", children: [] },
-  { id: "brands", title: "Shop By Brand", url: "/brands", mega_menu: true, children: [] },
-];
-
-/** Strip only the legacy broken "Brand Pen" entry. Keep "Branded Pen". */
-function removeLegacyBrandPenMenuItems(items) {
-  if (!Array.isArray(items)) return [];
-
-  return items
-    .filter((item) => {
-      const title = String(item?.title || "").trim().toLowerCase();
-      const url = String(item?.url || "").toLowerCase();
-      if (title === "branded pen") return true;
-      return title !== "brand pen" && !url.includes("category=440");
-    })
-    .map((item) => ({
-      ...item,
-      children: Array.isArray(item.children)
-        ? removeLegacyBrandPenMenuItems(item.children)
-        : [],
-    }));
-}
-
-function isBrandMenuItem(item) {
-  const title = String(item?.title || "").trim().toLowerCase();
-  const url = String(item?.url || "").replace(/\/$/, "").toLowerCase();
-  if (title === "branded pen") return false;
-  return title === "shop by brand" || title.includes("shop by brand") || url === "/brands";
-}
-
-/** Customer website dropdowns are limited to Shop By Brand only. */
+/** Customer website dropdowns are limited to the configured brands mega-menu only. */
 function menuSupportsDropdown(item) {
-  return isBrandMenuItem(item);
+  return isBrandDropdownMenu(item);
 }
 
 function hydrateBrandMenus(items, brands) {
@@ -65,7 +35,7 @@ function hydrateBrandMenus(items, brands) {
 
   return items.map((item) => ({
     ...item,
-    children: isBrandMenuItem(item)
+    children: isBrandDropdownMenu(item)
       ? children
       : Array.isArray(item.children)
       ? hydrateBrandMenus(item.children, brands)
@@ -148,14 +118,15 @@ const Navbar = () => {
             ? hydrateBrandMenus(sourceItems, brandResult.brands)
             : sourceItems.map((item) => ({
                 ...item,
-                children: isBrandMenuItem(item) ? brandChildren : item.children || [],
+                children: isBrandDropdownMenu(item) ? brandChildren : item.children || [],
               }))
         );
+        // Intentionally empty DB menus stay empty — never inject a hardcoded static order.
         setMenuState(sourceItems.length ? "ready" : "empty");
       })
       .catch(() => {
         if (!ignore) {
-          setMenuItems(staticNavItems);
+          setMenuItems([]);
           setMenuState("error");
         }
       });
@@ -546,7 +517,7 @@ function DesktopMenuItem({
   const supportsDropdown = menuSupportsDropdown(item);
   const hasChildren = supportsDropdown && Array.isArray(item.children) && item.children.length > 0;
   const isOpen = activeMenuId === item.id;
-  const scrollableMenu = item.mega_menu || isBrandMenuItem(item) || item.children?.length > 12;
+  const scrollableMenu = item.mega_menu || isBrandDropdownMenu(item) || item.children?.length > 12;
   const menuPanelRef = useRef(null);
 
   useEffect(() => {
@@ -648,7 +619,7 @@ function MobileMenuItem({ item, onNavigate, depth = 0 }) {
         {hasChildren && <span>{expanded ? "-" : "+"}</span>}
       </button>
       {expanded && hasChildren && (
-        <div className={`mt-1 space-y-1 ${isBrandMenuItem(item) || item.children.length > 12 ? "max-h-[50vh] overflow-y-auto overscroll-contain" : ""}`}>
+        <div className={`mt-1 space-y-1 ${isBrandDropdownMenu(item) || item.children.length > 12 ? "max-h-[50vh] overflow-y-auto overscroll-contain" : ""}`}>
           {item.children.map((child) => (
             <MobileMenuItem key={child.id} item={child} onNavigate={onNavigate} depth={depth + 1} />
           ))}

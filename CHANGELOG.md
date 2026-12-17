@@ -1,5 +1,11 @@
 # Changelog
 
+## [Released to branch] STEP 31-E3 / 31-E4 admin-controlled dynamic navbar management
+
+17 December 2026. Commit/push of STEP 31-E3 to `release/delhivery-packaging-admin-b46` only. No production SQL execution, schema migration, deployment, provider calls, or gate activation.
+
+Completes Admin Menu Management as the single navbar control plane: add/edit/mapping, drag + move up/down reorder, show/hide, parent/child, soft-delete + restore, Visible-only preview, persistent `sort_order`. Storefront reads `menus` by DB order only (no hardcoded names/positions/IDs/Branded Pen slot). Shop By Brand dropdown identified by stable `mega_menu` + `/brands` config. `PUT /admin/menus/reorder` transactional with duplicate/unknown/cycle checks; `POST /admin/menus/:id/restore` added. Navbar `Cache-Control: no-store`; empty DB menus stay empty. Production activation SQL rewritten for verified active ID 37 “Branded Pens” (guarded/idempotent; does not restore 33–36 or reset full order) — not executed. Local admin→DB→storefront E2E verified (reorder/rename/hide/show/add/soft-delete/restore) then intended local order restored; order persisted across backend restart. Screenshots: `outputs/step31e3-screenshots/`. Focused menu tests 11 pass; full backend **1064 / 1055 pass / 0 fail / 9 skipped**; frontend + saas-panel production builds OK. Schema migration: not required. Delhivery/checkout/Razorpay/inventory/accounts untouched. STEP 30-B1 overrides remain local/uncommitted.
+
 ## [Released to branch] STEP 31-D dynamic navbar and branded pen catalog navigation
 
 17 December 2026. Commit/push of STEP 31-A/B/C to `release/delhivery-packaging-admin-b46` only. No production SQL execution, schema migration, deployment, provider calls, or gate activation.
@@ -17,6 +23,12 @@ Activated local Branded Pen → `custom` `/branded-pens`; hid legacy Brand Pen; 
 17 December 2026. Local only until 31-D commit/push. No production SQL or deployment.
 
 Website navbar dropdowns limited to Shop By Brand. Added `/branded-pens` listing and eligibility service. Dev navbar fallback includes Branded Pen after School Stationery.
+
+## [Corrected locally] STEP 30-B1 targeted production dependency security remediation
+
+17 December 2026. Local only. No commit, push, production install, SQL, deployment, provider calls, or gate activation.
+
+Resolves production `npm audit --omit=dev` findings (8: 6 moderate, 2 high) without downgrading ExcelJS. Targeted npm overrides only: `exceljs.unzipper` → `0.12.5` (GHSA-2756-j7rr-9464), `archiver-utils.glob` → `14.0.8` (GHSA-c6wh-w8c3-cv3g), backend `semver` → `7.8.6` (GHSA-rfgr-cjwv-66j6), saas-panel `semver` → `6.3.2` (Babel major line). ExcelJS remains `4.4.0`. `npm audit fix --force` not used. Frontend unchanged (already clean). After: backend and saas-panel `npm audit` / `--omit=dev` → **0 vulnerabilities**. Focused Excel/packaging tests **45/45**; courier/finance Excel **10 pass / 1 skip**; full backend **1055 / 1046 pass / 0 fail / 9 skipped**; saas-panel production build OK. Delhivery gates unchanged (booking/tracking/label ON; pickup/recon/notifications/finance/cancel/NDR/reverse/accounts/checkout OFF; Order 106 blocked). Files: `backend/package.json`, `backend/package-lock.json`, `saas-panel/package.json`, `saas-panel/package-lock.json`.
 
 ## [Released to branch] STEP 29-F81-B checkout shipping integration and pricing alignment
 

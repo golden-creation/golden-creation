@@ -159,15 +159,20 @@ export function mergeCategoryChildren(tree = [], categories = []) {
   return walk(tree);
 }
 
-export async function getMenuRows({ admin = false } = {}) {
-  const where = admin ? "deleted_at IS NULL" : "deleted_at IS NULL AND visibility = 'Visible'";
+export async function getMenuRows({ admin = false, includeDeleted = false } = {}) {
+  let where = "deleted_at IS NULL AND visibility = 'Visible'";
+  if (admin && includeDeleted) {
+    where = "1 = 1";
+  } else if (admin) {
+    where = "deleted_at IS NULL";
+  }
 
   return dbQuery(
     `
       SELECT *
       FROM menus
       WHERE ${where}
-      ORDER BY COALESCE(parent_id, 0), sort_order, title
+      ORDER BY COALESCE(parent_id, 0), sort_order, title, id
     `
   );
 }

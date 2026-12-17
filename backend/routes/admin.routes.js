@@ -119,6 +119,7 @@ import {
   getAdminMenus,
   getMenuReferences,
   reorderAdminMenus,
+  restoreAdminMenu,
   updateAdminMenu,
 } from "../controllers/menu.controller.js";
 import {
@@ -1074,6 +1075,11 @@ router.put(
 router.post(
   "/menus/:id/duplicate",
   duplicateAdminMenu
+);
+
+router.post(
+  "/menus/:id/restore",
+  restoreAdminMenu
 );
 
 router.delete(
