@@ -64,7 +64,7 @@ function ConnectedCart() {
             </p>
             <button
               onClick={() => navigate("/writing-essentials")}
-              className="mobile-touch-target mt-6 rounded-lg bg-[#C2863F] px-6 py-3 text-white"
+              className="mobile-touch-target mt-6 rounded-lg bg-[#1B332F] px-6 py-3 text-white"
             >
               Browse Products
             </button>
@@ -151,7 +151,7 @@ function ConnectedCart() {
                         </div>
                         <button
                           onClick={() => removeFromCart(item.cartKey || item.id)}
-                          className="mobile-touch-target flex items-center gap-1 text-sm text-gray-500 transition hover:text-[#C2863F]"
+                          className="mobile-touch-target flex items-center gap-1 text-sm text-gray-500 transition hover:text-[#1B332F]"
                         >
                           <img src={deleteIcon} className="w-4" />
                           Remove
@@ -208,7 +208,7 @@ function ConnectedCart() {
                   value={couponCode}
                   onChange={(event) => setCouponCode(event.target.value.toUpperCase())}
                   placeholder="WELCOME10"
-                  className="min-w-0 flex-1 rounded-md border border-gray-200 px-3 py-2 text-sm outline-none focus:border-[#C2863F]"
+                  className="min-w-0 flex-1 rounded-md border border-gray-200 px-3 py-2 text-sm outline-none focus:border-[#1B332F]"
                 />
                 {discountAmount > 0 && discountState.code ? (
                   <button
@@ -226,7 +226,7 @@ function ConnectedCart() {
                     type="button"
                     disabled={couponLoading}
                     onClick={handleApplyCoupon}
-                    className="rounded-md bg-[#C2863F] px-3 py-2 text-sm text-white disabled:opacity-60"
+                    className="rounded-md bg-[#1B332F] px-3 py-2 text-sm text-white disabled:opacity-60"
                   >
                     {couponLoading ? "Checking" : "Apply"}
                   </button>
@@ -253,7 +253,7 @@ function ConnectedCart() {
             <button
               onClick={() => navigate("/checkout")}
               disabled={outOfStockItems.length > 0}
-              className="mobile-touch-target flex w-full items-center justify-center gap-2 rounded-lg bg-[#C2863F] py-3 text-sm font-medium text-white hover:bg-[#a96d2f] disabled:cursor-not-allowed disabled:opacity-60"
+              className="mobile-touch-target flex w-full items-center justify-center gap-2 rounded-lg bg-[#1B332F] py-3 text-sm font-medium text-white hover:bg-[#142621] disabled:cursor-not-allowed disabled:opacity-60"
             >
               Proceed to Checkout
               <img src={arrow} className="w-4" />

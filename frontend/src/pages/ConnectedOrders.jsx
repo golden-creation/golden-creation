@@ -152,17 +152,17 @@ function ConnectedOrders() {
               key={key}
               onClick={() => setActiveTab(key)}
               className={`rounded-full px-4 py-2 text-xs md:text-sm ${
-                activeTab === key ? "bg-[#C2863F] text-white" : "bg-gray-200 text-gray-600"
+                activeTab === key ? "bg-[#1B332F] text-white" : "bg-gray-200 text-gray-600"
               }`}
             >
               {label}
             </button>
           ))}
         </div>
-        {returnRequests.length > 0 && <section className="mt-5 rounded-xl bg-white p-4 shadow-sm"><h2 className="text-sm font-semibold">Return & replacement requests</h2><div className="mt-3 space-y-2">{returnRequests.map((request) => <div key={request.id} className="flex flex-wrap justify-between gap-2 rounded border px-3 py-2 text-xs"><span>{request.order_number} - {request.request_type}</span><span className="font-semibold text-[#7a4d18]">{request.status}</span></div>)}</div></section>}
+        {returnRequests.length > 0 && <section className="mt-5 rounded-xl bg-white p-4 shadow-sm"><h2 className="text-sm font-semibold">Return & replacement requests</h2><div className="mt-3 space-y-2">{returnRequests.map((request) => <div key={request.id} className="flex flex-wrap justify-between gap-2 rounded border px-3 py-2 text-xs"><span>{request.order_number} - {request.request_type}</span><span className="font-semibold text-[#1B332F]">{request.status}</span></div>)}</div></section>}
 
         {notice && (
-          <div className="mt-4 rounded-lg border border-[#C2863F] bg-[#FFF4CC] px-4 py-3 text-sm text-[#7a4d18]">
+          <div className="mt-4 rounded-lg border border-[#1B332F] bg-[#93C57287] px-4 py-3 text-sm text-[#1B332F]">
             {notice}
           </div>
         )}
@@ -177,7 +177,7 @@ function ConnectedOrders() {
               <div
                 key={order.id}
                 className={`rounded-xl border p-4 ${
-                  order.id === highlightOrderId ? "border-[#C2863F] bg-[#FFF9EB]" : ""
+                  order.id === highlightOrderId ? "border-[#1B332F] bg-[#93C57287]" : ""
                 }`}
               >
                 <div className="mb-4 flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
@@ -204,7 +204,7 @@ function ConnectedOrders() {
                       <p className="text-black">{formatCurrency(order.codDue || 0)}</p>
                     </div>
                   </div>
-                  <span className="rounded-full bg-[#FFF4CC] px-3 py-1 text-xs text-[#7a4d18]">
+                  <span className="rounded-full bg-[#93C57287] px-3 py-1 text-xs text-[#1B332F]">
                     {order.status}
                   </span>
                 </div>
@@ -212,11 +212,11 @@ function ConnectedOrders() {
                 <div className="mb-4 flex flex-wrap gap-3">
                   <button
                     onClick={() => downloadInvoice(order)}
-                    className="rounded-md border border-[#C2863F] px-3 py-1.5 text-xs font-medium text-[#C2863F]"
+                    className="rounded-md border border-[#1B332F] px-3 py-1.5 text-xs font-medium text-[#1B332F]"
                   >
                     Download PDF Invoice
                   </button>
-                  {order.status === "Delivered" && <button onClick={() => setReturnTarget(order)} className="rounded-md border border-[#C2863F] px-3 py-1.5 text-xs font-medium text-[#C2863F]">Return / Replace</button>}
+                  {order.status === "Delivered" && <button onClick={() => setReturnTarget(order)} className="rounded-md border border-[#1B332F] px-3 py-1.5 text-xs font-medium text-[#1B332F]">Return / Replace</button>}
                   {order.shipment?.realShipment && order.shipment.trackingUrl ? <a href={order.shipment.trackingUrl} target="_blank" rel="noreferrer" className="rounded-md bg-[#404C31] px-3 py-1.5 text-xs font-medium text-white">Provider tracking</a> : null}
                   {!order.shipment?.realShipment && order.trackingUrl && !String(order.trackingUrl).includes("MOCK-") ? <a href={order.trackingUrl} target="_blank" rel="noreferrer" className="rounded-md bg-[#404C31] px-3 py-1.5 text-xs font-medium text-white">Provider tracking</a> : null}
                   {order.status === "Delivered" ? (
@@ -254,7 +254,7 @@ function ConnectedOrders() {
                     </button>
                     <button
                       onClick={() => reorder(order)}
-                      className="rounded-md bg-[#C2863F] px-3 py-1.5 text-xs text-white"
+                      className="rounded-md bg-[#1B332F] px-3 py-1.5 text-xs text-white"
                     >
                       Reorder
                     </button>
@@ -276,7 +276,7 @@ function ConnectedOrders() {
                       {order.status === "Delivered" ? (
                         <button
                           onClick={() => openReview(order, item)}
-                          className="rounded-md bg-[#C2863F] px-3 py-1.5 text-xs font-medium text-white"
+                          className="rounded-md bg-[#1B332F] px-3 py-1.5 text-xs font-medium text-white"
                         >
                           Rate & Review
                         </button>
@@ -358,14 +358,14 @@ function ConnectedOrders() {
               >
                 Cancel
               </button>
-              <button className="rounded-lg bg-[#C2863F] px-4 py-2 text-sm text-white">
+              <button className="rounded-lg bg-[#1B332F] px-4 py-2 text-sm text-white">
                 Submit Review
               </button>
             </div>
           </form>
         </div>
       )}
-      {returnTarget && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"><form onSubmit={submitReturn} className="w-full max-w-md rounded-xl bg-white p-5 shadow-xl"><h2 className="text-lg font-semibold">Return or replacement</h2><p className="mt-1 text-xs text-gray-500">Order {returnTarget.id}</p><select value={returnForm.requestType} onChange={(event) => setReturnForm({ ...returnForm, requestType: event.target.value })} className="mt-4 w-full rounded border px-3 py-2 text-sm"><option>Return</option><option>Replacement</option></select><textarea required value={returnForm.reason} onChange={(event) => setReturnForm({ ...returnForm, reason: event.target.value })} placeholder="Reason" className="mt-3 h-28 w-full rounded border px-3 py-2 text-sm" /><div className="mt-4 flex justify-end gap-2"><button type="button" onClick={() => setReturnTarget(null)} className="rounded bg-gray-100 px-4 py-2 text-sm">Cancel</button><button className="rounded bg-[#C2863F] px-4 py-2 text-sm text-white">Submit</button></div></form></div>}
+      {returnTarget && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"><form onSubmit={submitReturn} className="w-full max-w-md rounded-xl bg-white p-5 shadow-xl"><h2 className="text-lg font-semibold">Return or replacement</h2><p className="mt-1 text-xs text-gray-500">Order {returnTarget.id}</p><select value={returnForm.requestType} onChange={(event) => setReturnForm({ ...returnForm, requestType: event.target.value })} className="mt-4 w-full rounded border px-3 py-2 text-sm"><option>Return</option><option>Replacement</option></select><textarea required value={returnForm.reason} onChange={(event) => setReturnForm({ ...returnForm, reason: event.target.value })} placeholder="Reason" className="mt-3 h-28 w-full rounded border px-3 py-2 text-sm" /><div className="mt-4 flex justify-end gap-2"><button type="button" onClick={() => setReturnTarget(null)} className="rounded bg-gray-100 px-4 py-2 text-sm">Cancel</button><button className="rounded bg-[#1B332F] px-4 py-2 text-sm text-white">Submit</button></div></form></div>}
       <Footer />
     </>
   );

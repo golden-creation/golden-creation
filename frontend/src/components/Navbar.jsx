@@ -23,6 +23,7 @@ import { brandMenuChildren } from "../lib/brandCatalog";
 import {
   isBrandDropdownMenu,
   removeLegacyBrandPenMenuItems,
+  resolveStorefrontMenuUrl,
 } from "../lib/menuBrandDropdown";
 
 /** Customer website dropdowns are limited to the configured brands mega-menu only. */
@@ -247,15 +248,16 @@ const Navbar = () => {
   const profileImageUrl = currentUser?.profileImage || currentUser?.profile_image || currentUser?.image;
 
   const navItemClass =
-    "rounded-full px-2 py-1.5 text-center text-[11px] font-semibold leading-tight tracking-wide text-white transition-all duration-200 hover:bg-white hover:text-[#A06422] border border-transparent hover:border-white/40 xl:px-2.5 xl:text-xs";
+    "rounded-full px-2 py-1.5 text-center text-[11px] font-semibold leading-tight tracking-wide text-white transition-all duration-200 hover:bg-[#93C57287] hover:text-[#1B332F] border border-transparent hover:border-white/40 xl:px-2.5 xl:text-xs";
 
   const handleMenuNavigate = (item) => {
-    if (!item?.url) return;
+    const destination = resolveStorefrontMenuUrl(item?.url);
+    if (!destination) return;
 
-    if (/^https?:\/\//i.test(item.url)) {
-      window.open(item.url, "_blank", "noopener,noreferrer");
+    if (/^https?:\/\//i.test(destination)) {
+      window.open(destination, "_blank", "noopener,noreferrer");
     } else {
-      navigate(item.url);
+      navigate(destination);
     }
 
     setOpen(false);
@@ -326,7 +328,7 @@ const Navbar = () => {
               count={cartCount}
               onClick={() => navigate("/cart")}
               label="Cart"
-              countClass="bg-[#C2863F]"
+              countClass="bg-[#1B332F]"
               activePopup={activeHeaderPopup}
               onOpen={openHeaderPopup}
               onClose={closeHeaderPopup}
@@ -334,7 +336,7 @@ const Navbar = () => {
               <PopupTitle title="Cart" meta={`${cartCount} item${cartCount === 1 ? "" : "s"}`} />
               <MiniItemList items={cartItems} emptyText="Your cart is empty." showQuantity />
               {!!cartItems.length && (
-                <p className="mt-2 border-t pt-2 text-right text-sm font-semibold text-[#8A541E]">
+                <p className="mt-2 border-t pt-2 text-right text-sm font-semibold text-[#1B332F]">
                   {formatCurrency(cartItems.reduce((sum, item) => sum + Number(item.price || 0) * Number(item.quantity || 1), 0))}
                 </p>
               )}
@@ -352,7 +354,7 @@ const Navbar = () => {
                 <button
                   type="button"
                   onClick={() => navigate("/profile")}
-                  className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full bg-[#C2863F] text-xs font-semibold text-white shadow-sm transition hover:bg-[#A06422]"
+                  className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full bg-[#1B332F] text-xs font-semibold text-white shadow-sm transition hover:bg-[#142621]"
                   aria-label="Account"
                 >
                   {profileImageUrl ? (
@@ -392,7 +394,7 @@ const Navbar = () => {
               <button
                 type="button"
                 onClick={() => navigate("/login")}
-                className="hidden rounded-full border border-[#C2863F] px-4 py-2 text-sm font-semibold text-[#8A541E] transition hover:bg-[#FFF4E6] md:flex"
+                className="hidden rounded-full border border-[#1B332F] px-4 py-2 text-sm font-semibold text-[#1B332F] transition hover:bg-[#93C57287] md:flex"
               >
                 Sign In
               </button>
@@ -469,7 +471,7 @@ const Navbar = () => {
                   navigate(path);
                   setOpen(false);
                 }}
-                className="rounded-lg px-3 py-2 text-left text-sm font-medium hover:bg-white"
+                className="rounded-lg px-3 py-2 text-left text-sm font-medium hover:bg-[#93C57287] hover:text-[#1B332F]"
               >
                 {label}
               </button>
@@ -480,16 +482,16 @@ const Navbar = () => {
 
       {/* SECONDARY MENU */}
 
-      <div className="relative z-[3000] hidden border-t border-[#d39a4a] bg-[#1B332F] px-2 shadow-sm lg:block lg:px-4">
+      <div className="relative z-[3000] hidden border-t border-[#1B332F] bg-[#1B332F] px-2 shadow-sm lg:block lg:px-4">
         <div className="flex w-full items-center gap-1 overflow-x-auto overflow-y-visible px-1 py-2 [scrollbar-width:thin]">
           {menuState === "loading" && (
-            <p className="px-3 py-2 text-sm text-[#F6E7C1]">Loading menu…</p>
+            <p className="px-3 py-2 text-sm text-white/90">Loading menu…</p>
           )}
           {menuState === "empty" && (
-            <p className="px-3 py-2 text-sm text-[#F6E7C1]">No menu items are published.</p>
+            <p className="px-3 py-2 text-sm text-white/90">No menu items are published.</p>
           )}
           {menuState === "error" && (
-            <p className="px-3 py-2 text-sm text-[#F6E7C1]">Menu could not be loaded.</p>
+            <p className="px-3 py-2 text-sm text-white/90">Menu could not be loaded.</p>
           )}
           {menuItems.map((item) => (
             <DesktopMenuItem
@@ -563,11 +565,11 @@ function DesktopMenuItem({
               {item.image ? (
                 <img src={item.image} alt="" className="h-24 w-full rounded-md object-cover" />
               ) : (
-                <div className="flex h-24 items-center justify-center rounded-md bg-[#FFF4CC] text-sm font-semibold text-[#8A541E]">
+                <div className="flex h-24 items-center justify-center rounded-md bg-[#93C57287] text-sm font-semibold text-[#1B332F]">
                   {item.title}
                 </div>
               )}
-              <button type="button" onClick={() => onNavigate(item)} className="mt-3 text-sm font-semibold text-[#8A541E]">
+              <button type="button" onClick={() => onNavigate(item)} className="mt-3 text-sm font-semibold text-[#1B332F]">
                 View all
               </button>
             </div>
@@ -612,7 +614,7 @@ function MobileMenuItem({ item, onNavigate, depth = 0 }) {
       <button
         type="button"
         onClick={() => (hasChildren ? setExpanded((current) => !current) : onNavigate(item))}
-        className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm font-medium hover:bg-white"
+        className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm font-medium hover:bg-[#93C57287] hover:text-[#1B332F]"
         style={{ paddingLeft: `${12 + depth * 16}px` }}
       >
         <span>{item.title}</span>
@@ -627,7 +629,7 @@ function MobileMenuItem({ item, onNavigate, depth = 0 }) {
             <button
               type="button"
               onClick={() => onNavigate(item)}
-              className="w-full rounded-lg px-3 py-2 text-left text-xs font-semibold text-[#8A541E] hover:bg-white"
+              className="w-full rounded-lg px-3 py-2 text-left text-xs font-semibold text-[#1B332F] hover:bg-[#93C57287]"
               style={{ paddingLeft: `${28 + depth * 16}px` }}
             >
               View all {item.title}
@@ -648,7 +650,7 @@ function SearchBox({
   onBlur,
 }) {
   return (
-    <div className="flex items-center gap-2 rounded-full border border-gray-200 bg-[#F7F5EF] px-4 py-2.5 focus-within:border-[#C2863F] focus-within:bg-white">
+    <div className="flex items-center gap-2 rounded-full border border-gray-200 bg-[#F7F5EF] px-4 py-2.5 focus-within:border-[#1B332F] focus-within:bg-white">
       <button
         type="button"
         onClick={onSubmit}
@@ -770,7 +772,7 @@ function SearchResults({
               </div>
 
               {product.type === "brand" ? (
-                <span className="shrink-0 rounded-full bg-[#FFF4CC] px-2 py-1 text-xs font-semibold text-[#8A541E]">
+                <span className="shrink-0 rounded-full bg-[#93C57287] px-2 py-1 text-xs font-semibold text-[#1B332F]">
                   Brand
                 </span>
               ) : product.type === "collection" ? (
@@ -792,7 +794,7 @@ function SearchResults({
           event.preventDefault()
         }
         onClick={onViewAll}
-        className="flex w-full items-center justify-between border-t border-gray-100 px-4 py-3 text-sm font-semibold text-[#8A5A22] transition hover:bg-[#FFF9C9]"
+        className="flex w-full items-center justify-between border-t border-gray-100 px-4 py-3 text-sm font-semibold text-[#1B332F] transition hover:bg-[#93C57287]"
       >
         View all results for "{term}"
 
@@ -813,7 +815,7 @@ function IconButton({
     <button
       type="button"
       onClick={onClick}
-      className="relative flex h-9 w-9 items-center justify-center rounded-full border border-gray-200 bg-white transition hover:border-[#C2863F] hover:bg-[#FFF9C9]"
+      className="relative flex h-9 w-9 items-center justify-center rounded-full border border-gray-200 bg-white transition hover:border-[#1B332F] hover:bg-[#93C57287]"
       aria-label={label}
     >
       <img src={icon} className="h-5 w-5" />
@@ -902,7 +904,7 @@ function MiniItemList({ items = [], emptyText, showQuantity = false }) {
 
 function PopupButton({ children, onClick }) {
   return (
-    <button onClick={onClick} className="mt-3 w-full rounded-lg bg-[#C2863F] px-3 py-2 text-sm font-semibold text-white hover:bg-[#A06422]">
+    <button onClick={onClick} className="mt-3 w-full rounded-lg bg-[#1B332F] px-3 py-2 text-sm font-semibold text-white hover:bg-[#142621]">
       {children}
     </button>
   );

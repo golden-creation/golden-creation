@@ -4,11 +4,16 @@
 
 :root {
   --announcement-offset: calc(32px + env(safe-area-inset-bottom));
-  --gc-green: #1b332f;
+  --gc-green: #1B332F;
   --gc-green-hover: #142621;
-  --gc-price: #1b332f;
-  --gc-ribbon: #ffa500;
+  --gc-price: #1B332F;
+  --gc-ink: #1B332F;
+  --gc-surface: #93C57287;
+  --gc-surface-solid: #93C572;
+  --gc-ribbon: #FF6600;
   --gc-on-green: #ffffff;
+  --gc-hover-surface: #93C57287;
+  --gc-hover-ink: #1B332F;
 }
 
 @media (min-width: 768px) {
@@ -33,7 +38,7 @@ body {
   height: var(--announcement-offset);
   padding-bottom: env(safe-area-inset-bottom);
   overflow: hidden;
-  background: var(--gc-ribbon, #ffa500);
+  background: var(--gc-ribbon, #FF6600);
   color: #1a1a1a;
 }
 

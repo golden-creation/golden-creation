@@ -265,8 +265,8 @@ function ConnectedHome() {
                 <img src={rightArrow} className="w-4 invert" />
               </button>
               <button
-                onClick={() => navigate("/BundleKits")}
-                className="mobile-touch-target rounded-full border border-[#C2863F] bg-white px-6 py-3 text-center text-sm font-semibold text-[#8A5A22] transition hover:bg-[#FFF7B8]"
+                onClick={() => navigate("/bundles")}
+                className="mobile-touch-target rounded-full border border-[#1B332F] bg-white px-6 py-3 text-center text-sm font-semibold text-[#1B332F] transition hover:bg-[#93C57287]"
               >
                 Explore Bundles
               </button>
@@ -281,7 +281,7 @@ function ConnectedHome() {
               <span className="text-sm font-bold">Google</span>
               {hasGoogleRating ? (
                 <>
-                  <span className="text-lg font-bold text-[#A06422]">
+                  <span className="text-lg font-bold text-[#142621]">
                     {googleRating.toFixed(1)}
                   </span>
                   <span className="flex gap-0.5" aria-hidden="true">
@@ -309,7 +309,7 @@ function ConnectedHome() {
             </a>
           </div>
           <div className="relative">
-            <div className="absolute -right-4 -top-4 hidden rounded-2xl bg-white px-4 py-3 text-sm font-semibold text-[#8A5A22] shadow-lg md:block">
+            <div className="absolute -right-4 -top-4 hidden rounded-2xl bg-white px-4 py-3 text-sm font-semibold text-[#1B332F] shadow-lg md:block">
               New collections weekly
             </div>
             <img
@@ -319,7 +319,7 @@ function ConnectedHome() {
             />
             <div className="absolute bottom-4 left-4 rounded-2xl bg-white/90 px-4 py-3 shadow-lg backdrop-blur">
               <p className="text-xs uppercase tracking-wide text-gray-500">Curated Range</p>
-              <p className="font-bold text-[#C2863F]">Office, School & Gifts</p>
+              <p className="font-bold text-[#1B332F]">Office, School & Gifts</p>
             </div>
           </div>
         </div>
@@ -335,7 +335,7 @@ function ConnectedHome() {
       </div>
 
       {error && (
-        <div className="mx-4 mt-4 rounded-lg border border-[#C2863F] bg-[#FFF4CC] px-4 py-3 text-sm text-[#7a4d18] md:mx-10">
+        <div className="mx-4 mt-4 rounded-lg border border-[#1B332F] bg-[#93C57287] px-4 py-3 text-sm text-[#1B332F] md:mx-10">
           {error}
         </div>
       )}
@@ -344,7 +344,7 @@ function ConnectedHome() {
         <div className="mx-auto max-w-7xl">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-wide text-[#C2863F]">Browse faster</p>
+            <p className="text-xs font-semibold uppercase tracking-wide text-[#1B332F]">Browse faster</p>
             <h2 className="mt-1 text-2xl font-bold text-[#242414]">Shop by Category</h2>
             <p className="mt-1 text-sm text-gray-500">
               Curated collections for every kind of writing, planning, and making.
@@ -352,7 +352,7 @@ function ConnectedHome() {
           </div>
           <button
             onClick={() => navigate("/writing-essentials")}
-            className="flex items-center gap-1 text-sm font-semibold text-[#C2863F]"
+            className="flex items-center gap-1 text-sm font-semibold text-[#1B332F]"
           >
             View All Categories
             <img src={chevron} className="w-4" />
@@ -374,7 +374,7 @@ function ConnectedHome() {
               <button
                 type="button"
                 onClick={() => scrollCategories(-1)}
-                className="flex h-10 w-10 items-center justify-center rounded-full border border-gray-200 bg-white shadow-sm transition hover:border-[#C2863F] hover:bg-[#FFF49C]"
+                className="flex h-10 w-10 items-center justify-center rounded-full border border-gray-200 bg-white shadow-sm transition hover:border-[#1B332F] hover:bg-[#93C57287]"
                 aria-label="Previous categories"
               >
                 <img src={chevron} className="h-4 w-4 rotate-180" />
@@ -382,7 +382,7 @@ function ConnectedHome() {
               <button
                 type="button"
                 onClick={() => scrollCategories(1)}
-                className="flex h-10 w-10 items-center justify-center rounded-full border border-gray-200 bg-white shadow-sm transition hover:border-[#C2863F] hover:bg-[#FFF49C]"
+                className="flex h-10 w-10 items-center justify-center rounded-full border border-gray-200 bg-white shadow-sm transition hover:border-[#1B332F] hover:bg-[#93C57287]"
                 aria-label="Next categories"
               >
                 <img src={chevron} className="h-4 w-4" />
@@ -417,12 +417,12 @@ function ConnectedHome() {
         <div className="mx-auto max-w-7xl">
         <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-wide text-[#C2863F]">Most loved</p>
+            <p className="text-xs font-semibold uppercase tracking-wide text-[#1B332F]">Most loved</p>
             <h2 className="mt-1 text-2xl font-bold text-[#242414]">Our Bestsellers</h2>
           </div>
           <button
             onClick={() => navigate("/writing-essentials")}
-            className="hidden items-center gap-1 text-sm font-semibold text-[#C2863F] sm:flex"
+            className="hidden items-center gap-1 text-sm font-semibold text-[#1B332F] sm:flex"
           >
             Browse all
             <img src={chevron} className="w-4" />
@@ -445,7 +445,7 @@ function ConnectedHome() {
         <div className="mt-6 flex justify-center sm:hidden">
           <button
             onClick={() => navigate("/writing-essentials")}
-            className="inline-flex items-center justify-center gap-1 rounded-full border border-[#C2863F] px-5 py-2 text-sm font-semibold text-[#C2863F]"
+            className="inline-flex items-center justify-center gap-1 rounded-full border border-[#1B332F] px-5 py-2 text-sm font-semibold text-[#1B332F]"
           >
             Browse all
             <img src={chevron} className="w-4" />
@@ -458,7 +458,7 @@ function ConnectedHome() {
         <div className="mx-auto max-w-7xl px-4 md:px-8">
           <div className="mb-8 flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
             <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#C2863F]">
+              <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#1B332F]">
                 Shop by leading brands
               </p>
               <h2 className="mt-2 text-2xl font-bold text-[#242414]">
@@ -472,7 +472,7 @@ function ConnectedHome() {
               <button
                 type="button"
                 onClick={() => navigate("/brands")}
-                className="flex items-center gap-1 text-sm font-semibold text-[#C2863F]"
+                className="flex items-center gap-1 text-sm font-semibold text-[#1B332F]"
               >
                 View All Brands
                 <img src={chevron} className="w-4" />
@@ -482,7 +482,7 @@ function ConnectedHome() {
                   <button
                     type="button"
                     onClick={() => scrollBrands(-1)}
-                    className="flex h-10 w-10 items-center justify-center rounded-full border border-gray-200 bg-white shadow-sm transition hover:border-[#C2863F] hover:bg-[#FFF49C]"
+                    className="flex h-10 w-10 items-center justify-center rounded-full border border-gray-200 bg-white shadow-sm transition hover:border-[#1B332F] hover:bg-[#93C57287]"
                     aria-label="Previous brands"
                   >
                     <img src={chevron} className="h-4 w-4 rotate-180" />
@@ -490,7 +490,7 @@ function ConnectedHome() {
                   <button
                     type="button"
                     onClick={() => scrollBrands(1)}
-                    className="flex h-10 w-10 items-center justify-center rounded-full border border-gray-200 bg-white shadow-sm transition hover:border-[#C2863F] hover:bg-[#FFF49C]"
+                    className="flex h-10 w-10 items-center justify-center rounded-full border border-gray-200 bg-white shadow-sm transition hover:border-[#1B332F] hover:bg-[#93C57287]"
                     aria-label="Next brands"
                   >
                     <img src={chevron} className="h-4 w-4" />
@@ -534,10 +534,10 @@ function ConnectedHome() {
       <section className="px-4 py-14 md:px-8">
         <div className="mx-auto flex max-w-7xl flex-col items-center gap-8 rounded-3xl bg-white p-6 shadow-sm md:flex-row md:p-10">
         <div className="flex-1">
-          <span className="rounded-full bg-[#C2863F] px-3 py-1 text-xs font-semibold text-white">
+          <span className="rounded-full bg-[#1B332F] px-3 py-1 text-xs font-semibold text-white">
             Curated Bundles
           </span>
-          <h2 className="mt-3 text-2xl font-bold text-[#C2863F] md:text-3xl">
+          <h2 className="mt-3 text-2xl font-bold text-[#1B332F] md:text-3xl">
             Everything You Need
             <br />
             For the New Semester
@@ -546,8 +546,8 @@ function ConnectedHome() {
             Pick ready-made stationery bundles for classes, office desks, journaling, and art projects.
           </p>
           <button
-            onClick={() => navigate("/BundleKits")}
-            className="mt-4 rounded-md bg-[#C2863F] px-5 py-2 font-medium text-white shadow"
+            onClick={() => navigate("/bundles")}
+            className="mt-4 rounded-md bg-[#1B332F] px-5 py-2 font-medium text-white shadow"
           >
             Shop The Bundle
           </button>
@@ -621,7 +621,7 @@ function ConnectedHome() {
       />
 
       <section className="bg-[#404C31] px-4 py-14 text-center text-white md:px-8">
-        <p className="text-xs font-semibold uppercase tracking-[0.22em] text-[#FFF49C]">
+        <p className="text-xs font-semibold uppercase tracking-[0.22em] text-[#93C572]">
           Google Reviews
         </p>
         <h2 className="mt-2 text-2xl font-bold">What Our Customers Say</h2>
@@ -629,7 +629,7 @@ function ConnectedHome() {
           <span className="text-sm font-bold">Google</span>
           {hasGoogleRating ? (
             <>
-              <span className="text-lg font-bold text-[#C2863F]">
+              <span className="text-lg font-bold text-[#1B332F]">
                 {googleRating.toFixed(1)}
               </span>
               <div className="flex gap-0.5">
@@ -670,7 +670,7 @@ function ConnectedHome() {
             href={reviewDestination}
             target="_blank"
             rel="noreferrer"
-            className="inline-flex rounded-full bg-white px-5 py-2 text-sm font-semibold text-[#404C31] transition hover:bg-[#FFF49C]"
+            className="inline-flex rounded-full bg-white px-5 py-2 text-sm font-semibold text-[#404C31] transition hover:bg-[#93C57287]"
           >
             Review us on Google
           </a>
@@ -726,7 +726,7 @@ function ConnectedHome() {
                     onClick={() => setReviewIndex(index)}
                     aria-label={`Show review ${index + 1}`}
                     className={`h-2.5 w-2.5 rounded-full transition ${
-                      reviewIndex === index ? "bg-[#FFF49C]" : "bg-white/35"
+                      reviewIndex === index ? "bg-[#93C57287]" : "bg-white/35"
                     }`}
                   />
                 ))}
@@ -775,13 +775,13 @@ function ConnectedHome() {
             />
             <button
               onClick={async () => { try { const response = await subscribeNewsletter(newsletterEmail, "homepage"); setNewsletterMessage(response.message); setNewsletterEmail(""); } catch (newsletterError) { setNewsletterMessage(newsletterError.message); } }}
-              className="rounded-md bg-[#C2863F] px-4 py-2 text-sm text-white transition hover:bg-[#a86e32]"
+              className="rounded-md bg-[#1B332F] px-4 py-2 text-sm text-white transition hover:bg-[#142621]"
             >
               Subscribe
             </button>
           </div>
-          {newsletterMessage && <p className="mt-3 text-xs text-[#C2863F]">{newsletterMessage}</p>}
-          <p className="mt-4 text-xs text-[#C2863F]">
+          {newsletterMessage && <p className="mt-3 text-xs text-[#1B332F]">{newsletterMessage}</p>}
+          <p className="mt-4 text-xs text-[#1B332F]">
             By subscribing, you agree to our Privacy Policy and Terms of
             Service.
           </p>
@@ -815,7 +815,7 @@ function ReviewCard({ img, name, text, rating = 5, relativeTime, authorUrl }) {
         {img ? (
           <img src={img} className="h-10 w-10 rounded-full object-cover" alt={name} />
         ) : (
-          <span className="flex h-10 w-10 items-center justify-center rounded-full bg-[#FFF49C] text-sm font-bold text-[#8A5A22]">
+          <span className="flex h-10 w-10 items-center justify-center rounded-full bg-[#93C57287] text-sm font-bold text-[#1B332F]">
             {String(name || "G").charAt(0)}
           </span>
         )}
@@ -825,7 +825,7 @@ function ReviewCard({ img, name, text, rating = 5, relativeTime, authorUrl }) {
               href={authorUrl}
               target="_blank"
               rel="noreferrer"
-              className="block truncate text-sm font-semibold hover:text-[#C2863F]"
+              className="block truncate text-sm font-semibold hover:text-[#1B332F]"
             >
               {name}
             </a>
@@ -848,7 +848,7 @@ function ProductCard({ product, onClick }) {
     <button
       type="button"
       onClick={onClick}
-      className="group flex h-full flex-col overflow-hidden rounded-2xl border border-gray-100 bg-white text-left shadow-sm transition duration-200 hover:-translate-y-1 hover:border-[#C2863F] hover:shadow-lg focus:outline-none focus:ring-2 focus:ring-[#C2863F]/25"
+      className="group flex h-full flex-col overflow-hidden rounded-2xl border border-gray-100 bg-white text-left shadow-sm transition duration-200 hover:-translate-y-1 hover:border-[#1B332F] hover:shadow-lg focus:outline-none focus:ring-2 focus:ring-[#1B332F]/25"
     >
       <div className="relative flex aspect-square items-center justify-center bg-[#F7F5EF] p-3">
         {product.imageUrl ? (
@@ -860,7 +860,7 @@ function ProductCard({ product, onClick }) {
         ) : (
           <span className="text-sm text-gray-400">No image</span>
         )}
-        <span className="absolute left-2 top-2 rounded-full bg-white/95 px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-[#8A5A22] shadow-sm">
+        <span className="absolute left-2 top-2 rounded-full bg-white/95 px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-[#1B332F] shadow-sm">
           {product.categoryName}
         </span>
       </div>
@@ -891,7 +891,7 @@ function ProductCard({ product, onClick }) {
 
         <div className="mt-3 flex items-end justify-between gap-2">
           <PriceOffer price={product.price} comparePrice={product.comparePrice} mrp={product.mrp} percent={product.discountPercent} />
-          <span className="rounded-full bg-[#FFF49C] px-2.5 py-1 text-[11px] font-semibold text-[#8A5A22] transition group-hover:bg-[#C2863F] group-hover:text-white">
+          <span className="rounded-full bg-[#93C57287] px-2.5 py-1 text-[11px] font-semibold text-[#1B332F] transition group-hover:bg-[#1B332F] group-hover:text-white">
             View
           </span>
         </div>
@@ -906,10 +906,10 @@ function ProductShowcaseSection({ eyebrow, title, products, loading, onBrowse, o
       <div className="mx-auto max-w-7xl">
         <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-wide text-[#C2863F]">{eyebrow}</p>
+            <p className="text-xs font-semibold uppercase tracking-wide text-[#1B332F]">{eyebrow}</p>
             <h2 className="mt-1 text-2xl font-bold text-[#242414]">{title}</h2>
           </div>
-          <button onClick={onBrowse} className="hidden items-center gap-1 text-sm font-semibold text-[#C2863F] sm:flex">
+          <button onClick={onBrowse} className="hidden items-center gap-1 text-sm font-semibold text-[#1B332F] sm:flex">
             Browse all
             <img src={chevron} className="w-4" />
           </button>
@@ -924,7 +924,7 @@ function ProductShowcaseSection({ eyebrow, title, products, loading, onBrowse, o
           </div>
         )}
         <div className="mt-6 flex justify-center sm:hidden">
-          <button onClick={onBrowse} className="inline-flex items-center justify-center gap-1 rounded-full border border-[#C2863F] px-5 py-2 text-sm font-semibold text-[#C2863F]">
+          <button onClick={onBrowse} className="inline-flex items-center justify-center gap-1 rounded-full border border-[#1B332F] px-5 py-2 text-sm font-semibold text-[#1B332F]">
             Browse all
             <img src={chevron} className="w-4" />
           </button>
@@ -937,7 +937,7 @@ function ProductShowcaseSection({ eyebrow, title, products, loading, onBrowse, o
 function Feature({ icon, title }) {
   return (
     <div className="flex items-center gap-3 rounded-2xl border border-gray-100 bg-white p-4 text-left shadow-sm">
-      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#FFF49C]">
+      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#93C57287]">
         <img src={icon} className="h-6 w-6 object-contain" />
       </div>
       <p className="text-sm font-semibold text-gray-700">{title}</p>
@@ -966,7 +966,7 @@ function CategoryCard({ img, title, onClick }) {
     <button
       type="button"
       onClick={onClick}
-      className="group min-w-[72vw] snap-start rounded-2xl border border-gray-100 bg-white p-3 text-left shadow-sm transition duration-200 hover:border-[#C2863F] hover:shadow-lg focus:outline-none focus:ring-2 focus:ring-[#C2863F]/25 sm:min-w-[240px] lg:min-w-[260px]"
+      className="group min-w-[72vw] snap-start rounded-2xl border border-gray-100 bg-white p-3 text-left shadow-sm transition duration-200 hover:border-[#1B332F] hover:shadow-lg focus:outline-none focus:ring-2 focus:ring-[#1B332F]/25 sm:min-w-[240px] lg:min-w-[260px]"
     >
       <div className="flex aspect-[4/3] items-center justify-center overflow-hidden rounded-xl bg-[#F7F5EF]">
         {img ? (
@@ -976,12 +976,12 @@ function CategoryCard({ img, title, onClick }) {
             alt={title}
           />
         ) : (
-          <span className="px-4 text-center text-lg font-semibold text-[#8A5A22]">{title}</span>
+          <span className="px-4 text-center text-lg font-semibold text-[#1B332F]">{title}</span>
         )}
       </div>
       <div className="mt-3 flex items-center justify-between gap-3">
         <p className="line-clamp-2 text-sm font-semibold text-[#242414]">{title}</p>
-        <span className="shrink-0 rounded-full bg-[#FFF49C] px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-[#8A5A22]">
+        <span className="shrink-0 rounded-full bg-[#93C57287] px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-[#1B332F]">
           Shop
         </span>
       </div>
@@ -994,7 +994,7 @@ function BrandCard({ brand, onClick }) {
     <button
       type="button"
       onClick={onClick}
-      className="group min-w-[74vw] snap-start rounded-2xl border border-gray-100 bg-[#93c57287] p-4 text-left shadow-sm transition duration-200 hover:border-[#C2863F] hover:bg-white hover:shadow-lg focus:outline-none focus:ring-2 focus:ring-[#C2863F]/25 sm:min-w-[260px] lg:min-w-[300px]"
+      className="group min-w-[74vw] snap-start rounded-2xl border border-gray-100 bg-[#93c57287] p-4 text-left shadow-sm transition duration-200 hover:border-[#1B332F] hover:bg-white hover:shadow-lg focus:outline-none focus:ring-2 focus:ring-[#1B332F]/25 sm:min-w-[260px] lg:min-w-[300px]"
     >
       <div className="flex h-24 items-center justify-center rounded-xl bg-white px-4 text-center shadow-sm ring-1 ring-gray-100 transition duration-200 group-hover:brightness-105">
         {brand.logo ? (
@@ -1012,7 +1012,7 @@ function BrandCard({ brand, onClick }) {
             {Number(brand.product_count || brand.productCount || 0)} products
           </p>
         </div>
-        <span className="rounded-full bg-white px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-[#C2863F] transition group-hover:bg-[#FFF49C]">
+        <span className="rounded-full bg-white px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-[#1B332F] transition group-hover:bg-[#93C57287]">
           Shop
         </span>
       </div>

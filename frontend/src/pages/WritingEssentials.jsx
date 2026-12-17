@@ -368,7 +368,7 @@ function WritingEssentials() {
         <div className="w-full border-b bg-white px-4 py-6 md:px-6 md:py-8">
           <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
             <div>
-              <p className="text-xs font-semibold uppercase tracking-wide text-[#C2863F]">
+              <p className="text-xs font-semibold uppercase tracking-wide text-[#1B332F]">
                 Shop the catalog
               </p>
               <h1 className="mt-1 text-xl font-semibold capitalize md:text-3xl">
@@ -382,11 +382,11 @@ function WritingEssentials() {
             </div>
             <button
               onClick={() => setShowFilters(!showFilters)}
-              className="flex w-full items-center justify-center gap-2 rounded bg-[#C2863F] px-4 py-2 text-sm text-white md:hidden"
+              className="flex w-full items-center justify-center gap-2 rounded bg-[#1B332F] px-4 py-2 text-sm text-white md:hidden"
             >
               {showFilters ? "Hide Filters" : "Show Filters"}
               {activeFilterCount > 0 && (
-                <span className="rounded-full bg-white px-2 py-0.5 text-xs text-[#C2863F]">
+                <span className="rounded-full bg-white px-2 py-0.5 text-xs text-[#1B332F]">
                   {activeFilterCount}
                 </span>
               )}
@@ -395,7 +395,7 @@ function WritingEssentials() {
         </div>
 
         {error && (
-          <div className="mx-4 mt-4 rounded-lg border border-[#C2863F] bg-[#FFF4CC] px-4 py-3 text-sm text-[#7a4d18] md:mx-6">
+          <div className="mx-4 mt-4 rounded-lg border border-[#1B332F] bg-[#93C57287] px-4 py-3 text-sm text-[#1B332F] md:mx-6">
             {error}
           </div>
         )}
@@ -427,7 +427,7 @@ function WritingEssentials() {
                 onClick={handleClear}
                 disabled={activeFilterCount === 0 && sortBy === "featured"}
                 className={`text-xs disabled:text-gray-300 ${
-                  activeIcon === "clear" ? "text-gray-400" : "hover:text-[#C2863F]"
+                  activeIcon === "clear" ? "text-gray-400" : "hover:text-[#1B332F]"
                 }`}
               >
                 Clear All
@@ -454,7 +454,7 @@ function WritingEssentials() {
                       <input
                         type="radio"
                         name="category"
-                        className="accent-[#C2863F]"
+                        className="accent-[#1B332F]"
                         checked={Number(selectedCategory) === Number(category.id)}
                         onChange={() => {
                           setSelectedCategory(category.id);
@@ -471,7 +471,7 @@ function WritingEssentials() {
                   <input
                     type="radio"
                     name="category"
-                    className="accent-[#C2863F]"
+                    className="accent-[#1B332F]"
                     checked={selectedCategory == null}
                     onChange={() => {
                       setSelectedCategory(null);
@@ -502,7 +502,7 @@ function WritingEssentials() {
                   <input
                     type="radio"
                     name="availability"
-                    className="accent-[#C2863F]"
+                    className="accent-[#1B332F]"
                     checked={selectedAvailability === option.value}
                     onChange={() => {
                       setSelectedAvailability(option.value);
@@ -519,7 +519,7 @@ function WritingEssentials() {
                 <input
                   type="radio"
                   name="availability"
-                  className="accent-[#C2863F]"
+                  className="accent-[#1B332F]"
                   checked={!selectedAvailability}
                   onChange={() => {
                     setSelectedAvailability("");
@@ -547,7 +547,7 @@ function WritingEssentials() {
                   <input
                     type="radio"
                     name="price"
-                    className="accent-[#C2863F]"
+                    className="accent-[#1B332F]"
                     checked={selectedPriceRange === range.label}
                     onChange={() => {
                       setSelectedPriceRange(range.label);
@@ -561,7 +561,7 @@ function WritingEssentials() {
                 <input
                   type="radio"
                   name="price"
-                  className="accent-[#C2863F]"
+                  className="accent-[#1B332F]"
                   checked={!selectedPriceRange}
                   onChange={() => {
                     setSelectedPriceRange("");
@@ -610,7 +610,7 @@ function WritingEssentials() {
                   <div className="flex gap-2">
                     <input
                       type="checkbox"
-                      className="accent-[#C2863F]"
+                      className="accent-[#1B332F]"
                       checked={selectedBrands.includes(brand.slug)}
                       onChange={() => toggleBrand(brand.slug)}
                     />
@@ -647,7 +647,7 @@ function WritingEssentials() {
                             <div className="flex gap-2">
                               <input
                                 type="checkbox"
-                                className="accent-[#C2863F]"
+                                className="accent-[#1B332F]"
                                 checked={selected}
                                 onChange={() => toggleVariantFilter(option.name, value.value)}
                               />
@@ -675,7 +675,7 @@ function WritingEssentials() {
                 <div key={index} className="mb-2 flex items-center gap-2">
                   <input
                     type="checkbox"
-                    className="accent-[#C2863F]"
+                    className="accent-[#1B332F]"
                     checked={selectedRatings.includes(rating)}
                     onChange={() => toggleRating(rating)}
                   />
@@ -696,7 +696,7 @@ function WritingEssentials() {
               <button
                 type="button"
                 onClick={() => setShowFilters(false)}
-                className="mobile-touch-target w-full rounded-full bg-[#C2863F] px-4 py-3 text-sm font-semibold text-white"
+                className="mobile-touch-target w-full rounded-full bg-[#1B332F] px-4 py-3 text-sm font-semibold text-white"
               >
                 Show {totalMatching} products
               </button>
@@ -733,7 +733,7 @@ function WritingEssentials() {
                       type="button"
                       onClick={() => setViewMode("grid")}
                       className={`flex h-9 w-9 items-center justify-center rounded border ${
-                        viewMode === "grid" ? "border-[#C2863F] bg-[#FFF49C]" : "bg-white"
+                        viewMode === "grid" ? "border-[#1B332F] bg-[#93C57287]" : "bg-white"
                       }`}
                       aria-label="Grid view"
                     >
@@ -743,7 +743,7 @@ function WritingEssentials() {
                       type="button"
                       onClick={() => setViewMode("list")}
                       className={`flex h-9 w-9 items-center justify-center rounded border ${
-                        viewMode === "list" ? "border-[#C2863F] bg-[#FFF49C]" : "bg-white"
+                        viewMode === "list" ? "border-[#1B332F] bg-[#93C57287]" : "bg-white"
                       }`}
                       aria-label="List view"
                     >
@@ -779,7 +779,7 @@ function WritingEssentials() {
                   <button
                     type="button"
                     onClick={handleClear}
-                    className="rounded-full border border-[#C2863F] px-3 py-1 text-xs text-[#C2863F]"
+                    className="rounded-full border border-[#1B332F] px-3 py-1 text-xs text-[#1B332F]"
                   >
                     Clear All
                   </button>
@@ -800,7 +800,7 @@ function WritingEssentials() {
                 <button
                   type="button"
                   onClick={handleClear}
-                  className="mt-4 rounded bg-[#C2863F] px-4 py-2 text-sm text-white"
+                  className="mt-4 rounded bg-[#1B332F] px-4 py-2 text-sm text-white"
                 >
                   Clear Filters
                 </button>
@@ -818,7 +818,7 @@ function WritingEssentials() {
                   key={item.id}
                   type="button"
                   onClick={() => navigate(productPath(item))}
-                  className={`group rounded-xl border bg-white p-2.5 text-left shadow-sm transition hover:border-[#C2863F] hover:shadow-md md:p-3 ${
+                  className={`group rounded-xl border bg-white p-2.5 text-left shadow-sm transition hover:border-[#1B332F] hover:shadow-md md:p-3 ${
                     viewMode === "list" ? "grid grid-cols-[110px_1fr] gap-4 sm:grid-cols-[160px_1fr]" : ""
                   }`}
                 >
@@ -838,10 +838,10 @@ function WritingEssentials() {
                     <p className="mt-2 line-clamp-1 text-[10px] uppercase tracking-wide text-gray-400 md:text-xs">
                       {item.categoryName}
                     </p>
-                    <p className="mt-1 line-clamp-1 text-xs font-semibold text-[#8A541E]">
+                    <p className="mt-1 line-clamp-1 text-xs font-semibold text-[#1B332F]">
                       {getProductBrand(item)}
                     </p>
-                    <p className="mt-1 line-clamp-2 min-h-[38px] text-sm font-semibold leading-snug hover:text-[#C2863F]">
+                    <p className="mt-1 line-clamp-2 min-h-[38px] text-sm font-semibold leading-snug hover:text-[#1B332F]">
                       {item.name}
                     </p>
                     {viewMode === "list" && (
@@ -851,7 +851,7 @@ function WritingEssentials() {
                     )}
                     <div className="mt-3 flex items-center justify-between gap-2">
                       <PriceOffer price={item.price} comparePrice={item.comparePrice} mrp={item.mrp} percent={item.discountPercent} />
-                      <span className="rounded-full bg-[#FFF49C] px-2.5 py-1 text-[11px] font-semibold text-[#8A5A22]">
+                      <span className="rounded-full bg-[#93C57287] px-2.5 py-1 text-[11px] font-semibold text-[#1B332F]">
                         View
                       </span>
                     </div>
@@ -879,7 +879,7 @@ function WritingEssentials() {
                       key={pageNumber}
                       onClick={() => setPage(pageNumber)}
                       className={`cursor-pointer px-3 py-1 ${
-                        pageNumber === currentPage ? "bg-[#C2863F] text-white" : ""
+                        pageNumber === currentPage ? "bg-[#1B332F] text-white" : ""
                       }`}
                     >
                       {pageNumber}
@@ -904,7 +904,7 @@ function WritingEssentials() {
                     setPage((previous) => Math.min(totalPages, previous + 1))
                   }
                   disabled={currentPage >= totalPages}
-                  className="w-full rounded bg-[#C2863F] px-8 py-2 text-white sm:w-auto"
+                  className="w-full rounded bg-[#1B332F] px-8 py-2 text-white sm:w-auto"
                 >
                   {currentPage >= totalPages ? "All Products Shown" : "Load More Products"}
                 </button>
@@ -912,7 +912,7 @@ function WritingEssentials() {
             </div>
             )}
 
-            <div className="mt-10 rounded-lg bg-[#FFF49CFF] p-5 md:p-8">
+            <div className="mt-10 rounded-lg bg-[#93C57287] p-5 md:p-8">
               <h2 className="mb-4 text-lg font-semibold text-gray-800 md:text-2xl">
                 Discover Premium Writing Tools
               </h2>

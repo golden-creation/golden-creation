@@ -13,7 +13,13 @@ const staticPages = {
   contact: "/contact",
   blog: "/blog",
   faqs: "/faqs",
-  "bundle-kits": "/bundle-kits",
+  // Shop Bundles canonical route is /bundles (BundleShopping). Keep legacy aliases.
+  bundles: "/bundles",
+  "shop-bundles": "/bundles",
+  "bundle-kits": "/bundles",
+  // Corporate Orders page must be selectable in Admin Menu Management.
+  "corporate-orders": "/corporate-orders",
+  "corporate-order": "/corporate-orders",
   "shipping-policy": "/shipping-policy",
   "return-policy": "/return-policy",
   "privacy-policy": "/privacy-policy",

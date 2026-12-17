@@ -421,7 +421,7 @@ function ConnectedCheckout() {
             modal: {
               ondismiss: () => reject(new Error("Payment was cancelled")),
             },
-            theme: { color: "#A06422" },
+            theme: { color: "#142621" },
           });
           gateway.on("payment.failed", (response) => {
             reject(new Error(response.error?.description || "Payment failed"));
@@ -497,7 +497,7 @@ function ConnectedCheckout() {
             </p>
             <button
               onClick={() => navigate("/writing-essentials")}
-              className="mt-6 rounded-lg bg-[#C2863F] px-6 py-3 text-white"
+              className="mt-6 rounded-lg bg-[#1B332F] px-6 py-3 text-white"
             >
               Browse Products
             </button>
@@ -545,7 +545,7 @@ function ConnectedCheckout() {
                 <img src={locationIcon} className="w-5" />
                 <h2 className="text-lg font-semibold">Shipping Address</h2>
               </div>
-              <span className="rounded-md bg-[#C2863F] px-3 py-1 text-xs text-white">
+              <span className="rounded-md bg-[#1B332F] px-3 py-1 text-xs text-white">
                 Step 1 of 3
               </span>
             </div>
@@ -563,12 +563,12 @@ function ConnectedCheckout() {
                       key={address.id || `${address.name}-${address.phone}`}
                       type="button"
                       onClick={() => applySavedAddress(address)}
-                      className="rounded-lg border bg-white p-3 text-left text-xs transition hover:border-[#C2863F]"
+                      className="rounded-lg border bg-white p-3 text-left text-xs transition hover:border-[#1B332F]"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-semibold text-gray-900">{address.name || "Saved Address"}</span>
                         {address.isDefault && (
-                          <span className="rounded-full bg-[#FFF4CC] px-2 py-0.5 text-[10px] text-[#7a4d18]">
+                          <span className="rounded-full bg-[#93C57287] px-2 py-0.5 text-[10px] text-[#1B332F]">
                             Default
                           </span>
                         )}
@@ -594,7 +594,7 @@ function ConnectedCheckout() {
             </div>
 
             {validationMessage && (
-              <div className="mt-4 rounded-lg border border-[#C2863F] bg-[#FFF4CC] px-4 py-3 text-sm text-[#7a4d18]">
+              <div className="mt-4 rounded-lg border border-[#1B332F] bg-[#93C57287] px-4 py-3 text-sm text-[#1B332F]">
                 {validationMessage}
                 {outOfStockItems.length > 0 && (
                   <button
@@ -659,13 +659,13 @@ function ConnectedCheckout() {
             </div>
 
             {shippingPending && (
-              <p className="mt-4 text-sm text-[#7a4d18]">{shippingPendingMessage}</p>
+              <p className="mt-4 text-sm text-[#1B332F]">{shippingPendingMessage}</p>
             )}
 
             <button
               onClick={handlePlaceOrder}
               disabled={placingOrder || quoteLoading || !quote || shippingPending || !hasPaymentOptions || outOfStockItems.length > 0}
-              className="mobile-touch-target mt-6 w-full rounded-md bg-[#C2863F] px-6 py-2.5 text-white disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto"
+              className="mobile-touch-target mt-6 w-full rounded-md bg-[#1B332F] px-6 py-2.5 text-white disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto"
             >
               {placingOrder ? "Placing Order..." : "Continue to Payment"}
             </button>
@@ -712,7 +712,7 @@ function ConnectedCheckout() {
                     )}
                   </div>
                 </div>
-                <span className="text-sm text-[#C2863F]">
+                <span className="text-sm text-[#1B332F]">
                   <PriceOffer price={item.price * item.quantity} comparePrice={item.comparePrice ? item.comparePrice * item.quantity : null} mrp={item.mrp ? item.mrp * item.quantity : null} percent={item.discountPercent} />
                 </span>
               </div>
@@ -763,7 +763,7 @@ function ConnectedCheckout() {
                 </div>
               )}
               {shippingPending && (
-                <p className="text-xs text-[#7a4d18]">{shippingPendingMessage}</p>
+                <p className="text-xs text-[#1B332F]">{shippingPendingMessage}</p>
               )}
               <div className="flex justify-between border-b pb-2">
                 <span>GST</span>
@@ -803,7 +803,7 @@ function ConnectedCheckout() {
                     type="button"
                     disabled={couponLoading}
                     onClick={handleApplyCoupon}
-                    className="mobile-touch-target rounded-md bg-[#C2863F] px-3 py-2 text-sm text-white disabled:opacity-60"
+                    className="mobile-touch-target rounded-md bg-[#1B332F] px-3 py-2 text-sm text-white disabled:opacity-60"
                   >
                     {couponLoading ? "Checking" : "Apply"}
                   </button>
@@ -824,7 +824,7 @@ function ConnectedCheckout() {
             <button
               onClick={handlePlaceOrder}
               disabled={placingOrder || quoteLoading || !quote || shippingPending || !hasPaymentOptions || outOfStockItems.length > 0}
-              className="mobile-touch-target mt-3 w-full rounded-md bg-[#FFF49C] py-3 font-semibold disabled:cursor-not-allowed disabled:opacity-60"
+              className="mobile-touch-target mt-3 w-full rounded-md bg-[#93C57287] py-3 font-semibold disabled:cursor-not-allowed disabled:opacity-60"
             >
               {placingOrder ? "Placing Order..." : "Place Order"}
             </button>
@@ -832,7 +832,7 @@ function ConnectedCheckout() {
             <div className="mt-4 flex items-start gap-2 text-xs">
               <img src={infoIcon} className="mt-1 w-4" />
               <div>
-                <p className="font-medium text-[#C2863F]">Golden Creation Rewards</p>
+                <p className="font-medium text-[#1B332F]">Golden Creation Rewards</p>
                 <p className="text-gray-500">You will earn points after this order is placed.</p>
               </div>
             </div>
@@ -864,7 +864,7 @@ function Step({ active, icon, label, onClick }) {
     <div onClick={onClick} className="flex w-24 cursor-pointer flex-col items-center">
       <div
         className={`flex h-9 w-9 items-center justify-center rounded-full ${
-          active ? "bg-yellow-500" : "bg-gray-200"
+          active ? "bg-[#1B332F]" : "bg-gray-200"
         }`}
       >
         <img src={icon} className={`w-4 ${active ? "" : "opacity-40"}`} />

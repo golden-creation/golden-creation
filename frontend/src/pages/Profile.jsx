@@ -283,7 +283,7 @@ function Profile() {
 
   const menuClass = (name) =>
     `flex items-center justify-between p-3 rounded-xl cursor-pointer transition whitespace-nowrap ${
-      active === name ? "bg-[#FFF49C] text-black font-semibold" : "hover:bg-gray-100"
+      active === name ? "bg-[#93C57287] text-black font-semibold" : "hover:bg-gray-100"
     }`;
 
   return (
@@ -326,7 +326,7 @@ function Profile() {
             <div className="hidden md:flex flex-col justify-end h-full">
               <div
                 onClick={() => handleClick("Logout")}
-                className="flex items-center justify-center p-3 rounded-xl cursor-pointer bg-[#FFF49C] text-black font-semibold hover:bg-[#f7e98a]"
+                className="flex items-center justify-center p-3 rounded-xl cursor-pointer bg-[#93C57287] text-black font-semibold hover:bg-[#93C57287]"
               >
                 <span className="text-sm">Log Out</span>
               </div>
@@ -349,7 +349,7 @@ function Profile() {
               </div>
               <button
                 onClick={() => handleClick("Edit Profile")}
-                className="flex items-center justify-center gap-2 bg-[#C2863F] text-white px-4 py-2 rounded-xl text-xs md:text-sm w-full md:w-auto"
+                className="flex items-center justify-center gap-2 bg-[#1B332F] text-white px-4 py-2 rounded-xl text-xs md:text-sm w-full md:w-auto"
               >
                 <img src={settingIcon} className="w-4" />
                 Edit Profile
@@ -410,7 +410,7 @@ function Profile() {
                   <div className="md:col-span-2 w-full bg-white p-3 md:p-5 rounded-2xl shadow-sm border">
                     <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3 mb-4">
                       <div>
-                        <h3 className="text-base md:text-lg font-semibold text-[#C2863F]">
+                        <h3 className="text-base md:text-lg font-semibold text-[#1B332F]">
                           Recent Orders
                         </h3>
                         <p className="text-[10px] md:text-xs text-gray-400">
@@ -419,7 +419,7 @@ function Profile() {
                       </div>
                       <button
                         onClick={() => handleClick("View Orders")}
-                        className="w-full md:w-auto px-4 py-2 border border-[#C2863F] text-[#C2863F] rounded-lg hover:bg-[#C2863F] hover:text-white text-xs md:text-sm"
+                        className="w-full md:w-auto px-4 py-2 border border-[#1B332F] text-[#1B332F] rounded-lg hover:bg-[#1B332F] hover:text-white text-xs md:text-sm"
                       >
                         View All Orders
                       </button>
@@ -443,7 +443,7 @@ function Profile() {
                               <td className="p-2 md:p-3 text-center">{row[1]}</td>
                               <td className="p-2 md:p-3 text-center">{row[2]}</td>
                               <td className="p-2 md:p-3 text-center font-medium">{row[3]}</td>
-                              <td className="p-2 md:p-3 text-[#C2863F]">
+                              <td className="p-2 md:p-3 text-[#1B332F]">
                                 <button
                                   type="button"
                                   onClick={() => setActive("orders")}
@@ -591,7 +591,7 @@ function EditProfileModal({ form, setForm, onClose, onSubmit, saving, error, use
           <div className="flex items-center gap-4 rounded-xl border p-3">
             <img src={form.profileImage || profileImg} className="h-16 w-16 rounded-full object-cover" alt="Profile" />
             <div className="flex flex-wrap gap-2">
-              <label className="cursor-pointer rounded-lg bg-[#C2863F] px-3 py-2 text-sm text-white">
+              <label className="cursor-pointer rounded-lg bg-[#1B332F] px-3 py-2 text-sm text-white">
                 {uploading ? "Uploading..." : "Upload photo"}
                 <input hidden type="file" accept="image/*" onChange={handleImage} disabled={uploading} />
               </label>
@@ -617,7 +617,7 @@ function EditProfileModal({ form, setForm, onClose, onSubmit, saving, error, use
             value={form.phone}
             onChange={(value) => setForm((previous) => ({ ...previous, phone: value }))}
           />
-          {error && <p className="text-sm text-[#C2863F]">{error}</p>}
+          {error && <p className="text-sm text-[#1B332F]">{error}</p>}
         </div>
         <div className="mt-5 flex justify-end gap-3">
           <button type="button" onClick={onClose} className="rounded-lg border px-4 py-2 text-sm">
@@ -625,7 +625,7 @@ function EditProfileModal({ form, setForm, onClose, onSubmit, saving, error, use
           </button>
           <button
             type="submit"
-            className="rounded-lg bg-[#C2863F] px-4 py-2 text-sm text-white"
+            className="rounded-lg bg-[#1B332F] px-4 py-2 text-sm text-white"
           >
             {saving ? "Saving..." : "Save Changes"}
           </button>
@@ -735,10 +735,10 @@ function EmbeddedReferralWallet({ data, loading, message, setMessage, refresh })
             <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
               <div>
                 <p className="text-xs uppercase tracking-[0.16em] text-gray-500">Your referral code</p>
-                <h3 className="text-2xl font-bold tracking-[0.14em] text-[#C2863F]">{code || "--"}</h3>
+                <h3 className="text-2xl font-bold tracking-[0.14em] text-[#1B332F]">{code || "--"}</h3>
               </div>
               <div className="flex flex-col gap-2 sm:flex-row">
-                <button type="button" onClick={() => copy(referralLink)} className="rounded-xl bg-[#C2863F] px-4 py-2 text-sm font-semibold text-white">
+                <button type="button" onClick={() => copy(referralLink)} className="rounded-xl bg-[#1B332F] px-4 py-2 text-sm font-semibold text-white">
                   Copy Link
                 </button>
                 <button type="button" onClick={shareWhatsapp} className="rounded-xl bg-[#404C31] px-4 py-2 text-sm font-semibold text-white">
@@ -778,7 +778,7 @@ function EmbeddedReferralWallet({ data, loading, message, setMessage, refresh })
                     <input value={methodForm.ifsc} onChange={(event) => setMethodForm({ ...methodForm, ifsc: event.target.value })} placeholder="IFSC" className="rounded-xl border px-3 py-2 text-sm" />
                   </>
                 )}
-                <button className="rounded-xl bg-[#C2863F] px-4 py-2 text-sm font-semibold text-white">Save Payout Method</button>
+                <button className="rounded-xl bg-[#1B332F] px-4 py-2 text-sm font-semibold text-white">Save Payout Method</button>
               </form>
 
               <div className="mt-4 space-y-2">
@@ -967,7 +967,7 @@ function EmbeddedOrders({ orders, currentUser, onReorder, onTrack }) {
             key={key}
             onClick={() => setActiveTab(key)}
             className={`px-4 py-2 rounded-full text-xs md:text-sm ${
-              activeTab === key ? "bg-[#C2863F] text-white" : "bg-gray-200 text-gray-600"
+              activeTab === key ? "bg-[#1B332F] text-white" : "bg-gray-200 text-gray-600"
             }`}
           >
             {label}
@@ -976,7 +976,7 @@ function EmbeddedOrders({ orders, currentUser, onReorder, onTrack }) {
       </div>
 
       {notice && (
-        <div className="mt-4 rounded-lg border border-[#C2863F] bg-[#FFF4CC] px-4 py-3 text-sm text-[#7a4d18]">
+        <div className="mt-4 rounded-lg border border-[#1B332F] bg-[#93C57287] px-4 py-3 text-sm text-[#1B332F]">
           {notice}
         </div>
       )}
@@ -1003,7 +1003,7 @@ function EmbeddedOrders({ orders, currentUser, onReorder, onTrack }) {
                 <div className="flex items-center gap-4 text-xs">
                   <button
                     onClick={() => handleInvoice(order)}
-                    className="flex items-center gap-1 rounded-md border border-[#C2863F] px-3 py-1.5 text-[#C2863F]"
+                    className="flex items-center gap-1 rounded-md border border-[#1B332F] px-3 py-1.5 text-[#1B332F]"
                   >
                     <img src={documentIcon} className="w-4" />
                     Download Invoice
@@ -1036,7 +1036,7 @@ function EmbeddedOrders({ orders, currentUser, onReorder, onTrack }) {
                 <div className="flex items-center gap-3">
                   <button
                     onClick={() => onTrack(order)}
-                    className="px-3 py-1.5 rounded-md text-xs border bg-[#C2863F] text-white"
+                    className="px-3 py-1.5 rounded-md text-xs border bg-[#1B332F] text-white"
                   >
                     Track Order
                   </button>
@@ -1064,7 +1064,7 @@ function EmbeddedOrders({ orders, currentUser, onReorder, onTrack }) {
                     {order.status === "Delivered" ? (
                       <button
                         onClick={() => openReview(order, item)}
-                        className="rounded-md bg-[#C2863F] px-3 py-1.5 text-xs font-medium text-white"
+                        className="rounded-md bg-[#1B332F] px-3 py-1.5 text-xs font-medium text-white"
                       >
                         Rate & Review
                       </button>
@@ -1149,7 +1149,7 @@ function EmbeddedOrders({ orders, currentUser, onReorder, onTrack }) {
               >
                 Cancel
               </button>
-              <button className="rounded-lg bg-[#C2863F] px-4 py-2 text-sm text-white">
+              <button className="rounded-lg bg-[#1B332F] px-4 py-2 text-sm text-white">
                 Submit Review
               </button>
             </div>
@@ -1250,7 +1250,7 @@ function EmbeddedAddresses({
             />
             <button
               onClick={submitAddress}
-              className="w-full rounded-lg bg-[#C2863F] px-4 py-2 text-sm text-white"
+              className="w-full rounded-lg bg-[#1B332F] px-4 py-2 text-sm text-white"
             >
               {editingId ? "Save Address" : "Add Address"}
             </button>
@@ -1270,7 +1270,7 @@ function EmbeddedAddresses({
                     {address.type}
                   </div>
                   {address.isDefault && (
-                    <span className="text-xs bg-[#C2863F] text-white px-2 py-1 rounded">
+                    <span className="text-xs bg-[#1B332F] text-white px-2 py-1 rounded">
                       Default
                     </span>
                   )}
@@ -1322,7 +1322,7 @@ function EmbeddedAddresses({
         </div>
       </div>
 
-      <div className="mt-6 p-4 rounded-xl flex gap-3 text-black bg-[#C2863F]">
+      <div className="mt-6 p-4 rounded-xl flex gap-3 text-black bg-[#1B332F]">
         <img src={warrantyIcon} className="w-5 h-5 mt-1" />
         <p className="text-sm text-white">
           We recommend keeping your primary residential address as default to
@@ -1362,7 +1362,7 @@ function EmbeddedWishlist({
               clearWishlist();
               navigate("/cart");
             }}
-            className="px-4 py-2 rounded-lg text-xs md:text-sm flex items-center gap-2 bg-[#C2863F] text-white"
+            className="px-4 py-2 rounded-lg text-xs md:text-sm flex items-center gap-2 bg-[#1B332F] text-white"
           >
             Add All to Cart
             <img src={rightArrow} className="w-3" />
@@ -1392,7 +1392,7 @@ function EmbeddedWishlist({
                     addToCart(item, 1);
                     removeFromWishlist(item.id);
                   }}
-                  className="flex-1 bg-[#C2863F] text-white py-2 rounded-lg text-xs"
+                  className="flex-1 bg-[#1B332F] text-white py-2 rounded-lg text-xs"
                 >
                   Move to Cart
                 </button>
@@ -1491,7 +1491,7 @@ function EmbeddedTrackOrder({ orders, currentUser, navigate }) {
           </div>
           <button
             onClick={handleTrack}
-            className="px-5 py-2 mt-4 rounded-lg text-white text-sm whitespace-nowrap bg-[#C2863F]"
+            className="px-5 py-2 mt-4 rounded-lg text-white text-sm whitespace-nowrap bg-[#1B332F]"
           >
             Track Status
           </button>
@@ -1507,7 +1507,7 @@ function EmbeddedTrackOrder({ orders, currentUser, navigate }) {
           <div className="rounded-2xl overflow-hidden shadow-sm border">
             <div
               className="flex justify-between items-center p-4"
-              style={{ background: "linear-gradient(180deg, #FFFFFFFF 0%, #FFF49CFF 100%)" }}
+              style={{ background: "linear-gradient(180deg, #FFFFFFFF 0%, #93C57287 100%)" }}
             >
               <div className="flex items-center gap-3">
                 <div className="bg-white p-2 rounded-full">
@@ -1522,11 +1522,11 @@ function EmbeddedTrackOrder({ orders, currentUser, navigate }) {
                   </p>
                 </div>
               </div>
-              <span className="text-xs px-3 py-1 rounded-full bg-[#C2863F] text-white">
+              <span className="text-xs px-3 py-1 rounded-full bg-[#1B332F] text-white">
                 {selectedOrder.status}
               </span>
             </div>
-            <div className="px-3 py-5 bg-[#FFF8C7]">
+            <div className="px-3 py-5 bg-[#93C57287]">
               <div className="flex justify-between items-center relative">
                 <div className="absolute top-4 left-0 right-0 h-[2px] bg-gray-300" />
                 {steps.map((step, i) => (
@@ -1582,7 +1582,7 @@ function EmbeddedTrackOrder({ orders, currentUser, navigate }) {
             <div className="bg-white p-4 rounded-xl border">
               <div className="flex justify-between mb-3">
                 <h3 className="font-semibold">Order Summary</h3>
-                <span className="text-xs text-[#C2863F]">View Invoice</span>
+                <span className="text-xs text-[#1B332F]">View Invoice</span>
               </div>
               {selectedOrder.items.map((item) => (
                 <div key={item.id} className="flex justify-between mb-3">
@@ -1610,7 +1610,7 @@ function EmbeddedTrackOrder({ orders, currentUser, navigate }) {
             </div>
           </div>
 
-          <div className="bg-[#C2863F] text-white p-4 rounded-xl flex flex-col md:flex-row justify-between items-center gap-3">
+          <div className="bg-[#1B332F] text-white p-4 rounded-xl flex flex-col md:flex-row justify-between items-center gap-3">
             <div>
               <p className="font-medium flex items-center gap-2">
                 <img src={questionIcon} className="w-4" />

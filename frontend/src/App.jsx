@@ -171,11 +171,12 @@ function App() {
             <Route path="/return-policy" element={<PolicyPage type="returns" />} />
             <Route path="/privacy-policy" element={<PolicyPage type="privacy" />} />
             <Route path="/terms-and-conditions" element={<PolicyPage type="terms" />} />
-            <Route path="/BundleKits" element={<BundleShopping />} />
-            <Route path="/bundle-kits" element={<BundleShopping />} />
             <Route path="/bundles" element={<BundleShopping />} />
             <Route path="/bundles/:slug" element={<BundleDetail />} />
+            <Route path="/bundle-kits" element={<BundleShopping />} />
+            <Route path="/BundleKits" element={<BundleShopping />} />
             <Route path="/corporate-orders" element={<CorporateOrders />} />
+            <Route path="/corporate-order" element={<CorporateOrders />} />
           </Routes>
         </RouteContainer>
       </Suspense>

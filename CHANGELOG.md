@@ -1,5 +1,11 @@
 # Changelog
 
+## [Released to branch] STEP 39-A2 / 39-A storefront colours, hover states and menu navigation
+
+17 December 2026. Commit/push of STEP 39-A + 39-A2 to `release/delhivery-packaging-admin-b46` only. No production SQL, deployment, provider calls, or PM2 restart. Parent baseline `a337c27`. STEP 38-G2/G3 finance work remains local/uncommitted.
+
+Storefront palette: surface `#93C57287`, ink/primary `#1B332F`, ribbon `#FF6600`; remaining yellow/gold hover and interactive states remapped (nav/dropdown/mobile, product cards, cart/checkout CTAs, filters/tabs). Shop Bundles canonical `/bundles` (legacy aliases); Corporate Orders `/corporate-orders` + client validation. Admin `staticPages` + storefront URL aliases; dynamic menus remain SSOT. Focused menu/corporate tests pass; frontend production build OK. Finance/Delhivery/Razorpay/checkout logic untouched.
+
 ## [Released to branch] STEP 38-C / 38-B / 38-A finance duplicate protection for AWB-less invoice charges
 
 17 December 2026. Commit/push of STEP 38-A/B source to `release/delhivery-packaging-admin-b46` only. No production SQL, migration execution, deployment, PM2 restart, provider calls, COD collection/settlement, or gate activation. Parent baseline `706bb05`.
