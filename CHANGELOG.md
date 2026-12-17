@@ -1,5 +1,13 @@
 # Changelog
 
+## [Released to branch] STEP 39-I / 39-J prevent automatic storefront refresh on admin updates
+
+17 December 2026. Commit/push to `release/delhivery-packaging-admin-b46` only. No production SQL, deployment, provider calls, or PM2 restart. Parent baseline `2b77b25`. STEP 38-G2/G3 finance work remains local/uncommitted.
+
+Root cause: no admin→storefront WebSocket/SSE/polling/service-worker/`location.reload()` path exists. The confirmed refresh-like reset was `RouteContainer` remounting the entire route tree whenever `location.search` changed (filters, pagination, variant query), plus `ScrollToTop` firing on search changes — fade-in, scroll jump, remounted page data fetches. SPA HTML also used `Cache-Control: public, max-age=300`, which could serve stale shells to new/manual loads. Fix: pathname-only route transition key + scroll-to-top; SPA HTML `Cache-Control: no-cache`. Catalog/menu APIs stay `no-store`. Checkout continues server-side price/stock validation with inline messages (no full-page reload). Colours, hover, Shop Bundles, Corporate Orders preserved.
+
+Focused tests: `routeTransitionKey` + productListShape + menuBrandDropdown **9/9 pass**. Frontend production build OK. Two-session local verify: Session A (`127.0.0.1:5174` writing-essentials with Parker filter) kept `reloadCount=0`, session marker, scroll, and cart across local product/menu writes; fresh API GETs returned updated published name/title; local product/menu titles restored after verify.
+
 ## [Released to branch] STEP 39-E / 39-F bundles and corporate orders white-screen fix
 
 17 December 2026. Commit/push to `release/delhivery-packaging-admin-b46` only. No production SQL, deployment, provider calls, or PM2 restart. Parent baseline `69f6edf`. STEP 38-G2/G3 finance work remains local/uncommitted.

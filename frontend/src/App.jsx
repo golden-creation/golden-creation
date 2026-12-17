@@ -1,7 +1,11 @@
-import { lazy, Suspense, useEffect } from "react";
+import { lazy, Suspense, useEffect, useRef } from "react";
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { useAppStore } from "./context/AppContext";
 import { captureReferralFromUrl, initializeRecaptcha } from "./lib/api";
+import {
+  routeTransitionKey,
+  shouldScrollToTopOnLocationChange,
+} from "./lib/routeTransitionKey";
 import AnnouncementBar from "./components/AnnouncementBar";
 import { PageLoader } from "./components/Skeleton";
 
@@ -45,10 +49,16 @@ function ProtectedRoute({ children }) {
 
 function ScrollToTop() {
   const location = useLocation();
+  const previousPathnameRef = useRef(location.pathname);
 
   useEffect(() => {
+    const previousPathname = previousPathnameRef.current;
+    previousPathnameRef.current = location.pathname;
+    if (!shouldScrollToTopOnLocationChange(previousPathname, location.pathname)) {
+      return;
+    }
     window.scrollTo({ top: 0, left: 0, behavior: "auto" });
-  }, [location.pathname, location.search]);
+  }, [location.pathname]);
 
   return null;
 }
@@ -56,8 +66,9 @@ function ScrollToTop() {
 function RouteContainer({ children }) {
   const location = useLocation();
 
+  // Pathname-only key: search/hash updates must not remount the storefront tree.
   return (
-    <div key={`${location.pathname}${location.search}`} className="route-fade-in">
+    <div key={routeTransitionKey(location)} className="route-fade-in">
       {children}
     </div>
   );
