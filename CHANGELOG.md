@@ -1,5 +1,11 @@
 # Changelog
 
+## [Released to branch] STEP 38-C / 38-B / 38-A finance duplicate protection for AWB-less invoice charges
+
+17 December 2026. Commit/push of STEP 38-A/B source to `release/delhivery-packaging-admin-b46` only. No production SQL, migration execution, deployment, PM2 restart, provider calls, COD collection/settlement, or gate activation. Parent baseline `706bb05`.
+
+Enforces duplicate protection for missing-AWB courier invoice charge lines: app stores `''` (never NULL) with `COALESCE` pre-INSERT; additive migration `delhivery-invoice-charge-line-awb-unique-f38a-migration.sql` preflight-aborts on conflicts (`F38A_ABORT_CONFLICTING_CHARGE_LINES_<n>` / ER_NO_SUCH_TABLE) before any UPDATE/ALTER — mysql client must not use `-f`/`--force`. No automatic DELETE/MERGE. F78 not re-run. Validated on isolated MariaDB 10.11.14; focused tests **11/11**. Gates remain OFF. Order 108 / AWB 48351010003194 protected. Production migration awaits separate approval after conflict inventory is empty.
+
 ## [Released to branch] STEP 34-B / 34-A production dependency security remediation
 
 17 December 2026. Commit/push of STEP 34-A overrides to `release/delhivery-packaging-admin-b46` only. No production SQL, install, deployment, PM2 restart, provider calls, or gate activation. Website baseline on branch remains STEP 33-A (`f41b187` parent).

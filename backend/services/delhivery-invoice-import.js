@@ -17,11 +17,24 @@ import {
 } from "./delhivery-finance-guards.js";
 import { courierChargeIdentity, normalizeCourierExpense } from "./courier-expenses.js";
 
+/**
+ * Invoice charge-line AWB key for uniqueness.
+ * MySQL/MariaDB UNIQUE treats each NULL as distinct, so missing AWB must be
+ * stored as empty string ('') — never NULL — for (invoice_id, charge_type, awb) dedupe.
+ */
+export function normalizeInvoiceChargeAwb(value) {
+  return clean(value);
+}
+
+export function invoiceChargeLineIdentity({ invoiceReference = "", chargeType = "", awbNumber = "" } = {}) {
+  return `${clean(invoiceReference)}|${clean(chargeType).toLowerCase()}|${normalizeInvoiceChargeAwb(awbNumber)}`;
+}
+
 export function normalizeInvoiceRow(row = {}) {
   const invoiceReference = clean(row.invoiceReference || row.invoice_reference || row.invoice);
   const chargeType = clean(row.chargeType || row.charge_type || "forward").toLowerCase() || "forward";
   const amount = moneyText(row.amount || row.actual || "0");
-  const awbNumber = clean(row.awb || row.awbNumber || row.awb_number);
+  const awbNumber = normalizeInvoiceChargeAwb(row.awb || row.awbNumber || row.awb_number);
   const gst = moneyText(row.gst || "0");
   const problems = [];
   if (!invoiceReference) problems.push("invoice_reference_required");
@@ -44,7 +57,8 @@ export function normalizeInvoiceRow(row = {}) {
       chargeType,
       amount,
       gst,
-      awbNumber: awbNumber || null,
+      // Empty string (not null) so UNIQUE(invoice_id, charge_type, awb_number) dedupes missing-AWB lines.
+      awbNumber,
       orderNumber: clean(row.orderNumber || row.order_number),
       mode: clean(row.mode || "surface").toLowerCase() || "surface",
       paymentMode: clean(row.paymentMode || row.payment_mode || "prepaid").toLowerCase() || "prepaid",
@@ -68,7 +82,7 @@ export function previewInvoiceImport(rows = [], { knownInvoiceRefs = [] } = {}) 
     const parsed = normalizeInvoiceRow(raw);
     const errors = parsed.ok ? [] : [...parsed.problems];
     if (parsed.ok) {
-      const key = `${parsed.row.invoiceReference}|${parsed.row.chargeType}|${parsed.row.awbNumber || ""}`;
+      const key = invoiceChargeLineIdentity(parsed.row);
       if (seen.has(key)) errors.push("duplicate_invoice_line");
       seen.add(key);
       if (known.has(parsed.row.invoiceReference) && raw.allowExistingInvoice !== true) {
@@ -143,17 +157,40 @@ export async function persistInvoiceImport(query, rows = [], deps = {}) {
           }
         }
       }
+      const lineAwb = normalizeInvoiceChargeAwb(row.awbNumber);
+      // Defense in depth: reject existing missing-AWB / same-AWB lines before INSERT
+      // (covers DBs that still allow multiple NULLs under the pre-correction unique key).
+      const existingLine = await txQuery(
+        `SELECT id FROM delhivery_invoice_charge_lines
+          WHERE invoice_id = ?
+            AND charge_type = ?
+            AND COALESCE(awb_number, '') = ?
+          LIMIT 1`,
+        [invoiceId, row.chargeType, lineAwb]
+      );
+      if (Array.isArray(existingLine) && existingLine[0]?.id) {
+        duplicates.push(invoiceChargeLineIdentity({
+          invoiceReference: row.invoiceReference,
+          chargeType: row.chargeType,
+          awbNumber: lineAwb,
+        }));
+        continue;
+      }
       try {
         await txQuery(
           `INSERT INTO delhivery_invoice_charge_lines
             (invoice_id, charge_type, amount, awb_number)
            VALUES (?, ?, ?, ?)`,
-          [invoiceId, row.chargeType, row.amount, row.awbNumber]
+          [invoiceId, row.chargeType, row.amount, lineAwb]
         );
         insertedLines += 1;
       } catch (error) {
         if (error?.code === "ER_DUP_ENTRY") {
-          duplicates.push(`${row.invoiceReference}:${row.chargeType}:${row.awbNumber || ""}`);
+          duplicates.push(invoiceChargeLineIdentity({
+            invoiceReference: row.invoiceReference,
+            chargeType: row.chargeType,
+            awbNumber: lineAwb,
+          }));
           continue;
         }
         throw error;

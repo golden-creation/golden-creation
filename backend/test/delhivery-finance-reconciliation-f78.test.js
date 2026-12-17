@@ -36,6 +36,7 @@ import {
   persistWalletImport,
 } from "../services/delhivery-wallet-reconciliation.js";
 import {
+  invoiceChargeLineIdentity,
   previewInvoiceImport,
   persistInvoiceImport,
 } from "../services/delhivery-invoice-import.js";
@@ -48,6 +49,7 @@ import { DELHIVERY_BLOCKED_PRODUCTION_BOOKING_ORDER_NUMBERS } from "../services/
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const migrationPath = path.join(root, "scripts/delhivery-finance-reconciliation-f78-migration.sql");
+const f38aMigrationPath = path.join(root, "scripts/delhivery-invoice-charge-line-awb-unique-f38a-migration.sql");
 
 test("F78 gates stay closed for posting, auto import, pickup, and notifications", () => {
   assert.equal(DELHIVERY_ACCOUNTS_POSTING_ENABLED, false);
@@ -288,15 +290,22 @@ test("F78 in-memory persist fixtures protect duplicates and concurrent import ke
       const row = store.invoices.get(params[0]);
       return row ? [{ id: row.id }] : [];
     }
+    if (text.includes("SELECT id FROM delhivery_invoice_charge_lines")) {
+      const key = `${params[0]}|${params[1]}|${params[2] || ""}`;
+      const row = store.lines.get(key);
+      return row ? [{ id: row.id }] : [];
+    }
     if (text.includes("INSERT INTO delhivery_invoice_charge_lines")) {
-      const key = `${params[0]}|${params[1]}|${params[2]}|${params[3] || ""}`;
+      // Unique identity: invoice_id + charge_type + awb (empty string when missing)
+      const key = `${params[0]}|${params[1]}|${params[3] || ""}`;
       if (store.lines.has(key)) {
         const err = new Error("dup");
         err.code = "ER_DUP_ENTRY";
         throw err;
       }
-      store.lines.set(key, params);
-      return { insertId: store.lines.size };
+      const id = store.lines.size + 1;
+      store.lines.set(key, { id, params });
+      return { insertId: id };
     }
     if (text.includes("INSERT INTO delhivery_courier_expenses")) {
       const key = params.find((value) => String(value || "").startsWith("awb:")) || params.join("|");
@@ -368,6 +377,56 @@ test("F78 in-memory persist fixtures protect duplicates and concurrent import ke
   assert.equal(invoice.insertedLines, 1);
   assert.equal(invoice.insertedExpenses, 1);
 
+  const missingAwbDupPreview = previewInvoiceImport([
+    {
+      invoiceReference: "INV-NULL-AWB",
+      chargeType: "fuel",
+      amount: "10.00",
+      gst: "0.00",
+      expenseDate: "2026-12-16",
+      state: "Delhi",
+      mode: "surface",
+      paymentMode: "prepaid",
+    },
+    {
+      invoiceReference: "INV-NULL-AWB",
+      chargeType: "fuel",
+      amount: "11.00",
+      gst: "0.00",
+      expenseDate: "2026-12-16",
+      state: "Delhi",
+      mode: "surface",
+      paymentMode: "prepaid",
+    },
+  ]);
+  assert.equal(missingAwbDupPreview.results[0].ok, true);
+  assert.equal(missingAwbDupPreview.results[0].normalized.awbNumber, "");
+  assert.equal(missingAwbDupPreview.results[1].ok, false);
+  assert.ok(missingAwbDupPreview.results[1].errors.includes("duplicate_invoice_line"));
+
+  const missingAwbRow = {
+    invoiceReference: "INV-NULL-AWB-1",
+    chargeType: "gst",
+    amount: "5.00",
+    gst: "0.00",
+    expenseDate: "2026-12-16",
+    state: "Delhi",
+    mode: "surface",
+    paymentMode: "prepaid",
+  };
+  const missingAwbFirst = await persistInvoiceImport(query, [missingAwbRow], fakePersist);
+  assert.equal(missingAwbFirst.ok, true);
+  assert.equal(missingAwbFirst.insertedLines, 1);
+  const missingAwbSecond = await persistInvoiceImport(query, [missingAwbRow], fakePersist);
+  assert.equal(missingAwbSecond.ok, true);
+  assert.equal(missingAwbSecond.insertedLines, 0);
+  assert.equal(missingAwbSecond.duplicates.length, 1);
+  assert.equal(invoiceChargeLineIdentity({
+    invoiceReference: "INV-NULL-AWB-1",
+    chargeType: "gst",
+    awbNumber: "",
+  }), "INV-NULL-AWB-1|gst|");
+
   const settlement = await persistCodSettlementImport(query, [
     { awb: "AWB-ISO-3", settlementReference: "SET-ISO-1", utr: "UTR-ISO", remittance: "300.00", collected: "300.00", deduction: "0.00" },
   ], {
@@ -403,10 +462,43 @@ test("F78 migration SQL is additive and targets finance tables only", () => {
   assert.doesNotMatch(sql, /UPDATE\s+orders/i);
 });
 
+test("F38-A missing-AWB unique correction migration is prepared and non-destructive", () => {
+  const sql = fs.readFileSync(f38aMigrationPath, "utf8");
+  const executable = sql
+    .split(/\r?\n/)
+    .filter((line) => !/^\s*--/.test(line))
+    .join("\n");
+  assert.match(sql, /delhivery_invoice_charge_lines/);
+  assert.match(sql, /awb_number IS NULL/);
+  assert.match(sql, /NOT NULL DEFAULT/);
+  assert.match(sql, /SET awb_number = ''/);
+  assert.match(sql, /COALESCE\(awb_number, ''\)/);
+  assert.match(sql, /F38A_ABORT_CONFLICTING_CHARGE_LINES/);
+  assert.match(sql, /@conflict_groups/);
+  assert.doesNotMatch(executable, /\bDELETE\b/i);
+  assert.doesNotMatch(executable, /\bDROP\s+TABLE\b/i);
+  assert.doesNotMatch(executable, /\bMERGE\b/i);
+  assert.doesNotMatch(sql, /delhivery-finance-reconciliation-f78/i);
+  assert.doesNotMatch(sql, /DELHIVERY_ACCOUNTS_POSTING/);
+  assert.doesNotMatch(sql, /NOTIFICATION_/);
+  assert.doesNotMatch(executable, /48351010003194/);
+});
+
 test("F78 isolated MariaDB applies finance migration twice when configured", (t) => {
-  const mysql = process.env.GC_MARIADB_BIN;
+  const defaultBin =
+    "D:\\gc-test-environments\\mariadb-10.11.14-step370\\binaries\\mariadb-10.11.14-winx64\\bin\\mysql.exe";
+  const defaultSecret =
+    "D:\\gc-test-environments\\mariadb-10.11.14-step370\\secrets\\root.txt";
+  const mysql = process.env.GC_MARIADB_BIN || (fs.existsSync(defaultBin) ? defaultBin : "");
   if (!mysql || !fs.existsSync(mysql)) {
     t.skip("isolated MariaDB 10.11 client is required");
+    return;
+  }
+  const secretPath = process.env.GC_MARIADB_ROOT_SECRET || defaultSecret;
+  const password = process.env.GC_MARIADB_PASSWORD
+    || (fs.existsSync(secretPath) ? fs.readFileSync(secretPath, "utf8").trim() : "");
+  if (!password) {
+    t.skip("isolated MariaDB root secret is required");
     return;
   }
   const port = process.env.GC_MARIADB_PORT || "3312";
@@ -414,16 +506,21 @@ test("F78 isolated MariaDB applies finance migration twice when configured", (t)
   const accountsBase = path.join(root, "scripts/delhivery-accounts-migration.sql");
   const expenseBase = path.join(root, "scripts/delhivery-courier-expense-migration.sql");
   const parcel = path.join(root, "scripts/delhivery-parcel-expense-migration.sql");
-  const runRoot = (sql) => spawnSync(mysql, ["-h", "127.0.0.1", "-P", String(port), "-u", "root", "-e", sql], { encoding: "utf8" });
+  const env = { ...process.env, MYSQL_PWD: password };
+  const runRoot = (sql) => spawnSync(
+    mysql,
+    ["-h", "127.0.0.1", "-P", String(port), "-u", "root", "-e", sql],
+    { encoding: "utf8", env }
+  );
   const applyFile = (filePath) => spawnSync(
     mysql,
     ["-h", "127.0.0.1", "-P", String(port), "-u", "root", database],
-    { input: fs.readFileSync(filePath, "utf8"), encoding: "utf8" }
+    { input: fs.readFileSync(filePath, "utf8"), encoding: "utf8", env }
   );
   const reset = runRoot(`DROP DATABASE IF EXISTS ${database}; CREATE DATABASE ${database};`);
   if (reset.status !== 0) {
     const detail = `${reset.stderr || ""} ${reset.stdout || ""}`;
-    if (/can't connect|10061|2002|2003|refused/i.test(detail)) {
+    if (/can't connect|10061|2002|2003|refused|Access denied/i.test(detail)) {
       t.skip("isolated MariaDB 10.11 server is not reachable");
       return;
     }
@@ -440,7 +537,7 @@ test("F78 isolated MariaDB applies finance migration twice when configured", (t)
     mysql,
     ["-h", "127.0.0.1", "-P", String(port), "-u", "root", "-N", "-e",
       `SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='${database}' AND TABLE_NAME='delhivery_wallet_transactions' AND COLUMN_NAME IN ('transaction_type','match_status','awb_number') ORDER BY COLUMN_NAME`],
-    { encoding: "utf8" }
+    { encoding: "utf8", env }
   );
   assert.match(cols.stdout, /awb_number/);
   assert.match(cols.stdout, /match_status/);
