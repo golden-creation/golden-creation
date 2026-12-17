@@ -698,6 +698,34 @@ export async function previewAdminCollection(collection) {
   );
 }
 
+
+/** STEP 39-M / 39-O2 — Homepage product sections */
+export async function getAdminHomepageBestsellers() {
+  return apiRequest("/admin/homepage/bestsellers");
+}
+
+export async function saveAdminHomepageBestsellers(payload) {
+  return apiRequest("/admin/homepage/bestsellers", {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function getAdminHomepageSections() {
+  return apiRequest("/admin/homepage/sections");
+}
+
+export async function getAdminHomepageSection(sectionKey) {
+  return apiRequest(`/admin/homepage/sections/${encodeURIComponent(sectionKey)}`);
+}
+
+export async function saveAdminHomepageSection(sectionKey, payload) {
+  return apiRequest(`/admin/homepage/sections/${encodeURIComponent(sectionKey)}`, {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
+}
+
 export async function getAdminMenus(options = {}) {
   const params = new URLSearchParams();
   if (options.includeDeleted) params.set("includeDeleted", "1");

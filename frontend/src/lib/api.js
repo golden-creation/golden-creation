@@ -998,6 +998,40 @@ export async function getNavbarMenu() {
   return Array.isArray(payload?.menus) ? payload.menus : [];
 }
 
+/** STEP 39-M — admin-managed homepage Our Bestsellers */
+export async function getHomepageBestsellers() {
+  const payload = await request("/homepage/bestsellers");
+  return {
+    visible: payload?.visible !== false,
+    products: Array.isArray(payload?.products)
+      ? payload.products.map(normaliseProduct).filter(Boolean)
+      : [],
+  };
+}
+
+function normaliseHomepageSection(payload = {}) {
+  return {
+    key: payload?.key || null,
+    slug: payload?.slug || null,
+    visible: payload?.visible !== false,
+    products: Array.isArray(payload?.products)
+      ? payload.products.map(normaliseProduct).filter(Boolean)
+      : [],
+  };
+}
+
+/** STEP 39-O2 — all curated homepage product sections */
+export async function getHomepageSections() {
+  const payload = await request("/homepage/sections");
+  const sections = payload?.sections || {};
+  return {
+    bestsellers: normaliseHomepageSection(sections.bestsellers),
+    writing: normaliseHomepageSection(sections.writing),
+    desk: normaliseHomepageSection(sections.desk),
+    art: normaliseHomepageSection(sections.art),
+  };
+}
+
 export async function getGoogleReviews() {
   const payload = await request("/google-reviews");
 

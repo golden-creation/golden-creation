@@ -123,6 +123,13 @@ import {
   updateAdminMenu,
 } from "../controllers/menu.controller.js";
 import {
+  getAdminHomepageBestsellers,
+  getAdminHomepageSection,
+  getAdminHomepageSections,
+  updateAdminHomepageBestsellers,
+  updateAdminHomepageSection,
+} from "../controllers/homepage-bestsellers.controller.js";
+import {
   approveStockMovement,
   createAdminCategory,
   createAdminCustomer,
@@ -485,6 +492,7 @@ function requiredPermissions(path) {
     ["/brands", "brands"],
     ["/tags", "tags"],
     ["/collections", "collections"],
+    ["/homepage", "collections"],
     ["/menus", "menus"],
     ["/bundles", "bundles"],
     ["/inventory", "inventory"],
@@ -1044,6 +1052,14 @@ router.delete(
   requireAdminDeleteApproval,
   deleteAdminCollection
 );
+
+
+/* HOMEPAGE — product sections (STEP 39-M / 39-O2) */
+router.get("/homepage/bestsellers", getAdminHomepageBestsellers);
+router.put("/homepage/bestsellers", updateAdminHomepageBestsellers);
+router.get("/homepage/sections", getAdminHomepageSections);
+router.get("/homepage/sections/:sectionKey", getAdminHomepageSection);
+router.put("/homepage/sections/:sectionKey", updateAdminHomepageSection);
 
 /* MENUS */
 

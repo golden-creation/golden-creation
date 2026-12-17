@@ -43,6 +43,7 @@ function Sidebar({ admin }) {
         { name: "Brand Management", icon: productIcon, path: "/brands", permission: "brands" },
         { name: "Tag Management", icon: productIcon, path: "/tags", permission: "tags" },
         { name: "Collection Management", icon: productIcon, path: "/collections", permission: "collections" },
+        { name: "Homepage Management", icon: dashboardIcon, path: "/homepage", permission: "collections" },
         { name: "Menu Management", icon: dashboardIcon, path: "/menus", permission: "menus" },
         { name: "Bundle Management", icon: productIcon, path: "/bundles", permission: "bundles" },
         { name: "Corporate Enquiries", icon: reportIcon, path: "/corporate-enquiries", permission: "corporate_enquiries" },

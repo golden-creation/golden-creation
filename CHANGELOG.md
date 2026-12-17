@@ -1,3 +1,9 @@
+## [Released to branch] STEP 39-M / 39-N / 39-O / 39-O2 homepage sections and admin list state
+
+17 December 2026. Commit/push to `release/delhivery-packaging-admin-b46` only. No production SQL, deployment, provider calls, or PM2 restart. Parent baseline `90ea012`. STEP 38-G2/G3 finance work remains local/uncommitted.
+
+Homepage Management curates four independent five-slot sections via reserved `collections` / `collection_products` (`our-bestsellers`, `homepage-writing-essentials`, `homepage-desk-supplies`, `homepage-art-craft-picks`). Section-local atomic save; cross-section product reuse allowed; production never auto-seeds empty membership (admin first-time publish required for new empty sections). Storefront ConnectedHome renders published IDs only. Admin Product/Brand list state preserved across edit/save/back (39-N/O). Focused tests and frontend/admin builds verified locally.
+
 # Changelog
 
 ## [Released to branch] STEP 39-I / 39-J prevent automatic storefront refresh on admin updates

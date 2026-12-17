@@ -27,6 +27,7 @@ import RemoteLookup from "../components/RemoteLookup";
 import ConfirmDialog from "../components/ConfirmDialog";
 import { sellingPriceFromMrp } from "../lib/productOffer";
 import { formatQuantity, quantityFieldValue } from "../lib/formatQuantity";
+import { productListReturnState } from "../lib/productListState";
 
 const defaultForm = {
   id: "",
@@ -391,7 +392,10 @@ const AddEditProduct = () => {
         removedImages.map((url) => deleteAdminMedia(url).catch(() => null))
       );
       showToast("Product updated successfully");
-      setTimeout(() => navigate("/product"), 700);
+      setTimeout(
+        () => navigate("/product", { state: productListReturnState(location.state) }),
+        700
+      );
     } catch (error) {
       showToast(error.message || "Unable to update product");
     } finally {
@@ -414,7 +418,10 @@ const AddEditProduct = () => {
         <div className="flex flex-col md:flex-row justify-between md:items-center gap-4 mb-6">
           <h1 className="text-lg md:text-xl font-semibold">Edit Product</h1>
           <div className="flex flex-wrap gap-2">
-            <button onClick={() => navigate("/product")} className="flex items-center gap-2 px-3 py-2 border rounded-lg text-sm bg-white">
+            <button
+              onClick={() => navigate("/product", { state: productListReturnState(location.state) })}
+              className="flex items-center gap-2 px-3 py-2 border rounded-lg text-sm bg-white"
+            >
               <img src={closeIcon} className="h-4" />
               Cancel
             </button>

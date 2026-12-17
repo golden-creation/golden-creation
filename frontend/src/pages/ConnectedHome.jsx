@@ -22,6 +22,7 @@ import {
   getCategories,
   getCollections,
   getGoogleReviews,
+  getHomepageSections,
   getProducts,
   productPath,
   subscribeNewsletter,
@@ -79,6 +80,12 @@ function findCollectionSlug(collections, name, fallback) {
 function ConnectedHome() {
   const [categories, setCategories] = useState([]);
   const [products, setProducts] = useState([]);
+  const [homepageSections, setHomepageSections] = useState({
+    bestsellers: { visible: true, products: [] },
+    writing: { visible: true, products: [] },
+    desk: { visible: true, products: [] },
+    art: { visible: true, products: [] },
+  });
   const [brands, setBrands] = useState([]);
   const [brandMessage, setBrandMessage] = useState("");
   const [collections, setCollections] = useState([]);
@@ -100,16 +107,29 @@ function ConnectedHome() {
     const loadStorefront = async () => {
       try {
         setLoading(true);
-        const [categoryResponse, productResponse, brandResponse, collectionResponse] = await Promise.all([
-          getCategories(),
-          getProducts(),
-          getBrands({ sort: "name" }).catch(() => null),
-          getCollections({ limit: 100, status: "Active" }).catch(() => []),
-        ]);
+        const [categoryResponse, productResponse, brandResponse, collectionResponse, sectionsResponse] =
+          await Promise.all([
+            getCategories(),
+            getProducts(),
+            getBrands({ sort: "name" }).catch(() => null),
+            getCollections({ limit: 100, status: "Active" }).catch(() => []),
+            getHomepageSections().catch(() => ({
+              bestsellers: { visible: false, products: [] },
+              writing: { visible: false, products: [] },
+              desk: { visible: false, products: [] },
+              art: { visible: false, products: [] },
+            })),
+          ]);
 
         if (!ignore) {
           setCategories(categoryResponse);
           setProducts(productResponse);
+          setHomepageSections({
+            bestsellers: sectionsResponse?.bestsellers || { visible: false, products: [] },
+            writing: sectionsResponse?.writing || { visible: false, products: [] },
+            desk: sectionsResponse?.desk || { visible: false, products: [] },
+            art: sectionsResponse?.art || { visible: false, products: [] },
+          });
           setBrands(Array.isArray(brandResponse) ? brandResponse : []);
           setBrandMessage(brandResponse === null ? "Brands could not be loaded." : brandResponse.length ? "" : "No brands available.");
           setCollections(collectionResponse);
@@ -187,10 +207,15 @@ function ConnectedHome() {
     };
   }, [googleReviews.reviews]);
 
-  const featuredProducts = products.slice(0, 5);
-  const writingProducts = showcaseProducts(products, ["pen", "writing", "pencil"], 5);
-  const officeProducts = showcaseProducts(products, ["office", "desk", "stationery"], 10);
-  const creativeProducts = showcaseProducts(products, ["art", "craft", "colour", "color"], 15);
+  // STEP 39-O2 — admin-managed homepage sections only (no silent catalog substitutes).
+  const bestsellers = homepageSections.bestsellers || { visible: false, products: [] };
+  const featuredProducts = bestsellers.visible ? bestsellers.products : [];
+  const writingSection = homepageSections.writing || { visible: false, products: [] };
+  const deskSection = homepageSections.desk || { visible: false, products: [] };
+  const artSection = homepageSections.art || { visible: false, products: [] };
+  const writingProducts = writingSection.visible ? writingSection.products : [];
+  const officeProducts = deskSection.visible ? deskSection.products : [];
+  const creativeProducts = artSection.visible ? artSection.products : [];
   const visibleCategories = categories.filter((category) => {
     const parentId = category.parent_id ?? category.parentId;
     return parentId == null || parentId === "" || Number(parentId) === 0;
@@ -411,6 +436,7 @@ function ConnectedHome() {
         </div>
       </section>
 
+      {bestsellers.visible && (loading || featuredProducts.length > 0) ? (
       <section
         className="bg-white px-4 py-12 md:px-8"
       >
@@ -453,6 +479,7 @@ function ConnectedHome() {
         </div>
         </div>
       </section>
+      ) : null}
 
       <section className="w-full bg-white py-14">
         <div className="mx-auto max-w-7xl px-4 md:px-8">
@@ -522,6 +549,7 @@ function ConnectedHome() {
         </div>
       </section>
 
+      {writingSection.visible && (loading || writingProducts.length > 0) ? (
       <ProductShowcaseSection
         eyebrow="Writing essentials"
         title="Pens and pencils for everyday writing"
@@ -530,6 +558,7 @@ function ConnectedHome() {
         onBrowse={() => navigate("/writing-essentials?q=pens")}
         onProduct={(product) => navigate(productPath(product))}
       />
+      ) : null}
 
       <section className="px-4 py-14 md:px-8">
         <div className="mx-auto flex max-w-7xl flex-col items-center gap-8 rounded-3xl bg-white p-6 shadow-sm md:flex-row md:p-10">
@@ -562,6 +591,7 @@ function ConnectedHome() {
         </div>
       </section>
 
+      {deskSection.visible && (loading || officeProducts.length > 0) ? (
       <ProductShowcaseSection
         eyebrow="Office essentials"
         title="Desk supplies for productive work"
@@ -571,6 +601,7 @@ function ConnectedHome() {
         onBrowse={() => navigate("/writing-essentials?q=office")}
         onProduct={(product) => navigate(productPath(product))}
       />
+      ) : null}
 
       <section className="w-full bg-[#1B332F] px-4 py-12 md:px-8">
         <h2 className="text-center text-2xl font-bold text-white">
@@ -611,6 +642,7 @@ function ConnectedHome() {
         </div>
       </section>
 
+      {artSection.visible && (loading || creativeProducts.length > 0) ? (
       <ProductShowcaseSection
         eyebrow="Creative supplies"
         title="Art and craft picks"
@@ -619,6 +651,7 @@ function ConnectedHome() {
         onBrowse={() => navigate("/writing-essentials?q=art%20craft")}
         onProduct={(product) => navigate(productPath(product))}
       />
+      ) : null}
 
       <section className="bg-[#404C31] px-4 py-14 text-center text-white md:px-8">
         <p className="text-xs font-semibold uppercase tracking-[0.22em] text-[#93C572]">

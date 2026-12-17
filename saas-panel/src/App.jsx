@@ -38,6 +38,7 @@ import BrandForm from "./pages/BrandForm";
 import TagManagement from "./pages/TagManagement";
 import CollectionManagement from "./pages/CollectionManagement";
 import CollectionForm from "./pages/CollectionForm";
+import HomepageManagement from "./pages/HomepageManagement";
 import MenuManagement from "./pages/MenuManagement";
 import CorporateEnquiries from "./pages/CorporateEnquiries";
 import CorporateEnquiryDetail from "./pages/CorporateEnquiryDetail";
@@ -185,6 +186,7 @@ function App() {
               <Route path="/collections" element={guarded("collections", <CollectionManagement />)} />
               <Route path="/collections/new" element={guarded("collections", <CollectionForm />)} />
               <Route path="/collections/:id" element={guarded("collections", <CollectionForm />)} />
+              <Route path="/homepage" element={guarded("collections", <HomepageManagement />)} />
               <Route path="/menus" element={guarded("menus", <MenuManagement />)} />
               <Route path="/corporate-enquiries" element={guarded("corporate_enquiries", <CorporateEnquiries />)} />
               <Route path="/corporate-enquiries/:id" element={guarded("corporate_enquiries", <CorporateEnquiryDetail />)} />

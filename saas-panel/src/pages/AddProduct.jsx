@@ -17,15 +17,18 @@ import infoIcon from "../assets/information (2).png";
 import { apiRequest } from "../lib/api";
 import { createAdminTag, getAdminTags, uploadAdminMedia, deleteAdminMedia } from "../lib/adminApi";
 import { appendGalleryImages, uploadProductImageBatch } from "../lib/productImageBatch";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import RemoteLookup from "../components/RemoteLookup";
 import ProductVariantEditor, {
   prepareVariantOptions,
   prepareVariants,
 } from "../components/ProductVariantEditor";
 import ConfirmDialog from "../components/ConfirmDialog";
+import { productListReturnState } from "../lib/productListState";
 
 const AddProduct = () => {
+  const navigate = useNavigate();
+  const location = useLocation();
   const [images, setImages] = useState([]);
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -67,7 +70,6 @@ const AddProduct = () => {
     robots_directive: "index,follow",
     og_image: "",
   });
-  const navigate = useNavigate();
 
   useEffect(() => {
     getAdminTags({ status: "Active", limit: 100 })
@@ -196,7 +198,10 @@ const AddProduct = () => {
       }),
       });
       showToast("Product saved successfully");
-      setTimeout(() => navigate("/product"), 700);
+      setTimeout(
+        () => navigate("/product", { state: productListReturnState(location.state) }),
+        700
+      );
     } catch (error) {
       showToast(error.message || "Unable to save product");
     } finally {
@@ -218,7 +223,12 @@ const AddProduct = () => {
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
         <h1 className="text-xl md:text-2xl font-semibold">Add New Product</h1>
         <div className="flex flex-col sm:flex-row gap-3">
-          <button onClick={() => navigate(-1)} className="w-full sm:w-auto px-4 py-2 bg-gray-200 hover:bg-gray-300 rounded-lg text-sm transition">Cancel</button>
+          <button
+            onClick={() => navigate("/product", { state: productListReturnState(location.state) })}
+            className="w-full sm:w-auto px-4 py-2 bg-gray-200 hover:bg-gray-300 rounded-lg text-sm transition"
+          >
+            Cancel
+          </button>
           <button onClick={() => setConfirmSave(true)} className="w-full sm:w-auto flex items-center justify-center gap-2 bg-[#C2863FFF] hover:bg-[#A68B5BFF] text-white px-4 py-2 rounded-lg text-sm shadow transition">
             <img src={checkIcon} className="h-4" />
             Save Product
