@@ -1,5 +1,11 @@
 # Changelog
 
+## [Released to branch] STEP 34-B / 34-A production dependency security remediation
+
+17 December 2026. Commit/push of STEP 34-A overrides to `release/delhivery-packaging-admin-b46` only. No production SQL, install, deployment, PM2 restart, provider calls, or gate activation. Website baseline on branch remains STEP 33-A (`f41b187` parent).
+
+Resumes STEP 30-B1 (not restarted). HEAD `npm audit --omit=dev` before: backend **8** (6 moderate, 2 high); saas-panel **7** (5 moderate, 2 high); frontend **0**. Fixes: `exceljs.unzipper` → **0.12.5** (GHSA-2756-j7rr-9464); `archiver-utils.glob` → **14.0.8** (GHSA-c6wh-w8c3-cv3g); backend `semver` → **7.8.6**; saas-panel `semver` → **6.3.2**. ExcelJS stays **4.4.0**. No `npm audit fix --force`, no ExcelJS downgrade, no Node major upgrade. After: backend / frontend / saas-panel → **0** vulnerabilities. Engine check vs production Node **20.20.2**: `glob@14.0.8` (`18 || 20 || >=22`), `semver@7.8.6` (`>=10`), ExcelJS (`>=8.3.0`) — compatible. Validation reused from STEP 34-A: focused Excel/import/packaging **139 pass / 0 fail / 1 skipped**; accounts/weight **14/14**; saas-panel build OK. Full isolated backend regression required in production deployment pipeline against combined website+security release. Files: `backend/package.json`, `backend/package-lock.json`, `saas-panel/package.json`, `saas-panel/package-lock.json`, `CHANGELOG.md`.
+
 ## [Released to branch] STEP 33-A / STEP 32 homepage UI, catalog pagination and storefront colour alignment
 
 17 December 2026. Commit/push of STEP 32 (with STEP 31-E3 already on branch) to `release/delhivery-packaging-admin-b46` only. No production SQL execution, schema migration, deployment, provider calls, or gate activation.
