@@ -1,5 +1,11 @@
 # Changelog
 
+## [Released to branch] STEP 39-E / 39-F bundles and corporate orders white-screen fix
+
+17 December 2026. Commit/push to `release/delhivery-packaging-admin-b46` only. No production SQL, deployment, provider calls, or PM2 restart. Parent baseline `69f6edf`. STEP 38-G2/G3 finance work remains local/uncommitted.
+
+Fixes blank white pages on Shop Bundles and Corporate Orders: `getProducts({ limit })` no longer returns `{ products, pagination }` for bare limit (still returns meta for `withMeta` / `page` / `paginate` / branded-pens). `asProductArray` hardens BundleShopping, CorporateOrders, and product-detail fallbacks. Announcement ribbon text set to `#FFFFFF` on `#FF6600` background. Green palette and hover states preserved. Focused product-shape + menu tests pass; frontend production build OK.
+
 ## [Released to branch] STEP 39-A2 / 39-A storefront colours, hover states and menu navigation
 
 17 December 2026. Commit/push of STEP 39-A + 39-A2 to `release/delhivery-packaging-admin-b46` only. No production SQL, deployment, provider calls, or PM2 restart. Parent baseline `a337c27`. STEP 38-G2/G3 finance work remains local/uncommitted.

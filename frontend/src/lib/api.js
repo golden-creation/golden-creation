@@ -1,7 +1,10 @@
 import { appendUniqueBrands, compareBrandNames, hasAnotherBrandPage } from "./brandCatalog.js";
 import { resolveProductionApiBase, resolveProductionSiteBase } from "./apiOrigin.js";
 import { publicRecaptchaSiteKey } from "./publicFrontendConfig.js";
+import { asProductArray, shouldIncludeProductsMeta } from "./productListShape.js";
 import { resolveRecaptchaSiteKey } from "./recaptchaSiteKey.js";
+
+export { asProductArray, shouldIncludeProductsMeta } from "./productListShape.js";
 
 const BROWSER_ORIGIN =
   typeof window !== "undefined"
@@ -750,10 +753,7 @@ export async function getProducts(
       `/products${query}`
     );
 
-  const withMeta =
-    Boolean(options && typeof options === "object" && options.withMeta) ||
-    String(options?.view || "").trim().toLowerCase() === "branded-pens" ||
-    Boolean(options && typeof options === "object" && (options.page || options.limit || options.paginate));
+  const withMeta = shouldIncludeProductsMeta(options);
 
   if (Array.isArray(payload)) {
     const products = payload.map(normaliseProduct);
@@ -814,7 +814,9 @@ export async function getProductById(
 
     if (!payload) {
       const searchTerm = identifier.replace(/-\d+$/, "").replace(/-/g, " ");
-      const matches = searchTerm ? await getProducts({ q: searchTerm, limit: 12 }).catch(() => []) : [];
+      const matches = asProductArray(
+        searchTerm ? await getProducts({ q: searchTerm, limit: 12 }).catch(() => []) : []
+      );
       const normalizedIdentifier = slugifyPath(identifier);
       const matchedProduct = matches.find((item) => {
         const values = [

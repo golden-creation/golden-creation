@@ -4,6 +4,7 @@ import Footer from "../components/Footer";
 import Navbar from "../components/Navbar";
 import { useAppStore } from "../context/AppContext";
 import { formatCurrency, getBundles, getProducts } from "../lib/api";
+import { asProductArray } from "../lib/productListShape";
 
 function BundleShopping() {
   const navigate = useNavigate();
@@ -29,7 +30,7 @@ function BundleShopping() {
 
     getProducts({ limit: 120 })
       .then((productRows) => {
-        if (!ignore) setProducts(productRows);
+        if (!ignore) setProducts(asProductArray(productRows));
       })
       .catch(() => {
         if (!ignore) setProducts([]);

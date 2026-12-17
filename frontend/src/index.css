@@ -39,7 +39,7 @@ body {
   padding-bottom: env(safe-area-inset-bottom);
   overflow: hidden;
   background: var(--gc-ribbon, #FF6600);
-  color: #1a1a1a;
+  color: #ffffff;
 }
 
 .announcement-track {

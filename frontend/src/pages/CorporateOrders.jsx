@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import Footer from "../components/Footer";
 import Navbar from "../components/Navbar";
 import { formatCurrency, getProducts, pushDataLayer, submitCorporateEnquiry } from "../lib/api";
+import { asProductArray } from "../lib/productListShape";
 import { validateCorporateEnquiryForm } from "../lib/corporateEnquiry";
 
 const emptyForm = {
@@ -25,7 +26,9 @@ function CorporateOrders() {
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
-    getProducts({ limit: 100 }).then(setProducts).catch(() => setProducts([]));
+    getProducts({ limit: 100 })
+      .then((rows) => setProducts(asProductArray(rows)))
+      .catch(() => setProducts([]));
   }, []);
 
   const matches = useMemo(() => {
