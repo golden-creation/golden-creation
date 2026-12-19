@@ -24,6 +24,20 @@ function isolatedDatabase(database) {
   throw new Error(`Refusing atomic save test database ${name}`);
 }
 
+async function addColumnIfMissing(connection, table, column, definition) {
+  const [rows] = await connection.query(
+    `SELECT COLUMN_NAME
+       FROM INFORMATION_SCHEMA.COLUMNS
+      WHERE TABLE_SCHEMA = DATABASE()
+        AND TABLE_NAME = ?
+        AND COLUMN_NAME = ?`,
+    [table, column]
+  );
+  if (!rows.length) {
+    await connection.query(`ALTER TABLE \`${table}\` ADD COLUMN ${definition}`);
+  }
+}
+
 async function ensureAtomicSaveFixtureSchema(connection) {
   await connection.query(`
     CREATE TABLE IF NOT EXISTS categories (
@@ -89,11 +103,26 @@ async function ensureAtomicSaveFixtureSchema(connection) {
       compare_price DECIMAL(10, 2) NULL,
       cost_price DECIMAL(10, 2) NULL,
       stock INT NOT NULL DEFAULT 0,
+      weight DECIMAL(10, 3) NULL,
+      weight_unit VARCHAR(20) NULL,
+      dimensions JSON NULL,
+      specifications JSON NULL,
+      image LONGTEXT NULL,
       status VARCHAR(40) NOT NULL DEFAULT 'Active',
       visibility VARCHAR(40) NOT NULL DEFAULT 'Visible',
       is_default TINYINT(1) NOT NULL DEFAULT 0
     ) ENGINE=InnoDB
   `);
+  await addColumnIfMissing(connection, "product_variants", "weight", "weight DECIMAL(10, 3) NULL");
+  await addColumnIfMissing(connection, "product_variants", "weight_unit", "weight_unit VARCHAR(20) NULL AFTER weight");
+  await addColumnIfMissing(connection, "product_variants", "dimensions", "dimensions JSON NULL");
+  await addColumnIfMissing(
+    connection,
+    "product_variants",
+    "specifications",
+    "specifications JSON NULL AFTER dimensions"
+  );
+  await addColumnIfMissing(connection, "product_variants", "image", "image LONGTEXT NULL");
   await connection.query(`
     CREATE TABLE IF NOT EXISTS variant_options (
       id INT AUTO_INCREMENT PRIMARY KEY,
@@ -155,6 +184,12 @@ async function localConnection() {
   try {
     await ensureAtomicSaveFixtureSchema(connection);
     await applyProductCategoriesMigration(connection);
+    const [lockRows] = await connection.query("SELECT GET_LOCK(?, 60) AS locked", [
+      `step41_atomic_save_${database}`,
+    ]);
+    if (Number(lockRows[0]?.locked) !== 1) {
+      throw new Error("Atomic save test lock was not acquired");
+    }
     setProductCategoryMembershipReady(true);
     return connection;
   } catch (error) {

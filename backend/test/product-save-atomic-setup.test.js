@@ -20,11 +20,13 @@ function isolatedDatabase(database) {
 
 test("atomic save setup closes the connection when fixture preparation fails", () => {
   assert.match(source, /ensureAtomicSaveFixtureSchema/);
+  assert.match(source, /weight DECIMAL\(10, 3\) NULL/);
+  assert.match(source, /GET_LOCK/);
   assert.match(source, /catch \(error\) \{\s*await connection\.end\(\);\s*throw error;/);
   assert.doesNotMatch(source, /process\.exit\(/);
 });
 
-test("atomic save tests exit cleanly on an isolated database", { timeout: 25000 }, async (t) => {
+test("atomic save tests exit cleanly on an isolated database", { timeout: 50000 }, async (t) => {
   let database;
   try {
     database = isolatedDatabase(process.env.DB_NAME);
@@ -36,7 +38,7 @@ test("atomic save tests exit cleanly on an isolated database", { timeout: 25000 
   const childEnv = {
     ...process.env,
     DB_NAME: database,
-    STEP41_B8E_FIXTURE_PREFIX: `STEP41-B8E-EXIT-${Date.now()}-`,
+    STEP41_B8E_FIXTURE_PREFIX: `C1ATOMICEXIT-${Date.now()}-`,
   };
   delete childEnv.NODE_TEST_CONTEXT;
 
@@ -58,7 +60,7 @@ test("atomic save tests exit cleanly on an isolated database", { timeout: 25000 
     const killer = setTimeout(() => {
       child.kill();
       reject(new Error(`atomic save tests hung\n${output}`));
-    }, 20000);
+    }, 45000);
     child.on("exit", (status) => {
       clearTimeout(killer);
       resolve(status);

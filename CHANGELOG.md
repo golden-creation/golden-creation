@@ -6,9 +6,11 @@
 
 GitHub backend CI timed out because `product-save-atomic.test.js` opened a MySQL connection and then failed on the empty CI `gc_ci` database before the test `finally` block could close it. The leaked connection kept `node --test` alive, so the suite never printed a TAP summary. Local B8F passed because isolated `gc_ci` already had catalog tables. The atomic-save test now creates the minimum isolated fixture schema, seeds two active categories when needed, and closes the connection if setup fails. A focused regression asserts that the atomic-save file exits cleanly.
 
+The first CI correction stopped the hang, but the stub `product_variants` table omitted `weight`, so schema initialization failed, and the spawn regression reused the parent fixture prefix, which raced the atomic-save tests. The fixture now includes the variant columns required by schema initialization, backfills those columns on an existing stub table, serializes atomic-save setup with `GET_LOCK`, and uses a distinct spawn prefix.
+
 Files: backend/test/product-save-atomic.test.js, backend/test/product-save-atomic-setup.test.js, CHANGELOG.md.
 
-Tests: empty isolated `gc_c1_hang_itest` atomic save 4/4, exit 0; setup regression 2/2, exit 0; focused combination 22 tests, 21 pass, 0 fail, 1 skip, exit 0. Isolated MariaDB `gc_ci` backend suite 1140 tests, 1134 passed, 0 failed, 6 skipped, exit 0. Frontend and admin suites were not rerun. GitHub CI is required on the correction commit. Deployment status: not deployed.
+Tests: empty isolated `gc_c1_hang_itest` with schema initialization: focused atomic/setup/schema-init 9/9, exit 0; full backend suite 1140 tests, 1134 passed, 0 failed, 6 skipped, exit 0. Frontend and admin suites were not rerun. GitHub CI is required on the correction commit. Deployment status: not deployed.
 
 ## [Corrected locally] STEP 41-C0 final CI corrections before commit
 
