@@ -18,7 +18,6 @@ import {
   canPublishBestsellersVisible,
   emptyHomepageSectionDraft,
   moveBestsellersSlot,
-  slotsFromConfig,
 } from "../lib/homepageBestsellersUi";
 import {
   HOMEPAGE_IMAGE_ACCEPT,
@@ -67,6 +66,8 @@ export default function HomepageManagement() {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [dragIndex, setDragIndex] = useState(null);
+  const [browseCategories, setBrowseCategories] = useState([]);
+  const [browseCategoryQuery, setBrowseCategoryQuery] = useState("");
   const scrollYRef = useRef(0);
   const fileInputRef = useRef(null);
 
@@ -86,15 +87,10 @@ export default function HomepageManagement() {
         getAdminHomepageImages(),
       ]);
       const nextProducts = createEmptyProductDrafts();
+      setBrowseCategories(Array.isArray(sectionsPayload?.browseCategories) ? sectionsPayload.browseCategories : []);
       for (const key of HOMEPAGE_SECTION_KEYS) {
         const config = sectionsPayload?.sections?.[key] || {};
-        nextProducts[key] = {
-          key,
-          visible: Boolean(config.visible),
-          slots: slotsFromConfig(config),
-          dirty: false,
-          loaded: true,
-        };
+        nextProducts[key] = emptyHomepageSectionDraft({ ...config, key });
       }
       const nextImages = createEmptyImageDrafts();
       for (const key of HOMEPAGE_IMAGE_SLOT_KEYS) {
@@ -194,14 +190,16 @@ export default function HomepageManagement() {
         return;
       }
       const product = {
-        id: Number(option.id),
+        id: Number(option.id || String(option.value || "").split(":").pop()),
         label: option.label,
         name: option.label,
         subtitle: option.subtitle,
         sku: option.sku || "",
         image: option.image || "",
         price: option.price,
-        brandName: option.brandName,
+        brandName: option.brandName || option.brand_name || "",
+        categoryName: option.categoryName || option.category_name || "",
+        categoryId: option.categoryId || option.category_id || null,
       };
       patchProductDraft((draft) => ({
         ...draft,
@@ -243,17 +241,21 @@ export default function HomepageManagement() {
     try {
       const saved = await saveAdminHomepageSection(
         activeKey,
-        buildBestsellersSavePayload(activeProductDraft.slots, activeProductDraft.visible)
+        buildBestsellersSavePayload(
+          activeProductDraft.slots,
+          activeProductDraft.visible,
+          activeProductDraft.browseCategoryIds,
+          {
+            browseCollectionSlug:
+              activeKey === "bestsellers"
+                ? activeProductDraft.browseCollectionSlug || "our-bestsellers"
+                : activeProductDraft.browseCollectionSlug || null,
+          }
+        )
       );
       setProductDrafts((current) => ({
         ...current,
-        [activeKey]: {
-          key: activeKey,
-          visible: Boolean(saved.visible),
-          slots: slotsFromConfig(saved),
-          dirty: false,
-          loaded: true,
-        },
+        [activeKey]: emptyHomepageSectionDraft({ ...saved, key: activeKey }),
       }));
       showToast(saved.message || `${activeProductMeta.title} published.`);
       restoreScroll();
@@ -635,6 +637,181 @@ export default function HomepageManagement() {
               <p className="mt-6 text-sm text-gray-500">Loading homepage sections…</p>
             ) : (
               <div className="mt-6 space-y-4">
+                <div className="rounded-xl border border-[#E6D7BF] bg-[#FBF9F5] p-4">
+                  <h3 className="text-sm font-semibold text-[#242414]">Browse All category mapping</h3>
+                  <p className="mt-1 text-xs text-gray-500">
+                    Select one or more Manage Categories roots. Browse All opens the union of those trees
+                    (descendants included; overlapping products counted once). Our Bestsellers uses the
+                    curated collection listing instead of a category tree.
+                  </p>
+                  {activeKey === "bestsellers" ? (
+                    <p className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
+                      Browse All →{" "}
+                      <span className="font-medium">
+                        /collections/{activeProductDraft.browseCollectionSlug || "our-bestsellers"}
+                      </span>
+                      . Product slots stay independent of category restrictions.
+                    </p>
+                  ) : (
+                    <>
+                      <input
+                        type="search"
+                        value={browseCategoryQuery}
+                        onChange={(event) => setBrowseCategoryQuery(event.target.value)}
+                        placeholder="Search categories…"
+                        className="mt-3 w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm"
+                      />
+                      <div className="mt-2 max-h-48 space-y-1 overflow-auto rounded-lg border border-gray-200 bg-white p-2">
+                        {browseCategories
+                          .filter((category) => {
+                            const q = browseCategoryQuery.trim().toLowerCase();
+                            if (!q) return true;
+                            return (
+                              String(category.name || "").toLowerCase().includes(q) ||
+                              String(category.path || "").toLowerCase().includes(q) ||
+                              String(category.id).includes(q)
+                            );
+                          })
+                          .slice(0, 200)
+                          .map((category) => {
+                            const checked = (activeProductDraft.browseCategoryIds || []).includes(
+                              Number(category.id)
+                            );
+                            return (
+                              <label
+                                key={category.id}
+                                className="flex cursor-pointer items-start gap-2 rounded px-2 py-1 text-xs hover:bg-amber-50"
+                              >
+                                <input
+                                  type="checkbox"
+                                  className="mt-0.5"
+                                  checked={checked}
+                                  onChange={() => {
+                                    patchProductDraft((draft) => {
+                                      const current = Array.isArray(draft.browseCategoryIds)
+                                        ? draft.browseCategoryIds.map(Number)
+                                        : [];
+                                      const id = Number(category.id);
+                                      const next = checked
+                                        ? current.filter((value) => value !== id)
+                                        : [...current, id];
+                                      return {
+                                        ...draft,
+                                        browseCategoryIds: next,
+                                        browseCategoryId: next.length ? next[0] : null,
+                                        dirty: true,
+                                      };
+                                    });
+                                  }}
+                                />
+                                <span>
+                                  <span className="font-medium text-gray-900">
+                                    {category.path || category.name}
+                                  </span>
+                                  <span className="text-gray-500"> #{category.id}</span>
+                                </span>
+                              </label>
+                            );
+                          })}
+                      </div>
+                      {(activeProductDraft.browseCategoryIds || []).length ? (
+                        <p className="mt-2 text-xs text-gray-600">
+                          Selected{" "}
+                          <span className="font-medium">
+                            {(activeProductDraft.browseCategoryIds || []).length} categor
+                            {(activeProductDraft.browseCategoryIds || []).length === 1 ? "y" : "ies"}
+                          </span>
+                          {activeProductDraft.matchingProductCount != null
+                            ? ` · ${activeProductDraft.matchingProductCount} active products in union`
+                            : ""}
+                          {activeProductDraft.browseUrl
+                            ? ` · Browse All ${activeProductDraft.browseUrl}`
+                            : ""}
+                        </p>
+                      ) : (
+                        <p className="mt-2 text-xs text-amber-800">
+                          Select at least one category so Browse All and product search stay scoped.
+                        </p>
+                      )}
+                    </>
+                  )}
+                  {Array.isArray(activeProductDraft.scopeMismatches) &&
+                  activeProductDraft.scopeMismatches.length > 0 ? (
+                    <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                      <p className="font-semibold">
+                        {activeProductDraft.scopeMismatches.length} selected slot product(s) are outside this
+                        category scope (not auto-changed — use Replace):
+                      </p>
+                      <ul className="mt-1 list-disc pl-4">
+                        {activeProductDraft.scopeMismatches.slice(0, 8).map((row) => (
+                          <li key={row.productId}>
+                            #{row.productId} {row.name} — currently {row.currentCategoryName || "unassigned"}
+                          </li>
+                        ))}
+                      </ul>
+                      {Array.isArray(activeProductDraft.replacementSuggestions) &&
+                      activeProductDraft.replacementSuggestions.length > 0 ? (
+                        <div className="mt-3 space-y-2">
+                          <p className="font-semibold">Suggested eligible replacements</p>
+                          {activeProductDraft.replacementSuggestions.slice(0, 6).map((suggestion) => (
+                            <div
+                              key={suggestion.productId}
+                              className="flex items-center gap-2 rounded border border-amber-100 bg-white px-2 py-1"
+                            >
+                              <div className="flex h-10 w-10 items-center justify-center overflow-hidden rounded bg-gray-50">
+                                {suggestion.image ? (
+                                  <img
+                                    src={getAssetUrl(suggestion.image)}
+                                    alt=""
+                                    className="h-full w-full object-contain"
+                                  />
+                                ) : (
+                                  <span className="text-[10px] text-gray-400">No img</span>
+                                )}
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <p className="truncate font-medium text-gray-900">{suggestion.name}</p>
+                                <p className="truncate text-[11px] text-gray-500">
+                                  {suggestion.sku} · {suggestion.categoryName || "—"} ·{" "}
+                                  {suggestion.brandName || "—"}
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                className="rounded border border-amber-300 px-2 py-1 text-[11px] font-semibold text-amber-900"
+                                onClick={() => {
+                                  const mismatchIndex = activeProductDraft.slots.findIndex((slot) =>
+                                    Number(slot.productId) === Number(activeProductDraft.scopeMismatches[0]?.productId)
+                                  );
+                                  const targetIndex =
+                                    mismatchIndex >= 0
+                                      ? mismatchIndex
+                                      : activeProductDraft.slots.findIndex((slot) =>
+                                          activeProductDraft.scopeMismatches.some(
+                                            (row) => Number(row.productId) === Number(slot.productId)
+                                          )
+                                        );
+                                  if (targetIndex < 0) return;
+                                  onAssign(targetIndex, {
+                                    id: suggestion.productId,
+                                    label: suggestion.name,
+                                    sku: suggestion.sku,
+                                    image: suggestion.image,
+                                    brandName: suggestion.brandName,
+                                    categoryName: suggestion.categoryName,
+                                    categoryId: suggestion.categoryId,
+                                  });
+                                }}
+                              >
+                                Replace first mismatch
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
                 {activeProductDraft.slots.map((slot, index) => (
                   <article
                     key={`${activeKey}-${slot.position}`}
@@ -677,6 +854,12 @@ export default function HomepageManagement() {
                       <RemoteLookup
                         type="products"
                         catalog="website"
+                        status="Active"
+                        categoryIds={
+                          activeKey === "bestsellers"
+                            ? null
+                            : activeProductDraft.browseCategoryIds || []
+                        }
                         value={
                           slot.product
                             ? {
@@ -687,8 +870,26 @@ export default function HomepageManagement() {
                             : null
                         }
                         onChange={(option) => onAssign(index, option)}
-                        placeholder="Search product name, SKU, or brand"
+                        placeholder={
+                          activeKey === "bestsellers"
+                            ? "Search product name, SKU, or brand"
+                            : (activeProductDraft.browseCategoryIds || []).length
+                              ? "Search in mapped categories (name, SKU, brand)"
+                              : "Select category mapping first, then search"
+                        }
+                        disabled={
+                          activeKey !== "bestsellers" &&
+                          !(activeProductDraft.browseCategoryIds || []).length
+                        }
                       />
+                      {Array.isArray(activeProductDraft.scopeMismatches) &&
+                      activeProductDraft.scopeMismatches.some(
+                        (row) => Number(row.productId) === Number(slot.productId)
+                      ) ? (
+                        <p className="text-xs font-medium text-amber-800">
+                          Outside mapped category scope — replace before Save & Publish.
+                        </p>
+                      ) : null}
                     </div>
                     <div className="flex flex-wrap items-center gap-2 md:flex-col md:items-stretch">
                       <button

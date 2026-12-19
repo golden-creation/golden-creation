@@ -4,7 +4,8 @@ import Footer from "../components/Footer";
 import Navbar from "../components/Navbar";
 import ProductRating from "../components/ProductRating";
 import PriceOffer from "../components/PriceOffer";
-import { getCollectionBySlug, getVariantFilters, productPath } from "../lib/api";
+import { getCollectionBySlug, productPath } from "../lib/api";
+import { variantFiltersToQuery } from "../lib/catalogListingContext";
 
 function CollectionDetail() {
   const { slug } = useParams();
@@ -17,19 +18,39 @@ function CollectionDetail() {
   const [selectedVariants, setSelectedVariants] = useState({});
   const [sortBy, setSortBy] = useState("featured");
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
-  const [variantFilters, setVariantFilters] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [variantCatalog, setVariantCatalog] = useState([]);
 
   useEffect(() => {
     let ignore = false;
     setLoading(true);
 
-    getCollectionBySlug(slug)
+    getCollectionBySlug(slug, variantFiltersToQuery(selectedVariants))
       .then((payload) => {
         if (ignore) return;
         setCollection(payload.collection);
         setProducts(payload.products);
+        if (!Object.keys(selectedVariants).length) {
+          const valuesInCollection = new Map();
+          (payload.products || []).forEach((product) => {
+            (product.variants || []).forEach((variant) => {
+              (variant.options || []).forEach((option) => {
+                const name = String(option.optionName || option.name || "").trim();
+                if (!name) return;
+                const values = valuesInCollection.get(name) || new Set();
+                values.add(String(option.value || ""));
+                valuesInCollection.set(name, values);
+              });
+            });
+          });
+          setVariantCatalog(
+            [...valuesInCollection.entries()].map(([name, values]) => ({
+              name,
+              values: [...values].filter(Boolean).map((value) => ({ value })),
+            }))
+          );
+        }
         setError("");
         document.title = payload.collection?.seo_title || `${payload.collection?.name || "Collection"} | Golden Creation`;
         let meta = document.querySelector("meta[name='description']");
@@ -53,21 +74,7 @@ function CollectionDetail() {
     return () => {
       ignore = true;
     };
-  }, [slug]);
-
-  useEffect(() => {
-    let ignore = false;
-    getVariantFilters()
-      .then((filters) => {
-        if (!ignore) setVariantFilters(filters);
-      })
-      .catch(() => {
-        if (!ignore) setVariantFilters([]);
-      });
-    return () => {
-      ignore = true;
-    };
-  }, []);
+  }, [slug, selectedVariants]);
 
   const categories = useMemo(
     () => [...new Set(products.map((product) => product.categoryName).filter(Boolean))].sort(),
@@ -77,29 +84,7 @@ function CollectionDetail() {
     () => [...new Set(products.map((product) => product.brandName || product.brand).filter(Boolean))].sort(),
     [products]
   );
-  const availableVariantFilters = useMemo(() => {
-    const valuesInCollection = new Map();
-
-    products.forEach((product) => {
-      (product.variants || []).forEach((variant) => {
-        (variant.options || []).forEach((option) => {
-          const key = String(option.optionName || option.name || "").toLowerCase();
-          const values = valuesInCollection.get(key) || new Set();
-          values.add(String(option.value || ""));
-          valuesInCollection.set(key, values);
-        });
-      });
-    });
-
-    return variantFilters
-      .map((filter) => ({
-        ...filter,
-        values: (filter.values || []).filter((value) =>
-          valuesInCollection.get(String(filter.name || "").toLowerCase())?.has(String(value.value || ""))
-        ),
-      }))
-      .filter((filter) => filter.values.length);
-  }, [products, variantFilters]);
+  const availableVariantFilters = variantCatalog;
 
   const toggleArrayFilter = (setter, value) => {
     setter((current) =>
@@ -142,25 +127,14 @@ function CollectionDetail() {
         !selectedCategories.length || selectedCategories.includes(product.categoryName);
       const matchesBrand =
         !selectedBrands.length || selectedBrands.includes(product.brandName || product.brand);
-      const matchesVariants = Object.entries(selectedVariants).every(([optionName, values]) => {
-        if (!values.length) return true;
-        return (product.variants || []).some((variant) =>
-          (variant.options || []).some(
-            (option) =>
-              String(option.optionName || option.name || "").toLowerCase() === optionName.toLowerCase() &&
-              values.includes(String(option.value || ""))
-          )
-        );
-      });
-
-      return matchesSearch && matchesCategory && matchesBrand && matchesVariants;
+      return matchesSearch && matchesCategory && matchesBrand;
     });
 
     if (sortBy === "price-low") return [...filtered].sort((a, b) => a.price - b.price);
     if (sortBy === "price-high") return [...filtered].sort((a, b) => b.price - a.price);
     if (sortBy === "name") return [...filtered].sort((a, b) => a.name.localeCompare(b.name));
     return filtered;
-  }, [products, search, selectedBrands, selectedCategories, selectedVariants, sortBy]);
+  }, [products, search, selectedBrands, selectedCategories, sortBy]);
 
   return (
     <div className="min-h-screen bg-white">

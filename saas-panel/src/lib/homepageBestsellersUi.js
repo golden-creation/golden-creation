@@ -114,18 +114,66 @@ export function assignBestsellersSlot(slots, index, product, sectionTitle = "thi
   return next;
 }
 
-export function buildBestsellersSavePayload(slots, visible) {
-  return {
+export function normalizeDraftBrowseCategoryIds(config = {}) {
+  if (Array.isArray(config.browseCategoryIds) && config.browseCategoryIds.length) {
+    return [
+      ...new Set(
+        config.browseCategoryIds
+          .map((id) => Number(id))
+          .filter((id) => Number.isInteger(id) && id > 0)
+      ),
+    ];
+  }
+  if (config.browseCategoryId != null && config.browseCategoryId !== "") {
+    const single = Number(config.browseCategoryId);
+    return Number.isInteger(single) && single > 0 ? [single] : [];
+  }
+  return [];
+}
+
+export function buildBestsellersSavePayload(slots, visible, browseCategoryIds, extras = {}) {
+  const payload = {
     visible: Boolean(visible),
     productIds: productIdsFromSlots(slots),
   };
+  if (browseCategoryIds !== undefined) {
+    const ids = Array.isArray(browseCategoryIds)
+      ? [
+          ...new Set(
+            browseCategoryIds
+              .map((id) => Number(id))
+              .filter((id) => Number.isInteger(id) && id > 0)
+          ),
+        ]
+      : [];
+    payload.browseCategoryIds = ids;
+    payload.browseCategoryId = ids.length ? ids[0] : null;
+  }
+  if (extras.browseCollectionSlug !== undefined) {
+    payload.browseCollectionSlug = extras.browseCollectionSlug;
+  }
+  return payload;
 }
 
 export function emptyHomepageSectionDraft(config = {}) {
+  const browseCategoryIds = normalizeDraftBrowseCategoryIds(config);
   return {
     key: config.key || null,
     visible: config.visible !== false,
     slots: slotsFromConfig(config),
+    browseCategoryIds,
+    browseCategoryId: browseCategoryIds.length ? browseCategoryIds[0] : null,
+    browseCategories: Array.isArray(config.browseCategories) ? config.browseCategories : [],
+    browseCategoryPath: config.browseCategoryPath || null,
+    browseCategoryName: config.browseCategoryName || null,
+    browseCollectionSlug: config.browseCollectionSlug || null,
+    browseUrl: config.browseUrl || null,
+    matchingProductCount:
+      config.matchingProductCount == null ? null : Number(config.matchingProductCount),
+    scopeMismatches: Array.isArray(config.scopeMismatches) ? config.scopeMismatches : [],
+    replacementSuggestions: Array.isArray(config.replacementSuggestions)
+      ? config.replacementSuggestions
+      : [],
     dirty: false,
     loaded: Boolean(config?.slots || config?.productIds),
   };

@@ -89,6 +89,18 @@ export async function updateAdminHomepageSection(req, res) {
     const config = await saveHomepageSectionAdminConfig(req.params.sectionKey, {
       visible: Boolean(req.body?.visible),
       productIds: req.body?.productIds ?? req.body?.product_ids ?? [],
+      browseCategoryId:
+        req.body?.browseCategoryId !== undefined
+          ? req.body.browseCategoryId
+          : req.body?.browse_category_id,
+      browseCategoryIds:
+        req.body?.browseCategoryIds !== undefined
+          ? req.body.browseCategoryIds
+          : req.body?.browse_category_ids,
+      browseCollectionSlug:
+        req.body?.browseCollectionSlug !== undefined
+          ? req.body.browseCollectionSlug
+          : req.body?.browse_collection_slug,
     });
     res.set("Cache-Control", "no-store");
     res.json({ message: `${section.name} saved`, ...config });

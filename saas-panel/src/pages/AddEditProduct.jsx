@@ -23,6 +23,7 @@ import ProductVariantEditor, {
   prepareVariantOptions,
   prepareVariants,
 } from "../components/ProductVariantEditor";
+import ProductCategoryFields from "../components/ProductCategoryFields";
 import RemoteLookup from "../components/RemoteLookup";
 import ConfirmDialog from "../components/ConfirmDialog";
 import { sellingPriceFromMrp } from "../lib/productOffer";
@@ -36,6 +37,7 @@ const defaultForm = {
   category_id: "",
   brand_id: "",
   price: "",
+  costPrice: "",
   discountPrice: "",
   discountPercent: "",
   tax: "",
@@ -81,6 +83,8 @@ const AddEditProduct = () => {
   const [lowStock, setLowStock] = useState(true);
   const [active, setActive] = useState((product.status || "Active") !== "Inactive");
   const [category, setCategory] = useState(product.category_id ? { id: product.category_id, label: product.category_name || "Selected category" } : null);
+  const [additionalCategories, setAdditionalCategories] = useState([]);
+  const [categoryError, setCategoryError] = useState("");
   const [brand, setBrand] = useState(product.brand_id ? { id: product.brand_id, label: product.brand_name || "Selected brand" } : null);
   const [tags, setTags] = useState([]);
   const [tagSearch, setTagSearch] = useState("");
@@ -98,6 +102,7 @@ const AddEditProduct = () => {
     ...defaultForm,
     ...product,
     price: storedOffer.mrp || product.price || "",
+    costPrice: product.costPrice ?? product.cost_price ?? "",
     discountPercent: storedOffer.percent || "",
     category_id: product.category_id || product.categoryId || "",
     brand_id: product.brand_id || product.brandId || "",
@@ -168,6 +173,7 @@ const AddEditProduct = () => {
         setVariants(variantState.variants);
         setForm((current) => ({
           ...current,
+          costPrice: payload.costPrice ?? payload.cost_price ?? current.costPrice ?? "",
           slug: payload.slug || current.slug,
           meta_title: payload.meta_title || payload.metaTitle || current.meta_title,
           meta_description: payload.meta_description || payload.metaDescription || current.meta_description,
@@ -178,6 +184,15 @@ const AddEditProduct = () => {
           robots_directive: payload.robots_directive || payload.robotsDirective || current.robots_directive,
           og_image: payload.og_image || payload.ogImage || current.og_image,
         }));
+        if (Array.isArray(payload.additionalCategories)) {
+          setAdditionalCategories(
+            payload.additionalCategories.map((item) => ({
+              id: item.id,
+              label: item.name || item.label || "Category",
+              path: item.path || item.name || "",
+            }))
+          );
+        }
         if (Array.isArray(payload.imagesDetailed) && payload.imagesDetailed.length) {
           setImages(
             payload.imagesDetailed.map((image) => ({
@@ -313,9 +328,15 @@ const AddEditProduct = () => {
     }
 
     if (!form.name || !form.price || !form.category_id) {
+      setCategoryError("Name, price and primary category are required");
       showToast("Name, price and category are required");
       return;
     }
+    if (form.costPrice !== "" && form.costPrice != null && (!Number.isFinite(Number(form.costPrice)) || Number(form.costPrice) < 0)) {
+      showToast("Purchase cost must be a valid non-negative number");
+      return;
+    }
+    setCategoryError("");
 
     try {
       setSaving(true);
@@ -328,6 +349,7 @@ const AddEditProduct = () => {
             const selling = sellingPriceFromMrp(form.price, form.discountPercent);
             return selling || form.price;
           })(),
+          costPrice: form.costPrice === "" || form.costPrice == null ? null : Number(form.costPrice),
           specifications: (() => {
             const existing = parseJson(product.specifications, {}) || {};
             const selling = sellingPriceFromMrp(form.price, form.discountPercent);
@@ -357,6 +379,7 @@ const AddEditProduct = () => {
             sortOrder: index + 1,
           })),
           category_id: form.category_id,
+          additional_category_ids: additionalCategories.map((item) => item.id),
           brand_id: form.brand_id || null,
           sku: form.sku,
           stock_quantity: form.stock || form.stock_quantity,
@@ -441,8 +464,17 @@ const AddEditProduct = () => {
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
             <div>
-              <label className="text-sm font-medium">Category <span className="text-red-500">*</span></label>
-              <RemoteLookup type="categories" value={category} onChange={(option) => { setCategory(option); updateField("category_id", option?.id || ""); }} placeholder="Search category..." />
+              <ProductCategoryFields
+                primary={category}
+                additional={additionalCategories}
+                error={categoryError}
+                onPrimaryChange={(option) => {
+                  setCategory(option);
+                  updateField("category_id", option?.id || "");
+                  setCategoryError("");
+                }}
+                onAdditionalChange={setAdditionalCategories}
+              />
             </div>
             <div>
               <label className="text-sm font-medium">Brand</label>
@@ -502,6 +534,7 @@ const AddEditProduct = () => {
               <SectionHeader icon={tagIcon} title="Pricing" description="Configure price, tax, and promotional rates." />
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
                 <FormInput label="MRP" value={form.price} onChange={(value) => updateField("price", value)} required />
+                <FormInput label="Purchase Cost (₹)" value={form.costPrice ?? ""} onChange={(value) => updateField("costPrice", value)} />
                 <FormInput label="Product discount %" value={form.discountPercent || ""} onChange={(value) => updateField("discountPercent", value)} />
                 <p className="sm:col-span-2 text-xs text-gray-500">
                   {sellingPriceFromMrp(form.price, form.discountPercent)

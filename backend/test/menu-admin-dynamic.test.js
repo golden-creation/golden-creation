@@ -23,6 +23,10 @@ test("brand dropdown uses mega_menu plus /brands destination, not title or posit
   );
   assert.equal(
     isBrandDropdownMenu({ title: "Branded Pen", url: "/branded-pens", mega_menu: 1, type: "custom" }),
+    true
+  );
+  assert.equal(
+    isBrandDropdownMenu({ title: "Branded Pen", url: "/branded-pens", dropdown_display: "direct" }),
     false
   );
   assert.equal(

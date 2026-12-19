@@ -38,12 +38,18 @@ export function resolveStorefrontMenuUrl(url = "") {
 }
 
 export function isBrandDropdownMenu(item = {}) {
-  if (!item || !item.mega_menu) return false;
+  if (!item) return false;
+  const display = String(item.dropdown_display || item.dropdownDisplay || "").trim().toLowerCase();
+  if (display === "brands" || display === "brands_and_categories") return true;
+  if (display === "categories" || display === "custom_links" || display === "direct") return false;
+  if (!item.mega_menu) return false;
   const url = normalizeMenuUrl(item.url);
   const type = String(item.type || "").trim().toLowerCase();
   if (url === "/brands") return true;
   if (type === "page" && (url === "/brands" || url.endsWith("/brands"))) return true;
   if (type === "custom" && url === "/brands") return true;
+  const title = String(item.title || "").trim().toLowerCase();
+  if (url === "/branded-pens" || url.endsWith("/branded-pens") || /^branded pens?$/.test(title)) return true;
   return false;
 }
 

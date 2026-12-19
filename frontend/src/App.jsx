@@ -22,7 +22,6 @@ const ProductDetail = lazy(() => import("./pages/ConnectedProductDetail"));
 const TrackOrder = lazy(() => import("./pages/ConnectedTrackOrder"));
 const WritingEssentials = lazy(() => import("./pages/WritingEssentials"));
 const Brands = lazy(() => import("./pages/Brands"));
-const BrandDetail = lazy(() => import("./pages/BrandDetail"));
 const CollectionDetail = lazy(() => import("./pages/CollectionDetail"));
 const CorporateOrders = lazy(() => import("./pages/CorporateOrders"));
 const BundleShopping = lazy(() => import("./pages/BundleShopping"));
@@ -103,7 +102,7 @@ function App() {
             <Route path="/all-products" element={<WritingEssentials />} />
             <Route path="/category/:slug" element={<WritingEssentials />} />
             <Route path="/brands" element={<Brands />} />
-            <Route path="/brand/:slug" element={<BrandDetail />} />
+            <Route path="/brand/:slug" element={<WritingEssentials />} />
             <Route path="/collections/:slug" element={<CollectionDetail />} />
             <Route path="/product/:id" element={<ProductDetail />} />
             <Route

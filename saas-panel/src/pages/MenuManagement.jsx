@@ -25,7 +25,27 @@ const emptyForm = {
   megaMenu: false,
   sortOrder: 0,
   visibility: "Visible",
+  dropdownDisplay: "direct",
+  dataSource: "catalog",
+  sourceIds: [],
+  brandLanding: "complete",
 };
+
+const DROPDOWN_OPTIONS = [
+  ["brands", "Brands"],
+  ["categories", "Categories and Subcategories"],
+  ["brands_and_categories", "Brands and Categories"],
+  ["custom_links", "Custom Links"],
+  ["direct", "Direct Link without dropdown"],
+];
+
+const SOURCE_OPTIONS = [
+  ["catalog", "Entire active catalog"],
+  ["categories", "One or multiple selected categories"],
+  ["brands", "One or multiple selected brands"],
+  ["collection", "Selected collection"],
+  ["custom", "Existing custom links"],
+];
 
 function descendantMenuIds(menus, id) {
   const blocked = new Set([Number(id)]);
@@ -43,14 +63,27 @@ function descendantMenuIds(menus, id) {
 }
 
 function isBrandDropdownPreview(item) {
+  const display = String(item?.dropdown_display || "").toLowerCase();
+  if (display === "brands" || display === "brands_and_categories") return true;
+  if (display === "categories" || display === "custom_links" || display === "direct") return false;
   if (!item?.mega_menu) return false;
   const url = String(item.url || "").replace(/\/+$/, "").toLowerCase();
-  return url === "/brands";
+  return url === "/brands" || url === "/branded-pens";
+}
+
+function isCategoryLinkedMenu(item) {
+  // Persisted category menus + virtual merge children only — not title-covered custom links.
+  return (
+    String(item?.type || "").toLowerCase() === "category" ||
+    String(item?.id || "").startsWith("category-")
+  );
 }
 
 function MenuManagement() {
   const [menus, setMenus] = useState([]);
   const [tree, setTree] = useState([]);
+  const [previewTree, setPreviewTree] = useState([]);
+  const [sourceQuery, setSourceQuery] = useState("");
   const [deletedMenus, setDeletedMenus] = useState([]);
   const [references, setReferences] = useState({ categories: [], collections: [], brands: [], pages: [] });
   const [form, setForm] = useState(emptyForm);
@@ -65,7 +98,8 @@ function MenuManagement() {
     setTimeout(() => setToast(""), 2400);
   };
 
-  const loadMenus = async () => {
+  const loadMenus = async ({ preserveScroll = false } = {}) => {
+    const scrollY = preserveScroll ? window.scrollY || 0 : null;
     setLoading(true);
     try {
       const [menuData, referenceData] = await Promise.all([
@@ -74,12 +108,21 @@ function MenuManagement() {
       ]);
       setMenus(menuData.menus || []);
       setTree(menuData.tree || []);
+      setPreviewTree(menuData.previewTree || menuData.tree || []);
       setDeletedMenus(menuData.deleted || []);
       setReferences(referenceData || references);
+      if (menuData.categorySync?.created?.length) {
+        showToast(
+          `Synced ${menuData.categorySync.created.length} new category-linked menu item(s) from Manage Categories.`
+        );
+      }
     } catch (error) {
       showToast(error.message || "Unable to load menus");
     } finally {
       setLoading(false);
+      if (preserveScroll && scrollY != null) {
+        window.requestAnimationFrame(() => window.scrollTo(0, scrollY));
+      }
     }
   };
 
@@ -89,9 +132,19 @@ function MenuManagement() {
 
   const flatMenus = useMemo(() => flattenTree(tree), [tree]);
   const previewMenus = useMemo(
-    () => (tree || []).filter((item) => String(item.visibility || "Visible") === "Visible"),
-    [tree]
+    () => (previewTree || tree || []).filter((item) => String(item.visibility || "Visible") === "Visible"),
+    [previewTree, tree]
   );
+  const sourceChoices = useMemo(() => {
+    const query = sourceQuery.trim().toLowerCase();
+    const rows =
+      form.dataSource === "brands"
+        ? references.brands || []
+        : form.dataSource === "collection"
+          ? references.collections || []
+          : references.categories || [];
+    return rows.filter((item) => !query || `${item.title || item.name || ""} ${item.path || ""}`.toLowerCase().includes(query));
+  }, [form.dataSource, references, sourceQuery]);
   const blockedParents = new Set(descendantMenuIds(menus, form.id));
   const parentOptions = menus.filter((menu) => !blockedParents.has(Number(menu.id)));
   const referenceKey = form.type === "category" ? "categories" : `${form.type}s`;
@@ -138,22 +191,29 @@ function MenuManagement() {
     }
   };
 
+  const menuRecord = (menu) => menus.find((row) => Number(row.id) === Number(menu.id)) || menu;
+
   const editMenu = (menu) => {
-    const key = menu.type === "category" ? "categories" : `${menu.type}s`;
-    const reference = (references[key] || []).find((item) => Number(item.id) === Number(menu.reference_id));
+    const record = menuRecord(menu);
+    const key = record.type === "category" ? "categories" : `${record.type}s`;
+    const reference = (references[key] || []).find((item) => Number(item.id) === Number(record.reference_id));
     setLinkedItem(reference ? { ...reference, label: reference.title || reference.name } : null);
     setForm({
-      id: menu.id,
-      title: menu.title || "",
-      type: menu.type || "custom",
-      referenceId: menu.reference_id || "",
-      url: menu.url || "",
-      icon: menu.icon || "",
-      image: menu.image || "",
-      parentId: menu.parent_id || "",
-      megaMenu: Boolean(menu.mega_menu),
-      sortOrder: Number(menu.sort_order || 0),
-      visibility: menu.visibility || "Visible",
+      id: record.id,
+      title: record.title || "",
+      type: record.type || "custom",
+      referenceId: record.reference_id || "",
+      url: record.url || "",
+      icon: record.icon || "",
+      image: record.image || "",
+      parentId: record.parent_id || "",
+      megaMenu: Boolean(record.mega_menu),
+      sortOrder: Number(record.sort_order || 0),
+      visibility: record.visibility || "Visible",
+      dropdownDisplay: record.dropdown_display || "direct",
+      dataSource: record.data_source || "catalog",
+      sourceIds: Array.isArray(record.source_ids) ? record.source_ids.map(Number) : [],
+      brandLanding: record.brand_landing || "complete",
     });
     scrollToEditor();
   };
@@ -164,6 +224,8 @@ function MenuManagement() {
       return;
     }
 
+    const draftForm = { ...form };
+    const draftLinked = linkedItem;
     try {
       const payload = {
         title: form.title,
@@ -173,55 +235,70 @@ function MenuManagement() {
         icon: form.icon,
         image: form.image,
         parentId: form.parentId || null,
-        megaMenu: form.megaMenu,
+        megaMenu: form.dropdownDisplay === "direct" ? false : form.dropdownDisplay === "brands" || form.dropdownDisplay === "brands_and_categories" ? true : form.megaMenu,
         sortOrder: form.sortOrder,
         visibility: form.visibility,
+        dropdownDisplay: form.dropdownDisplay,
+        dataSource: form.dataSource,
+        sourceIds: form.sourceIds,
+        brandLanding: form.brandLanding,
       };
 
+      let savedId = form.id;
       if (form.id) {
         await updateAdminMenu(form.id, payload);
         showToast("Menu item updated");
       } else {
-        await createAdminMenu(payload);
+        const created = await createAdminMenu(payload);
+        savedId = created?.menu?.id || created?.id || "";
         showToast("Menu item created");
       }
 
-      setForm(emptyForm);
-      await loadMenus();
+      await loadMenus({ preserveScroll: true });
+      if (savedId) {
+        setForm((current) => ({ ...current, id: savedId }));
+      }
     } catch (error) {
+      setForm(draftForm);
+      setLinkedItem(draftLinked);
       showToast(error.message || "Unable to save menu");
     }
   };
 
   const toggleVisibility = async (menu) => {
-    await updateAdminMenu(menu.id, {
-      title: menu.title,
-      type: menu.type,
-      referenceId: menu.reference_id,
-      url: menu.url,
-      icon: menu.icon,
-      image: menu.image,
-      parentId: menu.parent_id,
-      megaMenu: Boolean(menu.mega_menu),
-      sortOrder: menu.sort_order,
-      visibility: menu.visibility === "Visible" ? "Hidden" : "Visible",
+    const record = menuRecord(menu);
+    await updateAdminMenu(record.id, {
+      title: record.title,
+      type: record.type,
+      referenceId: record.reference_id,
+      url: record.url,
+      icon: record.icon,
+      image: record.image,
+      parentId: record.parent_id,
+      megaMenu: Boolean(record.mega_menu),
+      sortOrder: record.sort_order,
+      visibility: record.visibility === "Visible" ? "Hidden" : "Visible",
+      dropdownDisplay: record.dropdown_display,
+      dataSource: record.data_source,
+      sourceIds: record.source_ids,
+      brandLanding: record.brand_landing,
     });
     showToast(menu.visibility === "Visible" ? "Menu item hidden" : "Menu item enabled");
-    await loadMenus();
+    await loadMenus({ preserveScroll: true });
   };
 
   const removeMenu = async (menu) => {
     if (!window.confirm(`Delete ${menu.title}? Child menu items will also be soft-deleted.`)) return;
     await deleteAdminMenu(menu.id);
     showToast("Menu item deleted");
-    await loadMenus();
+    await loadMenus({ preserveScroll: true });
   };
 
   const restoreMenu = async (menu) => {
     try {
       await restoreAdminMenu(menu.id);
       showToast("Menu item restored");
-      await loadMenus();
+      await loadMenus({ preserveScroll: true });
     } catch (error) {
       showToast(error.message || "Unable to restore menu");
     }
@@ -230,7 +307,7 @@ function MenuManagement() {
   const cloneMenu = async (menu) => {
     await duplicateAdminMenu(menu.id);
     showToast("Menu item duplicated");
-    await loadMenus();
+    await loadMenus({ preserveScroll: true });
   };
 
   const persistSiblingOrder = async (siblings) => {
@@ -241,7 +318,7 @@ function MenuManagement() {
         sortOrder: (index + 1) * 10,
       }))
     );
-    await loadMenus();
+    await loadMenus({ preserveScroll: true });
   };
 
   const dropOnMenu = async (target) => {
@@ -336,9 +413,53 @@ function MenuManagement() {
               <Field label="Sort Order" value={form.sortOrder} onChange={(value) => updateField("sortOrder", value)} />
               <Select label="Visibility" value={form.visibility} onChange={(value) => updateField("visibility", value)} options={[["Visible", "Visible"], ["Hidden", "Hidden"]]} />
             </div>
+            <Select label="Dropdown Display Type" value={form.dropdownDisplay} onChange={(value) => updateField("dropdownDisplay", value)} options={DROPDOWN_OPTIONS} />
+            {form.dropdownDisplay !== "direct" && (
+              <Select label="Data Source" value={form.dataSource} onChange={(value) => updateField("dataSource", value)} options={SOURCE_OPTIONS} />
+            )}
+            {form.dropdownDisplay !== "direct" && ["categories", "brands", "collection"].includes(form.dataSource) && (
+              <div className="rounded-lg border p-3">
+                <Field label="Search source" value={sourceQuery} onChange={setSourceQuery} />
+                <div className="mt-2 max-h-40 space-y-1 overflow-y-auto">
+                  {sourceChoices.map((item) => {
+                    const id = Number(item.id);
+                    const checked = form.sourceIds.includes(id);
+                    return (
+                      <label key={id} className="flex items-center gap-2 text-sm">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => {
+                            const next = checked
+                              ? form.sourceIds.filter((value) => value !== id)
+                              : form.dataSource === "collection"
+                                ? [id]
+                                : [...form.sourceIds, id];
+                            updateField("sourceIds", next);
+                          }}
+                        />
+                        <span>{item.path || item.title || item.name}</span>
+                      </label>
+                    );
+                  })}
+                  {!sourceChoices.length && <p className="text-xs text-gray-500">No matching source items.</p>}
+                </div>
+              </div>
+            )}
+            {(form.dropdownDisplay === "brands" || form.dropdownDisplay === "brands_and_categories") && (
+              <Select
+                label="Brand landing"
+                value={form.brandLanding}
+                onChange={(value) => updateField("brandLanding", value)}
+                options={[["complete", "Complete brand catalog"], ["scoped", "Brand catalog restricted to the configured menu category scope"]]}
+              />
+            )}
+            <p className="text-xs text-gray-500">
+              Preview: {DROPDOWN_OPTIONS.find(([value]) => value === form.dropdownDisplay)?.[1] || "Direct Link"} · {form.sourceIds.length} selected source item(s). Landing URL stays independent.
+            </p>
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" checked={form.megaMenu} onChange={(event) => updateField("megaMenu", event.target.checked)} />
-              Enable brand mega-menu (use with /brands destination for Shop By Brand dropdown)
+              Enable mega-menu layout
             </label>
             <Upload label="Icon" value={form.icon} onDrop={(file) => readImage("icon", file)} onClear={() => updateField("icon", "")} />
             <Upload label="Image" value={form.image} onDrop={(file) => readImage("image", file)} onClear={() => updateField("image", "")} />
@@ -352,7 +473,10 @@ function MenuManagement() {
         <section className="rounded-xl border bg-white p-4 shadow-sm">
           <div className="mb-4 flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
             <h2 className="font-semibold">Navbar Menu Tree</h2>
-            <p className="text-xs text-gray-500">Drag within the same level, or use Move up / Move down. Order is saved to the database immediately.</p>
+            <p className="text-xs text-gray-500">
+              Drag within the same level, or use Move up / Move down. Order is saved immediately. Category-linked
+              items sync from Manage Categories (titles/visibility you customized are kept). Custom links stay separate.
+            </p>
           </div>
           {loading ? (
             <div className="p-8 text-center text-sm text-gray-500">Loading menus...</div>
@@ -375,10 +499,20 @@ function MenuManagement() {
                       <p className="truncate font-semibold">{item.title}</p>
                       <p className="truncate text-xs text-gray-500">
                         #{item.id} · sort {item.sort_order} · {item.type} · {item.url || "No URL"}
+                        {Array.isArray(item.children) && item.children.length
+                          ? ` · ${item.children.length} child link(s)`
+                          : ""}
                       </p>
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
+                    {isCategoryLinkedMenu(item) ? (
+                      <span className="rounded-full bg-[#E8F1FF] px-2 py-1 text-xs text-[#1B4F72]">Category-linked</span>
+                    ) : (
+                      <span className="rounded-full bg-[#F3F0EA] px-2 py-1 text-xs text-[#5C5346]">
+                        {item.type === "custom" ? "Custom link" : item.type || "Menu"}
+                      </span>
+                    )}
                     {isBrandDropdownPreview(item) && <span className="rounded-full bg-[#FFF4DC] px-2 py-1 text-xs text-[#7A4D18]">Brand dropdown</span>}
                     {item.mega_menu && !isBrandDropdownPreview(item) && <span className="rounded-full bg-gray-100 px-2 py-1 text-xs text-gray-600">Mega</span>}
                     <span className={`rounded-full px-2 py-1 text-xs ${item.visibility === "Visible" ? "bg-green-100 text-green-700" : "bg-gray-100 text-gray-500"}`}>{item.visibility}</span>
@@ -399,19 +533,40 @@ function MenuManagement() {
           <div className="mt-6 rounded-xl border bg-[#93c57287] p-4">
             <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Desktop Preview (Visible items only)</p>
             <div className="flex flex-wrap gap-2 rounded-lg bg-[#bf7b28] p-3">
-              {previewMenus.map((item) => (
-                <div key={item.id} className="group relative">
-                  <span className="inline-flex rounded-full px-4 py-2 text-sm font-semibold text-white">
-                    {item.title}
-                    {isBrandDropdownPreview(item) ? " ▾" : ""}
-                  </span>
-                  {isBrandDropdownPreview(item) && (
-                    <div className="mt-2 hidden min-w-44 rounded-lg bg-white p-3 text-sm shadow group-hover:block">
-                      <p className="text-xs text-gray-500">Brands load dynamically A–Z on the website.</p>
-                    </div>
-                  )}
-                </div>
-              ))}
+              {previewMenus.map((item) => {
+                const childTitles = (item.children || []).map((child) => child.title).filter(Boolean);
+                const showCaret = isBrandDropdownPreview(item) || childTitles.length > 0;
+                return (
+                  <div key={item.id} className="group relative">
+                    <span className="inline-flex rounded-full px-4 py-2 text-sm font-semibold text-white">
+                      {item.title}
+                      {showCaret ? " ▾" : ""}
+                    </span>
+                    {isBrandDropdownPreview(item) && (
+                      <div className="mt-2 hidden min-w-44 rounded-lg bg-white p-3 text-sm shadow group-hover:block">
+                        <p className="text-xs text-gray-500">
+                          {(item.children || []).filter((child) => child.type === "brand").length} brands load dynamically A–Z.
+                        </p>
+                      </div>
+                    )}
+                    {!isBrandDropdownPreview(item) && childTitles.length > 0 && (
+                      <div className="mt-2 hidden min-w-48 rounded-lg bg-white p-3 text-sm shadow group-hover:block">
+                        <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-gray-400">
+                          Subcategories
+                        </p>
+                        <ul className="space-y-1 text-xs text-[#242414]">
+                          {childTitles.slice(0, 8).map((title) => (
+                            <li key={title}>{title}</li>
+                          ))}
+                          {childTitles.length > 8 ? (
+                            <li className="text-gray-400">+{childTitles.length - 8} more</li>
+                          ) : null}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
               {!previewMenus.length && <span className="text-sm text-white/90">No visible menus</span>}
             </div>
           </div>

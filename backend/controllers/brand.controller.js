@@ -14,6 +14,11 @@ import {
   loadDevelopmentBrandCatalog,
   queryDevelopmentBrands,
 } from "../services/brand-fallback.js";
+import {
+  loadBrandCategoryTree,
+  loadBrandCategoryTrees,
+  MAX_BATCH_SLUGS,
+} from "../services/brand-category-tree.service.js";
 
 function moduleError(res, error, message) {
   console.log(`${message}:`, error);
@@ -147,6 +152,54 @@ export async function getFeaturedBrands(req, res) {
 
 export async function searchBrands(req, res) {
   return listBrands(req, res, { publicOnly: true });
+}
+
+export async function getBrandCategoryTrees(req, res) {
+  const slugs = String(req.query.slugs || req.query.slug || "")
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .slice(0, MAX_BATCH_SLUGS);
+
+  try {
+    const payload = await loadBrandCategoryTrees(slugs);
+    res.set("Cache-Control", "no-store");
+    res.json(payload);
+  } catch (error) {
+    if (canUseDevelopmentBrandFallback() && isDatabaseUnavailable(error)) {
+      res.set("Cache-Control", "no-store");
+      return res.json({ trees: {}, requested: slugs, limit: MAX_BATCH_SLUGS });
+    }
+    moduleError(res, error, "Failed to load brand category trees");
+  }
+}
+
+export async function getBrandCategoryTree(req, res) {
+  const slug = slugify(req.params.slug);
+
+  try {
+    const tree = await loadBrandCategoryTree(slug);
+    if (!tree) {
+      return res.status(404).json({ message: "Brand not found" });
+    }
+    res.set("Cache-Control", "no-store");
+    res.json(tree);
+  } catch (error) {
+    if (canUseDevelopmentBrandFallback() && isDatabaseUnavailable(error)) {
+      const brand = findDevelopmentBrand(loadDevelopmentBrandCatalog(), slug);
+      if (!brand) {
+        return res.status(404).json({ message: "Brand not found" });
+      }
+      res.set("Cache-Control", "no-store");
+      return res.json({
+        brand: { id: brand.id, name: brand.name, slug: brand.slug, product_count: 0 },
+        product_count: 0,
+        categories: [],
+        empty: true,
+      });
+    }
+    moduleError(res, error, "Failed to load brand category tree");
+  }
 }
 
 export async function getBrandBySlug(req, res) {

@@ -1,5 +1,97 @@
 # Changelog
 
+## [Corrected locally] STEP 41-C0 final CI corrections before commit
+
+19 December 2026. Local only on `release/delhivery-packaging-admin-b46`. No commit, push, production DB writes, production migration, or deployment. STEP 41-A through 41-B8F and pending finance G2/G3 preserved.
+
+Storefront CI blockers are corrected without changing catalog, checkout, or announcement styling. `shouldIncludeProductsMeta` no longer uses a redundant Boolean conversion. ConnectedHome no longer loads an unused product list; homepage sections still supply bestsellers and writing, desk, and art products. CollectionDetail visible-product memo dependencies match the client-side filters. WritingEssentials URL sync includes `landingCategoryIds` so scoped brand and category-group landings keep the intended selected category. The announcement-bar test now asserts `--gc-ribbon: #FF6600` and white ribbon text. The pre-existing Profile `refreshReferralWallet` warning is unchanged.
+
+Files: frontend/src/lib/productListShape.js, frontend/src/pages/ConnectedHome.jsx, frontend/src/pages/CollectionDetail.jsx, frontend/src/pages/WritingEssentials.jsx, frontend/test/announcement-bar.test.js, CHANGELOG.md.
+
+Tests: storefront lint 0 errors, 1 pre-existing Profile warning; storefront CI tests 11/11; storefront library tests 24/24; storefront production build passed, including loopback API rejection and the CI reCAPTCHA site key. Isolated MariaDB backend suite remains the B8F result 1138/1133/0/5 and was not rerun. GitHub CI, including the mandatory MySQL 8.0 backend job, was not run. Isolated MySQL 8 on port 3308 was not installed. HEAD `92c42a9` and live `5229158` both expose variant purchase cost, so neither is a safe confidentiality rollback; security-preserving rollback patches are in `outputs/step41c0-purchase-cost-rollback-92c42a9.patch` and `outputs/step41c0-purchase-cost-rollback-5229158.patch`. Deployment status: not deployed.
+
+## [Corrected locally] STEP 41-B8F final consolidated release gate
+
+19 December 2026. Local only on `release/delhivery-packaging-admin-b46`. No commit, push, production DB writes, production migration, or deployment. STEP 41-A through 41-B8E and pending finance G2/G3 preserved.
+
+Release verification reused B8E atomic, purchase-cost, brand-dropdown, category-sidebar, and Menu Management evidence. Isolated MariaDB 10.11.14 `gc_ci` on port 3312 ran the backend suite without touching `goldencreation_local`. STEP 41 tests now refuse the catalog database and run on isolated `gc_ci`. Storefront lint ignores generated `dist` and `dist-*` folders. The stale catalog pagination assertion now checks membership SQL and the absent-table `products.category_id` fallback.
+
+Files: backend/test/product-save-atomic.test.js, product-categories-migration.test.js, step41b8e-admin-integration.test.js, catalog-pagination.test.js; frontend/eslint.config.js; CHANGELOG.md.
+
+Tests: isolated MariaDB backend suite 1138 tests, 1133 passed, 0 failed, 5 skipped. Atomic save 4/4, purchase-cost 6/6, public cost 3/3, authenticated isolated admin integration 1/1. Storefront CI tests 10/11; storefront lib tests 24/24; storefront lint 3 pre-existing errors and 3 warnings. Admin lint 0 errors / 27 warnings, admin library tests 94/94, and admin production build remain the B8E results. Authenticated admin UI was not browser-verified. Isolated MySQL 8 on port 3308 is absent. GitHub CI was not run. Verdict: BLOCKED. Deployment status: not deployed.
+
+## [Corrected locally] STEP 41-B8E admin lint configuration and unused homepage import
+
+19 December 2026. Local only on `release/delhivery-packaging-admin-b46`. No commit, push, production DB writes, production migration, or deployment. STEP 41-A through 41-B8E navigation work and pending finance G2/G3 preserved.
+
+Admin `npm run lint` now ignores generated `dist` and `dist-*` folders while still checking maintained source and configuration files. The unused `slotsFromConfig` import was removed from Homepage Management; section drafts still load through `emptyHomepageSectionDraft`. Existing build folders were left in place.
+
+Files: saas-panel/eslint.config.js, saas-panel/src/pages/HomepageManagement.jsx, CHANGELOG.md.
+
+Tests: admin `npm run lint` 0 errors, 27 pre-existing warnings, 0 new warnings; admin library tests 94/94; admin production build passed. Navbar, public Parker cost omission, and homepage writing product IDs reconfirmed. Atomic save, purchase-cost, brand dropdown, and category sidebar checks from earlier B8E were not repeated because this correction did not touch those paths. Authenticated admin UI, full isolated backend suite, and GitHub CI remain outstanding. Deployment status: not deployed.
+
+## [Corrected locally] STEP 41-B8E atomic save, purchase cost and brand-only navigation
+
+19 December 2026. Local only on `release/delhivery-packaging-admin-b46`. No commit, push, production DB writes, production migration, or deployment. STEP 41-A through 41-B8D and pending finance G2/G3 preserved.
+
+Product create/update now writes product fields, category memberships and variants in one transaction and rolls back on failure. Authorized admins can save Purchase Cost, including 0 and decimals; public catalog APIs still omit cost keys. Customer navbar brand dropdowns reuse the production Shop by Brand layout: logos, A-Z names, scrollable columns and the green View All panel. Alphabet buttons, brand expansion arrows and nested category trees are removed from the storefront dropdown. Category menus open canonical category listings with scoped sidebars. Saved Menu Management configuration is preserved.
+
+Files: backend/services/product-save.service.js, purchase-cost.service.js, variant.service.js, menu-navigation.service.js, product.fallback.controller.js, product.routes.js, product.model.js, admin-modules.controller.js; saas-panel AddProduct.jsx, AddEditProduct.jsx, ProductVariantEditor.jsx; frontend Navbar.jsx, BrandShopMegaMenu.jsx, brandCatalog.js, catalogListingContext.js, WritingEssentials.jsx, api.js; related tests; CHANGELOG.md.
+
+Tests: purchase-cost 6/6; atomic save and authenticated admin integration previously passed in this B8E step; focused menu/navigation tests 16/16 backend and 17/17 storefront; storefront and admin production builds passed. Browser: Branded Pen and Shop by Brand dropdowns, Parker 230 catalog and scoped sidebar, Art & Craft/Office/School category listings, Clear All, genuine search, desktop and mobile. Admin UI remains a manual checklist because no authenticated admin browser session was used. Full isolated backend suite and GitHub CI were not rerun. Deployment status: not deployed.
+
+## [Corrected locally] STEP 41-B8D browser session and release readiness verification
+
+19 December 2026. Local only on `release/delhivery-packaging-admin-b46`. No new functionality, commit, push, production DB writes, production migration, or deployment. STEP 41-A through 41-B8C and pending finance G2/G3 preserved. Isolated MariaDB 10.11.14 migration compatibility and absent-table fallback reconfirmed. Storefront and admin production builds passed. Parker Branded Pen 203 versus branded-pens 188 confirmed as different scopes. Authenticated Menu, Product, and Homepage admin UI checks remain blocked because the verification browser stayed on login. Verdict: BLOCKED.
+
+## [Corrected locally] STEP 41-B8C universal dynamic menu, brand and category navigation
+
+19 December 2026. Local only on `release/delhivery-packaging-admin-b46`. No commit, push, production DB writes, deployment, or schema migration. STEP 41-A through 41-B8A and pending finance G2/G3 preserved. Dropdown display type, data source and brand landing persist in existing `store_settings.menu_navigation_config`. Branded Pen lists eligible scoped brands A–Z and opens each brand’s complete catalog by default. Shop by Brand lists every active brand A–Z with alphabet grouping. The same category can be placed under multiple menus without duplicate category records.
+
+## [Corrected locally] STEP 41-B8A local catalog migration verification
+
+19 December 2026. Local only on `release/delhivery-packaging-admin-b46`. Additive `product_categories` migration applied to `goldencreation_local` after a verified local backup. Primary memberships backfilled from existing `products.category_id`. Suggested additional mappings were not applied. No production access, commit, push, or deployment.
+
+## [Corrected locally] STEP 41-B6 public purchase-cost confidentiality
+
+19 December 2026. Local only. Public product and variant APIs omit `cost_price`, `costPrice`, `purchase_price`, and related confidential cost keys. Admin requests keep cost fields when authorized. Checkout continues to charge selling price and variant or product stock.
+
+## [Corrected locally] STEP 41-B8 multiple category mapping and unified category counts
+
+19 December 2026. Local only on `release/delhivery-packaging-admin-b46`. No commit, push, production DB writes, deployment, or production migration. STEP 41-A through 41-B7 and pending finance G2/G3 preserved. Suggested additional categories were not applied.
+
+Parent category counts now use shared descendant-inclusive distinct product membership across brand mega menus, category menus, listing sidebar facets, homepage Browse All, and combined filters. `products.category_id` remains the authoritative primary category for checkout, GST, Android, and legacy clients. Additive `product_categories` mapping is prepared and tested on isolated fixture tables only. Admin Add/Edit Product can save primary and additional categories together. Staff review lists 151 pending additional-category candidates without applying them.
+
+## [Corrected locally] STEP 41-B7 fully dynamic brand category mega menu
+
+19 December 2026. Local only on `release/delhivery-packaging-admin-b46`. No commit, push, production DB writes, deployment, or schema migration. STEP 41-A through 41-B6 and pending finance G2/G3 preserved.
+
+Shop by Brand still lists every visible brand. Clicking a brand name opens `/brand/:slug`. Hovering or tapping the brand arrow lazy-loads that brand’s category tree from active product assignments and the existing category hierarchy. Category links use `/brand/:slug?category=:id` and keep brand scope through filters, pagination, and Clear All. Trees are computed live from Manage Brands, Manage Categories, and Product Management; no brand-category table and no automatic product reassignment. Empty brands show “No products available”.
+
+## [Corrected locally] STEP 41-B3 final category mapping and homepage scope closure
+
+18 December 2026. Local only on `92c42a9` (+ local 41-A/B/B2). No commit, push, production DB writes, deployment, or PM2 restart. STEP 38-G2/G3 finance and unrelated dirty work preserved. Existing homepage slot memberships are not silently replaced.
+
+Final browse defaults: Writing → Branded Pen **440** + Pencil **71** + Mechanical Pencil **3** (multi-root union); Desk Supplies → Table Accessories **16**; Art → Art & Craft **429**; Bestsellers Browse All → `/collections/our-bestsellers`. Office Stationery **454** and School Stationery **424** remain navbar/listing reference scopes. Admin Homepage Management supports multi-category mapping with hierarchy, product counts, scoped product lookup (SKU/name/brand), Save & Publish rejection of out-of-scope picks, mismatch warnings, and suggested Replace candidates (owner-approved only). Overlapping category trees dedupe product results. Category mapping + slot membership write inside one DB transaction. No schema migration (`store_settings.homepage_section_browse_categories`).
+
+## [Corrected locally] STEP 41-B2 category-to-product mapping correction
+
+18 December 2026. Local only on `92c42a9` (+ local 41-A/B). No commit, push, production DB writes, deployment, or PM2 restart. STEP 38-G2/G3 finance and unrelated dirty work preserved. Homepage curated product slots and dynamic images untouched (Browse All destinations corrected separately).
+
+Homepage section Browse All no longer uses keyword `q=` searches. Defaults map Writing→Branded Pen **440**, Desk/Office Essentials→Office Stationery **454**, Art→Art & Craft **429**; Bestsellers remains unscoped curated. Mappings persist in `store_settings.homepage_section_browse_categories` (no schema migration) with Admin Homepage Management hierarchical category picker, product counts, and slot scope-mismatch reports (no silent product reassignment). Invalid/inactive category requests return empty listings (not All Products). Category-covered navbar parents prefer category listing URLs over `?q=` / unrelated collections while preserving Branded Pen / Brands / Bundles / Corporate customs.
+
+## [Corrected locally] STEP 41-B dynamic mega menu and context-aware product filters
+
+18 December 2026. Local only on `92c42a9` (+ local 41-A). No commit, push, production DB writes, deployment, or PM2 restart. STEP 38-G2/G3 finance and unrelated dirty work preserved. Homepage images / product assignments / prices / stock untouched.
+
+Category navbar parents with children use the Shop by Brand mega-menu layout (responsive columns + View all) without hardcoding category names/IDs. `/brand/:slug` reuses WritingEssentials with brand landing context, breadcrumb, and server-scoped category facets; category listings expose brand facets from matching products only. Product search returns `facets.categories` / `facets.brands` with accurate counts across the full filtered catalog (not page-local). Clear All restores brand/category landing URLs. 41-A Hidden backfill remains Hidden until admin Show; visibility preview script reports candidates without auto-publish. No schema migration.
+
+## [Corrected locally] STEP 41-A synchronize Manage Categories, menus and navbar
+
+17 December 2026. Local only on `92c42a9`. No commit, push, production DB writes, deployment, or PM2 restart. STEP 38-G2/G3 finance work remains local/uncommitted. Homepage images / product sections untouched.
+
+Manage Categories remains SSOT for category hierarchy. Category create/update syncs category-linked `menus` rows by stable `reference_id` without converting custom/collection/page links (title/URL cover detection skips duplicates). Custom titles and visibility are preserved. Bulk backfill creates Hidden category-linked rows (admin Show to publish); brand-new categories create Visible linked menus. Admin Menu Management loads sync + merged subcategory tree with Category-linked vs Custom badges. Public navbar merges active subcategories under category-linked or title/URL-covered parents and enables desktop/mobile dropdowns for items with children (Brands mega-menu unchanged). No schema migration.
+
 ## [Released to branch] STEP 40-A / 40-B dynamic homepage hero and curated bundle images
 
 17 December 2026. Commit/push to `release/delhivery-packaging-admin-b46` only. No production SQL, deployment, provider calls, image uploads, or PM2 restart. Parent baseline `1d21c64`. STEP 38-G2/G3 finance work remains local/uncommitted.

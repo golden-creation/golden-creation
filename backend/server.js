@@ -12,6 +12,7 @@ import {
   stopDelhiveryTrackingScheduler,
 } from "./services/delhivery-tracking-scheduler-startup.js";
 import { isTrackingSchedulerEnabled } from "./services/delhivery-lifecycle.js";
+import { probeProductCategoryMembership } from "./services/category-membership.service.js";
 
 // Checkout courier registration stays withheld unless source activation/execution
 // gates are opened and the owner later sets DELHIVERY_CHECKOUT_ACTIVATE with both
@@ -74,6 +75,8 @@ if (startupJobsEnabled(process.env)) {
   process.once("SIGINT", shutdownTracking);
   process.once("SIGTERM", shutdownTracking);
 }
+
+await probeProductCategoryMembership().catch(() => false);
 
 const host = listenHost(process.env);
 const onListen = () => {

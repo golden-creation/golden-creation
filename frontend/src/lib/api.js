@@ -463,6 +463,10 @@ export function normaliseProduct(
   const variants = Array.isArray(product.variants)
     ? product.variants.map((variant) => ({
         ...variant,
+        cost_price: undefined,
+        costPrice: undefined,
+        purchase_price: undefined,
+        purchasePrice: undefined,
         id: Number(variant.id),
         productId: Number(variant.productId || variant.product_id || product.id),
         sku: variant.sku || "",
@@ -511,6 +515,10 @@ export function normaliseProduct(
 
   return {
     ...product,
+    cost_price: undefined,
+    costPrice: undefined,
+    purchase_price: undefined,
+    purchasePrice: undefined,
 
     id: Number(product.id),
 
@@ -532,6 +540,13 @@ export function normaliseProduct(
       product.category ||
       product.category_title ||
       "Stationery",
+
+    categories: Array.isArray(product.categories) ? product.categories : [],
+    additionalCategories: Array.isArray(product.additionalCategories)
+      ? product.additionalCategories
+      : Array.isArray(product.additional_categories)
+      ? product.additional_categories
+      : [],
 
     brandId:
       Number(product.brand_id ?? product.brandId ?? 0) || null,
@@ -617,7 +632,8 @@ export function normaliseProduct(
         })),
 
     hasVariants:
-      Boolean(product.hasVariants || product.has_variants) || variants.length > 0,
+      Boolean(product.hasVariants || product.has_variants) ||
+      variants.some((variant) => variant.status !== "Inactive" && variant.visibility !== "Hidden"),
 
     variants,
 
@@ -781,13 +797,18 @@ export async function getProducts(
           limit: Number(options?.limit) || products.length || 1,
           totalPages: 1,
         },
+        facets: payload.facets || { categories: [], brands: [] },
       };
     }
     return products;
   }
 
   return withMeta
-    ? { products: [], pagination: { total: 0, page: 1, limit: Number(options?.limit) || 9, totalPages: 1 } }
+    ? {
+        products: [],
+        pagination: { total: 0, page: 1, limit: Number(options?.limit) || 9, totalPages: 1 },
+        facets: { categories: [], brands: [] },
+      }
     : [];
 }
 
@@ -842,9 +863,18 @@ export async function getProductById(
   );
 }
 
-export async function getVariantFilters() {
-  const payload = await request("/products/variant-filters");
-  return Array.isArray(payload?.filters) ? payload.filters : [];
+export async function getVariantFilters(options = {}) {
+  const params = new URLSearchParams();
+  Object.entries(options || {}).forEach(([key, value]) => {
+    if (Array.isArray(value) && value.length) params.set(key, value.join(","));
+    else if (value !== undefined && value !== null && value !== "") params.set(key, value);
+  });
+  const query = params.toString() ? `?${params.toString()}` : "";
+  const payload = await request(`/products/variant-filters${query}`);
+  return {
+    filters: Array.isArray(payload?.filters) ? payload.filters : [],
+    ratedProductCount: Number(payload?.ratedProductCount || 0),
+  };
 }
 
 export async function getCategories() {
@@ -927,6 +957,17 @@ export async function getFeaturedBrands(limit = 8) {
     logo: brand.logo ? buildImageUrl(brand.logo) : "",
     banner: brand.banner ? buildImageUrl(brand.banner) : "",
   }));
+}
+
+export async function getBrandCategoryTree(slug) {
+  return request(`/brands/${encodeURIComponent(slug)}/category-tree`);
+}
+
+export async function getBrandCategoryTrees(slugs = []) {
+  const unique = [...new Set((slugs || []).map((slug) => String(slug || "").trim()).filter(Boolean))];
+  if (!unique.length) return { trees: {} };
+  const params = new URLSearchParams({ slugs: unique.join(",") });
+  return request(`/brands/category-trees?${params.toString()}`);
 }
 
 export async function getBrandBySlug(slug) {

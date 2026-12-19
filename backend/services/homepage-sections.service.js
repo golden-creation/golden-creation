@@ -10,6 +10,14 @@ import {
   rollback,
 } from "./commerce.service.js";
 import { replaceCollectionProducts } from "./merchandising.service.js";
+import {
+  assertProductsInBrowseScope,
+  enrichBrowseMappingForSection,
+  listCategoriesForBrowsePicker,
+  normalizeBrowseCategoryId,
+  normalizeBrowseCategoryIds,
+  writeBrowseCategoryMapping,
+} from "./homepage-browse-mapping.service.js";
 
 export const HOMEPAGE_SECTION_SLOT_COUNT = 5;
 
@@ -222,6 +230,7 @@ async function loadCatalogProductsByIds(productIds) {
         p.status,
         p.image,
         p.deleted_at,
+        p.category_id,
         c.name AS category_name,
         b.name AS brand_name,
         (
@@ -271,6 +280,7 @@ function mapPreviewProduct(row) {
     image: images[0] || row.image || "",
     images,
     brandName: row.brand_name || "",
+    categoryId: row.category_id == null ? null : Number(row.category_id),
     categoryName: row.category_name || "",
     deleted: Boolean(row.deleted_at),
     publishable: isPublicProduct(row),
@@ -378,7 +388,7 @@ export async function ensureHomepageSectionSeeded(section, collection) {
   return seedIds;
 }
 
-function buildAdminConfig(section, collection, productIds, catalogRows) {
+async function buildAdminConfig(section, collection, productIds, catalogRows) {
   const byId = new Map(catalogRows.map((row) => [Number(row.id), mapPreviewProduct(row)]));
   const slots = Array.from({ length: HOMEPAGE_SECTION_SLOT_COUNT }, (_, index) => {
     const productId = productIds[index] || null;
@@ -389,6 +399,8 @@ function buildAdminConfig(section, collection, productIds, catalogRows) {
     };
   });
 
+  const browse = await enrichBrowseMappingForSection(section.key, slots);
+
   return {
     key: section.key,
     visible: cleanString(collection.status) === "Active",
@@ -398,6 +410,7 @@ function buildAdminConfig(section, collection, productIds, catalogRows) {
     slotCount: HOMEPAGE_SECTION_SLOT_COUNT,
     productIds,
     slots,
+    ...browse,
   };
 }
 
@@ -420,10 +433,14 @@ export async function getAllHomepageSectionsAdminConfig() {
   for (const key of HOMEPAGE_SECTION_KEYS) {
     sections[key] = await getHomepageSectionAdminConfig(key);
   }
-  return { sections, keys: HOMEPAGE_SECTION_KEYS };
+  const browseCategories = await listCategoriesForBrowsePicker();
+  return { sections, keys: HOMEPAGE_SECTION_KEYS, browseCategories };
 }
 
-export async function saveHomepageSectionAdminConfig(sectionKeyOrSlug, { visible, productIds }) {
+export async function saveHomepageSectionAdminConfig(
+  sectionKeyOrSlug,
+  { visible, productIds, browseCategoryId, browseCategoryIds, browseCollectionSlug }
+) {
   const section = resolveHomepageSection(sectionKeyOrSlug);
   if (!section) {
     const error = new Error("Unknown homepage section");
@@ -443,9 +460,32 @@ export async function saveHomepageSectionAdminConfig(sectionKeyOrSlug, { visible
     throw error;
   }
 
+  let resolvedBrowseCategoryIds;
+  const mappingPatch = {};
+  if (
+    browseCategoryIds !== undefined ||
+    browseCategoryId !== undefined ||
+    browseCollectionSlug !== undefined
+  ) {
+    const patch = {};
+    if (browseCategoryIds !== undefined) {
+      patch.categoryIds = normalizeBrowseCategoryIds(browseCategoryIds);
+      resolvedBrowseCategoryIds = patch.categoryIds;
+    } else if (browseCategoryId !== undefined) {
+      const single = normalizeBrowseCategoryId(browseCategoryId);
+      patch.categoryIds = single ? [single] : [];
+      resolvedBrowseCategoryIds = patch.categoryIds;
+    }
+    if (browseCollectionSlug !== undefined) {
+      patch.browseCollectionSlug = browseCollectionSlug;
+    }
+    mappingPatch[section.key] = patch;
+  }
+
   if (ids.length) {
     const catalog = await loadCatalogProductsByIds(ids);
     const byId = new Map(catalog.map((row) => [Number(row.id), row]));
+    const previewRows = [];
     for (const id of ids) {
       const row = byId.get(id);
       if (!isPublicProduct(row)) {
@@ -455,6 +495,13 @@ export async function saveHomepageSectionAdminConfig(sectionKeyOrSlug, { visible
         error.statusCode = 400;
         throw error;
       }
+      previewRows.push(mapPreviewProduct(row));
+    }
+    // Bestsellers stay independent of category scope; other sections enforce mapping.
+    if (section.key !== "bestsellers") {
+      await assertProductsInBrowseScope(section.key, previewRows, {
+        categoryIds: resolvedBrowseCategoryIds,
+      });
     }
   }
 
@@ -462,6 +509,10 @@ export async function saveHomepageSectionAdminConfig(sectionKeyOrSlug, { visible
   const connection = await getConnection();
   try {
     await beginTransaction(connection);
+    // Category mapping + slot membership commit together (atomic Save & Publish).
+    if (Object.keys(mappingPatch).length) {
+      await writeBrowseCategoryMapping(mappingPatch, { connection });
+    }
     await connectionQuery(
       connection,
       `
@@ -505,13 +556,34 @@ export async function getHomepageSectionPublicConfig(sectionKeyOrSlug) {
 
   const collection = await ensureHomepageSectionCollection(section);
   const visible = cleanString(collection.status) === "Active";
+  const browse = await enrichBrowseMappingForSection(section.key, []);
+  const browsePublic = {
+    browseCategoryId: browse.browseCategoryId,
+    browseCategoryIds: browse.browseCategoryIds,
+    browseUrl: browse.browseUrl,
+    browseCategoryName: browse.browseCategoryName,
+    browseCollectionSlug: browse.browseCollectionSlug,
+  };
+
   if (!visible) {
-    return { key: section.key, slug: section.slug, visible: false, products: [] };
+    return {
+      key: section.key,
+      slug: section.slug,
+      visible: false,
+      products: [],
+      ...browsePublic,
+    };
   }
 
   const productIds = await ensureHomepageSectionSeeded(section, collection);
   if (!productIds.length) {
-    return { key: section.key, slug: section.slug, visible: true, products: [] };
+    return {
+      key: section.key,
+      slug: section.slug,
+      visible: true,
+      products: [],
+      ...browsePublic,
+    };
   }
 
   const catalog = await loadCatalogProductsByIds(productIds);
@@ -520,6 +592,7 @@ export async function getHomepageSectionPublicConfig(sectionKeyOrSlug) {
     slug: section.slug,
     visible: true,
     products: catalog.filter(isPublicProduct),
+    ...browsePublic,
   };
 }
 

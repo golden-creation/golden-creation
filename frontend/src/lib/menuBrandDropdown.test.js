@@ -11,7 +11,8 @@ import { validateCorporateEnquiryForm } from "./corporateEnquiry.js";
 test("frontend brand dropdown config mirrors backend rules", () => {
   assert.equal(isBrandDropdownMenu({ mega_menu: true, url: "/brands", type: "page" }), true);
   assert.equal(isBrandDropdownMenu({ mega_menu: false, url: "/brands", type: "page" }), false);
-  assert.equal(isBrandDropdownMenu({ mega_menu: true, url: "/branded-pens", type: "custom" }), false);
+  assert.equal(isBrandDropdownMenu({ mega_menu: true, url: "/branded-pens", type: "custom" }), true);
+  assert.equal(isBrandDropdownMenu({ url: "/branded-pens", dropdown_display: "direct" }), false);
 
   const cleaned = removeLegacyBrandPenMenuItems([
     { title: "Branded Pens", url: "/branded-pens", children: [] },

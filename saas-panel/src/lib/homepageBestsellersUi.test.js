@@ -46,6 +46,13 @@ test("STEP 39-M publish gate requires five unique products when visible", () => 
     visible: true,
     productIds: [1, 2, 3, 4, 5],
   });
+  assert.deepEqual(buildBestsellersSavePayload(slots, true, [440, 71], { browseCollectionSlug: null }), {
+    visible: true,
+    productIds: [1, 2, 3, 4, 5],
+    browseCategoryIds: [440, 71],
+    browseCategoryId: 440,
+    browseCollectionSlug: null,
+  });
 });
 
 test("STEP 39-O2 keeps independent section drafts and four section keys", () => {

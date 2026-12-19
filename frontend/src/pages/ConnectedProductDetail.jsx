@@ -13,15 +13,12 @@ import car from "../assets/car.png";
 import verify from "../assets/verify.png";
 import padlock from "../assets/padlock (1).png";
 import chevron from "../assets/chevron.png";
-import rightArrow from "../assets/right-arrow.png";
 import { useAppStore } from "../context/AppContext";
 import {
   buildImageUrl,
-  formatCurrency,
   formatDate,
   getProductById,
   getProductReviews,
-  getProducts,
   getStoredReferralAttribution,
   analyticsItem,
   productPath,
@@ -94,7 +91,6 @@ function ConnectedProductDetail() {
     setFreePenOpen(true);
   }, [currentUser]);
   const [product, setProduct] = useState(null);
-  const [relatedProducts, setRelatedProducts] = useState([]);
   const [mainImage, setMainImage] = useState("");
   const [qty, setQty] = useState(1);
   const [activeTab, setActiveTab] = useState("Description");
@@ -115,23 +111,11 @@ function ConnectedProductDetail() {
     const loadProduct = async () => {
       try {
         setLoading(true);
-        const [productResponse, productList] = await Promise.all([
-          getProductById(id),
-          getProducts(),
-        ]);
+        const productResponse = await getProductById(id);
 
         if (!ignore) {
           setProduct(productResponse);
           setMainImage(productResponse.imageUrl || productResponse.images[0] || "");
-          setRelatedProducts(
-            productList
-              .filter((item) => item.id !== productResponse.id)
-              .filter(
-                (item) =>
-                  item.categoryId === productResponse.categoryId || item.id !== productResponse.id
-              )
-              .slice(0, 4)
-          );
           setError("");
         }
       } catch (loadError) {
@@ -647,6 +631,11 @@ function ConnectedProductDetail() {
                 <p className="text-xs uppercase tracking-wide text-[#1B332F]">
                   {product.categoryName}
                 </p>
+                {Array.isArray(product.additionalCategories) && product.additionalCategories.length ? (
+                  <p className="mt-1 text-xs text-[#1B332F]/70">
+                    Also in {product.additionalCategories.map((item) => item.name || item.label).filter(Boolean).join(", ")}
+                  </p>
+                ) : null}
                 {(product.brandName || product.brand) && (
                   <button
                     type="button"
@@ -912,56 +901,7 @@ function ConnectedProductDetail() {
               </div>
             </div>
 
-            <section
-              className="mt-10 py-10"
-              style={{ background: "linear-gradient(180deg, #FFFFFF 0%, #93C57287 100%)" }}
-            >
-              <div className="mb-12 flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
-                <div>
-                  <h2 className="text-3xl font-black text-gray-900">
-                    Complete Your Collection
-                  </h2>
-                  <p className="text-sm font-medium text-gray-500">
-                    More stationery picks selected for you
-                  </p>
-                </div>
-                <button
-                  onClick={() => navigate("/writing-essentials")}
-                  className="group flex items-center gap-2 border-b border-black pb-1 text-xs font-bold uppercase tracking-widest text-gray-700 hover:border-[#1B332F] hover:text-[#1B332F]"
-                >
-                  View All Products
-                  <img src={rightArrow} className="w-4 transition group-hover:translate-x-1" />
-                </button>
-              </div>
-              <div className="grid gap-8 sm:grid-cols-2 lg:grid-cols-4">
-                {relatedProducts.map((relatedProduct) => (
-                  <button
-                    key={relatedProduct.id}
-                    type="button"
-                    onClick={() => navigate(productPath(relatedProduct))}
-                    className="rounded-2xl border border-gray-100 bg-white p-5 text-left shadow-sm transition hover:-translate-y-1 hover:shadow-xl"
-                  >
-                    <div className="mb-6 flex h-48 items-center justify-center rounded-xl bg-[#F8FAFC] p-4">
-                      {relatedProduct.imageUrl ? (
-                        <img
-                          src={relatedProduct.imageUrl}
-                          alt={relatedProduct.name || "Golden Creation product"}
-                          className="h-40 w-auto object-contain"
-                        />
-                      ) : (
-                        <span className="text-sm text-gray-400">No image</span>
-                      )}
-                    </div>
-                    <h4 className="mb-2 text-sm font-bold text-gray-900">
-                      {relatedProduct.name}
-                    </h4>
-                    <p className="mb-3 text-base font-black text-gray-900">
-                      {formatCurrency(relatedProduct.price)}
-                    </p>
-                  </button>
-                ))}
-              </div>
-            </section>
+            {/* Related products stay hidden until staff-verified relationships exist. */}
           </>
         ) : null}
       </div>

@@ -24,7 +24,6 @@ import {
   getGoogleReviews,
   getHomepageImages,
   getHomepageSections,
-  getProducts,
   productPath,
   subscribeNewsletter,
 } from "../lib/api";
@@ -40,35 +39,6 @@ const fallbackGoogleReviewData = {
   reviews: [],
 };
 
-function productSearchText(product) {
-  return [
-    product.name,
-    product.categoryName,
-    product.category_name,
-    product.category,
-    product.brandName,
-    product.brand_name,
-    product.brand,
-    Array.isArray(product.tags) ? product.tags.join(" ") : product.tags,
-  ]
-    .filter(Boolean)
-    .join(" ")
-    .toLowerCase();
-}
-
-function showcaseProducts(products, terms, fallbackOffset = 0) {
-  const matches = products.filter((product) =>
-    terms.some((term) => productSearchText(product).includes(term))
-  );
-  const matchIds = new Set(matches.map((product) => Number(product.id)));
-  const fallback = products
-    .slice(fallbackOffset)
-    .concat(products.slice(0, fallbackOffset))
-    .filter((product) => !matchIds.has(Number(product.id)));
-
-  return [...matches, ...fallback].slice(0, 5);
-}
-
 function findCollectionSlug(collections, name, fallback) {
   const match = collections.find(
     (collection) =>
@@ -80,7 +50,6 @@ function findCollectionSlug(collections, name, fallback) {
 
 function ConnectedHome() {
   const [categories, setCategories] = useState([]);
-  const [products, setProducts] = useState([]);
   const [homepageSections, setHomepageSections] = useState({
     bestsellers: { visible: true, products: [] },
     writing: { visible: true, products: [] },
@@ -114,10 +83,9 @@ function ConnectedHome() {
     const loadStorefront = async () => {
       try {
         setLoading(true);
-        const [categoryResponse, productResponse, brandResponse, collectionResponse, sectionsResponse, imagesResponse] =
+        const [categoryResponse, brandResponse, collectionResponse, sectionsResponse, imagesResponse] =
           await Promise.all([
             getCategories(),
-            getProducts(),
             getBrands({ sort: "name" }).catch(() => null),
             getCollections({ limit: 100, status: "Active" }).catch(() => []),
             getHomepageSections().catch(() => ({
@@ -134,7 +102,6 @@ function ConnectedHome() {
 
         if (!ignore) {
           setCategories(categoryResponse);
-          setProducts(productResponse);
           setHomepageSections({
             bestsellers: sectionsResponse?.bestsellers || { visible: false, products: [] },
             writing: sectionsResponse?.writing || { visible: false, products: [] },
@@ -235,6 +202,26 @@ function ConnectedHome() {
   const writingProducts = writingSection.visible ? writingSection.products : [];
   const officeProducts = deskSection.visible ? deskSection.products : [];
   const creativeProducts = artSection.visible ? artSection.products : [];
+  /** STEP 41-B3 — Browse All uses Manage Categories ids / collection slug, never keyword q=. */
+  const sectionBrowsePath = (section, fallbackCategoryIds = []) => {
+    if (section?.browseUrl) return section.browseUrl;
+    if (section?.browseCollectionSlug) {
+      return `/collections/${encodeURIComponent(section.browseCollectionSlug)}`;
+    }
+    const ids = Array.isArray(section?.browseCategoryIds) && section.browseCategoryIds.length
+      ? section.browseCategoryIds.map(Number).filter((id) => id > 0)
+      : Number(section?.browseCategoryId) > 0
+        ? [Number(section.browseCategoryId)]
+        : (fallbackCategoryIds || []).map(Number).filter((id) => id > 0);
+    if (ids.length > 1) return `/writing-essentials?categories=${ids.join(",")}`;
+    if (ids.length === 1) return `/writing-essentials?category=${ids[0]}`;
+    return null;
+  };
+  const writingBrowsePath = sectionBrowsePath(writingSection, [440, 71, 3]);
+  const deskBrowsePath = sectionBrowsePath(deskSection, [16]);
+  const artBrowsePath = sectionBrowsePath(artSection, [429]);
+  const bestsellersBrowsePath =
+    sectionBrowsePath(bestsellers, []) || "/collections/our-bestsellers";
   const visibleCategories = categories.filter((category) => {
     const parentId = category.parent_id ?? category.parentId;
     return parentId == null || parentId === "" || Number(parentId) === 0;
@@ -467,7 +454,7 @@ function ConnectedHome() {
             <h2 className="mt-1 text-2xl font-bold text-[#242414]">Our Bestsellers</h2>
           </div>
           <button
-            onClick={() => navigate("/writing-essentials")}
+            onClick={() => navigate(bestsellersBrowsePath)}
             className="hidden items-center gap-1 text-sm font-semibold text-[#1B332F] sm:flex"
           >
             Browse all
@@ -490,7 +477,7 @@ function ConnectedHome() {
         )}
         <div className="mt-6 flex justify-center sm:hidden">
           <button
-            onClick={() => navigate("/writing-essentials")}
+            onClick={() => navigate(bestsellersBrowsePath)}
             className="inline-flex items-center justify-center gap-1 rounded-full border border-[#1B332F] px-5 py-2 text-sm font-semibold text-[#1B332F]"
           >
             Browse all
@@ -575,7 +562,7 @@ function ConnectedHome() {
         title="Pens and pencils for everyday writing"
         products={writingProducts}
         loading={loading}
-        onBrowse={() => navigate("/writing-essentials?q=pens")}
+        onBrowse={() => (writingBrowsePath ? navigate(writingBrowsePath) : null)}
         onProduct={(product) => navigate(productPath(product))}
       />
       ) : null}
@@ -614,12 +601,12 @@ function ConnectedHome() {
 
       {deskSection.visible && (loading || officeProducts.length > 0) ? (
       <ProductShowcaseSection
-        eyebrow="Office essentials"
+        eyebrow="Desk supplies"
         title="Desk supplies for productive work"
         products={officeProducts}
         loading={loading}
         tone="white"
-        onBrowse={() => navigate("/writing-essentials?q=office")}
+        onBrowse={() => (deskBrowsePath ? navigate(deskBrowsePath) : null)}
         onProduct={(product) => navigate(productPath(product))}
       />
       ) : null}
@@ -669,7 +656,7 @@ function ConnectedHome() {
         title="Art and craft picks"
         products={creativeProducts}
         loading={loading}
-        onBrowse={() => navigate("/writing-essentials?q=art%20craft")}
+        onBrowse={() => (artBrowsePath ? navigate(artBrowsePath) : null)}
         onProduct={(product) => navigate(productPath(product))}
       />
       ) : null}

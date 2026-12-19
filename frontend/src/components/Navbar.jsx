@@ -13,6 +13,7 @@ import {
   buildImageUrl,
   formatCurrency,
   getBrands,
+  getCategories,
   getCollections,
   getNavbarMenu,
   getProducts,
@@ -25,23 +26,80 @@ import {
   removeLegacyBrandPenMenuItems,
   resolveStorefrontMenuUrl,
 } from "../lib/menuBrandDropdown";
+import { categoryScopeListingUrl } from "../lib/catalogListingContext";
+import BrandShopMegaMenu, { BrandMobileItem } from "./BrandShopMegaMenu";
 
-/** Customer website dropdowns are limited to the configured brands mega-menu only. */
+/**
+ * Storefront dropdowns are brand-only. Category menus navigate to listings.
+ */
 function menuSupportsDropdown(item) {
+  const display = String(item?.dropdown_display || "").trim().toLowerCase();
+  if (display === "direct") return false;
+  if (isBrandDropdownMenu(item)) return true;
+  if (display === "custom_links") return Array.isArray(item?.children) && item.children.length > 0;
+  return false;
+}
+
+function usesMegaMenuLayout(item) {
   return isBrandDropdownMenu(item);
 }
 
+function isCategoryListingMenu(item) {
+  if (!item || isBrandDropdownMenu(item)) return false;
+  const display = String(item.dropdown_display || "").trim().toLowerCase();
+  if (display === "categories") return true;
+  if (item.linked_category || String(item.type || "").toLowerCase() === "category") return true;
+  const url = String(item.url || "");
+  return url.includes("category=") || url.includes("categories=") || url.startsWith("/category/") || url.includes("?q=");
+}
+
+function canonicalizeCategoryMenus(items, categories) {
+  return (items || []).map((item) => {
+    const sourceIds = Array.isArray(item.source_ids) && item.source_ids.length
+      ? item.source_ids
+      : item.reference_id
+        ? [item.reference_id]
+        : [];
+    const scopedUrl = isCategoryListingMenu(item) ? categoryScopeListingUrl(categories, sourceIds) : "";
+    return {
+      ...item,
+      url: scopedUrl || item.url,
+      children: Array.isArray(item.children) ? canonicalizeCategoryMenus(item.children, categories) : [],
+    };
+  });
+}
+
+function hasHydratedBrandChildren(item) {
+  return Array.isArray(item?.children) && item.children.some((child) => child?.type === "brand" || child?.id === "no-brands");
+}
+
 function hydrateBrandMenus(items, brands) {
-  const children = brandMenuChildren(brands);
+  const fallbackChildren = brandMenuChildren(brands);
 
   return items.map((item) => ({
     ...item,
     children: isBrandDropdownMenu(item)
-      ? children
+      ? hasHydratedBrandChildren(item)
+        ? item.children
+        : String(item.data_source || "") === "catalog" || !item.data_source
+          ? fallbackChildren
+          : item.children || []
       : Array.isArray(item.children)
       ? hydrateBrandMenus(item.children, brands)
       : [],
   }));
+}
+
+function hydrateCategoryCounts(items, counts) {
+  return items.map((item) => {
+    const categoryId = Number(item.reference_id || item.category_id || 0);
+    const count = categoryId ? counts.get(categoryId) : undefined;
+    return {
+      ...item,
+      product_count: count ?? item.product_count,
+      children: Array.isArray(item.children) ? hydrateCategoryCounts(item.children, counts) : [],
+    };
+  });
 }
 
 const Navbar = () => {
@@ -58,6 +116,7 @@ const Navbar = () => {
   const [activeHeaderPopup, setActiveHeaderPopup] = useState(null);
   const navRef = useRef(null);
   const closePopupTimerRef = useRef(null);
+  const searchRequestSeq = useRef(0);
 
   const {
     cartCount,
@@ -102,25 +161,41 @@ const Navbar = () => {
   useEffect(() => {
     let ignore = false;
 
-    Promise.all([
-      getNavbarMenu(),
-      getBrands({ sort: "name" })
-        .then((brands) => ({ ok: true, brands }))
-        .catch(() => ({ ok: false, brands: [] })),
-    ])
-      .then(([items, brandResult]) => {
+    getNavbarMenu()
+      .then(async (items) => {
         if (ignore) return;
         const sourceItems = removeLegacyBrandPenMenuItems(items);
+        const hydrated = sourceItems.every((item) => !isBrandDropdownMenu(item) || hasHydratedBrandChildren(item));
+        const [brandResult, categories] = await Promise.all([
+          hydrated
+            ? Promise.resolve({ ok: true, brands: [] })
+            : getBrands({ sort: "name" })
+                .then((brands) => ({ ok: true, brands }))
+                .catch(() => ({ ok: false, brands: [] })),
+          getCategories().catch(() => []),
+        ]);
+        if (ignore) return;
+        const categoryCounts = new Map(
+          (categories || []).map((category) => [Number(category.id), Number(category.product_count || category.productCount || 0)])
+        );
         const brandChildren = brandResult.ok
           ? null
           : [{ id: "brand-error", title: "Brands could not be loaded", url: "/brands", children: [] }];
         setMenuItems(
-          brandResult.ok
-            ? hydrateBrandMenus(sourceItems, brandResult.brands)
-            : sourceItems.map((item) => ({
-                ...item,
-                children: isBrandDropdownMenu(item) ? brandChildren : item.children || [],
-              }))
+          canonicalizeCategoryMenus(
+            hydrateCategoryCounts(
+              hydrated
+                ? sourceItems
+                : brandResult.ok
+                ? hydrateBrandMenus(sourceItems, brandResult.brands)
+                : sourceItems.map((item) => ({
+                    ...item,
+                    children: isBrandDropdownMenu(item) && !hasHydratedBrandChildren(item) ? brandChildren : item.children || [],
+                  })),
+              categoryCounts
+            ),
+            categories
+          )
         );
         // Intentionally empty DB menus stay empty — never inject a hardcoded static order.
         setMenuState(sourceItems.length ? "ready" : "empty");
@@ -147,33 +222,25 @@ const Navbar = () => {
     }
 
     let ignore = false;
+    const requestId = ++searchRequestSeq.current;
 
     setSearchLoading(true);
 
     const timeoutId = window.setTimeout(() => {
-      Promise.all([getProducts(), getBrands({ sort: "name" }), getCollections({ limit: 100 })])
+      Promise.all([
+        getProducts({ q: term, limit: 6 }),
+        getBrands({ sort: "name" }),
+        getCollections({ limit: 100 }),
+      ])
         .then(([items, brands, collections]) => {
-          if (ignore) return;
+          if (ignore || requestId !== searchRequestSeq.current) return;
 
           const brandMatches = brands
             .filter((brand) => `${brand.name} ${brand.description || ""}`.toLowerCase().includes(term))
             .slice(0, 3)
             .map((brand) => ({ ...brand, type: "brand" }));
 
-          const productMatches = items
-            .filter((product) => {
-              const searchableText = [
-                product.name,
-                product.categoryName,
-                product.brand,
-                product.brandName,
-                product.description,
-              ]
-                .join(" ")
-                .toLowerCase();
-
-              return searchableText.includes(term);
-            })
+          const productMatches = (Array.isArray(items) ? items : [])
             .slice(0, 6)
             .map((product) => ({ ...product, type: "product" }));
 
@@ -185,12 +252,12 @@ const Navbar = () => {
           setSearchResults([...brandMatches, ...collectionMatches, ...productMatches].slice(0, 7));
         })
         .catch(() => {
-          if (!ignore) {
+          if (!ignore && requestId === searchRequestSeq.current) {
             setSearchResults([]);
           }
         })
         .finally(() => {
-          if (!ignore) {
+          if (!ignore && requestId === searchRequestSeq.current) {
             setSearchLoading(false);
           }
         });
@@ -483,31 +550,123 @@ const Navbar = () => {
       {/* SECONDARY MENU */}
 
       <div className="relative z-[3000] hidden border-t border-[#1B332F] bg-[#1B332F] px-2 shadow-sm lg:block lg:px-4">
-        <div className="flex w-full items-center gap-1 overflow-x-auto overflow-y-visible px-1 py-2 [scrollbar-width:thin]">
-          {menuState === "loading" && (
-            <p className="px-3 py-2 text-sm text-white/90">Loading menu…</p>
-          )}
-          {menuState === "empty" && (
-            <p className="px-3 py-2 text-sm text-white/90">No menu items are published.</p>
-          )}
-          {menuState === "error" && (
-            <p className="px-3 py-2 text-sm text-white/90">Menu could not be loaded.</p>
-          )}
-          {menuItems.map((item) => (
-            <DesktopMenuItem
-              key={item.id}
-              item={item}
-              activeMenuId={activeMenuId}
-              navItemClass={navItemClass}
-              onActivate={setActiveMenuId}
-              onNavigate={handleMenuNavigate}
-            />
-          ))}
-        </div>
+        <DesktopMenuBar
+          menuItems={menuItems}
+          menuState={menuState}
+          activeMenuId={activeMenuId}
+          navItemClass={navItemClass}
+          onActivate={setActiveMenuId}
+          onNavigate={handleMenuNavigate}
+        />
       </div>
     </nav>
   );
 };
+
+function DesktopMenuBar({
+  menuItems,
+  menuState,
+  activeMenuId,
+  navItemClass,
+  onActivate,
+  onNavigate,
+}) {
+  const barRef = useRef(null);
+  const [visibleCount, setVisibleCount] = useState(menuItems.length);
+  const [moreOpen, setMoreOpen] = useState(false);
+
+  useEffect(() => {
+    const node = barRef.current;
+    if (!node) return undefined;
+
+    const measure = () => {
+      const width = node.clientWidth || 0;
+      if (!width || !menuItems.length) {
+        setVisibleCount(menuItems.length);
+        return;
+      }
+      const reserved = 88;
+      let used = 0;
+      let count = 0;
+      const buttons = [...node.querySelectorAll("[data-menu-measure='1']")];
+      for (const button of buttons) {
+        const next = used + button.offsetWidth + 4;
+        if (count > 0 && next > width - reserved) break;
+        used = next;
+        count += 1;
+      }
+      setVisibleCount(count || menuItems.length);
+    };
+
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [menuItems]);
+
+  const visibleItems = menuItems.slice(0, visibleCount);
+  const overflowItems = menuItems.slice(visibleCount);
+
+  return (
+    <div ref={barRef} className="relative flex w-full items-center gap-1 overflow-visible px-1 py-2">
+      <div className="pointer-events-none absolute left-0 top-0 -z-10 flex opacity-0" aria-hidden="true">
+        {menuItems.map((item) => (
+          <span key={`measure-${item.id}`} data-menu-measure="1" className={`${navItemClass} whitespace-nowrap px-3`}>
+            {item.title}
+          </span>
+        ))}
+      </div>
+      {menuState === "loading" && (
+        <p className="px-3 py-2 text-sm text-white/90">Loading menu…</p>
+      )}
+      {menuState === "empty" && (
+        <p className="px-3 py-2 text-sm text-white/90">No menu items are published.</p>
+      )}
+      {menuState === "error" && (
+        <p className="px-3 py-2 text-sm text-white/90">Menu could not be loaded.</p>
+      )}
+      {visibleItems.map((item) => (
+        <DesktopMenuItem
+          key={item.id}
+          item={item}
+          activeMenuId={activeMenuId}
+          navItemClass={navItemClass}
+          onActivate={onActivate}
+          onNavigate={onNavigate}
+        />
+      ))}
+      {overflowItems.length > 0 && (
+        <div className="relative shrink-0">
+          <button
+            type="button"
+            className={`${navItemClass} whitespace-nowrap`}
+            aria-expanded={moreOpen}
+            onClick={() => setMoreOpen((current) => !current)}
+          >
+            More
+          </button>
+          {moreOpen && (
+            <div className="absolute right-0 top-full z-[3001] mt-1 min-w-56 rounded-xl bg-white p-2 text-[#242414] shadow-2xl ring-1 ring-black/5">
+              {overflowItems.map((item) => (
+                <DesktopMenuItem
+                  key={item.id}
+                  item={item}
+                  activeMenuId={activeMenuId}
+                  navItemClass="rounded-lg px-3 py-2 text-left text-sm font-medium text-[#242414] hover:bg-[#93c57287]"
+                  onActivate={onActivate}
+                  onNavigate={(next) => {
+                    onNavigate(next);
+                    setMoreOpen(false);
+                  }}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 function DesktopMenuItem({
   item,
@@ -519,19 +678,35 @@ function DesktopMenuItem({
   const supportsDropdown = menuSupportsDropdown(item);
   const hasChildren = supportsDropdown && Array.isArray(item.children) && item.children.length > 0;
   const isOpen = activeMenuId === item.id;
-  const scrollableMenu = item.mega_menu || isBrandDropdownMenu(item) || item.children?.length > 12;
+  const megaLayout = usesMegaMenuLayout(item);
+  const scrollableMenu = megaLayout || item.children?.length > 12;
   const menuPanelRef = useRef(null);
+  const closeMenuTimerRef = useRef(null);
 
   useEffect(() => {
     if (!isOpen) return;
     menuPanelRef.current?.querySelector("[role='menuitem']")?.focus();
   }, [isOpen]);
 
+  useEffect(() => () => window.clearTimeout(closeMenuTimerRef.current), []);
+
+  const openMenu = () => {
+    if (!hasChildren) return;
+    window.clearTimeout(closeMenuTimerRef.current);
+    onActivate(item.id);
+  };
+
+  const scheduleCloseMenu = () => {
+    if (!hasChildren) return;
+    window.clearTimeout(closeMenuTimerRef.current);
+    closeMenuTimerRef.current = window.setTimeout(() => onActivate(null), 180);
+  };
+
   return (
     <div
       className="relative shrink-0"
-      onMouseEnter={() => hasChildren && onActivate(item.id)}
-      onMouseLeave={() => hasChildren && onActivate(null)}
+      onMouseEnter={openMenu}
+      onMouseLeave={scheduleCloseMenu}
       onKeyDown={(event) => {
         if (event.key === "Escape") onActivate(null);
         if (event.key === "ArrowDown" && hasChildren) {
@@ -553,27 +728,19 @@ function DesktopMenuItem({
         {hasChildren && <img src={caretDown} className="h-3 w-3 object-contain brightness-0 invert" />}
       </button>
 
-      {hasChildren && isOpen && (
-        <div ref={menuPanelRef} className={`z-[3001] rounded-xl bg-white p-4 text-[#242414] shadow-2xl ring-1 ring-black/5 ${item.mega_menu ? "fixed inset-x-4 top-28 grid max-h-[72vh] grid-cols-2 gap-4 overflow-y-auto overscroll-contain md:grid-cols-[1fr_210px] lg:inset-x-8" : scrollableMenu ? "absolute left-0 top-full max-h-[72vh] min-w-64 overflow-y-auto overscroll-contain" : "absolute left-0 top-full w-64"}`}>
-          <div className={item.mega_menu ? "grid grid-cols-2 gap-2 lg:grid-cols-3 xl:grid-cols-4" : "space-y-1"} role="menu">
+      {hasChildren && isOpen && isBrandDropdownMenu(item) && (
+        <div ref={menuPanelRef}>
+          <BrandShopMegaMenu item={item} onNavigate={onNavigate} />
+        </div>
+      )}
+
+      {hasChildren && isOpen && !isBrandDropdownMenu(item) && (
+        <div ref={menuPanelRef} className={`z-[3001] rounded-xl bg-white p-4 text-[#242414] shadow-2xl ring-1 ring-black/5 ${scrollableMenu ? "absolute left-0 top-full max-h-[72vh] min-w-64 overflow-y-auto overscroll-contain" : "absolute left-0 top-full w-64"}`}>
+          <div className="space-y-1" role="menu">
             {item.children.map((child) => (
               <MenuBranch key={child.id} item={child} onNavigate={onNavigate} />
             ))}
           </div>
-          {item.mega_menu && (
-            <div className="rounded-lg bg-[#93c57287] p-3">
-              {item.image ? (
-                <img src={item.image} alt="" className="h-24 w-full rounded-md object-cover" />
-              ) : (
-                <div className="flex h-24 items-center justify-center rounded-md bg-[#93C57287] text-sm font-semibold text-[#1B332F]">
-                  {item.title}
-                </div>
-              )}
-              <button type="button" onClick={() => onNavigate(item)} className="mt-3 text-sm font-semibold text-[#1B332F]">
-                View all
-              </button>
-            </div>
-          )}
         </div>
       )}
     </div>
@@ -592,6 +759,9 @@ function MenuBranch({ item, onNavigate }) {
       >
         {item.icon && <img src={item.icon} alt="" className="h-5 w-5 rounded object-contain" />}
         <span className="min-w-0 truncate">{item.title}</span>
+        {Number(item.product_count) > 0 ? (
+          <span className="ml-auto shrink-0 text-xs text-[#1B332F]/70">{item.product_count}</span>
+        ) : null}
       </button>
       {nested && (
         <div className="ml-3 border-l border-[#E7DDC8] pl-2">
@@ -608,6 +778,10 @@ function MobileMenuItem({ item, onNavigate, depth = 0 }) {
   const [expanded, setExpanded] = useState(false);
   const supportsDropdown = menuSupportsDropdown(item);
   const hasChildren = supportsDropdown && Array.isArray(item.children) && item.children.length > 0;
+
+  if (item?.type === "brand") {
+    return <BrandMobileItem item={item} onNavigate={onNavigate} depth={depth} />;
+  }
 
   return (
     <div>
