@@ -13,7 +13,7 @@ import { applyProductCategoriesMigration } from "../scripts/product-categories-b
 
 dotenv.config({ path: process.env.DOTENV_CONFIG_PATH });
 
-const FIXTURE_PREFIX = "STEP41-B8E-";
+const FIXTURE_PREFIX = String(process.env.STEP41_B8E_FIXTURE_PREFIX || "STEP41-B8E-");
 
 function isolatedDatabase(database) {
   const name = String(database || "").trim();
@@ -22,6 +22,125 @@ function isolatedDatabase(database) {
   }
   if (name === "gc_ci" || name.endsWith("_itest")) return name;
   throw new Error(`Refusing atomic save test database ${name}`);
+}
+
+async function ensureAtomicSaveFixtureSchema(connection) {
+  await connection.query(`
+    CREATE TABLE IF NOT EXISTS categories (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      name VARCHAR(160) NOT NULL UNIQUE,
+      parent_id INT NULL,
+      slug VARCHAR(180) NULL,
+      status VARCHAR(40) NOT NULL DEFAULT 'Active'
+    ) ENGINE=InnoDB
+  `);
+  await connection.query(`
+    CREATE TABLE IF NOT EXISTS products (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      name VARCHAR(255) NOT NULL,
+      slug VARCHAR(180) NULL,
+      meta_title VARCHAR(255) NULL,
+      meta_description TEXT NULL,
+      seo_description TEXT NULL,
+      focus_keyword VARCHAR(255) NULL,
+      search_keywords TEXT NULL,
+      canonical_url VARCHAR(255) NULL,
+      robots_directive VARCHAR(80) NULL,
+      og_image VARCHAR(255) NULL,
+      schema_override_json TEXT NULL,
+      description TEXT NULL,
+      price DECIMAL(10, 2) NOT NULL DEFAULT 0,
+      image VARCHAR(255) NULL,
+      category_id INT NULL,
+      brand_id INT NULL,
+      sku VARCHAR(80) NULL,
+      stock_quantity DECIMAL(20,6) NOT NULL DEFAULT 0,
+      reorder_level INT NOT NULL DEFAULT 0,
+      status VARCHAR(40) NOT NULL DEFAULT 'Active',
+      barcode VARCHAR(120) NULL,
+      weight DECIMAL(10, 3) NULL,
+      weight_unit VARCHAR(20) NULL,
+      dimensions JSON NULL,
+      specifications JSON NULL,
+      gst_inclusive TINYINT(1) NOT NULL DEFAULT 1
+    ) ENGINE=InnoDB
+  `);
+  await connection.query(`
+    CREATE TABLE IF NOT EXISTS product_images (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      product_id INT NOT NULL,
+      image_url VARCHAR(255) NOT NULL,
+      alt_text VARCHAR(255) NULL,
+      title_text VARCHAR(255) NULL,
+      caption VARCHAR(255) NULL,
+      description TEXT NULL,
+      seo_filename VARCHAR(255) NULL,
+      sort_order INT NOT NULL DEFAULT 1,
+      storage_key VARCHAR(255) NULL
+    ) ENGINE=InnoDB
+  `);
+  await connection.query(`
+    CREATE TABLE IF NOT EXISTS product_variants (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      product_id INT NOT NULL,
+      sku VARCHAR(120) NOT NULL UNIQUE,
+      barcode VARCHAR(120) NULL,
+      price DECIMAL(10, 2) NOT NULL DEFAULT 0,
+      compare_price DECIMAL(10, 2) NULL,
+      cost_price DECIMAL(10, 2) NULL,
+      stock INT NOT NULL DEFAULT 0,
+      status VARCHAR(40) NOT NULL DEFAULT 'Active',
+      visibility VARCHAR(40) NOT NULL DEFAULT 'Visible',
+      is_default TINYINT(1) NOT NULL DEFAULT 0
+    ) ENGINE=InnoDB
+  `);
+  await connection.query(`
+    CREATE TABLE IF NOT EXISTS variant_options (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      name VARCHAR(120) NOT NULL
+    ) ENGINE=InnoDB
+  `);
+  await connection.query(`
+    CREATE TABLE IF NOT EXISTS variant_option_values (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      option_id INT NOT NULL,
+      value VARCHAR(120) NOT NULL
+    ) ENGINE=InnoDB
+  `);
+  await connection.query(`
+    CREATE TABLE IF NOT EXISTS variant_attribute_map (
+      variant_id INT NOT NULL,
+      option_id INT NOT NULL,
+      value_id INT NOT NULL,
+      PRIMARY KEY (variant_id, option_id)
+    ) ENGINE=InnoDB
+  `);
+  await connection.query(`
+    CREATE TABLE IF NOT EXISTS tags (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      name VARCHAR(160) NOT NULL,
+      slug VARCHAR(180) NOT NULL UNIQUE
+    ) ENGINE=InnoDB
+  `);
+  await connection.query(`
+    CREATE TABLE IF NOT EXISTS product_tags (
+      product_id INT NOT NULL,
+      tag_id INT NOT NULL,
+      PRIMARY KEY (product_id, tag_id)
+    ) ENGINE=InnoDB
+  `);
+
+  const [categoryRows] = await connection.query(
+    "SELECT id FROM categories WHERE COALESCE(status, 'Active') = 'Active' ORDER BY id LIMIT 2"
+  );
+  if (categoryRows.length < 2) {
+    await connection.query(
+      `INSERT INTO categories (name, slug, status)
+       VALUES ('STEP41-B8E Fixture A', 'step41-b8e-fixture-a', 'Active'),
+              ('STEP41-B8E Fixture B', 'step41-b8e-fixture-b', 'Active')
+       ON DUPLICATE KEY UPDATE status = 'Active'`
+    );
+  }
 }
 
 async function localConnection() {
@@ -33,9 +152,15 @@ async function localConnection() {
     password: process.env.DB_PASSWORD,
     database,
   });
-  await applyProductCategoriesMigration(connection);
-  setProductCategoryMembershipReady(true);
-  return connection;
+  try {
+    await ensureAtomicSaveFixtureSchema(connection);
+    await applyProductCategoriesMigration(connection);
+    setProductCategoryMembershipReady(true);
+    return connection;
+  } catch (error) {
+    await connection.end();
+    throw error;
+  }
 }
 
 async function cleanupFixtures(connection) {
