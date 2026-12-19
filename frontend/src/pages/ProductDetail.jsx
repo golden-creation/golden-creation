@@ -315,7 +315,7 @@ const ProductDetail = () => {
         {/* NOTICE */}
 
         {notice && (
-          <div className="mb-5 rounded-xl border border-[#C2863F] bg-[#FFF4CC] px-4 py-3 text-sm text-[#7a4d18]">
+          <div className="mb-5 rounded-xl border border-[#1B332F] bg-[#93C57287] px-4 py-3 text-sm text-[#1B332F]">
             {notice}
           </div>
         )}
@@ -336,7 +336,7 @@ const ProductDetail = () => {
                     }
                     className={`h-16 w-16 overflow-hidden rounded-xl border ${
                       mainImg === img
-                        ? "border-[#C2863F]"
+                        ? "border-[#1B332F]"
                         : "border-gray-200"
                     }`}
                   >
@@ -363,7 +363,7 @@ const ProductDetail = () => {
                   }
                   className={`flex h-10 w-10 items-center justify-center rounded-full border bg-white shadow-sm ${
                     wishlistActive
-                      ? "border-[#C2863F]"
+                      ? "border-[#1B332F]"
                       : "border-gray-200"
                   }`}
                 >
@@ -480,7 +480,7 @@ const ProductDetail = () => {
                 onClick={
                   handleAddToCart
                 }
-                className="rounded-xl bg-[#C2863F] py-3 text-sm font-semibold text-white transition hover:bg-[#a96d29]"
+                className="rounded-xl bg-[#1B332F] py-3 text-sm font-semibold text-white transition hover:bg-[#142621]"
               >
                 Add To Cart
               </button>
@@ -489,7 +489,7 @@ const ProductDetail = () => {
                 onClick={
                   handleBuyNow
                 }
-                className="rounded-xl border-2 border-[#C2863F] py-3 text-sm font-semibold text-[#C2863F] transition hover:bg-[#FFF4CC]"
+                className="rounded-xl border-2 border-[#1B332F] py-3 text-sm font-semibold text-[#1B332F] transition hover:bg-[#93C57287]"
               >
                 Buy Now
               </button>
@@ -537,7 +537,7 @@ const ProductDetail = () => {
                 }
                 className={`border-b-2 pb-4 text-sm font-medium transition ${
                   activeTab === tab
-                    ? "border-[#C2863F] text-[#C2863F]"
+                    ? "border-[#1B332F] text-[#1B332F]"
                     : "border-transparent text-gray-500"
                 }`}
               >
@@ -626,7 +626,7 @@ const ProductDetail = () => {
                                   : item === 2
                                   ? "w-[10%]"
                                   : "w-[5%]"
-                              } bg-[#C2863F]`}
+                              } bg-[#1B332F]`}
                             />
                           </div>
                         </div>
@@ -659,7 +659,7 @@ const ProductDetail = () => {
                           })
                         }
                         placeholder="Enter your name"
-                        className="mt-2 w-full rounded-xl border border-gray-200 bg-white p-3 text-sm outline-none focus:border-[#C2863F]"
+                        className="mt-2 w-full rounded-xl border border-gray-200 bg-white p-3 text-sm outline-none focus:border-[#1B332F]"
                       />
                     </div>
 
@@ -712,7 +712,7 @@ const ProductDetail = () => {
                           })
                         }
                         placeholder="Share your experience..."
-                        className="mt-2 h-32 w-full rounded-xl border border-gray-200 bg-white p-3 text-sm outline-none focus:border-[#C2863F]"
+                        className="mt-2 h-32 w-full rounded-xl border border-gray-200 bg-white p-3 text-sm outline-none focus:border-[#1B332F]"
                       />
                     </div>
 
@@ -720,7 +720,7 @@ const ProductDetail = () => {
                       onClick={
                         submitReview
                       }
-                      className="mt-6 w-full rounded-xl bg-[#C2863F] py-3 text-sm font-semibold text-white transition hover:bg-[#a96d29]"
+                      className="mt-6 w-full rounded-xl bg-[#1B332F] py-3 text-sm font-semibold text-white transition hover:bg-[#142621]"
                     >
                       Submit Review
                     </button>
@@ -735,7 +735,7 @@ const ProductDetail = () => {
                       Ratings & Reviews
                     </h3>
 
-                    <span className="rounded-full bg-[#FFF4CC] px-4 py-2 text-sm font-medium text-[#8A5A22]">
+                    <span className="rounded-full bg-[#93C57287] px-4 py-2 text-sm font-medium text-[#1B332F]">
                       {reviews.length} Total
                       Reviews
                     </span>
@@ -754,7 +754,7 @@ const ProductDetail = () => {
                           <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
                             <div>
                               <div className="flex items-center gap-3">
-                                <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[#FFF4CC] text-sm font-bold text-[#8A5A22]">
+                                <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[#93C57287] text-sm font-bold text-[#1B332F]">
                                   {review.name.charAt(
                                     0
                                   )}

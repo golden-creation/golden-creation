@@ -13,15 +13,12 @@ import car from "../assets/car.png";
 import verify from "../assets/verify.png";
 import padlock from "../assets/padlock (1).png";
 import chevron from "../assets/chevron.png";
-import rightArrow from "../assets/right-arrow.png";
 import { useAppStore } from "../context/AppContext";
 import {
   buildImageUrl,
-  formatCurrency,
   formatDate,
   getProductById,
   getProductReviews,
-  getProducts,
   getStoredReferralAttribution,
   analyticsItem,
   productPath,
@@ -94,7 +91,6 @@ function ConnectedProductDetail() {
     setFreePenOpen(true);
   }, [currentUser]);
   const [product, setProduct] = useState(null);
-  const [relatedProducts, setRelatedProducts] = useState([]);
   const [mainImage, setMainImage] = useState("");
   const [qty, setQty] = useState(1);
   const [activeTab, setActiveTab] = useState("Description");
@@ -115,23 +111,11 @@ function ConnectedProductDetail() {
     const loadProduct = async () => {
       try {
         setLoading(true);
-        const [productResponse, productList] = await Promise.all([
-          getProductById(id),
-          getProducts(),
-        ]);
+        const productResponse = await getProductById(id);
 
         if (!ignore) {
           setProduct(productResponse);
           setMainImage(productResponse.imageUrl || productResponse.images[0] || "");
-          setRelatedProducts(
-            productList
-              .filter((item) => item.id !== productResponse.id)
-              .filter(
-                (item) =>
-                  item.categoryId === productResponse.categoryId || item.id !== productResponse.id
-              )
-              .slice(0, 4)
-          );
           setError("");
         }
       } catch (loadError) {
@@ -514,8 +498,8 @@ function ConnectedProductDetail() {
             <ProductDetailSkeleton />
           </div>
         ) : error ? (
-          <div className="mx-auto mt-8 max-w-2xl rounded-2xl border border-[#E8DDBF] bg-[#FFF9C9] px-5 py-8 text-center shadow-sm">
-            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#8A541E]">
+          <div className="mx-auto mt-8 max-w-2xl rounded-2xl border border-[#E8DDBF] bg-[#93C57287] px-5 py-8 text-center shadow-sm">
+            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#1B332F]">
               Product unavailable
             </p>
             <h1 className="mt-3 text-2xl font-bold text-[#242414]">
@@ -528,14 +512,14 @@ function ConnectedProductDetail() {
               <button
                 type="button"
                 onClick={() => navigate("/writing-essentials")}
-                className="mobile-touch-target rounded-full bg-[#C2863F] px-5 py-3 text-sm font-semibold text-white"
+                className="mobile-touch-target rounded-full bg-[#1B332F] px-5 py-3 text-sm font-semibold text-white"
               >
                 Browse All Products
               </button>
               <button
                 type="button"
                 onClick={() => navigate("/contact")}
-                className="mobile-touch-target rounded-full border border-[#C2863F] bg-white px-5 py-3 text-sm font-semibold text-[#8A541E]"
+                className="mobile-touch-target rounded-full border border-[#1B332F] bg-white px-5 py-3 text-sm font-semibold text-[#1B332F]"
               >
                 Contact Support
               </button>
@@ -561,7 +545,7 @@ function ConnectedProductDetail() {
                   ))}
                 </div>
                 <div className="relative flex flex-1 items-center justify-center overflow-hidden rounded-lg border border-gray-100 bg-white">
-                  <span className="absolute left-4 top-4 rounded-sm bg-[#C2863B] px-2 py-0.5 text-[9px] font-bold uppercase tracking-widest text-white">
+                  <span className="absolute left-4 top-4 rounded-sm bg-[#1B332F] px-2 py-0.5 text-[9px] font-bold uppercase tracking-widest text-white">
                     Live Product
                   </span>
                   {mainImage ? (
@@ -597,7 +581,7 @@ function ConnectedProductDetail() {
                       onClick={handleWishlist}
                       className={`flex h-9 w-9 items-center justify-center rounded-full border shadow-sm ${
                         wishlistActive
-                          ? "border-[#C2863F] bg-[#FFF4CC]"
+                          ? "border-[#1B332F] bg-[#93C57287]"
                           : "border-gray-100 bg-white"
                       }`}
                     >
@@ -621,7 +605,7 @@ function ConnectedProductDetail() {
 
               <div>
                 {notice && (
-                  <div className="mb-4 rounded-lg border border-[#C2863F] bg-[#FFF4CC] px-4 py-3 text-sm text-[#7a4d18]">
+                  <div className="mb-4 rounded-lg border border-[#1B332F] bg-[#93C57287] px-4 py-3 text-sm text-[#1B332F]">
                     {notice}
                   </div>
                 )}
@@ -644,14 +628,19 @@ function ConnectedProductDetail() {
                     </span>
                   </div>
                 ) : null}
-                <p className="text-xs uppercase tracking-wide text-[#C2863F]">
+                <p className="text-xs uppercase tracking-wide text-[#1B332F]">
                   {product.categoryName}
                 </p>
+                {Array.isArray(product.additionalCategories) && product.additionalCategories.length ? (
+                  <p className="mt-1 text-xs text-[#1B332F]/70">
+                    Also in {product.additionalCategories.map((item) => item.name || item.label).filter(Boolean).join(", ")}
+                  </p>
+                ) : null}
                 {(product.brandName || product.brand) && (
                   <button
                     type="button"
                     onClick={() => product.brandSlug && navigate(`/brand/${product.brandSlug}`)}
-                    className="mb-3 mt-2 flex items-center gap-2 rounded-lg border bg-white px-3 py-2 text-left text-xs font-semibold text-[#8A541E] shadow-sm"
+                    className="mb-3 mt-2 flex items-center gap-2 rounded-lg border bg-white px-3 py-2 text-left text-xs font-semibold text-[#1B332F] shadow-sm"
                   >
                     {product.brandLogo ? (
                       <img src={product.brandLogo} alt={product.brandName || product.brand} className="h-7 w-7 object-contain" />
@@ -702,9 +691,9 @@ function ConnectedProductDetail() {
                                 onClick={() => selectVariantOption(option.name, value.value)}
                                 className={`rounded-md border px-3 py-2 text-sm transition ${
                                   active
-                                    ? "border-[#C2863F] bg-[#C2863F] text-white"
+                                    ? "border-[#1B332F] bg-[#1B332F] text-white"
                                     : "border-gray-200 bg-white text-gray-700"
-                                } ${disabled ? "cursor-not-allowed opacity-40" : "hover:border-[#C2863F]"}`}
+                                } ${disabled ? "cursor-not-allowed opacity-40" : "hover:border-[#1B332F]"}`}
                               >
                                 {value.value}
                               </button>
@@ -765,20 +754,20 @@ function ConnectedProductDetail() {
                   </button>
                   <button
                     onClick={handleAddToCart}
-                    className={`w-full rounded-md py-3 text-sm font-semibold text-white shadow ${
+                    className={`w-full rounded-md py-3 text-sm font-semibold text-white shadow transition hover:brightness-110 ${
                       isOutOfStock || hasInsufficientStock
                         ? "bg-gray-400"
-                        : "bg-[#C2863F]"
+                        : "bg-[#1B332F] hover:bg-[#142621]"
                     }`}
                   >
                     Add to Cart
                   </button>
                   <button
                     onClick={handleBuyNow}
-                    className={`w-full rounded-md border-2 bg-white py-3 text-sm font-semibold ${
+                    className={`w-full rounded-md border-2 bg-white py-3 text-sm font-semibold transition ${
                       isOutOfStock || hasInsufficientStock
                         ? "border-gray-300 text-gray-400"
-                        : "border-[#C2863F] text-[#C2863F]"
+                        : "border-[#1B332F] text-[#1B332F] hover:bg-[#93C57287]"
                     }`}
                   >
                     Buy It Now
@@ -792,8 +781,10 @@ function ConnectedProductDetail() {
                     <button
                       type="button"
                       onClick={handleAddToCart}
-                      className={`mobile-touch-target rounded-full text-sm font-semibold text-white ${
-                        isOutOfStock || hasInsufficientStock ? "bg-gray-400" : "bg-[#C2863F]"
+                      className={`mobile-touch-target rounded-full text-sm font-semibold text-white transition hover:brightness-110 ${
+                        isOutOfStock || hasInsufficientStock
+                          ? "bg-gray-400"
+                          : "bg-[#1B332F] hover:bg-[#142621]"
                       }`}
                     >
                       Add to Cart
@@ -801,10 +792,10 @@ function ConnectedProductDetail() {
                     <button
                       type="button"
                       onClick={handleBuyNow}
-                      className={`mobile-touch-target rounded-full border text-sm font-semibold ${
+                      className={`mobile-touch-target rounded-full border text-sm font-semibold transition ${
                         isOutOfStock || hasInsufficientStock
                           ? "border-gray-300 text-gray-400"
-                          : "border-[#C2863F] text-[#8A541E]"
+                          : "border-[#1B332F] text-[#1B332F] hover:bg-[#93C57287]"
                       }`}
                     >
                       Buy Now
@@ -828,7 +819,7 @@ function ConnectedProductDetail() {
                     onClick={() => setActiveTab(tab)}
                     className={`border-b-2 pb-4 text-xs font-bold uppercase tracking-widest ${
                       activeTab === tab
-                        ? "border-[#C2863F] text-gray-900"
+                        ? "border-[#1B332F] text-gray-900"
                         : "border-transparent text-gray-400"
                     }`}
                   >
@@ -910,56 +901,7 @@ function ConnectedProductDetail() {
               </div>
             </div>
 
-            <section
-              className="mt-10 py-10"
-              style={{ background: "linear-gradient(180deg, #FFFFFF 0%, #FFF49C 100%)" }}
-            >
-              <div className="mb-12 flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
-                <div>
-                  <h2 className="text-3xl font-black text-gray-900">
-                    Complete Your Collection
-                  </h2>
-                  <p className="text-sm font-medium text-gray-500">
-                    More stationery picks selected for you
-                  </p>
-                </div>
-                <button
-                  onClick={() => navigate("/writing-essentials")}
-                  className="group flex items-center gap-2 border-b border-black pb-1 text-xs font-bold uppercase tracking-widest text-gray-700 hover:border-[#C2863F] hover:text-[#C2863F]"
-                >
-                  View All Products
-                  <img src={rightArrow} className="w-4 transition group-hover:translate-x-1" />
-                </button>
-              </div>
-              <div className="grid gap-8 sm:grid-cols-2 lg:grid-cols-4">
-                {relatedProducts.map((relatedProduct) => (
-                  <button
-                    key={relatedProduct.id}
-                    type="button"
-                    onClick={() => navigate(productPath(relatedProduct))}
-                    className="rounded-2xl border border-gray-100 bg-white p-5 text-left shadow-sm transition hover:-translate-y-1 hover:shadow-xl"
-                  >
-                    <div className="mb-6 flex h-48 items-center justify-center rounded-xl bg-[#F8FAFC] p-4">
-                      {relatedProduct.imageUrl ? (
-                        <img
-                          src={relatedProduct.imageUrl}
-                          alt={relatedProduct.name || "Golden Creation product"}
-                          className="h-40 w-auto object-contain"
-                        />
-                      ) : (
-                        <span className="text-sm text-gray-400">No image</span>
-                      )}
-                    </div>
-                    <h4 className="mb-2 text-sm font-bold text-gray-900">
-                      {relatedProduct.name}
-                    </h4>
-                    <p className="mb-3 text-base font-black text-gray-900">
-                      {formatCurrency(relatedProduct.price)}
-                    </p>
-                  </button>
-                ))}
-              </div>
-            </section>
+            {/* Related products stay hidden until staff-verified relationships exist. */}
           </>
         ) : null}
       </div>

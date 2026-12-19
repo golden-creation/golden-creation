@@ -22,6 +22,8 @@ import InventoryManagement from "./pages/InventoryManagement";
 import PaymentIntegrations from "./pages/PaymentIntegrations";
 import ShippingManagement from "./pages/ShippingManagement";
 import DelhiveryManagement from "./pages/DelhiveryManagement";
+import PackagingMaster from "./pages/PackagingMaster";
+import { canAccessPackagingMasterPage } from "./lib/packagingMasterUi";
 import StoreManagement from "./pages/StoreManagement";
 import StaffForm from "./pages/StaffForm";
 import StaffProfile from "./pages/StaffProfile";
@@ -36,6 +38,7 @@ import BrandForm from "./pages/BrandForm";
 import TagManagement from "./pages/TagManagement";
 import CollectionManagement from "./pages/CollectionManagement";
 import CollectionForm from "./pages/CollectionForm";
+import HomepageManagement from "./pages/HomepageManagement";
 import MenuManagement from "./pages/MenuManagement";
 import CorporateEnquiries from "./pages/CorporateEnquiries";
 import CorporateEnquiryDetail from "./pages/CorporateEnquiryDetail";
@@ -183,6 +186,7 @@ function App() {
               <Route path="/collections" element={guarded("collections", <CollectionManagement />)} />
               <Route path="/collections/new" element={guarded("collections", <CollectionForm />)} />
               <Route path="/collections/:id" element={guarded("collections", <CollectionForm />)} />
+              <Route path="/homepage" element={guarded("collections", <HomepageManagement />)} />
               <Route path="/menus" element={guarded("menus", <MenuManagement />)} />
               <Route path="/corporate-enquiries" element={guarded("corporate_enquiries", <CorporateEnquiries />)} />
               <Route path="/corporate-enquiries/:id" element={guarded("corporate_enquiries", <CorporateEnquiryDetail />)} />
@@ -228,6 +232,16 @@ function App() {
               <Route path="/returns" element={guarded("returns", <ReturnsManagement />)} />
               <Route path="/shipping" element={guarded("shipping", <ShippingManagement />)} />
               <Route path="/delhivery" element={guarded("shipping", <DelhiveryManagement />)} />
+              <Route
+                path="/packaging-master"
+                element={
+                  canAccessPackagingMasterPage(admin) ? (
+                    <PackagingMaster />
+                  ) : (
+                    <Navigate to={firstAllowedPath} replace />
+                  )
+                }
+              />
               <Route path="/payments" element={guarded("payments", <PaymentIntegrations />)} />
               <Route path="/referrals" element={guarded("referral_affiliate", <ReferralAffiliate />)} />
               <Route path="/seo" element={guarded("seo_marketing", <SeoMarketing />)} />

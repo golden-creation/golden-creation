@@ -114,6 +114,7 @@ export async function createDelhiveryShipment(input, options = {}) {
       method: "POST",
       formBody,
       fetchImpl,
+      retry: false,
     });
     const classified = classifyBookingResponse(response.body);
     return { ...classified, requests: calls, payload, providerResponse: undefined };

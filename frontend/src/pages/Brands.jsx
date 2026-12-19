@@ -44,7 +44,7 @@ function Brands() {
       <main>
         <section className="border-b bg-[#93c57287] px-4 py-10 md:px-8">
           <div className="mx-auto max-w-7xl">
-            <p className="text-xs font-semibold uppercase tracking-wide text-[#C2863F]">Shop by brand</p>
+            <p className="text-xs font-semibold uppercase tracking-wide text-[#1B332F]">Shop by brand</p>
             <h1 className="mt-2 text-3xl font-bold text-gray-950">All Brands</h1>
             <p className="mt-3 max-w-2xl text-sm text-gray-600">
               Explore official stationery, office, school, and creative supply brands available at Golden Creation.
@@ -53,7 +53,7 @@ function Brands() {
               value={search}
               onChange={(event) => setSearch(event.target.value)}
               placeholder="Search brands"
-              className="mt-6 w-full max-w-xl rounded-full border bg-white px-5 py-3 text-sm outline-none focus:border-[#C2863F]"
+              className="mt-6 w-full max-w-xl rounded-full border bg-white px-5 py-3 text-sm outline-none focus:border-[#1B332F]"
             />
           </div>
         </section>
@@ -99,18 +99,18 @@ function BrandCard({ brand, onClick, featured = false }) {
     <button
       type="button"
       onClick={onClick}
-      className="rounded-xl border bg-white p-5 text-left shadow-sm transition hover:-translate-y-1 hover:border-[#C2863F] hover:shadow-md"
+      className="rounded-xl border bg-white p-5 text-left shadow-sm transition hover:-translate-y-1 hover:border-[#1B332F] hover:shadow-md"
     >
       <div className="flex h-20 items-center justify-center rounded-lg bg-[#93c57287]">
         {brand.logo ? (
           <img src={brand.logo} alt={brand.name} className="h-14 w-full object-contain" />
         ) : (
-          <span className="text-2xl font-bold text-[#A68B5B]">{brand.name?.charAt(0)}</span>
+          <span className="text-2xl font-bold text-[#1B332F]">{brand.name?.charAt(0)}</span>
         )}
       </div>
       <h3 className="mt-4 font-semibold text-gray-950">{brand.name}</h3>
       <p className="mt-1 text-xs text-gray-500">{brand.product_count || 0} products</p>
-      {featured && <span className="mt-3 inline-flex rounded-full bg-[#FFF4CC] px-3 py-1 text-xs text-[#8A541E]">Featured</span>}
+      {featured && <span className="mt-3 inline-flex rounded-full bg-[#93C57287] px-3 py-1 text-xs text-[#1B332F]">Featured</span>}
     </button>
   );
 }

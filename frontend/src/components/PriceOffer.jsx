@@ -6,7 +6,7 @@ export default function PriceOffer({ price, comparePrice, mrp, percent, classNam
 
   return (
     <span className={`inline-flex flex-wrap items-baseline gap-x-2 gap-y-1 ${className}`}>
-      <span className="font-bold text-[#C2863F]">{formatCurrency(offer.sellingPrice)}</span>
+      <span className="font-bold text-[color:var(--gc-price,#1B332F)]">{formatCurrency(offer.sellingPrice)}</span>
       {offer.active && (
         <>
           <span className="text-sm text-gray-400 line-through">{formatCurrency(offer.mrp)}</span>

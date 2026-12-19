@@ -73,7 +73,7 @@ test("checkout order numbers are allocated before insert and are not placeholder
     },
   };
   const created = await insertQuotedOrder(connection, {
-    payload: { customer: { name: "Test" } },
+    payload: { customer: { name: "Test", phoneNumber: "9811111111", zipCode: "122011" } },
     quote: quote(),
     paymentMethod: "Full Online",
     paymentStatus: "Pending",
@@ -96,7 +96,7 @@ test("order items use the new order id and the catalog product name", async () =
     },
   };
   const created = await insertQuotedOrder(connection, {
-    payload: { customer: { name: "Test" } },
+    payload: { customer: { name: "Test", phoneNumber: "9811111111", zipCode: "122011" } },
     quote: quote(),
     paymentMethod: "Full Online",
     paymentStatus: "Pending",
@@ -167,7 +167,7 @@ test("an order-item failure leaves rollback to the caller and does not commit", 
     },
   };
   await assert.rejects(() => insertQuotedOrder(connection, {
-    payload: {},
+    payload: { customer: { phoneNumber: "9811111111", zipCode: "122011" } },
     quote: quote(),
     paymentMethod: "Full Online",
     paymentStatus: "Pending",

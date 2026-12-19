@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { pinIsEligible } from "../services/ncr-pins.js";
 import { porterAvailability, standardDeliveryCharge } from "../services/payment-policy.js";
-import { checkDelhiveryServiceability, clearDelhiveryServiceabilityCache, PINCODE_PATH } from "../services/delhivery-serviceability.js";
+import { checkDelhiveryServiceability, checkoutDestinationState, classifyOptionalProviderField, classifyServiceabilityRemarks, clearDelhiveryServiceabilityCache, PINCODE_PATH } from "../services/delhivery-serviceability.js";
+import { evaluateCheckoutDeliveryPolicy } from "../services/checkout-pin-serviceability.js";
 
 function env(overrides = {}) {
   return {
@@ -75,14 +76,19 @@ test("an explicit embargo field stays separate from a temporary zone", async () 
   const { fetchImpl } = fetchFor({
     122001: postal(122001, { embargo: "Y", pre_paid: "N", cod: "N", pickup: "N" }),
     122003: postal(122003, { covid_zone: "Containment" }),
+    122004: postal(122004, { embargo: "N" }),
   });
   const embargoed = (await checkDelhiveryServiceability("122001", { env: env(), fetchImpl })).results[0];
   const temporary = (await checkDelhiveryServiceability("122003", { env: env(), fetchImpl })).results[0];
+  const cleared = (await checkDelhiveryServiceability("122004", { env: env(), fetchImpl })).results[0];
   assert.equal(embargoed.embargo, true);
+  assert.equal(embargoed.embargoState, "explicit");
   assert.equal(embargoed.serviceable, false);
   assert.equal(temporary.embargo, "unknown");
   assert.equal(temporary.temporaryRestriction, "Containment");
   assert.equal(temporary.serviceable, true);
+  assert.equal(cleared.embargo, false);
+  assert.equal(cleared.embargoState, "explicit");
 });
 
 test("missing flags stay unknown", async () => {
@@ -181,6 +187,194 @@ test("a disabled integration makes no serviceability request", async () => {
   assert.equal(called, false);
   assert.equal(row.errorCode, "DELHIVERY_DISABLED");
   assert.equal(row.serviceable, "unknown");
+});
+
+test("remarks states stay distinct and do not authorize shipment", async () => {
+  clearDelhiveryServiceabilityCache();
+  assert.equal(classifyServiceabilityRemarks({}).remarksState, "missing");
+  assert.equal(classifyServiceabilityRemarks({ remarks: null }).remarksState, "null");
+  assert.equal(classifyServiceabilityRemarks({ remarks: 1 }).remarksState, "malformed");
+  assert.equal(classifyServiceabilityRemarks({ remarks: "" }).remarksState, "blank");
+  assert.equal(classifyServiceabilityRemarks({ remarks: "Embargo" }).remarksIndicateEmbargo, true);
+  const { fetchImpl } = fetchFor({
+    110001: postal(110001, { remarks: "", embargo: "N", covid_zone: "N" }),
+    110002: postal(110002, { remarks: "Embargo", embargo: "N", covid_zone: "G" }),
+    110003: postal(110003, { covid_zone: "G" }),
+  });
+  const blank = (await checkDelhiveryServiceability("110001", { env: env(), fetchImpl })).results[0];
+  const embargo = (await checkDelhiveryServiceability("110002", { env: env(), fetchImpl })).results[0];
+  const unresolved = (await checkDelhiveryServiceability("110003", { env: env(), fetchImpl })).results[0];
+  assert.equal(blank.remarksState, "blank");
+  assert.equal(blank.remarksIndicateServiceable, true);
+  assert.equal(blank.authorizesShipment, false);
+  assert.equal(embargo.remarksState, "nonblank");
+  assert.equal(embargo.remarksIndicateEmbargo, true);
+  assert.equal(embargo.authorizesShipment, false);
+  assert.equal(unresolved.remarksState, "missing");
+  assert.equal(unresolved.temporaryRestriction, "G");
+  assert.equal(unresolved.embargo, "unknown");
+  assert.equal(unresolved.authorizesShipment, false);
+});
+
+test("captured production fields keep missing embargo and undocumented G", async () => {
+  clearDelhiveryServiceabilityCache();
+  assert.equal(classifyOptionalProviderField({}, "embargo").state, "missing");
+  assert.equal(classifyOptionalProviderField({ embargo: null }, "embargo").state, "null");
+  assert.equal(classifyOptionalProviderField({ embargo: "N" }, "embargo").polarity, "negative");
+  assert.equal(classifyOptionalProviderField({ embargo: "Y" }, "embargo").polarity, "positive");
+  assert.equal(classifyOptionalProviderField({ embargo: { blocked: true } }, "embargo").state, "malformed");
+  assert.equal(classifyOptionalProviderField({ covid_zone: "G" }, "covid_zone").state, "unknown");
+  assert.equal(classifyOptionalProviderField({ covid_zone: "G" }, "covid_zone").value, "G");
+  assert.equal(classifyOptionalProviderField({}, "covid_zone").state, "missing");
+  assert.equal(classifyOptionalProviderField({ covid_zone: null }, "covid_zone").state, "null");
+  const captured = {
+    delivery_codes: [{
+      postal_code: {
+        pin: "110001",
+        pre_paid: "Y",
+        cod: "Y",
+        pickup: "Y",
+        covid_zone: "G",
+        remarks: "",
+      },
+    }],
+  };
+  const { fetchImpl } = fetchFor({ 110001: captured });
+  const [row] = (await checkDelhiveryServiceability("110001", {
+    env: env(),
+    fetchImpl,
+    fresh: true,
+    now: () => Date.parse("2026-12-13T05:11:30.245Z"),
+  })).results;
+  assert.equal(row.pin, "110001");
+  assert.equal(row.remarksState, "blank");
+  assert.equal(row.remarksIndicateServiceable, true);
+  assert.equal(row.embargo, "unknown");
+  assert.equal(row.embargoState, "missing");
+  assert.equal(row.covidZone, "G");
+  assert.equal(row.temporaryRestriction, "G");
+  assert.equal(row.authorizesShipment, false);
+  assert.equal(row.fromCache, false);
+  assert.equal(row.checkedAt, "2026-12-13T05:11:30.245Z");
+});
+
+test("B34DC documented PIN serviceability stays separate from shipment authorization", async () => {
+  clearDelhiveryServiceabilityCache();
+  const captured = {
+    delivery_codes: [{
+      postal_code: {
+        pin: "122011",
+        pre_paid: "Y",
+        cod: "Y",
+        pickup: "Y",
+        remarks: "",
+        covid_zone: "G",
+        is_oda: "N",
+        inc: "unavailable",
+      },
+    }],
+  };
+  const { fetchImpl } = fetchFor({
+    122011: captured,
+    110001: { delivery_codes: [] },
+    110002: postal(110002, { remarks: "Embargo" }),
+    110003: postal(110003, {}),
+    110004: postal(110004, { remarks: null }),
+    110005: postal(110005, { remarks: 1 }),
+    110006: postal(110006, { remarks: "Hold" }),
+    110007: postal(110007, { remarks: "", embargo: "Y" }),
+    110008: postal(110008, { pin: "110009", remarks: "" }),
+    110010: postal(110010, { remarks: "", pre_paid: "N", cod: "Y" }),
+  });
+  const checkedAt = "2026-12-13T07:11:46.308Z";
+  const [row] = (await checkDelhiveryServiceability("122011", {
+    env: env(),
+    fetchImpl,
+    fresh: true,
+    now: () => Date.parse(checkedAt),
+  })).results;
+  assert.equal(row.pin, "122011");
+  assert.equal(row.remarksState, "blank");
+  assert.equal(row.documentedPinServiceable, true);
+  assert.equal(row.documentedPinDecision, "serviceable");
+  assert.equal(row.covidZone, "G");
+  assert.equal(row.covidZoneDocumented, false);
+  assert.equal(row.restrictionMetadataUnresolved, true);
+  assert.equal(row.embargoState, "missing");
+  assert.equal(row.incPresent, true);
+  assert.equal(row.authorizesShipment, false);
+  assert.equal(row.fromCache, false);
+  assert.equal(row.checkedAt, checkedAt);
+  const empty = (await checkDelhiveryServiceability("110001", { env: env(), fetchImpl, fresh: true })).results[0];
+  assert.equal(empty.found, false);
+  assert.equal(empty.documentedPinServiceable, false);
+  assert.equal(empty.pinServiceabilityCode, "SERVICEABILITY_NSZ");
+  assert.equal((await checkDelhiveryServiceability("110002", { env: env(), fetchImpl, fresh: true })).results[0].pinServiceabilityCode, "SERVICEABILITY_EMBARGO");
+  assert.equal((await checkDelhiveryServiceability("110003", { env: env(), fetchImpl, fresh: true })).results[0].documentedPinDecision, "unresolved");
+  assert.equal((await checkDelhiveryServiceability("110004", { env: env(), fetchImpl, fresh: true })).results[0].remarksState, "null");
+  assert.equal((await checkDelhiveryServiceability("110005", { env: env(), fetchImpl, fresh: true })).results[0].remarksState, "malformed");
+  assert.equal((await checkDelhiveryServiceability("110006", { env: env(), fetchImpl, fresh: true })).results[0].documentedPinServiceable, false);
+  assert.equal((await checkDelhiveryServiceability("110007", { env: env(), fetchImpl, fresh: true })).results[0].documentedPinServiceable, false);
+  const mismatch = (await checkDelhiveryServiceability("110008", { env: env(), fetchImpl, fresh: true })).results[0];
+  assert.equal(mismatch.found, false);
+  assert.equal(mismatch.authorizesShipment, false);
+  assert.equal((await checkDelhiveryServiceability("110010", { env: env(), fetchImpl, fresh: true })).results[0].prepaid, false);
+});
+
+test("checkout policy keeps NCR COD, serviceability, route, and rate separate", () => {
+  const serviceable = checkoutDestinationState({
+    found: true,
+    prepaid: true,
+    cod: true,
+    embargo: false,
+    documentedPinDecision: "serviceable",
+    restrictionMetadataUnresolved: false,
+    covidZone: null,
+  });
+  assert.equal(serviceable.state, "serviceable");
+  const undocumented = checkoutDestinationState({
+    found: true,
+    prepaid: true,
+    documentedPinDecision: "serviceable",
+    restrictionMetadataUnresolved: true,
+    covidZone: "G",
+  });
+  assert.equal(undocumented.state, "serviceable");
+  assert.equal(undocumented.covidZoneUnrestricted, false);
+  const undocumentedWithoutRemarks = checkoutDestinationState({
+    found: true,
+    prepaid: true,
+    documentedPinDecision: "unresolved",
+    restrictionMetadataUnresolved: true,
+    covidZone: "G",
+  });
+  assert.equal(undocumentedWithoutRemarks.state, "unresolved");
+  assert.equal(undocumentedWithoutRemarks.covidZoneUnrestricted, false);
+  const ncr = evaluateCheckoutDeliveryPolicy({
+    pin: "110001",
+    eligiblePins: "110001",
+    evidence: { found: true, prepaid: true, cod: true, documentedPinDecision: "serviceable", routeVerified: true },
+    shippingQuoteAvailable: true,
+  });
+  assert.equal(ncr.fullCodAllowed, true);
+  assert.equal(ncr.shippingRate.provesServiceability, false);
+  const outside = evaluateCheckoutDeliveryPolicy({
+    pin: "560001",
+    eligiblePins: "110001",
+    evidence: { found: true, prepaid: true, cod: true, documentedPinDecision: "serviceable", routeVerified: true },
+    shippingQuoteAvailable: true,
+  });
+  assert.equal(outside.prepaidAllowed, true);
+  assert.equal(outside.fullCodAllowed, false);
+  assert.equal(outside.partialCodAllowed, false);
+  const quotedOnly = evaluateCheckoutDeliveryPolicy({
+    pin: "110001",
+    eligiblePins: "110001",
+    evidence: { found: true, prepaid: true, documentedPinDecision: "unresolved", restrictionMetadataUnresolved: true },
+    shippingQuoteAvailable: true,
+  });
+  assert.equal(quotedOnly.deliveryAvailable, false);
+  assert.equal(quotedOnly.shippingRate.available, true);
 });
 
 test("NCR COD eligibility and Porter stay independent of Delhivery", () => {

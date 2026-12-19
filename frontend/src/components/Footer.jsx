@@ -144,7 +144,7 @@ const Footer = () => {
               FAQs
             </FooterLink>
 
-            <FooterLink to="/BundleKits">
+            <FooterLink to="/bundles">
               Bundles & Kits
             </FooterLink>
 
@@ -183,7 +183,7 @@ const Footer = () => {
               href="#"
               target="_blank"
               rel="noreferrer"
-              className="font-semibold text-[#C2863F] transition hover:text-[#8A5A22]"
+              className="font-semibold text-[#1B332F] transition hover:text-[#1B332F]"
             >
               Golden Radhika
             </a>
@@ -216,7 +216,7 @@ function FooterLink({ to, children }) {
     <li>
       <Link
         to={to}
-        className="inline-flex transition hover:translate-x-1 hover:text-[#A06422]"
+        className="inline-flex transition hover:translate-x-1 hover:text-[#1B332F]"
       >
         {children}
       </Link>
@@ -237,7 +237,7 @@ function SocialButton({
       target="_blank"
       rel="noreferrer"
       aria-label={label}
-      className="flex h-10 w-10 items-center justify-center rounded-full border border-[#E8DDBF] bg-white transition hover:-translate-y-0.5 hover:border-[#C2863F] hover:bg-[#FFF4D6]"
+      className="flex h-10 w-10 items-center justify-center rounded-full border border-[#E8DDBF] bg-white transition hover:-translate-y-0.5 hover:border-[#1B332F] hover:bg-[#93C57287]"
     >
       {youtube ? (
         <span

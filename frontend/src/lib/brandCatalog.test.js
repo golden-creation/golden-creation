@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   appendUniqueBrands,
+  brandCategoryListingUrl,
   brandMenuChildren,
   brandsForMenu,
   hasAnotherBrandPage,
@@ -83,4 +84,19 @@ test("more than 200 brands stay in the menu and numeric names sort before letter
 test("a brand without a slug still links to its collection filter", () => {
   const [item] = brandMenuChildren([{ id: 4, name: "Camlin", status: "Active" }]);
   assert.equal(item.url, "/writing-essentials?brands=Camlin");
+});
+
+test("STEP 41-B8E brand menus stay A-Z without expansion arrows", () => {
+  const menu = brandMenuChildren([
+    { id: 2, name: "Parker", slug: "parker", status: "Active", logo: "/parker.png" },
+    { id: 1, name: "Camlin", slug: "camlin", status: "Active" },
+  ]);
+  assert.deepEqual(
+    menu.map((item) => item.title),
+    ["Camlin", "Parker"]
+  );
+  assert.equal(menu[1].url, "/brand/parker");
+  assert.equal(menu[1].icon, "/parker.png");
+  assert.equal(menu[1].expandable, false);
+  assert.equal(brandCategoryListingUrl("parker", 183), "/brand/parker?category=183");
 });

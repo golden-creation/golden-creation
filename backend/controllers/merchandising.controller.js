@@ -11,7 +11,7 @@ import {
   validateCollectionPayload,
   validateTagPayload,
 } from "../services/merchandising.service.js";
-import { attachVariantsToProduct } from "../services/variant.service.js";
+import { attachVariantsToProduct, stripConfidentialCostFields } from "../services/variant.service.js";
 
 function moduleError(res, error, message) {
   console.log(`${message}:`, error);
@@ -213,7 +213,7 @@ export async function getProductsByTag(req, res) {
       (await getCollectionProducts(collection, req.query)).map((product) => attachVariantsToProduct(product))
     );
 
-    res.json({ tag: normalizeTag(rows[0]), products });
+    res.json(stripConfidentialCostFields({ tag: normalizeTag(rows[0]), products }));
   } catch (error) {
     moduleError(res, error, "Failed to load tag products");
   }
@@ -311,10 +311,12 @@ export async function getCollectionBySlug(req, res) {
     if (!rows.length) return res.status(404).json({ message: "Collection not found" });
 
     const collection = normalizeCollection(rows[0]);
-    const products = await getCollectionProducts(collection, req.query);
+    const products = await Promise.all(
+      (await getCollectionProducts(collection, req.query)).map((product) => attachVariantsToProduct(product))
+    );
     collection.product_count = collection.type === "automatic" ? products.length : collection.product_count;
 
-    res.json({ collection, products });
+    res.json(stripConfidentialCostFields({ collection, products }));
   } catch (error) {
     moduleError(res, error, "Failed to load collection");
   }

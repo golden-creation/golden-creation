@@ -136,7 +136,7 @@ function PolicyPage({ type }) {
       <Navbar />
       <main className="mx-auto max-w-5xl px-4 py-10 md:px-8 md:py-14">
         <div className="rounded-3xl bg-white p-6 shadow-sm md:p-10">
-          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#C2863F]">
+          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#1B332F]">
             {content.eyebrow}
           </p>
           <h1 className="mt-3 text-3xl font-bold text-[#242414] md:text-4xl">
@@ -153,7 +153,7 @@ function PolicyPage({ type }) {
                 <ul className="mt-3 space-y-2 text-sm leading-6 text-gray-600">
                   {section.items.map((item) => (
                     <li key={item} className="flex gap-3">
-                      <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-[#C2863F]" />
+                      <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-[#1B332F]" />
                       <span>{item}</span>
                     </li>
                   ))}
@@ -162,14 +162,14 @@ function PolicyPage({ type }) {
             ))}
           </div>
 
-          <div className="mt-8 rounded-2xl border border-[#E8DDBF] bg-[#FFF49C] p-5">
+          <div className="mt-8 rounded-2xl border border-[#E8DDBF] bg-[#93C57287] p-5">
             <p className="text-sm font-semibold text-[#242414]">Need help with an order?</p>
             <p className="mt-1 text-sm text-[#5F5A44]">
               Contact our support team with your order ID and we will help you with the next step.
             </p>
             <Link
               to="/contact"
-              className="mt-4 inline-flex rounded-full bg-[#C2863F] px-5 py-2 text-sm font-semibold text-white transition hover:bg-[#A06422]"
+              className="mt-4 inline-flex rounded-full bg-[#1B332F] px-5 py-2 text-sm font-semibold text-white transition hover:bg-[#142621]"
             >
               Contact Us
             </Link>

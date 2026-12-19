@@ -3,6 +3,7 @@ import {
   canUseDevelopmentMenuFallback,
   loadDevelopmentNavbar,
 } from "../services/menu-fallback.js";
+import { removeLegacyBrandPenItems } from "../services/menu-brand-dropdown.js";
 import {
   buildMenuTree,
   mergeCategoryChildren,
@@ -16,22 +17,42 @@ import {
   resolveMenuUrl,
   validateMenuPayload,
 } from "../services/menu.service.js";
+import { ensureCategoryMenusSynced } from "../services/category-menu-sync.service.js";
+import {
+  attachAdminNavigation,
+  copyMenuNavigationEntry,
+  deleteMenuNavigationEntries,
+  hydrateMenuNavigation,
+  readMenuNavigationConfig,
+  saveMenuNavigationEntry,
+  validateNavigationConfig,
+} from "../services/menu-navigation.service.js";
+import {
+  beginTransaction,
+  commit,
+  connectionQuery,
+  getConnection,
+  rollback,
+} from "../services/commerce.service.js";
 
 function clearMenuCache() {}
 
-function removeBrandPenItems(items) {
-  if (!Array.isArray(items)) return [];
-
-  return items
-    .filter((item) => {
-      const title = String(item?.title || "").trim().toLowerCase();
-      const url = String(item?.url || "").toLowerCase();
-      return title !== "brand pen" && !url.includes("category=440");
-    })
-    .map((item) => ({
-      ...item,
-      children: removeBrandPenItems(item.children),
-    }));
+async function collectDescendantMenuIds(rootId) {
+  const rows = await dbQuery("SELECT id, parent_id FROM menus WHERE deleted_at IS NULL");
+  const ids = new Set([Number(rootId)]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const row of rows) {
+      const id = Number(row.id);
+      const parentId = Number(row.parent_id) || 0;
+      if (ids.has(parentId) && !ids.has(id)) {
+        ids.add(id);
+        grew = true;
+      }
+    }
+  }
+  return [...ids];
 }
 
 function moduleError(res, error, message) {
@@ -62,14 +83,21 @@ export async function getNavbarMenus(_req, res) {
   try {
     const rows = await getMenuRows();
     const categories = await dbQuery(
-      `SELECT id, parent_id, name, status
+      `SELECT id, parent_id, name, slug, status
          FROM categories
         WHERE COALESCE(status, 'Active') = 'Active'`
     );
-    const menus = mergeCategoryChildren(
-      removeBrandPenItems(buildMenuTree(rows, { promoteOrphans: false })),
+    const activeCategoryIds = new Set(categories.map((row) => Number(row.id)));
+    const visibleRows = rows.filter((row) => {
+      if (String(row.type || "").toLowerCase() !== "category") return true;
+      const referenceId = Number(row.reference_id);
+      return referenceId > 0 && activeCategoryIds.has(referenceId);
+    });
+    const merged = mergeCategoryChildren(
+      removeLegacyBrandPenItems(buildMenuTree(visibleRows, { promoteOrphans: false })),
       categories
     );
+    const menus = await hydrateMenuNavigation(merged, { categories });
     res.set("Cache-Control", "no-store");
     res.json({ menus, cached: false });
   } catch (error) {
@@ -82,13 +110,35 @@ export async function getNavbarMenus(_req, res) {
   }
 }
 
-export async function getAdminMenus(_req, res) {
+export async function getAdminMenus(req, res) {
   try {
-    const rows = await getMenuRows({ admin: true });
+    const includeDeleted = ["1", "true", "yes", "on"].includes(
+      String(req.query?.includeDeleted || req.query?.include_deleted || "").trim().toLowerCase()
+    );
+    const sync = await ensureCategoryMenusSynced();
+    const rows = await getMenuRows({ admin: true, includeDeleted });
+    const activeRows = rows.filter((row) => !row.deleted_at);
+    const deletedRows = rows.filter((row) => row.deleted_at);
+    const categories = await dbQuery(
+      `SELECT id, parent_id, name, slug, status FROM categories`
+    );
+    const stored = await readMenuNavigationConfig();
+    const tree = mergeCategoryChildren(buildMenuTree(activeRows), categories);
+    const previewTree = await hydrateMenuNavigation(tree, { categories, stored });
     res.json({
-      menus: rows.map(normalizeMenu),
-      tree: buildMenuTree(rows),
+      menus: attachAdminNavigation(
+        activeRows.map((row) => ({
+          ...normalizeMenu(row),
+          linked_category: String(row.type || "").toLowerCase() === "category",
+        })),
+        categories,
+        stored
+      ),
+      tree,
+      previewTree,
+      deleted: deletedRows.map(normalizeMenu),
       pages: getStaticPages(),
+      categorySync: sync,
     });
   } catch (error) {
     moduleError(res, error, "Failed to load menus");
@@ -146,8 +196,10 @@ async function findDuplicateMenu(payload, ignoreId = null) {
 export async function createAdminMenu(req, res) {
   const payload = normalizeMenuPayload(req.body);
   const validation = validateMenuPayload(payload);
+  const navigationError = validateNavigationConfig(payload, req.body);
 
   if (validation) return res.status(400).json({ message: validation });
+  if (navigationError) return res.status(400).json({ message: navigationError });
 
   try {
     if (await findDuplicateMenu(payload)) {
@@ -176,6 +228,7 @@ export async function createAdminMenu(req, res) {
       ]
     );
 
+    await saveMenuNavigationEntry(result.insertId, req.body);
     clearMenuCache();
     await logMenuActivity(req, "Created menu item", payload.title);
     res.status(201).json({ message: "Menu item created", menu: { id: result.insertId, ...payload, url } });
@@ -187,10 +240,12 @@ export async function createAdminMenu(req, res) {
 export async function updateAdminMenu(req, res) {
   const payload = normalizeMenuPayload(req.body);
   const validation = validateMenuPayload(payload);
+  const navigationError = validateNavigationConfig(payload, req.body);
   const id = Number(req.params.id);
 
   if (!id) return res.status(400).json({ message: "Invalid menu id" });
   if (validation) return res.status(400).json({ message: validation });
+  if (navigationError) return res.status(400).json({ message: navigationError });
   if (payload.parentId === id) return res.status(400).json({ message: "Menu cannot be its own parent" });
   if (await menuParentCreatesCycleFor(id, payload.parentId)) {
     return res.status(400).json({ message: "Menu cannot be moved under one of its own items" });
@@ -234,6 +289,14 @@ export async function updateAdminMenu(req, res) {
 
     if (!result.affectedRows) return res.status(404).json({ message: "Menu item not found" });
 
+    if (
+      req.body?.dropdownDisplay ||
+      req.body?.dropdown_display ||
+      req.body?.dataSource ||
+      req.body?.data_source
+    ) {
+      await saveMenuNavigationEntry(id, req.body);
+    }
     clearMenuCache();
     await logMenuActivity(req, "Updated menu item", payload.title);
     res.json({ message: "Menu item updated" });
@@ -243,13 +306,67 @@ export async function updateAdminMenu(req, res) {
 }
 
 export async function deleteAdminMenu(req, res) {
+  const id = Number(req.params.id);
+  if (!id) return res.status(400).json({ message: "Invalid menu id" });
+
   try {
-    await dbQuery("UPDATE menus SET deleted_at = NOW(), visibility = 'Hidden' WHERE id = ? OR parent_id = ?", [req.params.id, req.params.id]);
+    const descendantIds = await collectDescendantMenuIds(id);
+    if (!descendantIds.length) return res.status(404).json({ message: "Menu item not found" });
+    await dbQuery(
+      `UPDATE menus
+          SET deleted_at = NOW(), visibility = 'Hidden'
+        WHERE deleted_at IS NULL
+          AND id IN (${descendantIds.map(() => "?").join(",")})`,
+      descendantIds
+    );
+    await deleteMenuNavigationEntries(descendantIds);
     clearMenuCache();
-    await logMenuActivity(req, "Deleted menu item", `Menu ${req.params.id}`);
-    res.json({ message: "Menu item deleted" });
+    await logMenuActivity(req, "Deleted menu item", `Menu ${id} (+${descendantIds.length - 1} descendants)`);
+    res.json({ message: "Menu item deleted", deletedIds: descendantIds });
   } catch (error) {
     moduleError(res, error, "Failed to delete menu item");
+  }
+}
+
+export async function restoreAdminMenu(req, res) {
+  const id = Number(req.params.id);
+  if (!id) return res.status(400).json({ message: "Invalid menu id" });
+
+  try {
+    const rows = await dbQuery("SELECT id, parent_id, deleted_at FROM menus WHERE id = ? LIMIT 1", [id]);
+    if (!rows.length) return res.status(404).json({ message: "Menu item not found" });
+    if (!rows[0].deleted_at) {
+      return res.status(409).json({ message: "Menu item is not deleted" });
+    }
+
+    const parentId = rows[0].parent_id == null ? null : Number(rows[0].parent_id);
+    if (parentId) {
+      const parents = await dbQuery(
+        "SELECT id FROM menus WHERE id = ? AND deleted_at IS NULL LIMIT 1",
+        [parentId]
+      );
+      if (!parents.length) {
+        return res.status(400).json({
+          message: "Restore the parent menu item before restoring this child",
+        });
+      }
+    }
+
+    const result = await dbQuery(
+      `UPDATE menus
+          SET deleted_at = NULL,
+              visibility = 'Visible',
+              updated_at = CURRENT_TIMESTAMP
+        WHERE id = ? AND deleted_at IS NOT NULL`,
+      [id]
+    );
+    if (!result.affectedRows) return res.status(404).json({ message: "Menu item not found" });
+
+    clearMenuCache();
+    await logMenuActivity(req, "Restored menu item", `Menu ${id}`);
+    res.json({ message: "Menu item restored", id });
+  } catch (error) {
+    moduleError(res, error, "Failed to restore menu item");
   }
 }
 
@@ -258,35 +375,74 @@ export async function reorderAdminMenus(req, res) {
 
   if (!items.length) return res.status(400).json({ message: "No menu order supplied" });
 
+  const normalized = [];
+  const seen = new Set();
+  for (const item of items) {
+    const id = Number(item.id);
+    if (!id) return res.status(400).json({ message: "Every reorder item needs a valid menu id" });
+    if (seen.has(id)) return res.status(400).json({ message: "Duplicate menu ids in reorder payload" });
+    seen.add(id);
+    normalized.push({
+      id,
+      parentId: Number(item.parent_id ?? item.parentId) || null,
+      sortOrder: Number(item.sort_order ?? item.sortOrder ?? 0) || 0,
+    });
+  }
+
+  let connection;
   try {
     const existing = await dbQuery("SELECT id, parent_id FROM menus WHERE deleted_at IS NULL");
-    const proposed = existing.map((row) => ({ ...row }));
-    for (const item of items) {
-      const id = Number(item.id);
-      const match = proposed.find((row) => Number(row.id) === id);
+    const existingIds = new Set(existing.map((row) => Number(row.id)));
+    for (const item of normalized) {
+      if (!existingIds.has(item.id)) {
+        return res.status(400).json({ message: `Unknown or deleted menu id: ${item.id}` });
+      }
+    }
+
+    const proposed = existing.map((row) => ({
+      id: Number(row.id),
+      parent_id: row.parent_id == null ? null : Number(row.parent_id),
+    }));
+    for (const item of normalized) {
+      const match = proposed.find((row) => row.id === item.id);
       if (!match) continue;
-      match.parent_id = Number(item.parent_id ?? item.parentId) || null;
-      if (menuParentCreatesCycle(proposed, id, match.parent_id)) {
+      match.parent_id = item.parentId;
+    }
+    for (const item of normalized) {
+      if (item.parentId === item.id) {
+        return res.status(400).json({ message: "Menu cannot be its own parent" });
+      }
+      if (menuParentCreatesCycle(proposed, item.id, item.parentId)) {
         return res.status(400).json({ message: "Menu order would create a circular relationship" });
       }
     }
-    for (const item of items) {
-      const id = Number(item.id);
-      if (!id) continue;
-      await dbQuery(
-        "UPDATE menus SET sort_order = ?, parent_id = ? WHERE id = ?",
-        [
-          Number(item.sort_order ?? item.sortOrder ?? 0) || 0,
-          Number(item.parent_id ?? item.parentId) || null,
-          id,
-        ]
+
+    connection = await getConnection();
+    await beginTransaction(connection);
+    for (const item of normalized) {
+      const result = await connectionQuery(
+        connection,
+        `UPDATE menus
+            SET sort_order = ?, parent_id = ?, updated_at = CURRENT_TIMESTAMP
+          WHERE id = ? AND deleted_at IS NULL`,
+        [item.sortOrder, item.parentId, item.id]
       );
+      if (!result.affectedRows) {
+        throw new Error(`Failed to update menu id ${item.id}`);
+      }
     }
+    await commit(connection);
+    connection.release();
+    connection = null;
 
     clearMenuCache();
-    await logMenuActivity(req, "Reordered menu items", `${items.length} items`);
-    res.json({ message: "Menu order updated" });
+    await logMenuActivity(req, "Reordered menu items", `${normalized.length} items`);
+    res.json({ message: "Menu order updated", updated: normalized.length });
   } catch (error) {
+    if (connection) {
+      await rollback(connection);
+      connection.release();
+    }
     moduleError(res, error, "Failed to reorder menu items");
   }
 }
@@ -319,6 +475,7 @@ export async function duplicateAdminMenu(req, res) {
       ]
     );
 
+    await copyMenuNavigationEntry(item.id, result.insertId);
     clearMenuCache();
     await logMenuActivity(req, "Duplicated menu item", item.title);
     res.status(201).json({ message: "Menu item duplicated", id: result.insertId });

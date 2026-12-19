@@ -4,6 +4,7 @@ import PDFDocument from "pdfkit";
 import path from "path";
 import { fileURLToPath } from "url";
 import db from "../config/db.js";
+import { describeOrderShippingMetadata } from "../services/order-shipping-columns.js";
 import { uploadBufferToSpaces } from "../services/media-storage.service.js";
 import { copyRemoteImageToSpaces } from "../services/remote-media.service.js";
 import { replaceProductVariants } from "../services/variant.service.js";
@@ -18,6 +19,11 @@ import {
 import { allocateCustomerOrderNumber, withOrderTransaction } from "../services/order-number.service.js";
 import { isApprovedLocalMediaPath } from "../services/remote-image-policy.js";
 import { ensureProductSlug } from "../services/seo.service.js";
+import {
+  loadProductCategoryMemberships,
+  probeProductCategoryMembership,
+  syncProductCategoryMembership,
+} from "../services/category-membership.service.js";
 import {
   releaseEligibleCommissions,
   reverseOrderCommissions,
@@ -37,6 +43,7 @@ import {
 import { expectedPreviewRow, lockProductImportState, signImportPreview, writeGuardedImportRow } from "../services/import-preview-guard.js";
 import { additionalTaxTotal, splitInvoiceTax } from "../services/invoice-tax-display.js";
 import { confirmedOrderPredicate } from "../services/payment-policy.js";
+import { assertCanAssignPackagingVerifyPermission } from "../services/packaging-master-permissions.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const INVOICE_LOGO_PATH = path.join(__dirname, "..", "assets", "golden-creation-official-logo.png");
@@ -88,6 +95,7 @@ const permissionCatalog = [
   { key: "contact_enquiries", label: "Enquiry Management", group: "Website Management" },
   { key: "newsletter", label: "Newsletter Subscribers", group: "Website Management" },
   { key: "shipping", label: "Shipping", group: "Website Management" },
+  { key: "packaging_verify", label: "Packaging verification", group: "Website Management" },
   { key: "payments", label: "Payment Management", group: "Website Management" },
   { key: "discounts", label: "Discount Management", group: "Website Management" },
   { key: "referral_affiliate", label: "Referral & Affiliate", group: "Website Management" },
@@ -142,6 +150,15 @@ function normalizePermissions(permissions) {
   }
 
   return permissionKeys.filter((key) => expanded.has(key));
+}
+
+/** Exported for source-only RBAC tests. */
+export function normalizeAdminPermissions(permissions) {
+  return normalizePermissions(permissions);
+}
+
+export function getAdminPermissionCatalog() {
+  return permissionCatalog.slice();
 }
 
 async function ensureDefaultRoleSeeds() {
@@ -750,6 +767,15 @@ export async function createAdminRole(req, res) {
   }
 
   try {
+    assertCanAssignPackagingVerifyPermission(req.admin || {}, [], permissions);
+  } catch (error) {
+    return res.status(403).json({
+      message: error.message || "Not allowed to assign packaging_verify",
+      code: error.code || "PACKAGING_VERIFY_ASSIGN_DENIED",
+    });
+  }
+
+  try {
     const result = await dbQuery(
       `
         INSERT INTO roles (name, description, permissions, status)
@@ -842,6 +868,15 @@ export async function createAdminStaff(req, res) {
   }
 
   try {
+    assertCanAssignPackagingVerifyPermission(req.admin || {}, [], permissions);
+  } catch (error) {
+    return res.status(403).json({
+      message: error.message || "Not allowed to assign packaging_verify",
+      code: error.code || "PACKAGING_VERIFY_ASSIGN_DENIED",
+    });
+  }
+
+  try {
     const passwordHash = await bcrypt.hash(password, 10);
     const result = await dbQuery(
       `
@@ -899,6 +934,19 @@ export async function updateAdminStaff(req, res) {
     try {
       await new Promise((resolve, reject) => connection.beginTransaction((error) => (error ? reject(error) : resolve())));
       const beforeRows = await queryOn("SELECT id, name, role, status, permissions FROM admins WHERE id = ? FOR UPDATE", [id]);
+      if (permissions) {
+        const previousPermissions = normalizePermissions(parseJson(beforeRows?.[0]?.permissions));
+        try {
+          assertCanAssignPackagingVerifyPermission(req.admin || {}, previousPermissions, permissions);
+        } catch (error) {
+          await new Promise((resolve) => connection.rollback(() => resolve()));
+          connection.release();
+          return res.status(403).json({
+            message: error.message || "Not allowed to assign packaging_verify",
+            code: error.code || "PACKAGING_VERIFY_ASSIGN_DENIED",
+          });
+        }
+      }
       await queryOn(
         `
         UPDATE admins
@@ -1149,6 +1197,14 @@ export async function createAdminCategory(req, res) {
       ]
     );
 
+    let categorySync = null;
+    try {
+      const { syncMenusAfterCategoryChange } = await import("../services/category-menu-sync.service.js");
+      categorySync = await syncMenusAfterCategoryChange({ categoryId: result.insertId });
+    } catch (syncError) {
+      console.log("Category menu sync skipped after create:", syncError.message);
+    }
+
     await logActivity(req, "Created category", "Products", name);
     res.status(201).json({
       category: {
@@ -1160,6 +1216,7 @@ export async function createAdminCategory(req, res) {
         status: status === "Inactive" ? "Inactive" : "Active",
         product_count: 0,
       },
+      categorySync,
     });
   } catch (error) {
     if (error?.code === "ER_DUP_ENTRY") {
@@ -1187,6 +1244,9 @@ export async function updateAdminCategory(req, res) {
   try {
     await assertValidCategoryParent(id, parentId);
 
+    const beforeRows = await dbQuery("SELECT id, name FROM categories WHERE id = ? LIMIT 1", [id]);
+    const previousName = beforeRows[0]?.name || null;
+
     await dbQuery(
       `
         UPDATE categories
@@ -1210,8 +1270,19 @@ export async function updateAdminCategory(req, res) {
       ]
     );
 
+    let categorySync = null;
+    try {
+      const { syncMenusAfterCategoryChange } = await import("../services/category-menu-sync.service.js");
+      categorySync = await syncMenusAfterCategoryChange({
+        categoryId: id,
+        previousName,
+      });
+    } catch (syncError) {
+      console.log("Category menu sync skipped after update:", syncError.message);
+    }
+
     await logActivity(req, "Updated category", "Products", `Category ${id}`);
-    res.json({ message: "Category updated" });
+    res.json({ message: "Category updated", categorySync });
   } catch (error) {
     moduleResponse(res, error, "Failed to update category");
   }
@@ -1234,8 +1305,18 @@ export async function deleteAdminCategory(req, res) {
 
     const childRows = await dbQuery("SELECT COUNT(*) AS total FROM categories WHERE parent_id = ?", [id]);
     const productRows = await dbQuery("SELECT COUNT(*) AS total FROM products WHERE category_id = ?", [id]);
+    let membershipCount = 0;
+    try {
+      const membershipRows = await dbQuery(
+        "SELECT COUNT(*) AS total FROM product_categories WHERE category_id = ?",
+        [id]
+      );
+      membershipCount = Number(membershipRows[0]?.total || 0);
+    } catch {
+      membershipCount = 0;
+    }
     const childCount = Number(childRows[0]?.total || 0);
-    const productCount = Number(productRows[0]?.total || 0);
+    const productCount = Number(productRows[0]?.total || 0) + membershipCount;
     if (childCount || productCount) {
       return res.status(409).json({
         message: "This category cannot be deleted while subcategories or products still use it",
@@ -1274,6 +1355,8 @@ export async function importAdminProducts(req, res) {
     previewToken: "",
   };
   const previewBaselines = [];
+
+  await probeProductCategoryMembership().catch(() => false);
 
   try {
     const productGroups = new Map();
@@ -1609,7 +1692,11 @@ export async function importAdminProducts(req, res) {
           barcode: importValue(row, ["Variant Barcode", "barcode"]),
           price: variantPrice,
           comparePrice: importNumber(row, ["Variant Compare At Price", "compare_price"], 0) || null,
-          costPrice: importNumber(row, ["Cost per item", "cost_price"], 0) || null,
+          costPrice: (() => {
+            if (!hasImportValue(row, ["Cost per item", "cost_price"])) return undefined;
+            const importedCost = importNumber(row, ["Cost per item", "cost_price"], 0);
+            return importedCost;
+          })(),
           stock: importNumber(row, ["Busy Stock", "busy_stock", "busyStock", "Website Stock", "website_stock", "websiteStock", "Variant Inventory Qty", "variant_stock", "stock_quantity", "stock", "Stock"], 0),
           weight: variantWeight,
           weightUnit: variantWeightUnit || null,
@@ -1703,6 +1790,27 @@ export async function importAdminProducts(req, res) {
 
       if (productId && imageSources.length) {
         await mergeImportedProductImages(productId, imageSources);
+      }
+
+      if (productId) {
+        const additionalSource = importValue(firstRow, ["Additional Category IDs", "additional_category_ids"]);
+        const additionalProvided = String(additionalSource || "").trim() !== "";
+        let additionalCategoryIds = String(additionalSource || "")
+          .split(/[,\|]/)
+          .map((item) => Number(String(item).trim()))
+          .filter((id) => Number.isInteger(id) && id > 0);
+        if (!additionalProvided) {
+          const existingMemberships = await loadProductCategoryMemberships([productId]).catch(() => []);
+          additionalCategoryIds = existingMemberships
+            .filter((row) => !row.is_primary)
+            .map((row) => Number(row.category_id))
+            .filter((id) => id > 0);
+        }
+        const primaryCategoryId = categorySource ? categoryId : existing[0]?.category_id || categoryId || null;
+        await syncProductCategoryMembership(productId, {
+          primaryCategoryId,
+          additionalCategoryIds,
+        });
       }
 
       if (productId) {
@@ -4687,7 +4795,17 @@ export async function getAdminOrderDetail(req, res) {
       [id]
     );
 
-    res.json({ order, items });
+    const shipping = describeOrderShippingMetadata(order);
+    res.json({
+      order: { ...order, ...shipping.fields },
+      items,
+      shippingMetadata: {
+        shippingRecorded: shipping.shippingRecorded,
+        authorizesBooking: false,
+        routeVerified: false,
+        authorizesShipment: false,
+      },
+    });
   } catch (error) {
     moduleResponse(res, error, "Failed to load order detail");
   }

@@ -9,6 +9,13 @@ import { inventoryStatusSql, physicalStockFilter } from "../services/inventory-s
 import { planLowStockStateWrite } from "../services/low-stock-state.js";
 import { applyShopImportPlan, planShopImport, SHOP_EXPORT_COLUMNS } from "../services/shop-import.js";
 import { connectionQuery } from "../services/commerce.service.js";
+import {
+  categoryMembershipMatchSql,
+  isProductCategoryMembershipReady,
+  loadProductCategoryMemberships,
+  probeProductCategoryMembership,
+  syncProductCategoryMembership,
+} from "../services/category-membership.service.js";
 import { expectedPreviewRow, lockProductImportState, signImportPreview, writeGuardedImportRow } from "../services/import-preview-guard.js";
 import { cancelStoredOrder } from "../services/order-cancellation-store.js";
 import { statusTransitionAllowed } from "../services/order-cancellation.js";
@@ -335,15 +342,46 @@ async function catalogQueryParts(catalog, query = {}) {
   const where = ["p.deleted_at IS NULL"];
   const q = clean(query.q);
 
-  if (q) {
-    where.push("(p.name LIKE ? OR p.sku LIKE ? OR p.barcode LIKE ? OR CAST(p.id AS CHAR) LIKE ? OR c.name LIKE ? OR b.name LIKE ?)");
-    values.push(...Array(6).fill(`%${q}%`));
+    if (q) {
+    await probeProductCategoryMembership().catch(() => false);
+    if (isProductCategoryMembershipReady()) {
+      where.push(`(p.name LIKE ? OR p.sku LIKE ? OR p.barcode LIKE ? OR CAST(p.id AS CHAR) LIKE ? OR c.name LIKE ? OR b.name LIKE ? OR EXISTS (
+        SELECT 1 FROM product_categories search_pc
+        INNER JOIN categories search_c ON search_c.id = search_pc.category_id
+        WHERE search_pc.product_id = p.id AND search_c.name LIKE ?
+      ))`);
+      values.push(...Array(7).fill(`%${q}%`));
+    } else {
+      where.push("(p.name LIKE ? OR p.sku LIKE ? OR p.barcode LIKE ? OR CAST(p.id AS CHAR) LIKE ? OR c.name LIKE ? OR b.name LIKE ?)");
+      values.push(...Array(6).fill(`%${q}%`));
+    }
   }
-  if (query.categoryId) {
-    const categoryIds = await descendantCategoryIds(query.categoryId);
-    if (categoryIds.length) {
-      where.push("p.category_id IN (?)");
-      values.push(categoryIds);
+  const multiCategoryRoots = clean(query.categoryIds || query.category_ids)
+    .split(",")
+    .map(number)
+    .filter(Boolean);
+  if (multiCategoryRoots.length || query.categoryId) {
+    const rootIds = multiCategoryRoots.length
+      ? multiCategoryRoots
+      : [number(query.categoryId)].filter(Boolean);
+    const expanded = [];
+    const seen = new Set();
+    for (const rootId of rootIds) {
+      const tree = await descendantCategoryIds(rootId);
+      for (const id of tree) {
+        if (seen.has(id)) continue;
+        seen.add(id);
+        expanded.push(id);
+      }
+    }
+    if (expanded.length) {
+      await probeProductCategoryMembership().catch(() => false);
+      const match = categoryMembershipMatchSql(expanded);
+      where.push(match.sql);
+      values.push(...match.values);
+    } else {
+      // Explicit category filter with no matching tree must not return the full catalog.
+      where.push("1 = 0");
     }
   }
   if (["1", "true", "yes"].includes(clean(query.uncategorized).toLowerCase())) {
@@ -503,6 +541,8 @@ const PRODUCT_IMPORT_EXPORT_COLUMNS = [
   ["Vendor", "vendor", 22],
   ["Brand", "brand", 22],
   ["Product Category", "product_category", 44],
+  ["Category ID", "category_id", 14],
+  ["Additional Category IDs", "additional_category_ids", 28],
   ["Type", "type", 22],
   ["Tags", "tags", 34],
   ["Published", "published", 14],
@@ -721,11 +761,18 @@ export function mapWebsiteProductSeo(product) {
 
 export async function websiteProductExportRows(products) {
   const ids = products.map((product) => number(product.id)).filter(Boolean);
-  const [tagsByProduct, imagesByProduct, variantsByProduct] = await Promise.all([
+  const [tagsByProduct, imagesByProduct, variantsByProduct, memberships] = await Promise.all([
     productTags(ids),
     productImages(ids),
     productVariants(ids),
+    loadProductCategoryMemberships(ids).catch(() => []),
   ]);
+  const additionalByProduct = new Map();
+  for (const row of memberships) {
+    if (row.is_primary) continue;
+    if (!additionalByProduct.has(Number(row.product_id))) additionalByProduct.set(Number(row.product_id), []);
+    additionalByProduct.get(Number(row.product_id)).push(Number(row.category_id));
+  }
   const pathCache = new Map();
   const rows = [];
 
@@ -783,6 +830,8 @@ export async function websiteProductExportRows(products) {
         vendor: "Golden Creation",
         brand: product.brand_name || "",
         product_category: productCategoryPath,
+        category_id: product.category_id || "",
+        additional_category_ids: (additionalByProduct.get(number(product.id)) || []).join(","),
         type: product.type || product.category_name || "",
         tags: tagsByProduct.get(number(product.id)) || "",
         published: String(product.status || "Active").toLowerCase() === "active" ? "TRUE" : "FALSE",
@@ -927,7 +976,19 @@ export async function getLookups(req, res) {
     let total = 0;
     if (type === "products") {
       const payload = await catalogRows(req.query.catalog, req.query);
-      rows = payload.rows.map((row) => ({ id: row.id, label: row.name, subtitle: [row.sku, row.category_name, row.brand_name].filter(Boolean).join(" - "), value: `${catalogKey(req.query.catalog)}:${row.id}`, catalog: catalogKey(req.query.catalog), sku: row.sku || "", price: number(row.display_price) }));
+      rows = payload.rows.map((row) => ({
+        id: row.id,
+        label: row.name,
+        subtitle: [row.sku, row.category_name, row.brand_name].filter(Boolean).join(" - "),
+        value: `${catalogKey(req.query.catalog)}:${row.id}`,
+        catalog: catalogKey(req.query.catalog),
+        sku: row.sku || "",
+        price: number(row.display_price),
+        image: row.image || "",
+        brandName: row.brand_name || "",
+        categoryName: row.category_name || "",
+        categoryId: row.category_id == null ? null : number(row.category_id),
+      }));
       total = payload.pagination.total;
     } else {
       const map = {
@@ -945,7 +1006,8 @@ export async function getLookups(req, res) {
         rows = await dbQuery(
           `
             SELECT c.id, c.name AS label, c.slug, c.parent_id,
-                   CASE WHEN pc.name IS NULL THEN '' ELSE pc.name END AS subtitle
+                   CASE WHEN pc.name IS NULL THEN c.name ELSE CONCAT(pc.name, ' > ', c.name) END AS subtitle,
+                   CASE WHEN pc.name IS NULL THEN c.name ELSE CONCAT(pc.name, ' > ', c.name) END AS path
             FROM categories c
             LEFT JOIN categories pc ON pc.id = c.parent_id
             WHERE COALESCE(c.status, 'Active') = 'Active'
@@ -1035,6 +1097,17 @@ async function saveOperationalProduct(table, req, res, label) {
       );
     }
     const rows = await dbQuery("SELECT id, sku, name FROM products WHERE sku = ? LIMIT 1", [sku]);
+    if (rows[0]?.id) {
+      let additionalCategoryIds = req.body?.additional_category_ids ?? req.body?.additionalCategoryIds;
+      if (additionalCategoryIds === undefined) {
+        const existingMemberships = await loadProductCategoryMemberships([rows[0].id]).catch(() => []);
+        additionalCategoryIds = existingMemberships.filter((row) => !row.is_primary).map((row) => row.category_id);
+      }
+      await syncProductCategoryMembership(rows[0].id, {
+        primaryCategoryId: categoryId,
+        additionalCategoryIds,
+      });
+    }
     await logActivity(req, `Saved ${label} product`, label, `${sku} - ${name}`);
     res.status(201).json({ message: `${label} product saved`, product: rows[0] });
   } catch (error) {

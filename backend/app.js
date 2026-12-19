@@ -265,9 +265,12 @@ app.get("/{*splat}", (req, res, next) => {
 
   renderSeoHtml(req, publicIndex)
     .then((html) => {
+      // STEP 39-I: SPA shell must revalidate on each navigation/refresh so new
+      // sessions receive current SEO HTML. Open customer tabs are unaffected;
+      // catalog APIs already send Cache-Control: no-store.
       res.set({
         "Content-Type": "text/html; charset=utf-8",
-        "Cache-Control": "public, max-age=300",
+        "Cache-Control": "no-cache",
       });
       res.send(html);
     })
