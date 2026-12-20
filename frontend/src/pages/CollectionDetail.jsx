@@ -169,14 +169,14 @@ function CollectionDetail() {
         <main className="mx-auto max-w-7xl px-4 py-12 text-sm text-gray-500">Loading collection...</main>
       ) : error || !collection ? (
         <main className="mx-auto max-w-7xl px-4 py-12">
-          <div className="rounded-xl border border-[#C2863F] bg-[#FFF4CC] p-5 text-sm text-[#7a4d18]">{error || "Collection not found"}</div>
+          <div className="rounded-xl border border-[#1B332F] bg-[#93C57287] p-5 text-sm text-[#1B332F]">{error || "Collection not found"}</div>
         </main>
       ) : (
         <main>
           <section className="relative overflow-hidden border-b bg-[#93c57287]">
             {collection.banner && <img src={collection.banner} alt="" className="absolute inset-0 h-full w-full object-cover opacity-25" />}
             <div className="relative mx-auto max-w-7xl px-4 py-14 md:px-8">
-              <p className="text-xs font-semibold uppercase tracking-wide text-[#C2863F]">{collection.type} collection</p>
+              <p className="text-xs font-semibold uppercase tracking-wide text-[#1B332F]">{collection.type} collection</p>
               <h1 className="mt-2 max-w-3xl text-3xl font-bold text-gray-950 md:text-4xl">{collection.name}</h1>
               <p className="mt-3 max-w-3xl text-sm leading-6 text-gray-600">{collection.description || `Shop ${collection.name} products on Golden Creation.`}</p>
             </div>
@@ -205,7 +205,7 @@ function CollectionDetail() {
               <aside className={`${mobileFiltersOpen ? "block" : "hidden"} h-fit rounded-xl border bg-white p-4 shadow-sm lg:block`}>
                 <div className="mb-3 flex items-center justify-between">
                   <h2 className="font-semibold">Filters</h2>
-                  <button onClick={clearFilters} className="text-xs font-semibold text-[#8A541E]">Clear</button>
+                  <button onClick={clearFilters} className="text-xs font-semibold text-[#1B332F]">Clear</button>
                 </div>
                 <FilterGroup title="Categories" options={categories} selected={selectedCategories} onToggle={(value) => toggleArrayFilter(setSelectedCategories, value)} />
                 <FilterGroup title="Brands" options={brands} selected={selectedBrands} onToggle={(value) => toggleArrayFilter(setSelectedBrands, value)} />
@@ -226,7 +226,7 @@ function CollectionDetail() {
               {visibleProducts.length ? (
               <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-4">
                 {visibleProducts.map((product) => (
-                  <button key={product.id} onClick={() => navigate(productPath(product))} className="rounded-xl border bg-white p-3 text-left shadow-sm transition hover:border-[#C2863F] hover:shadow-md">
+                  <button key={product.id} onClick={() => navigate(productPath(product))} className="rounded-xl border bg-white p-3 text-left shadow-sm transition hover:border-[#1B332F] hover:shadow-md">
                     <div className="flex h-40 items-center justify-center rounded-lg bg-[#93c57287]">
                       {product.imageUrl ? <img src={product.imageUrl} alt={product.name} className="h-full w-full object-contain p-3" /> : <span className="text-xs text-gray-400">No image</span>}
                     </div>
@@ -236,7 +236,7 @@ function CollectionDetail() {
                     <PriceOffer className="mt-2" price={product.price} comparePrice={product.comparePrice} mrp={product.mrp} percent={product.discountPercent} />
                     {!!product.tags?.length && (
                       <div className="mt-2 flex flex-wrap gap-1">
-                        {product.tags.slice(0, 2).map((tag) => <span key={tag} className="rounded-full bg-[#FFF4DC] px-2 py-0.5 text-[10px] text-[#7A4D18]">{tag}</span>)}
+                        {product.tags.slice(0, 2).map((tag) => <span key={tag} className="rounded-full bg-[#93C57287] px-2 py-0.5 text-[10px] text-[#1B332F]">{tag}</span>)}
                       </div>
                     )}
                   </button>
@@ -267,7 +267,7 @@ function FilterGroup({ title, options, selected, onToggle }) {
               type="checkbox"
               checked={selected.includes(option)}
               onChange={() => onToggle(option)}
-              className="h-4 w-4 rounded border-gray-300 accent-[#C2863F]"
+              className="h-4 w-4 rounded border-gray-300 accent-[#1B332F]"
             />
             <span>{option}</span>
           </label>

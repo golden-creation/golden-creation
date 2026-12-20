@@ -85,117 +85,223 @@ const productSelectOnly = "SELECT * FROM products";
 const publicProductSql = "p.status = 'Active' AND p.deleted_at IS NULL";
 const publicProductSqlUnaliased = "status = 'Active' AND deleted_at IS NULL";
 
+function buildProductSearchWhere(filters = {}) {
+  const values = [];
+  const where = [];
+  const categoryId = Number(filters.category);
+  const brandSlugs = String(filters.brands || "")
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+  const brandId = Number(filters.brand_id || filters.brandId);
+  const tagSlugs = String(filters.tags || filters.tag || "")
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+  const q = String(filters.q || filters.search || "").trim();
+  const includeInactive = filters.adminRequest === true;
+  const priceMin = Number(filters.price_min ?? filters.priceMin);
+  const priceMax = Number(filters.price_max ?? filters.priceMax);
+  const availability = String(filters.availability || "").trim().toLowerCase();
+
+  if (!includeInactive) {
+    where.push(publicProductSql);
+  }
+
+  const categoryIds = Array.isArray(filters.categoryIds)
+    ? filters.categoryIds.map(Number).filter((id) => id > 0)
+    : [];
+  if (categoryIds.length) {
+    where.push(`p.category_id IN (${categoryIds.map(() => "?").join(", ")})`);
+    values.push(...categoryIds);
+  } else if (categoryId) {
+    where.push("p.category_id = ?");
+    values.push(categoryId);
+  }
+
+  const brandedPenCategoryIds = Array.isArray(filters.brandedPenCategoryIds)
+    ? filters.brandedPenCategoryIds.map(Number).filter((id) => id > 0)
+    : [];
+  if (filters.brandedPens === true) {
+    where.push("p.brand_id IS NOT NULL");
+    where.push(`EXISTS (
+      SELECT 1 FROM brands branded_pen_brand
+       WHERE branded_pen_brand.id = p.brand_id
+         AND branded_pen_brand.deleted_at IS NULL
+         AND COALESCE(branded_pen_brand.status, 'Active') = 'Active'
+    )`);
+    if (brandedPenCategoryIds.length) {
+      where.push(`p.category_id IN (${brandedPenCategoryIds.map(() => "?").join(", ")})`);
+      values.push(...brandedPenCategoryIds);
+    } else {
+      where.push("1 = 0");
+    }
+  }
+
+  if (brandId) {
+    where.push("p.brand_id = ?");
+    values.push(brandId);
+  }
+
+  if (brandSlugs.length) {
+    where.push(`b.slug IN (${brandSlugs.map(() => "?").join(", ")})`);
+    values.push(...brandSlugs);
+  }
+
+  if (tagSlugs.length) {
+    where.push(`EXISTS (
+      SELECT 1
+      FROM product_tags filter_pt
+      INNER JOIN tags filter_t ON filter_t.id = filter_pt.tag_id
+      WHERE filter_pt.product_id = p.id
+        AND filter_t.slug IN (${tagSlugs.map(() => "?").join(", ")})
+        AND filter_t.deleted_at IS NULL
+    )`);
+    values.push(...tagSlugs);
+  }
+
+  if (Number.isFinite(priceMin)) {
+    where.push("p.price >= ?");
+    values.push(priceMin);
+  }
+
+  if (Number.isFinite(priceMax)) {
+    where.push("p.price <= ?");
+    values.push(priceMax);
+  }
+
+  if (availability === "in-stock" || availability === "instock") {
+    where.push(`COALESCE(
+      (SELECT SUM(stock_pv.stock) FROM product_variants stock_pv
+        WHERE stock_pv.product_id = p.id AND stock_pv.status = 'Active' AND stock_pv.visibility <> 'Hidden'),
+      p.stock_quantity,
+      0
+    ) > 0`);
+  } else if (availability === "out-of-stock" || availability === "outofstock") {
+    where.push(`COALESCE(
+      (SELECT SUM(stock_pv.stock) FROM product_variants stock_pv
+        WHERE stock_pv.product_id = p.id AND stock_pv.status = 'Active' AND stock_pv.visibility <> 'Hidden'),
+      p.stock_quantity,
+      0
+    ) <= 0`);
+  }
+
+  if (q) {
+    where.push(`(
+      p.name LIKE ?
+      OR p.sku LIKE ?
+      OR p.barcode LIKE ?
+      OR CAST(p.id AS CHAR) LIKE ?
+      OR p.description LIKE ?
+      OR c.name LIKE ?
+      OR b.name LIKE ?
+      OR b.slug LIKE ?
+      OR t.name LIKE ?
+      OR t.slug LIKE ?
+      OR EXISTS (
+        SELECT 1
+        FROM product_variants search_pv
+        LEFT JOIN variant_attribute_map search_vam ON search_vam.variant_id = search_pv.id
+        LEFT JOIN variant_options search_vo ON search_vo.id = search_vam.option_id
+        LEFT JOIN variant_option_values search_vov ON search_vov.id = search_vam.value_id
+        WHERE search_pv.product_id = p.id
+          AND (
+            search_pv.sku LIKE ?
+            OR search_vo.name LIKE ?
+            OR search_vov.value LIKE ?
+          )
+      )
+    )`);
+    values.push(
+      `%${q}%`,
+      `%${q}%`,
+      `%${q}%`,
+      `%${q}%`,
+      `%${q}%`,
+      `%${q}%`,
+      `%${q}%`,
+      `%${q}%`,
+      `%${q}%`,
+      `%${q}%`,
+      `%${q}%`,
+      `%${q}%`,
+      `%${q}%`
+    );
+  }
+
+  return { where, values };
+}
+
 export const Product = {
   search: (filters = {}, callback) => {
-    const values = [];
-    const where = [];
-    const categoryId = Number(filters.category);
-    const brandSlugs = String(filters.brands || "")
-      .split(",")
-      .map((item) => item.trim())
-      .filter(Boolean);
-    const brandId = Number(filters.brand_id || filters.brandId);
-    const tagSlugs = String(filters.tags || filters.tag || "")
-      .split(",")
-      .map((item) => item.trim())
-      .filter(Boolean);
-    const q = String(filters.q || filters.search || "").trim();
-    const includeInactive = filters.adminRequest === true;
-
-    if (!includeInactive) {
-      where.push(publicProductSql);
-    }
-
-    if (categoryId) {
-      where.push("p.category_id = ?");
-      values.push(categoryId);
-    }
-
-    if (brandId) {
-      where.push("p.brand_id = ?");
-      values.push(brandId);
-    }
-
-    if (brandSlugs.length) {
-      where.push(`b.slug IN (${brandSlugs.map(() => "?").join(", ")})`);
-      values.push(...brandSlugs);
-    }
-
-    if (tagSlugs.length) {
-      where.push(`EXISTS (
-        SELECT 1
-        FROM product_tags filter_pt
-        INNER JOIN tags filter_t ON filter_t.id = filter_pt.tag_id
-        WHERE filter_pt.product_id = p.id
-          AND filter_t.slug IN (${tagSlugs.map(() => "?").join(", ")})
-          AND filter_t.deleted_at IS NULL
-      )`);
-      values.push(...tagSlugs);
-    }
-
-    if (q) {
-      where.push(`(
-        p.name LIKE ?
-        OR p.sku LIKE ?
-        OR p.barcode LIKE ?
-        OR CAST(p.id AS CHAR) LIKE ?
-        OR p.description LIKE ?
-        OR c.name LIKE ?
-        OR b.name LIKE ?
-        OR b.slug LIKE ?
-        OR t.name LIKE ?
-        OR t.slug LIKE ?
-        OR EXISTS (
-          SELECT 1
-          FROM product_variants search_pv
-          LEFT JOIN variant_attribute_map search_vam ON search_vam.variant_id = search_pv.id
-          LEFT JOIN variant_options search_vo ON search_vo.id = search_vam.option_id
-          LEFT JOIN variant_option_values search_vov ON search_vov.id = search_vam.value_id
-          WHERE search_pv.product_id = p.id
-            AND (
-              search_pv.sku LIKE ?
-              OR search_vo.name LIKE ?
-              OR search_vov.value LIKE ?
-            )
-        )
-      )`);
-      values.push(
-        `%${q}%`,
-        `%${q}%`,
-        `%${q}%`,
-        `%${q}%`,
-        `%${q}%`,
-        `%${q}%`,
-        `%${q}%`,
-        `%${q}%`,
-        `%${q}%`,
-        `%${q}%`,
-        `%${q}%`,
-        `%${q}%`,
-        `%${q}%`
-      );
-    }
-
+    const { where, values } = buildProductSearchWhere(filters);
     const sortMap = {
-      "price-low": "p.price ASC",
-      "price-high": "p.price DESC",
-      name: "p.name ASC",
-      newest: "p.created_at DESC",
+      "price-low": "p.price ASC, p.id ASC",
+      "price-high": "p.price DESC, p.id ASC",
+      name: "p.name ASC, p.id ASC",
+      newest: "p.created_at DESC, p.id ASC",
+      featured: "p.created_at DESC, p.id ASC",
     };
-    const orderBy = sortMap[filters.sort] || "p.created_at DESC";
+    const orderBy = sortMap[filters.sort] || "p.created_at DESC, p.id ASC";
     const limit = Math.min(120, Math.max(1, Number(filters.limit) || 120));
-    const offset = Math.max(0, (Math.max(1, Number(filters.page) || 1) - 1) * limit);
+    const page = Math.max(1, Number(filters.page) || 1);
+    const offset = (page - 1) * limit;
     const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
+    const includePagination = filters.includePagination === true;
 
-    queryFirstAvailable(
-      [
-        `${productSelectWithImages} ${whereSql} GROUP BY p.id ORDER BY ${orderBy} LIMIT ? OFFSET ?`,
-        `${productSelectWithCategory} ${whereSql} GROUP BY p.id ORDER BY ${orderBy} LIMIT ? OFFSET ?`,
-        `${productSelectOnly} ${where.length ? `WHERE ${where.join(" AND ")}` : ""} LIMIT ? OFFSET ?`,
-      ],
-      [...values, limit, offset],
-      callback
-    );
+    const runProducts = (total) => {
+      queryFirstAvailable(
+        [
+          `${productSelectWithImages} ${whereSql} GROUP BY p.id ORDER BY ${orderBy} LIMIT ? OFFSET ?`,
+          `${productSelectWithCategory} ${whereSql} GROUP BY p.id ORDER BY ${orderBy} LIMIT ? OFFSET ?`,
+          `${productSelectOnly} ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY id ASC LIMIT ? OFFSET ?`,
+        ],
+        [...values, limit, offset],
+        (error, results) => {
+          if (error) {
+            callback(error);
+            return;
+          }
+          if (!includePagination) {
+            callback(null, results);
+            return;
+          }
+          const safeTotal = Number(total) || 0;
+          callback(null, {
+            products: results,
+            pagination: {
+              total: safeTotal,
+              page,
+              limit,
+              totalPages: Math.max(1, Math.ceil(safeTotal / limit) || 1),
+            },
+          });
+        }
+      );
+    };
+
+    if (!includePagination) {
+      runProducts(0);
+      return;
+    }
+
+    const countSql = `
+      SELECT COUNT(DISTINCT p.id) AS total
+        FROM products p
+        LEFT JOIN categories c ON p.category_id = c.id
+        LEFT JOIN brands b ON p.brand_id = b.id
+        LEFT JOIN product_tags pt ON pt.product_id = p.id
+        LEFT JOIN tags t ON t.id = pt.tag_id AND t.deleted_at IS NULL
+      ${whereSql}
+    `;
+
+    db.query(countSql, values, (countError, countRows) => {
+      if (countError) {
+        callback(countError);
+        return;
+      }
+      runProducts(countRows?.[0]?.total || 0);
+    });
   },
 
   getAll: (callback, filters = {}) => {
@@ -381,25 +487,69 @@ export const Product = {
   },
 
   delete: (id, callback) => {
-    db.query("SELECT id FROM order_items WHERE product_id = ? LIMIT 1", [id], (lookupError, rows) => {
-      if (lookupError) {
-        callback(lookupError);
+    const queryOn = (connection, sql, values = []) =>
+      new Promise((resolve, reject) => {
+        connection.query(sql, values, (error, results) => {
+          if (error) reject(error);
+          else resolve(results);
+        });
+      });
+
+    db.getConnection((connectionError, connection) => {
+      if (connectionError) {
+        callback(connectionError);
         return;
       }
-      if (rows?.length) {
-        const blocked = new Error("This product is used by existing orders and was not deleted");
-        blocked.statusCode = 409;
-        callback(blocked);
-        return;
-      }
-      db.query("DELETE FROM products WHERE id = ?", [id], (error, result) => {
-        if (error && (error.code === "ER_ROW_IS_REFERENCED_2" || error.errno === 1451)) {
-          const blocked = new Error("This product is used by existing orders and was not deleted");
-          blocked.statusCode = 409;
-          callback(blocked);
+
+      const finish = (error, result) => {
+        connection.release();
+        callback(error, result);
+      };
+
+      const rollbackAndFinish = (error) => {
+        connection.query("ROLLBACK", () => finish(error));
+      };
+
+      connection.query("START TRANSACTION", async (startError) => {
+        if (startError) {
+          finish(startError);
           return;
         }
-        callback(error, result);
+        try {
+          const orderRows = await queryOn(
+            connection,
+            "SELECT id FROM order_items WHERE product_id = ? LIMIT 1",
+            [id]
+          );
+          if (orderRows?.length) {
+            const blocked = new Error("This product is used by existing orders and was not deleted");
+            blocked.statusCode = 409;
+            throw blocked;
+          }
+
+          const membershipTables = await queryOn(
+            connection,
+            `SELECT COUNT(*) AS n
+               FROM information_schema.TABLES
+              WHERE TABLE_SCHEMA = DATABASE()
+                AND TABLE_NAME = 'product_categories'`
+          );
+          if (Number(membershipTables?.[0]?.n || 0) > 0) {
+            await queryOn(connection, "DELETE FROM product_categories WHERE product_id = ?", [id]);
+          }
+
+          const result = await queryOn(connection, "DELETE FROM products WHERE id = ?", [id]);
+          await queryOn(connection, "COMMIT");
+          finish(null, result);
+        } catch (error) {
+          if (error && (error.code === "ER_ROW_IS_REFERENCED_2" || error.errno === 1451)) {
+            const blocked = new Error("This product is used by existing records and was not deleted");
+            blocked.statusCode = 409;
+            rollbackAndFinish(blocked);
+            return;
+          }
+          rollbackAndFinish(error);
+        }
       });
     });
   },

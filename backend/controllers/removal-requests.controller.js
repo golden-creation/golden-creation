@@ -193,6 +193,17 @@ async function deleteOneByPath(path) {
   match = clean(path).match(/^\/api\/admin\/categories\/(\d+)/);
   if (match) {
     const id = number(match[1]);
+    try {
+      const membershipRows = await dbQuery(
+        "SELECT COUNT(*) AS total FROM product_categories WHERE category_id = ?",
+        [id]
+      );
+      if (Number(membershipRows[0]?.total || 0) > 0) {
+        throw new Error("This category cannot be deleted while products still use it");
+      }
+    } catch (error) {
+      if (String(error?.message || "").includes("cannot be deleted")) throw error;
+    }
     await dbQuery("UPDATE products SET category_id = NULL WHERE category_id = ?", [id]);
     await dbQuery("DELETE FROM category_tax_rules WHERE category_id = ?", [id]);
     await dbQuery("DELETE FROM categories WHERE id = ?", [id]);

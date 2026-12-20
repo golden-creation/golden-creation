@@ -1,7 +1,11 @@
-import { lazy, Suspense, useEffect } from "react";
+import { lazy, Suspense, useEffect, useRef } from "react";
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { useAppStore } from "./context/AppContext";
 import { captureReferralFromUrl, initializeRecaptcha } from "./lib/api";
+import {
+  routeTransitionKey,
+  shouldScrollToTopOnLocationChange,
+} from "./lib/routeTransitionKey";
 import AnnouncementBar from "./components/AnnouncementBar";
 import { PageLoader } from "./components/Skeleton";
 
@@ -45,10 +49,16 @@ function ProtectedRoute({ children }) {
 
 function ScrollToTop() {
   const location = useLocation();
+  const previousPathnameRef = useRef(location.pathname);
 
   useEffect(() => {
+    const previousPathname = previousPathnameRef.current;
+    previousPathnameRef.current = location.pathname;
+    if (!shouldScrollToTopOnLocationChange(previousPathname, location.pathname)) {
+      return;
+    }
     window.scrollTo({ top: 0, left: 0, behavior: "auto" });
-  }, [location.pathname, location.search]);
+  }, [location.pathname]);
 
   return null;
 }
@@ -56,8 +66,9 @@ function ScrollToTop() {
 function RouteContainer({ children }) {
   const location = useLocation();
 
+  // Pathname-only key: search/hash updates must not remount the storefront tree.
   return (
-    <div key={`${location.pathname}${location.search}`} className="route-fade-in">
+    <div key={routeTransitionKey(location)} className="route-fade-in">
       {children}
     </div>
   );
@@ -88,6 +99,7 @@ function App() {
             <Route path="/login" element={<Login />} />
             <Route path="/home" element={<Navigate to="/" replace />} />
             <Route path="/writing-essentials" element={<WritingEssentials />} />
+            <Route path="/branded-pens" element={<WritingEssentials />} />
             <Route path="/all-products" element={<WritingEssentials />} />
             <Route path="/category/:slug" element={<WritingEssentials />} />
             <Route path="/brands" element={<Brands />} />
@@ -170,11 +182,12 @@ function App() {
             <Route path="/return-policy" element={<PolicyPage type="returns" />} />
             <Route path="/privacy-policy" element={<PolicyPage type="privacy" />} />
             <Route path="/terms-and-conditions" element={<PolicyPage type="terms" />} />
-            <Route path="/BundleKits" element={<BundleShopping />} />
-            <Route path="/bundle-kits" element={<BundleShopping />} />
             <Route path="/bundles" element={<BundleShopping />} />
             <Route path="/bundles/:slug" element={<BundleDetail />} />
+            <Route path="/bundle-kits" element={<BundleShopping />} />
+            <Route path="/BundleKits" element={<BundleShopping />} />
             <Route path="/corporate-orders" element={<CorporateOrders />} />
+            <Route path="/corporate-order" element={<CorporateOrders />} />
           </Routes>
         </RouteContainer>
       </Suspense>

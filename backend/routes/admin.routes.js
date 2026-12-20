@@ -119,8 +119,21 @@ import {
   getAdminMenus,
   getMenuReferences,
   reorderAdminMenus,
+  restoreAdminMenu,
   updateAdminMenu,
 } from "../controllers/menu.controller.js";
+import {
+  getAdminHomepageBestsellers,
+  getAdminHomepageImage,
+  getAdminHomepageImageLibrary,
+  getAdminHomepageImages,
+  getAdminHomepageSection,
+  getAdminHomepageSections,
+  updateAdminHomepageBestsellers,
+  updateAdminHomepageImage,
+  updateAdminHomepageSection,
+  uploadAdminHomepageImage,
+} from "../controllers/homepage-bestsellers.controller.js";
 import {
   approveStockMovement,
   createAdminCategory,
@@ -255,7 +268,7 @@ import {
   updateAdminReferralSettings,
   updateAdminWithdrawal,
 } from "../controllers/referral-affiliate.controller.js";
-import { markCodCollected, reconcileAdminCapturedPayments, reconcileAdminPaymentWebhooks } from "../controllers/checkout.controller.js";
+import { listUncertainPaymentHolds, markCodCollected, recheckUncertainPaymentHold, reconcileAdminCapturedPayments, reconcileAdminPaymentWebhooks } from "../controllers/checkout.controller.js";
 import {
   decideRemovalRequest,
   getRemovalRequests,
@@ -484,6 +497,7 @@ function requiredPermissions(path) {
     ["/brands", "brands"],
     ["/tags", "tags"],
     ["/collections", "collections"],
+    ["/homepage", "collections"],
     ["/menus", "menus"],
     ["/bundles", "bundles"],
     ["/inventory", "inventory"],
@@ -1044,6 +1058,23 @@ router.delete(
   deleteAdminCollection
 );
 
+
+/* HOMEPAGE — Our Bestsellers (STEP 39-M) + sections (39-O2) + images (40-A) */
+router.get("/homepage/bestsellers", getAdminHomepageBestsellers);
+router.put("/homepage/bestsellers", updateAdminHomepageBestsellers);
+router.get("/homepage/sections", getAdminHomepageSections);
+router.get("/homepage/sections/:sectionKey", getAdminHomepageSection);
+router.put("/homepage/sections/:sectionKey", updateAdminHomepageSection);
+router.get("/homepage/images", getAdminHomepageImages);
+router.get("/homepage/images/library", getAdminHomepageImageLibrary);
+router.get("/homepage/images/:slotKey", getAdminHomepageImage);
+router.put("/homepage/images/:slotKey", updateAdminHomepageImage);
+router.post(
+  "/homepage/images/:slotKey/upload",
+  uploadMiddleware.single("file"),
+  uploadAdminHomepageImage
+);
+
 /* MENUS */
 
 router.get(
@@ -1074,6 +1105,11 @@ router.put(
 router.post(
   "/menus/:id/duplicate",
   duplicateAdminMenu
+);
+
+router.post(
+  "/menus/:id/restore",
+  restoreAdminMenu
 );
 
 router.delete(
@@ -1205,6 +1241,11 @@ import {
   previewDelhiveryLabels,
   previewDelhiveryManifest,
   previewDelhiveryPickup,
+  postPickupRequest,
+  getDelhiveryPickupRequests,
+  previewDelhiveryPickupReconciliation,
+  postDelhiveryPickupReconciliation,
+  previewDelhiveryDispatchPrep,
   previewDelhiveryTracking,
   previewDelhiveryReturns,
   previewDelhiveryAccounts,
@@ -1214,12 +1255,25 @@ import {
   getOrderPacking,
   putOrderPacking,
   previewDelhiveryLifecycle,
+  listDelhiveryNotifications,
+  postRetryDelhiveryNotification,
   previewDelhiveryPolicy,
   reportDelhiveryExpenses,
   getCourierExpenses,
   postCourierExpense,
   putCourierExpense,
   exportCourierExpenses,
+  previewDelhiveryWalletImport,
+  postDelhiveryWalletImport,
+  getDelhiveryWalletTransactions,
+  exportDelhiveryWalletTransactions,
+  previewDelhiverySettlementImport,
+  postDelhiverySettlementImport,
+  getDelhiveryCodReceivables,
+  exportDelhiveryCodReceivables,
+  getDelhiverySettlementDiscrepancies,
+  previewDelhiveryInvoiceImport,
+  postDelhiveryInvoiceImport,
   postInternalManifest,
   postBookShipment,
   postCancelShipment,
@@ -1234,6 +1288,46 @@ import {
   requireShippingAccess,
 } from "../controllers/delhivery-admin.controller.js";
 
+import {
+  bulkAssignPackagingEligibility,
+  deactivatePackagingEligibility,
+  deactivatePackagingMaster,
+  getPackagingMaster,
+  getPackagingReadinessReport,
+  listPackagingAuditLog,
+  listPackagingEligibility,
+  listPackagingMaster,
+  listPackagingMeasurementHistory,
+  removePackagingMaster,
+  requirePackagingManageAccess,
+  requirePackagingReadAccess,
+  requirePackagingVerifyAccess,
+  revokePackagingVerification,
+  savePackagingMaster,
+  submitPackagingMeasurements,
+  upsertPackagingEligibility,
+  verifyPackagingMeasurements,
+  activatePackagingMaster,
+} from "../controllers/packaging-master.controller.js";
+
+router.get("/packaging/reports/readiness", requirePackagingReadAccess, getPackagingReadinessReport);
+router.post("/packaging/eligibility/bulk", requirePackagingManageAccess, bulkAssignPackagingEligibility);
+router.get("/packaging", requirePackagingReadAccess, listPackagingMaster);
+router.get("/packaging/:id", requirePackagingReadAccess, getPackagingMaster);
+router.post("/packaging", requirePackagingManageAccess, savePackagingMaster);
+router.put("/packaging/:id", requirePackagingManageAccess, savePackagingMaster);
+router.delete("/packaging/:id", requirePackagingManageAccess, removePackagingMaster);
+router.post("/packaging/:id/measurements", requirePackagingManageAccess, submitPackagingMeasurements);
+router.post("/packaging/:id/verify", requirePackagingVerifyAccess, verifyPackagingMeasurements);
+router.post("/packaging/:id/unverify", requirePackagingVerifyAccess, revokePackagingVerification);
+router.post("/packaging/:id/activate", requirePackagingManageAccess, activatePackagingMaster);
+router.post("/packaging/:id/deactivate", requirePackagingManageAccess, deactivatePackagingMaster);
+router.get("/packaging/:id/eligibility", requirePackagingManageAccess, listPackagingEligibility);
+router.put("/packaging/:id/eligibility", requirePackagingManageAccess, upsertPackagingEligibility);
+router.delete("/packaging/eligibility/:eligibilityId", requirePackagingManageAccess, deactivatePackagingEligibility);
+router.get("/packaging/:id/history", requirePackagingReadAccess, listPackagingMeasurementHistory);
+router.get("/packaging/:id/audit", requirePackagingReadAccess, listPackagingAuditLog);
+
 router.get("/delhivery/status", requireShippingAccess, getDelhiveryStatus);
 router.post("/delhivery/serviceability", requireShippingAccess, checkAdminServiceability);
 router.post("/delhivery/weight", requireShippingAccess, calculateAdminWeight);
@@ -1244,17 +1338,35 @@ router.get("/delhivery/shipments", requireShippingAccess, listDelhiveryShipments
 router.post("/delhivery/labels/preview", requireShippingAccess, previewDelhiveryLabels);
 router.post("/delhivery/manifests/preview", requireShippingAccess, previewDelhiveryManifest);
 router.post("/delhivery/pickups/preview", requireShippingAccess, previewDelhiveryPickup);
+router.post("/delhivery/pickups", requireShippingAccess, postPickupRequest);
+router.get("/delhivery/pickups", requireShippingAccess, getDelhiveryPickupRequests);
+router.post("/delhivery/pickups/reconciliation/preview", requireShippingAccess, previewDelhiveryPickupReconciliation);
+router.post("/delhivery/pickups/:id/reconcile", requireShippingAccess, postDelhiveryPickupReconciliation);
+router.post("/delhivery/dispatch-prep/preview", requireShippingAccess, previewDelhiveryDispatchPrep);
 router.post("/delhivery/tracking/preview", requireShippingAccess, previewDelhiveryTracking);
 router.post("/delhivery/returns/preview", requireShippingAccess, previewDelhiveryReturns);
 router.post("/delhivery/accounts/preview", requireFinanceAccess, previewDelhiveryAccounts);
 router.post("/delhivery/accounts/export", requireFinanceAccess, exportDelhiveryAccounts);
 router.post("/delhivery/lifecycle/preview", requireShippingAccess, previewDelhiveryLifecycle);
+router.get("/delhivery/notifications", requireShippingAccess, listDelhiveryNotifications);
+router.post("/delhivery/notifications/:id/retry", requireShippingAccess, postRetryDelhiveryNotification);
 router.post("/delhivery/policy/preview", requireShippingAccess, previewDelhiveryPolicy);
 router.post("/delhivery/policy/expenses", requireFinanceAccess, reportDelhiveryExpenses);
 router.get("/delhivery/expenses", requireFinanceAccess, getCourierExpenses);
 router.post("/delhivery/expenses", requireFinanceAccess, postCourierExpense);
 router.put("/delhivery/expenses/:id", requireFinanceAccess, putCourierExpense);
 router.get("/delhivery/expenses/export", requireFinanceAccess, exportCourierExpenses);
+router.post("/delhivery/finance/wallet/preview", requireFinanceAccess, previewDelhiveryWalletImport);
+router.post("/delhivery/finance/wallet/import", requireFinanceAccess, postDelhiveryWalletImport);
+router.get("/delhivery/finance/wallet", requireFinanceAccess, getDelhiveryWalletTransactions);
+router.get("/delhivery/finance/wallet/export", requireFinanceAccess, exportDelhiveryWalletTransactions);
+router.post("/delhivery/finance/settlements/preview", requireFinanceAccess, previewDelhiverySettlementImport);
+router.post("/delhivery/finance/settlements/import", requireFinanceAccess, postDelhiverySettlementImport);
+router.get("/delhivery/finance/cod-receivables", requireFinanceAccess, getDelhiveryCodReceivables);
+router.get("/delhivery/finance/cod-receivables/export", requireFinanceAccess, exportDelhiveryCodReceivables);
+router.get("/delhivery/finance/discrepancies", requireFinanceAccess, getDelhiverySettlementDiscrepancies);
+router.post("/delhivery/finance/invoices/preview", requireFinanceAccess, previewDelhiveryInvoiceImport);
+router.post("/delhivery/finance/invoices/import", requireFinanceAccess, postDelhiveryInvoiceImport);
 router.post("/delhivery/bookings", requireShippingAccess, postBookShipment);
 router.post("/delhivery/shipments/:id/cancel", requireShippingAccess, postCancelShipment);
 router.post("/delhivery/shipments/:id/tracking", requireShippingAccess, postMockTracking);
@@ -1295,6 +1407,16 @@ router.post(
 router.post(
   "/payments/reconcile-captured",
   reconcileAdminCapturedPayments
+);
+
+router.get(
+  "/payments/uncertain-holds",
+  listUncertainPaymentHolds
+);
+
+router.post(
+  "/payments/uncertain-holds/:orderNumber/recheck",
+  recheckUncertainPaymentHold
 );
 
 router.get(

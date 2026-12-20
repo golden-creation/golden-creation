@@ -7,6 +7,7 @@ import {
   getAdminMenuReferences,
   getAdminMenus,
   reorderAdminMenus,
+  restoreAdminMenu,
   updateAdminMenu,
   uploadAdminMedia,
 } from "../lib/adminApi";
@@ -41,9 +42,16 @@ function descendantMenuIds(menus, id) {
   return blocked;
 }
 
+function isBrandDropdownPreview(item) {
+  if (!item?.mega_menu) return false;
+  const url = String(item.url || "").replace(/\/+$/, "").toLowerCase();
+  return url === "/brands";
+}
+
 function MenuManagement() {
   const [menus, setMenus] = useState([]);
   const [tree, setTree] = useState([]);
+  const [deletedMenus, setDeletedMenus] = useState([]);
   const [references, setReferences] = useState({ categories: [], collections: [], brands: [], pages: [] });
   const [form, setForm] = useState(emptyForm);
   const [linkedItem, setLinkedItem] = useState(null);
@@ -60,9 +68,13 @@ function MenuManagement() {
   const loadMenus = async () => {
     setLoading(true);
     try {
-      const [menuData, referenceData] = await Promise.all([getAdminMenus(), getAdminMenuReferences()]);
+      const [menuData, referenceData] = await Promise.all([
+        getAdminMenus({ includeDeleted: true }),
+        getAdminMenuReferences(),
+      ]);
       setMenus(menuData.menus || []);
       setTree(menuData.tree || []);
+      setDeletedMenus(menuData.deleted || []);
       setReferences(referenceData || references);
     } catch (error) {
       showToast(error.message || "Unable to load menus");
@@ -76,6 +88,10 @@ function MenuManagement() {
   }, []);
 
   const flatMenus = useMemo(() => flattenTree(tree), [tree]);
+  const previewMenus = useMemo(
+    () => (tree || []).filter((item) => String(item.visibility || "Visible") === "Visible"),
+    [tree]
+  );
   const blockedParents = new Set(descendantMenuIds(menus, form.id));
   const parentOptions = menus.filter((menu) => !blockedParents.has(Number(menu.id)));
   const referenceKey = form.type === "category" ? "categories" : `${form.type}s`;
@@ -195,15 +211,36 @@ function MenuManagement() {
   };
 
   const removeMenu = async (menu) => {
-    if (!window.confirm(`Delete ${menu.title}? Child menu items will also be hidden.`)) return;
+    if (!window.confirm(`Delete ${menu.title}? Child menu items will also be soft-deleted.`)) return;
     await deleteAdminMenu(menu.id);
     showToast("Menu item deleted");
     await loadMenus();
   };
 
+  const restoreMenu = async (menu) => {
+    try {
+      await restoreAdminMenu(menu.id);
+      showToast("Menu item restored");
+      await loadMenus();
+    } catch (error) {
+      showToast(error.message || "Unable to restore menu");
+    }
+  };
+
   const cloneMenu = async (menu) => {
     await duplicateAdminMenu(menu.id);
     showToast("Menu item duplicated");
+    await loadMenus();
+  };
+
+  const persistSiblingOrder = async (siblings) => {
+    await reorderAdminMenus(
+      siblings.map((item, index) => ({
+        id: item.id,
+        parentId: item.parent_id || null,
+        sortOrder: (index + 1) * 10,
+      }))
+    );
     await loadMenus();
   };
 
@@ -219,15 +256,33 @@ function MenuManagement() {
     const targetIndex = withoutDragged.findIndex((item) => Number(item.id) === Number(target.id));
     withoutDragged.splice(Math.max(0, targetIndex), 0, dragged);
 
-    await reorderAdminMenus(
-      withoutDragged.map((item, index) => ({
-        id: item.id,
-        parentId: item.parent_id || null,
-        sortOrder: (index + 1) * 10,
-      }))
-    );
-    setDragId(null);
-    await loadMenus();
+    try {
+      await persistSiblingOrder(withoutDragged);
+      showToast("Menu order saved");
+    } catch (error) {
+      showToast(error.message || "Unable to reorder menus");
+    } finally {
+      setDragId(null);
+    }
+  };
+
+  const moveMenu = async (menu, direction) => {
+    const siblings = menus
+      .filter((item) => Number(item.parent_id || 0) === Number(menu.parent_id || 0))
+      .sort((left, right) => Number(left.sort_order || 0) - Number(right.sort_order || 0) || Number(left.id) - Number(right.id));
+    const index = siblings.findIndex((item) => Number(item.id) === Number(menu.id));
+    if (index < 0) return;
+    const swapIndex = direction === "up" ? index - 1 : index + 1;
+    if (swapIndex < 0 || swapIndex >= siblings.length) return;
+    const next = [...siblings];
+    const [current] = next.splice(index, 1);
+    next.splice(swapIndex, 0, current);
+    try {
+      await persistSiblingOrder(next);
+      showToast(direction === "up" ? "Moved up" : "Moved down");
+    } catch (error) {
+      showToast(error.message || "Unable to move menu");
+    }
   };
 
   return (
@@ -236,7 +291,9 @@ function MenuManagement() {
       <div className="mb-5 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
         <div>
           <h1 className="text-2xl font-semibold">Menu Management</h1>
-          <p className="text-sm text-gray-500">Build navbar links, nested dropdowns, and mega menus without hardcoding categories.</p>
+          <p className="text-sm text-gray-500">
+            The storefront navbar reads this list by database sort order. Drag or use move controls — no code deploy needed.
+          </p>
         </div>
         <button onClick={() => setForm(emptyForm)} className="rounded-lg bg-[#A68B5B] px-4 py-2 text-sm text-white">Add Menu Item</button>
       </div>
@@ -281,7 +338,7 @@ function MenuManagement() {
             </div>
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" checked={form.megaMenu} onChange={(event) => updateField("megaMenu", event.target.checked)} />
-              Enable mega menu
+              Enable brand mega-menu (use with /brands destination for Shop By Brand dropdown)
             </label>
             <Upload label="Icon" value={form.icon} onDrop={(file) => readImage("icon", file)} onClear={() => updateField("icon", "")} />
             <Upload label="Image" value={form.image} onDrop={(file) => readImage("image", file)} onClear={() => updateField("image", "")} />
@@ -295,7 +352,7 @@ function MenuManagement() {
         <section className="rounded-xl border bg-white p-4 shadow-sm">
           <div className="mb-4 flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
             <h2 className="font-semibold">Navbar Menu Tree</h2>
-            <p className="text-xs text-gray-500">Drag items within the same level to reorder.</p>
+            <p className="text-xs text-gray-500">Drag within the same level, or use Move up / Move down. Order is saved to the database immediately.</p>
           </div>
           {loading ? (
             <div className="p-8 text-center text-sm text-gray-500">Loading menus...</div>
@@ -316,13 +373,18 @@ function MenuManagement() {
                     {item.icon && <img src={item.icon} alt="" className="h-8 w-8 rounded object-contain" />}
                     <div className="min-w-0">
                       <p className="truncate font-semibold">{item.title}</p>
-                      <p className="truncate text-xs text-gray-500">{item.type} - {item.url || "No URL"}</p>
+                      <p className="truncate text-xs text-gray-500">
+                        #{item.id} · sort {item.sort_order} · {item.type} · {item.url || "No URL"}
+                      </p>
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
-                    {item.mega_menu && <span className="rounded-full bg-[#FFF4DC] px-2 py-1 text-xs text-[#7A4D18]">Mega</span>}
+                    {isBrandDropdownPreview(item) && <span className="rounded-full bg-[#FFF4DC] px-2 py-1 text-xs text-[#7A4D18]">Brand dropdown</span>}
+                    {item.mega_menu && !isBrandDropdownPreview(item) && <span className="rounded-full bg-gray-100 px-2 py-1 text-xs text-gray-600">Mega</span>}
                     <span className={`rounded-full px-2 py-1 text-xs ${item.visibility === "Visible" ? "bg-green-100 text-green-700" : "bg-gray-100 text-gray-500"}`}>{item.visibility}</span>
-                    <button onClick={() => toggleVisibility(item)} className="rounded border px-3 py-1 text-xs">{item.visibility === "Visible" ? "Disable" : "Enable"}</button>
+                    <button onClick={() => moveMenu(item, "up")} className="rounded border px-3 py-1 text-xs">Move up</button>
+                    <button onClick={() => moveMenu(item, "down")} className="rounded border px-3 py-1 text-xs">Move down</button>
+                    <button onClick={() => toggleVisibility(item)} className="rounded border px-3 py-1 text-xs">{item.visibility === "Visible" ? "Hide" : "Show"}</button>
                     <button onClick={() => editMenu(item)} className="rounded border px-3 py-1 text-xs">Edit</button>
                     <button onClick={() => cloneMenu(item)} className="rounded border px-3 py-1 text-xs">Duplicate</button>
                     <button onClick={() => removeMenu(item)} className="rounded border border-red-200 px-3 py-1 text-xs text-red-600">Delete</button>
@@ -335,21 +397,43 @@ function MenuManagement() {
           )}
 
           <div className="mt-6 rounded-xl border bg-[#93c57287] p-4">
-            <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Desktop Preview</p>
+            <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Desktop Preview (Visible items only)</p>
             <div className="flex flex-wrap gap-2 rounded-lg bg-[#bf7b28] p-3">
-              {tree.map((item) => (
+              {previewMenus.map((item) => (
                 <div key={item.id} className="group relative">
-                  <span className="inline-flex rounded-full px-4 py-2 text-sm font-semibold text-white">{item.title}{item.children?.length ? " ▾" : ""}</span>
-                  {!!item.children?.length && (
+                  <span className="inline-flex rounded-full px-4 py-2 text-sm font-semibold text-white">
+                    {item.title}
+                    {isBrandDropdownPreview(item) ? " ▾" : ""}
+                  </span>
+                  {isBrandDropdownPreview(item) && (
                     <div className="mt-2 hidden min-w-44 rounded-lg bg-white p-3 text-sm shadow group-hover:block">
-                      {item.children.map((child) => <p key={child.id} className="py-1 text-gray-700">{child.title}</p>)}
+                      <p className="text-xs text-gray-500">Brands load dynamically A–Z on the website.</p>
                     </div>
                   )}
                 </div>
               ))}
+              {!previewMenus.length && <span className="text-sm text-white/90">No visible menus</span>}
             </div>
           </div>
         </section>
+
+        {!!deletedMenus.length && (
+          <section className="rounded-xl border bg-white p-4 shadow-sm">
+            <h2 className="font-semibold">Soft-deleted menus</h2>
+            <p className="mt-1 text-xs text-gray-500">Restore returns the item to Visible. Restore parents before children.</p>
+            <div className="mt-3 space-y-2">
+              {deletedMenus.map((item) => (
+                <div key={item.id} className="flex flex-col gap-2 rounded-lg border border-dashed p-3 text-sm md:flex-row md:items-center md:justify-between">
+                  <div>
+                    <p className="font-semibold">{item.title}</p>
+                    <p className="text-xs text-gray-500">#{item.id} · {item.type} · {item.url || "No URL"}</p>
+                  </div>
+                  <button onClick={() => restoreMenu(item)} className="rounded border border-green-200 px-3 py-1 text-xs text-green-700">Restore</button>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
       </div>
     </div>
   );

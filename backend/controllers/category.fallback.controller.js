@@ -1,5 +1,6 @@
 import db from "../config/db.js";
 import { mockCategories } from "../config/mock-store.js";
+import { stripConfidentialCostFields } from "../services/variant.service.js";
 
 function normaliseCategory(category) {
   return {
@@ -43,16 +44,16 @@ export const getCategories = (_req, res) => {
     if (err) {
       db.query("SELECT * FROM categories ORDER BY name", (fallbackError, fallbackResult) => {
         if (fallbackError) {
-          res.json(attachCategoryPaths(mockCategories));
+          res.json(stripConfidentialCostFields(attachCategoryPaths(mockCategories)));
           return;
         }
 
-        res.json(attachCategoryPaths(fallbackResult));
+        res.json(stripConfidentialCostFields(attachCategoryPaths(fallbackResult)));
       });
       return;
     }
 
-    res.json(attachCategoryPaths(result));
+    res.json(stripConfidentialCostFields(attachCategoryPaths(result)));
   });
 };
 

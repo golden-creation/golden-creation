@@ -43,7 +43,7 @@ const Cart = () => {
             <p className="text-sm text-gray-500 mb-5">
               You have 3 items in your cart
             </p>
-            <div className="bg-[#FFF4CC] p-4 rounded-lg mb-6">
+            <div className="bg-[#93C57287] p-4 rounded-lg mb-6">
               <div className="flex items-center justify-between text-sm font-medium">
                 <div className="flex items-center gap-2">
                   <img src={carIcon} className="w-4" />
@@ -52,7 +52,7 @@ const Cart = () => {
                 <span>73%</span>
               </div>
               <div className="w-full bg-[#F5E6A6] h-2 mt-2 rounded-full">
-                <div className="bg-[#C2863F] h-2 w-[73%] rounded-full"></div>
+                <div className="bg-[#1B332F] h-2 w-[73%] rounded-full"></div>
               </div>
             </div>
             <div className="flex justify-between text-xs text-gray-400 mb-2">
@@ -99,7 +99,7 @@ const Cart = () => {
                             <img src={addIcon} className="w-3" />
                           </button>
                         </div>
-                        <div className="flex items-center gap-1 text-gray-500 text-sm cursor-pointer hover:text-[#C2863F] transition duration-200">
+                        <div className="flex items-center gap-1 text-gray-500 text-sm cursor-pointer hover:text-[#1B332F] transition duration-200">
                           <img src={deleteIcon} className="w-4" />
                           Remove
                         </div>
@@ -121,7 +121,7 @@ const Cart = () => {
                   Frequently Bought Together
                 </h3>
                 <button onClick={handleViewAll}
-                  className="flex items-center gap-1 text-sm text-[#C2863FFF]"  >
+                  className="flex items-center gap-1 text-sm text-[#1B332F]"  >
                   View All <img src={arrow} className="w-4" />
                 </button>
               </div>
@@ -135,7 +135,7 @@ const Cart = () => {
                       <span className="text-xs">4.7</span>
                     </div>
                     <p className="text-xs text-gray-400">Premium Quality Item</p>
-                    <p className="text-sm font-semibold text-[#C2863F] mt-1">
+                    <p className="text-sm font-semibold text-[#1B332F] mt-1">
                       ₹12,499
                     </p> </div>
                 ))}
@@ -154,30 +154,30 @@ const Cart = () => {
               <input placeholder="Enter code"
                 className="flex-1 outline-none text-sm px-2 py-2"  />
               <button onClick={handleApply}
-                className="bg-[#C2863F] text-white px-4 py-2 text-sm" >
+                className="bg-[#1B332F] text-white px-4 py-2 text-sm" >
                 Apply
               </button>
             </div>
             <div className="text-sm space-y-3 mb-4">
               <div className="flex justify-between">
                 <span className="text-black">Subtotal</span>
-                <span className="text-[#C2863FFF]">₹12,499,oo</span>
+                <span className="text-[#1B332F]">₹12,499,oo</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-black">Estimated Tax(8%)</span>
-                <span className="text-[#C2863FFF]">₹199.00</span>
+                <span className="text-[#1B332F]">₹199.00</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-black"> Estimated Shipping</span>
-                <span className="text-[#C2863FFF]">₹499.00</span>
+                <span className="text-[#1B332F]">₹499.00</span>
               </div>
               <div className="flex justify-between font-semibold border-t pt-3 text-base">
                 <span>Total</span>
-                <span className="text-[#C2863FFF]">₹12,599.00</span>
+                <span className="text-[#1B332F]">₹12,599.00</span>
               </div>
             </div>
             <button onClick={handleCheckout}
-              className="w-full bg-[#C2863FFF] hover:bg-[#a96d2f] text-white py-3 rounded-lg flex justify-center items-center gap-2 text-sm font-medium" >
+              className="w-full bg-[#1B332F] hover:bg-[#142621] text-white py-3 rounded-lg flex justify-center items-center gap-2 text-sm font-medium" >
               Proceed to Checkout
               <img src={arrow} className="w-4" />
             </button>
@@ -197,7 +197,7 @@ const Cart = () => {
     <span className="font-medium">Need help with your order?</span>
   </div>
   <p onClick={() => alert("Connecting to Support...")}
-    className="text-[#C2863F] text-sm mt-1 cursor-pointer hover:underline" >
+    className="text-[#1B332F] text-sm mt-1 cursor-pointer hover:underline" >
     Connect Support
    </p>
       </div>

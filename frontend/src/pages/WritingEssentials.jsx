@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Footer from "../components/Footer";
 import Navbar from "../components/Navbar";
 import dashboard from "../assets/dashboard.png";
@@ -16,9 +16,10 @@ import r6 from "../assets/r6.jpeg";
 import r7 from "../assets/r7.jpeg";
 import r8 from "../assets/r8.jpeg";
 import r9 from "../assets/r9.jpeg";
-import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import PriceOffer from "../components/PriceOffer";
 import { getBrands, getCategories, getProducts, getVariantFilters, productPath } from "../lib/api";
+import { resolveBrandedPenCategoryMap } from "../lib/brandedPens";
 import ProductRating from "../components/ProductRating";
 import { ProductGridSkeleton } from "../components/Skeleton";
 
@@ -30,23 +31,6 @@ const priceRanges = [
   { label: "₹1,500 - ₹3,000", min: 1500, max: 3000 },
   { label: "Above ₹3,000", min: 3000, max: Infinity },
 ];
-
-function descendantCategoryIds(categories, rootId) {
-  const ids = new Set([Number(rootId)]);
-  let grew = true;
-  while (grew) {
-    grew = false;
-    categories.forEach((category) => {
-      const id = Number(category.id);
-      const parentId = Number(category.parent_id);
-      if (ids.has(parentId) && !ids.has(id)) {
-        ids.add(id);
-        grew = true;
-      }
-    });
-  }
-  return ids;
-}
 
 function WritingEssentials() {
   const [products, setProducts] = useState([]);
@@ -65,26 +49,25 @@ function WritingEssentials() {
   const [selectedVariantFilters, setSelectedVariantFilters] = useState({});
   const [selectedRatings, setSelectedRatings] = useState([]);
   const [selectedPriceRange, setSelectedPriceRange] = useState("");
+  const [selectedAvailability, setSelectedAvailability] = useState("");
   const [error, setError] = useState("");
+  const [listMeta, setListMeta] = useState({ total: 0, page: 1, limit: 9, totalPages: 1 });
   const [searchParams] = useSearchParams();
   const { slug: categorySlug } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
+  const productRequestSeq = useRef(0);
+  const itemsPerPage = 9;
 
   const searchTerm = (searchParams.get("q") || "").trim().toLowerCase();
+  const brandedPensMode =
+    searchParams.get("view") === "branded-pens" ||
+    categorySlug === "branded-pens" ||
+    String(location.pathname || "").replace(/\/$/, "").endsWith("/branded-pens");
   const getProductBrand = useCallback(
     (product) => product.brandName || product.brand || "Golden Creation",
     []
   );
-  const getProductBrandSlug = useCallback(
-    (product) =>
-      product.brandSlug ||
-      String(getProductBrand(product))
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/^-+|-+$/g, ""),
-    [getProductBrand]
-  );
-
   useEffect(() => {
     const categoryParam = searchParams.get("category");
     const categoryFromQuery = Number(categoryParam);
@@ -113,53 +96,111 @@ function WritingEssentials() {
       Size: (searchParams.get("size") || "").split(",").map((item) => item.trim()).filter(Boolean),
       Material: (searchParams.get("material") || "").split(",").map((item) => item.trim()).filter(Boolean),
     });
+    setSelectedAvailability(String(searchParams.get("availability") || "").trim());
     setPage(1);
   }, [searchParams, categorySlug, categories]);
 
   useEffect(() => {
     let isMounted = true;
 
-    async function loadCatalog() {
+    async function loadShell() {
       try {
-        setLoading(true);
-        const [apiProducts, apiCategories, apiBrands, apiVariantFilters] = await Promise.all([
-          getProducts(),
+        const [apiCategories, apiBrands, apiVariantFilters] = await Promise.all([
           getCategories(),
           getBrands({ sort: "name" }),
           getVariantFilters(),
         ]);
+        if (!isMounted) return;
+        setCategories(apiCategories);
+        setBrands(apiBrands);
+        setVariantFilters(apiVariantFilters);
+      } catch (loadError) {
+        if (isMounted) setError(loadError.message || "Unable to load catalog filters.");
+      }
+    }
 
-        if (!isMounted) {
-          return;
-        }
+    loadShell();
+    return () => {
+      isMounted = false;
+    };
+  }, []);
 
+  const selectedPrice = priceRanges.find((range) => range.label === selectedPriceRange);
+
+  useEffect(() => {
+    let isMounted = true;
+    const seq = ++productRequestSeq.current;
+
+    async function loadProducts() {
+      try {
+        setLoading(true);
+        const priceMax =
+          selectedPrice && Number.isFinite(selectedPrice.max) ? selectedPrice.max : undefined;
+        const response = await getProducts({
+          ...(brandedPensMode ? { view: "branded-pens" } : { paginate: true }),
+          withMeta: true,
+          page,
+          limit: itemsPerPage,
+          brands: selectedBrands,
+          category: selectedCategory || undefined,
+          q: searchTerm || undefined,
+          sort: sortBy === "featured" ? "featured" : sortBy,
+          price_min: selectedPrice ? selectedPrice.min : undefined,
+          price_max: priceMax,
+          availability: selectedAvailability || undefined,
+          tags: selectedTags,
+        });
+        if (!isMounted || seq !== productRequestSeq.current) return;
+        const apiProducts = Array.isArray(response) ? response : response.products || [];
         setProducts(
           apiProducts.map((product, index) => ({
             ...product,
             img: product.imageUrl || fallbackImages[index % fallbackImages.length],
           }))
         );
-        setCategories(apiCategories);
-        setBrands(apiBrands);
-        setVariantFilters(apiVariantFilters);
+        setListMeta(
+          response?.pagination || {
+            total: apiProducts.length,
+            page,
+            limit: itemsPerPage,
+            totalPages: Math.max(1, Math.ceil(apiProducts.length / itemsPerPage) || 1),
+          }
+        );
         setError("");
       } catch (loadError) {
-        if (isMounted) {
+        if (isMounted && seq === productRequestSeq.current) {
           setError(loadError.message || "Unable to load products.");
         }
       } finally {
-        if (isMounted) {
+        if (isMounted && seq === productRequestSeq.current) {
           setLoading(false);
         }
       }
     }
 
-    loadCatalog();
-
+    loadProducts();
     return () => {
       isMounted = false;
     };
-  }, []);
+  }, [
+    brandedPensMode,
+    page,
+    selectedBrands,
+    selectedCategory,
+    selectedTags,
+    searchTerm,
+    sortBy,
+    selectedPriceRange,
+    selectedAvailability,
+    selectedPrice,
+  ]);
+
+  const brandedPenCategoryMap = useMemo(
+    () => resolveBrandedPenCategoryMap(categories),
+    [categories]
+  );
+
+  const catalogProducts = products;
 
   const iconStyle = (name) =>
     `w-4 cursor-pointer transition transform ${
@@ -167,124 +208,47 @@ function WritingEssentials() {
     }`;
 
   const availableBrands = useMemo(() => {
-    const brandCounts = products.reduce((counts, product) => {
-      const key = getProductBrandSlug(product);
-
-      counts.set(key, (counts.get(key) || 0) + 1);
-      return counts;
-    }, new Map());
-
-    const apiBrands = brands.map((brand) => ({
-      name: brand.name,
-      slug: brand.slug,
-      count: brandCounts.get(brand.slug) || brand.product_count || 0,
-      logo: brand.logo,
-    }));
-    const productOnlyBrands = [...brandCounts.entries()]
-      .filter(([slug]) => !apiBrands.some((brand) => brand.slug === slug))
-      .map(([slug, count]) => ({ slug, name: slug.replace(/-/g, " "), count }));
-
-    return [...apiBrands, ...productOnlyBrands]
-      .filter((brand) => brand.count > 0)
-      .sort((left, right) => left.name.localeCompare(right.name));
-  }, [brands, products, getProductBrandSlug]);
-
-  useEffect(() => {
-    setSelectedBrands((currentBrands) =>
-      currentBrands.filter((brand) =>
-        availableBrands.some((item) => item.slug === brand)
-      )
-    );
-  }, [availableBrands]);
-
-  const selectedPrice = priceRanges.find((range) => range.label === selectedPriceRange);
+    return brands
+      .map((brand) => ({
+        name: brand.name,
+        slug: brand.slug,
+        count: Number(brand.product_count || brand.productCount || 0) || 0,
+        logo: brand.logo,
+      }))
+      .filter((brand) => brand.slug && (brandedPensMode || brand.count > 0))
+      .sort((left, right) => left.name.localeCompare(right.name, "en", { sensitivity: "base" }));
+  }, [brandedPensMode, brands]);
 
   const filteredProducts = useMemo(() => {
-    const filtered = products.filter((product) => {
-    const categoryIds = selectedCategory == null ? null : descendantCategoryIds(categories, selectedCategory);
-    const matchesCategory =
-      categoryIds == null || categoryIds.has(Number(product.categoryId));
-    const matchesSearch =
-      !searchTerm ||
-      product.name.toLowerCase().includes(searchTerm) ||
-      product.categoryName.toLowerCase().includes(searchTerm) ||
-      getProductBrand(product).toLowerCase().includes(searchTerm) ||
-      (product.tags || []).join(" ").toLowerCase().includes(searchTerm) ||
-      (product.variants || [])
-        .some((variant) =>
-          `${variant.sku} ${variant.optionSummary} ${(variant.options || []).map((option) => option.value).join(" ")}`
-            .toLowerCase()
-            .includes(searchTerm)
-        );
-    const matchesBrand =
-      selectedBrands.length === 0 || selectedBrands.includes(getProductBrandSlug(product));
-    const matchesTags =
-      selectedTags.length === 0 ||
-      selectedTags.some((tag) => (product.tagSlugs || []).includes(tag));
-    const matchesRating =
-      selectedRatings.length === 0 ||
-      Number(product.rating || 0) >= Math.max(...selectedRatings);
-    const productPrice = Number(product.price) || 0;
-    const matchesPrice =
-      !selectedPrice ||
-      (productPrice >= selectedPrice.min && productPrice <= selectedPrice.max);
-    const activeVariantFilters = Object.entries(selectedVariantFilters).filter(([, values]) => values?.length);
-    const matchesVariantFilters =
-      activeVariantFilters.length === 0 ||
-      activeVariantFilters.every(([optionName, values]) =>
-        (product.variants || []).some((variant) =>
-          (variant.options || []).some(
-            (option) =>
-              String(option.optionName || option.name).toLowerCase() === optionName.toLowerCase() &&
-              values.includes(String(option.value).toLowerCase())
+    // Server already applied brand/category/price/availability/search/sort/tags pagination.
+    // Keep only lightweight client-side extras that are not sent to the API yet.
+    return catalogProducts.filter((product) => {
+      const matchesRating =
+        selectedRatings.length === 0 ||
+        Number(product.rating || 0) >= Math.max(...selectedRatings);
+      const activeVariantFilters = Object.entries(selectedVariantFilters).filter(([, values]) => values?.length);
+      const matchesVariantFilters =
+        activeVariantFilters.length === 0 ||
+        activeVariantFilters.every(([optionName, values]) =>
+          (product.variants || []).some((variant) =>
+            (variant.options || []).some(
+              (option) =>
+                String(option.optionName || option.name).toLowerCase() === optionName.toLowerCase() &&
+                values.includes(String(option.value).toLowerCase())
+            )
           )
-        )
-      );
-
-    return matchesCategory && matchesSearch && matchesBrand && matchesTags && matchesRating && matchesPrice && matchesVariantFilters;
+        );
+      return matchesRating && matchesVariantFilters;
     });
+  }, [catalogProducts, selectedRatings, selectedVariantFilters]);
 
-    if (sortBy === "price-low") {
-      return [...filtered].sort((left, right) => left.price - right.price);
-    }
-
-    if (sortBy === "price-high") {
-      return [...filtered].sort((left, right) => right.price - left.price);
-    }
-
-    if (sortBy === "name") {
-      return [...filtered].sort((left, right) =>
-        left.name.localeCompare(right.name)
-      );
-    }
-
-    return filtered;
-  }, [
-    products,
-    searchTerm,
-    selectedCategory,
-    categories,
-    selectedBrands,
-    selectedTags,
-    selectedVariantFilters,
-    selectedRatings,
-    selectedPrice,
-    getProductBrand,
-    getProductBrandSlug,
-    sortBy,
-  ]);
-
-  const itemsPerPage = 9;
-  const totalPages = Math.max(1, Math.ceil(filteredProducts.length / itemsPerPage));
-  const currentPage = Math.min(page, totalPages);
-  const pagedProducts = useMemo(
-    () =>
-      filteredProducts.slice(
-        (currentPage - 1) * itemsPerPage,
-        currentPage * itemsPerPage
-      ),
-    [currentPage, filteredProducts]
+  const totalMatching = Number(listMeta.total) || filteredProducts.length;
+  const totalPages = Math.max(
+    1,
+    Number(listMeta.totalPages) || Math.ceil(totalMatching / itemsPerPage) || 1
   );
+  const currentPage = Math.min(page, totalPages);
+  const pagedProducts = filteredProducts;
 
   const handleClear = () => {
     setSelectedCategory(null);
@@ -293,30 +257,41 @@ function WritingEssentials() {
     setSelectedVariantFilters({});
     setSelectedRatings([]);
     setSelectedPriceRange("");
+    setSelectedAvailability("");
     setSortBy("featured");
     setPage(1);
     setActiveIcon("clear");
     setTimeout(() => setActiveIcon(""), 200);
-    navigate("/writing-essentials");
+    navigate(brandedPensMode ? "/branded-pens" : "/writing-essentials");
+  };
+
+  const listingBasePath = brandedPensMode ? "/branded-pens" : "/writing-essentials";
+  const updateListingParams = (mutator) => {
+    const nextParams = new URLSearchParams(searchParams);
+    if (brandedPensMode) nextParams.set("view", "branded-pens");
+    mutator(nextParams);
+    const query = nextParams.toString();
+    navigate(`${listingBasePath}${query ? `?${query}` : ""}`);
   };
 
   const toggleBrand = (brandName) => {
     const nextBrands = selectedBrands.includes(brandName)
       ? selectedBrands.filter((item) => item !== brandName)
       : [...selectedBrands, brandName];
-    const nextParams = new URLSearchParams(searchParams);
-    if (nextBrands.length) {
-      nextParams.set("brands", nextBrands.join(","));
-    } else {
-      nextParams.delete("brands");
-    }
-    navigate(`/writing-essentials${nextParams.toString() ? `?${nextParams.toString()}` : ""}`);
+    updateListingParams((nextParams) => {
+      if (nextBrands.length) nextParams.set("brands", nextBrands.join(","));
+      else nextParams.delete("brands");
+    });
     setSelectedBrands(nextBrands);
     setPage(1);
   };
 
-  const categoryHref = (category) =>
-    category?.slug ? `/category/${category.slug}` : `/writing-essentials?category=${category.id}`;
+  const categoryHref = (category) => {
+    if (brandedPensMode) {
+      return `/branded-pens?view=branded-pens&category=${category.id}`;
+    }
+    return category?.slug ? `/category/${category.slug}` : `/writing-essentials?category=${category.id}`;
+  };
 
   const toggleRating = (rating) => {
     setSelectedRatings((currentRatings) =>
@@ -357,6 +332,7 @@ function WritingEssentials() {
     Object.values(selectedVariantFilters).reduce((sum, values) => sum + (values?.length || 0), 0) +
     selectedRatings.length +
     (selectedPriceRange ? 1 : 0) +
+    (selectedAvailability ? 1 : 0) +
     (searchTerm ? 1 : 0);
   const selectedCategoryName =
     categories.find((category) => Number(category.id) === Number(selectedCategory))?.name || "";
@@ -371,6 +347,8 @@ function WritingEssentials() {
     ? selectedBrandNames.join(", ")
     : searchTerm
     ? `Search results for "${searchParams.get("q") || ""}"`
+    : brandedPensMode
+    ? "Branded Pens"
     : "All Products";
 
   return (
@@ -380,24 +358,25 @@ function WritingEssentials() {
         <div className="w-full border-b bg-white px-4 py-6 md:px-6 md:py-8">
           <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
             <div>
-              <p className="text-xs font-semibold uppercase tracking-wide text-[#C2863F]">
+              <p className="text-xs font-semibold uppercase tracking-wide text-[#1B332F]">
                 Shop the catalog
               </p>
               <h1 className="mt-1 text-xl font-semibold capitalize md:text-3xl">
                 {catalogTitle}
               </h1>
               <p className="mt-2 max-w-3xl text-xs text-gray-600 md:text-sm">
-                Explore pens, notebooks, office supplies, art materials, and
-                premium tools for every study, work, and creative routine.
+                {brandedPensMode
+                  ? "Active branded pens only — fountain, ballpoint, rollerball, gel and related pen categories, drawn from catalog brand and category relationships."
+                  : "Explore pens, notebooks, office supplies, art materials, and premium tools for every study, work, and creative routine."}
               </p>
             </div>
             <button
               onClick={() => setShowFilters(!showFilters)}
-              className="flex w-full items-center justify-center gap-2 rounded bg-[#C2863F] px-4 py-2 text-sm text-white md:hidden"
+              className="flex w-full items-center justify-center gap-2 rounded bg-[#1B332F] px-4 py-2 text-sm text-white md:hidden"
             >
               {showFilters ? "Hide Filters" : "Show Filters"}
               {activeFilterCount > 0 && (
-                <span className="rounded-full bg-white px-2 py-0.5 text-xs text-[#C2863F]">
+                <span className="rounded-full bg-white px-2 py-0.5 text-xs text-[#1B332F]">
                   {activeFilterCount}
                 </span>
               )}
@@ -406,7 +385,7 @@ function WritingEssentials() {
         </div>
 
         {error && (
-          <div className="mx-4 mt-4 rounded-lg border border-[#C2863F] bg-[#FFF4CC] px-4 py-3 text-sm text-[#7a4d18] md:mx-6">
+          <div className="mx-4 mt-4 rounded-lg border border-[#1B332F] bg-[#93C57287] px-4 py-3 text-sm text-[#1B332F] md:mx-6">
             {error}
           </div>
         )}
@@ -438,7 +417,7 @@ function WritingEssentials() {
                 onClick={handleClear}
                 disabled={activeFilterCount === 0 && sortBy === "featured"}
                 className={`text-xs disabled:text-gray-300 ${
-                  activeIcon === "clear" ? "text-gray-400" : "hover:text-[#C2863F]"
+                  activeIcon === "clear" ? "text-gray-400" : "hover:text-[#1B332F]"
                 }`}
               >
                 Clear All
@@ -447,25 +426,25 @@ function WritingEssentials() {
 
             <div className="mb-6 border-b pb-4">
               <div className="mb-3 flex items-center justify-between">
-                <h3 className="text-sm font-semibold">Categories</h3>
+                <h3 className="text-sm font-semibold">{brandedPensMode ? "Pen type" : "Categories"}</h3>
                 <img
                   src={down}
                   onClick={() => setActiveIcon("cat")}
                   className={iconStyle("cat")}
                 />
               </div>
-              {categories.map((category) => {
-                const count = products.filter(
-                  (product) => Number(product.categoryId) === Number(category.id)
-                ).length;
-
-                return (
+              {(brandedPensMode
+                ? categories.filter((category) =>
+                    brandedPenCategoryMap.eligibleCategoryIds.includes(Number(category.id))
+                  )
+                : categories
+              ).map((category) => (
                   <label key={category.id} className="mb-2 flex justify-between text-sm">
                     <div className="flex gap-2">
                       <input
                         type="radio"
                         name="category"
-                        className="accent-[#C2863F]"
+                        className="accent-[#1B332F]"
                         checked={Number(selectedCategory) === Number(category.id)}
                         onChange={() => {
                           setSelectedCategory(category.id);
@@ -475,26 +454,72 @@ function WritingEssentials() {
                       />
                       {category.name}
                     </div>
-                    <span className="text-xs text-gray-400">({count})</span>
                   </label>
-                );
-              })}
+              ))}
               <label className="mt-2 flex justify-between text-sm">
                 <div className="flex gap-2">
                   <input
                     type="radio"
                     name="category"
-                    className="accent-[#C2863F]"
+                    className="accent-[#1B332F]"
                     checked={selectedCategory == null}
                     onChange={() => {
                       setSelectedCategory(null);
                       setPage(1);
-                      navigate("/writing-essentials");
+                      navigate(brandedPensMode ? "/branded-pens" : "/writing-essentials");
                     }}
                   />
-                  All Categories
+                  {brandedPensMode ? "All pen types" : "All Categories"}
                 </div>
-                <span className="text-xs text-gray-400">({products.length})</span>
+                <span className="text-xs text-gray-400">({totalMatching})</span>
+              </label>
+            </div>
+
+            <div className="mb-6 border-b pb-4">
+              <div className="mb-3 flex items-center justify-between">
+                <h3 className="text-sm font-semibold">Availability</h3>
+                <img
+                  src={down}
+                  onClick={() => setActiveIcon("availability")}
+                  className={iconStyle("availability")}
+                />
+              </div>
+              {[
+                { label: "In stock", value: "in-stock" },
+                { label: "Out of stock", value: "out-of-stock" },
+              ].map((option) => (
+                <label key={option.value} className="mb-2 flex items-center gap-2 text-sm">
+                  <input
+                    type="radio"
+                    name="availability"
+                    className="accent-[#1B332F]"
+                    checked={selectedAvailability === option.value}
+                    onChange={() => {
+                      setSelectedAvailability(option.value);
+                      setPage(1);
+                      updateListingParams((nextParams) => {
+                        nextParams.set("availability", option.value);
+                      });
+                    }}
+                  />
+                  {option.label}
+                </label>
+              ))}
+              <label className="mb-2 flex items-center gap-2 text-sm">
+                <input
+                  type="radio"
+                  name="availability"
+                  className="accent-[#1B332F]"
+                  checked={!selectedAvailability}
+                  onChange={() => {
+                    setSelectedAvailability("");
+                    setPage(1);
+                    updateListingParams((nextParams) => {
+                      nextParams.delete("availability");
+                    });
+                  }}
+                />
+                Any availability
               </label>
             </div>
 
@@ -512,7 +537,7 @@ function WritingEssentials() {
                   <input
                     type="radio"
                     name="price"
-                    className="accent-[#C2863F]"
+                    className="accent-[#1B332F]"
                     checked={selectedPriceRange === range.label}
                     onChange={() => {
                       setSelectedPriceRange(range.label);
@@ -526,7 +551,7 @@ function WritingEssentials() {
                 <input
                   type="radio"
                   name="price"
-                  className="accent-[#C2863F]"
+                  className="accent-[#1B332F]"
                   checked={!selectedPriceRange}
                   onChange={() => {
                     setSelectedPriceRange("");
@@ -548,7 +573,10 @@ function WritingEssentials() {
               </div>
               <select
                 value={sortBy}
-                onChange={(event) => setSortBy(event.target.value)}
+                onChange={(event) => {
+                  setSortBy(event.target.value);
+                  setPage(1);
+                }}
                 className="w-full rounded border p-2 text-sm"
               >
                 <option value="featured">Featured</option>
@@ -572,7 +600,7 @@ function WritingEssentials() {
                   <div className="flex gap-2">
                     <input
                       type="checkbox"
-                      className="accent-[#C2863F]"
+                      className="accent-[#1B332F]"
                       checked={selectedBrands.includes(brand.slug)}
                       onChange={() => toggleBrand(brand.slug)}
                     />
@@ -609,7 +637,7 @@ function WritingEssentials() {
                             <div className="flex gap-2">
                               <input
                                 type="checkbox"
-                                className="accent-[#C2863F]"
+                                className="accent-[#1B332F]"
                                 checked={selected}
                                 onChange={() => toggleVariantFilter(option.name, value.value)}
                               />
@@ -637,7 +665,7 @@ function WritingEssentials() {
                 <div key={index} className="mb-2 flex items-center gap-2">
                   <input
                     type="checkbox"
-                    className="accent-[#C2863F]"
+                    className="accent-[#1B332F]"
                     checked={selectedRatings.includes(rating)}
                     onChange={() => toggleRating(rating)}
                   />
@@ -658,9 +686,9 @@ function WritingEssentials() {
               <button
                 type="button"
                 onClick={() => setShowFilters(false)}
-                className="mobile-touch-target w-full rounded-full bg-[#C2863F] px-4 py-3 text-sm font-semibold text-white"
+                className="mobile-touch-target w-full rounded-full bg-[#1B332F] px-4 py-3 text-sm font-semibold text-white"
               >
-                Show {filteredProducts.length} products
+                Show {totalMatching} products
               </button>
             </div>
           </aside>
@@ -670,7 +698,7 @@ function WritingEssentials() {
               <div className="flex flex-col justify-between gap-3 lg:flex-row lg:items-center">
                 <p className="text-sm text-gray-700">
                   Showing <span className="font-semibold">{pagedProducts.length}</span> of{" "}
-                  <span className="font-semibold">{filteredProducts.length}</span> products
+                  <span className="font-semibold">{totalMatching}</span> products
                   {searchTerm ? ` for "${searchTerm}"` : ""}
                 </p>
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
@@ -695,7 +723,7 @@ function WritingEssentials() {
                       type="button"
                       onClick={() => setViewMode("grid")}
                       className={`flex h-9 w-9 items-center justify-center rounded border ${
-                        viewMode === "grid" ? "border-[#C2863F] bg-[#FFF49C]" : "bg-white"
+                        viewMode === "grid" ? "border-[#1B332F] bg-[#93C57287]" : "bg-white"
                       }`}
                       aria-label="Grid view"
                     >
@@ -705,7 +733,7 @@ function WritingEssentials() {
                       type="button"
                       onClick={() => setViewMode("list")}
                       className={`flex h-9 w-9 items-center justify-center rounded border ${
-                        viewMode === "list" ? "border-[#C2863F] bg-[#FFF49C]" : "bg-white"
+                        viewMode === "list" ? "border-[#1B332F] bg-[#93C57287]" : "bg-white"
                       }`}
                       aria-label="List view"
                     >
@@ -741,7 +769,7 @@ function WritingEssentials() {
                   <button
                     type="button"
                     onClick={handleClear}
-                    className="rounded-full border border-[#C2863F] px-3 py-1 text-xs text-[#C2863F]"
+                    className="rounded-full border border-[#1B332F] px-3 py-1 text-xs text-[#1B332F]"
                   >
                     Clear All
                   </button>
@@ -753,7 +781,7 @@ function WritingEssentials() {
               <div className="mt-6">
                 <ProductGridSkeleton count={6} />
               </div>
-            ) : filteredProducts.length === 0 ? (
+            ) : totalMatching === 0 ? (
               <div className="mt-6 rounded-lg border border-dashed border-gray-300 bg-white p-8 text-center">
                 <h2 className="text-base font-semibold text-gray-800">No products found</h2>
                 <p className="mt-2 text-sm text-gray-500">
@@ -762,7 +790,7 @@ function WritingEssentials() {
                 <button
                   type="button"
                   onClick={handleClear}
-                  className="mt-4 rounded bg-[#C2863F] px-4 py-2 text-sm text-white"
+                  className="mt-4 rounded bg-[#1B332F] px-4 py-2 text-sm text-white"
                 >
                   Clear Filters
                 </button>
@@ -780,7 +808,7 @@ function WritingEssentials() {
                   key={item.id}
                   type="button"
                   onClick={() => navigate(productPath(item))}
-                  className={`group rounded-xl border bg-white p-2.5 text-left shadow-sm transition hover:border-[#C2863F] hover:shadow-md md:p-3 ${
+                  className={`group rounded-xl border bg-white p-2.5 text-left shadow-sm transition hover:border-[#1B332F] hover:shadow-md md:p-3 ${
                     viewMode === "list" ? "grid grid-cols-[110px_1fr] gap-4 sm:grid-cols-[160px_1fr]" : ""
                   }`}
                 >
@@ -800,10 +828,10 @@ function WritingEssentials() {
                     <p className="mt-2 line-clamp-1 text-[10px] uppercase tracking-wide text-gray-400 md:text-xs">
                       {item.categoryName}
                     </p>
-                    <p className="mt-1 line-clamp-1 text-xs font-semibold text-[#8A541E]">
+                    <p className="mt-1 line-clamp-1 text-xs font-semibold text-[#1B332F]">
                       {getProductBrand(item)}
                     </p>
-                    <p className="mt-1 line-clamp-2 min-h-[38px] text-sm font-semibold leading-snug hover:text-[#C2863F]">
+                    <p className="mt-1 line-clamp-2 min-h-[38px] text-sm font-semibold leading-snug hover:text-[#1B332F]">
                       {item.name}
                     </p>
                     {viewMode === "list" && (
@@ -813,7 +841,7 @@ function WritingEssentials() {
                     )}
                     <div className="mt-3 flex items-center justify-between gap-2">
                       <PriceOffer price={item.price} comparePrice={item.comparePrice} mrp={item.mrp} percent={item.discountPercent} />
-                      <span className="rounded-full bg-[#FFF49C] px-2.5 py-1 text-[11px] font-semibold text-[#8A5A22]">
+                      <span className="rounded-full bg-[#93C57287] px-2.5 py-1 text-[11px] font-semibold text-[#1B332F]">
                         View
                       </span>
                     </div>
@@ -823,7 +851,7 @@ function WritingEssentials() {
               </div>
             )}
 
-            {!loading && filteredProducts.length > 0 && (
+            {!loading && totalMatching > 0 && (
             <div className="mt-10">
               <div className="mb-4 flex flex-wrap items-center justify-center gap-2 md:justify-end">
                 <img
@@ -831,15 +859,17 @@ function WritingEssentials() {
                   onClick={() => setPage((previous) => Math.max(1, previous - 1))}
                   className="w-5 cursor-pointer"
                 />
-                {Array.from({ length: totalPages }).slice(0, 5).map((_, index) => {
-                  const pageNumber = index + 1;
+                {Array.from({ length: Math.min(totalPages, 5) }).map((_, index) => {
+                  const windowStart = Math.max(1, Math.min(currentPage - 2, totalPages - 4));
+                  const pageNumber = windowStart + index;
+                  if (pageNumber > totalPages) return null;
 
                   return (
                     <span
                       key={pageNumber}
                       onClick={() => setPage(pageNumber)}
                       className={`cursor-pointer px-3 py-1 ${
-                        pageNumber === currentPage ? "bg-[#C2863F] text-white" : ""
+                        pageNumber === currentPage ? "bg-[#1B332F] text-white" : ""
                       }`}
                     >
                       {pageNumber}
@@ -855,8 +885,8 @@ function WritingEssentials() {
                 />
               </div>
               <p className="mb-4 text-sm text-gray-500">
-                YOU'VE VIEWED {Math.min(filteredProducts.length, currentPage * itemsPerPage)} OF{" "}
-                {filteredProducts.length} PRODUCTS
+                YOU'VE VIEWED {Math.min(totalMatching, currentPage * itemsPerPage)} OF{" "}
+                {totalMatching} PRODUCTS
               </p>
               <div className="flex justify-start">
                 <button
@@ -864,7 +894,7 @@ function WritingEssentials() {
                     setPage((previous) => Math.min(totalPages, previous + 1))
                   }
                   disabled={currentPage >= totalPages}
-                  className="w-full rounded bg-[#C2863F] px-8 py-2 text-white sm:w-auto"
+                  className="w-full rounded bg-[#1B332F] px-8 py-2 text-white sm:w-auto"
                 >
                   {currentPage >= totalPages ? "All Products Shown" : "Load More Products"}
                 </button>
@@ -872,7 +902,7 @@ function WritingEssentials() {
             </div>
             )}
 
-            <div className="mt-10 rounded-lg bg-[#FFF49CFF] p-5 md:p-8">
+            <div className="mt-10 rounded-lg bg-[#93C57287] p-5 md:p-8">
               <h2 className="mb-4 text-lg font-semibold text-gray-800 md:text-2xl">
                 Discover Premium Writing Tools
               </h2>

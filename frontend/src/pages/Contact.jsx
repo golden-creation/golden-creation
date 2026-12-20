@@ -75,9 +75,9 @@ const Contact = () => {
 
       {/* HERO SECTION */}
 
-      <section className="w-full bg-[#FFF49C] px-4 py-8 md:px-8 md:py-12">
+      <section className="w-full bg-[#93C57287] px-4 py-8 md:px-8 md:py-12">
         <div className="mx-auto max-w-7xl">
-          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#8A5A22]">
+          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#1B332F]">
             Golden Creation
           </p>
 
@@ -155,12 +155,12 @@ const Contact = () => {
                 value={form.message}
                 onChange={(event) => updateField("message", event.target.value)}
                 required
-                className="mt-1 h-32 w-full rounded-xl border border-gray-200 bg-[#93c57287] p-3 text-sm outline-none transition focus:border-[#C2863F] focus:bg-white"
+                className="mt-1 h-32 w-full rounded-xl border border-gray-200 bg-[#93c57287] p-3 text-sm outline-none transition focus:border-[#1B332F] focus:bg-white"
               />
             </div>
 
             {feedback && (
-              <p className="mt-4 rounded-xl bg-[#93c57287] px-4 py-3 text-sm text-[#7A4D18]">
+              <p className="mt-4 rounded-xl bg-[#93c57287] px-4 py-3 text-sm text-[#1B332F]">
                 {feedback}
               </p>
             )}
@@ -168,7 +168,7 @@ const Contact = () => {
             <button
               type="submit"
               disabled={submitting}
-              className="mobile-touch-target mt-5 flex w-full items-center justify-center gap-2 rounded-full bg-[#C2863F] py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-[#A06422]"
+              className="mobile-touch-target mt-5 flex w-full items-center justify-center gap-2 rounded-full bg-[#1B332F] py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-[#142621]"
             >
               <img
                 src={plane}
@@ -247,7 +247,7 @@ const Contact = () => {
                   href={mapLink}
                   target="_blank"
                   rel="noreferrer"
-                  className="mobile-touch-target inline-flex items-center justify-center gap-2 rounded-full border border-[#C2863F] px-4 py-2 text-sm font-semibold text-[#8A5A22] transition hover:bg-[#FFF49C]"
+                  className="mobile-touch-target inline-flex items-center justify-center gap-2 rounded-full border border-[#1B332F] px-4 py-2 text-sm font-semibold text-[#1B332F] transition hover:bg-[#93C57287]"
                 >
                   <img
                     src={share}
@@ -268,7 +268,7 @@ const Contact = () => {
                   href={mapLink}
                   target="_blank"
                   rel="noreferrer"
-                  className="mobile-touch-target mt-4 inline-flex items-center justify-center rounded-full bg-[#C2863F] px-5 py-3 text-sm font-semibold text-white"
+                  className="mobile-touch-target mt-4 inline-flex items-center justify-center rounded-full bg-[#1B332F] px-5 py-3 text-sm font-semibold text-white"
                 >
                   Open Map
                 </a>
@@ -342,7 +342,7 @@ function Field({
         value={value}
         onChange={(event) => onChange(event.target.value)}
         required={required}
-      className="mobile-touch-target mt-1 w-full rounded-xl border border-gray-200 bg-[#93c57287] p-3 text-sm outline-none transition focus:border-[#C2863F] focus:bg-white"
+      className="mobile-touch-target mt-1 w-full rounded-xl border border-gray-200 bg-[#93c57287] p-3 text-sm outline-none transition focus:border-[#1B332F] focus:bg-white"
       />
     </div>
   );
@@ -356,8 +356,8 @@ function ContactCard({
   href,
 }) {
   const content = (
-    <div className="flex min-w-0 gap-4 rounded-2xl border border-gray-100 bg-[#93c57287] p-4 transition hover:border-[#C2863F] hover:bg-white">
-      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#FFF49C]">
+    <div className="flex min-w-0 gap-4 rounded-2xl border border-gray-100 bg-[#93c57287] p-4 transition hover:border-[#1B332F] hover:bg-white">
+      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#93C57287]">
         <img
           src={icon}
           className="h-5 w-5 object-contain"

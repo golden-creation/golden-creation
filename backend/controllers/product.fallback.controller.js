@@ -12,7 +12,9 @@ import {
   dbQuery,
   getProductVariants,
   replaceProductVariants,
+  stripConfidentialCostFields,
 } from "../services/variant.service.js";
+import { resolveBrandedPenCategoryMap } from "../services/branded-pens.js";
 
 async function syncProductImageList(productId, primaryImage, images) {
   if (!Array.isArray(images)) return;
@@ -73,18 +75,98 @@ async function adminRequest(req) {
   }
 }
 
+function wantsBrandedPens(query = {}) {
+  const view = String(query.view || "").trim().toLowerCase();
+  const flag = String(query.branded_pens || query.brandedPens || "").trim().toLowerCase();
+  return view === "branded-pens" || ["1", "true", "yes", "on"].includes(flag);
+}
+
+function descendantCategoryIdSet(categories = [], rootId) {
+  const root = Number(rootId);
+  if (!root) return new Set();
+  const ids = new Set([root]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const category of categories) {
+      const id = Number(category.id);
+      const parentId = Number(category.parent_id || category.parentId || 0);
+      if (ids.has(parentId) && !ids.has(id)) {
+        ids.add(id);
+        grew = true;
+      }
+    }
+  }
+  return ids;
+}
+
 export const getProducts = async (req, res) => {
   const filters = { ...req.query, adminRequest: await adminRequest(req) };
+  const brandedPens = wantsBrandedPens(req.query);
   const handler = (err, results) => {
     if (err) {
       res.status(500).json({ message: "Failed to load products" });
       return;
     }
 
-    res.json(results);
+    res.json(filters.adminRequest === true ? results : stripConfidentialCostFields(results));
   };
 
+  if (brandedPens) {
+    try {
+      const categories = await dbQuery(
+        `SELECT id, parent_id, name, status
+           FROM categories
+          WHERE COALESCE(status, 'Active') = 'Active'`
+      );
+      const { eligibleCategoryIds } = resolveBrandedPenCategoryMap(categories);
+      const eligible = new Set(eligibleCategoryIds.map(Number).filter((id) => id > 0));
+      const selectedCategory = Number(req.query.category);
+      let scopedIds = [...eligible];
+      if (selectedCategory > 0) {
+        const descendants = descendantCategoryIdSet(categories, selectedCategory);
+        scopedIds = scopedIds.filter((id) => descendants.has(id));
+        // Pen-type filter already scopes category ids; avoid double-applying exact category.
+        delete filters.category;
+      }
+      filters.brandedPens = true;
+      filters.brandedPenCategoryIds = scopedIds;
+      filters.includePagination = true;
+      // Keep page size within existing max (120); default a modest page for listings.
+      if (!filters.limit) filters.limit = 9;
+    } catch (error) {
+      return res.status(500).json({ message: "Failed to resolve branded pen categories" });
+    }
+  }
+
+  const wantsCatalogPagination =
+    !brandedPens &&
+    (req.query.page ||
+      req.query.limit ||
+      ["1", "true", "yes", "on"].includes(String(req.query.paginate || "").trim().toLowerCase()));
+
+  if (wantsCatalogPagination) {
+    filters.includePagination = true;
+    if (!filters.limit) filters.limit = 9;
+    const selectedCategory = Number(req.query.category);
+    if (selectedCategory > 0) {
+      try {
+        const categories = await dbQuery(
+          `SELECT id, parent_id, name, status
+             FROM categories
+            WHERE COALESCE(status, 'Active') = 'Active'`
+        );
+        filters.categoryIds = [...descendantCategoryIdSet(categories, selectedCategory)];
+        delete filters.category;
+      } catch (error) {
+        return res.status(500).json({ message: "Failed to resolve category filter" });
+      }
+    }
+  }
+
   const hasAdvancedFilters =
+    brandedPens ||
+    wantsCatalogPagination ||
     req.query.q ||
     req.query.search ||
     req.query.brands ||
@@ -94,10 +176,19 @@ export const getProducts = async (req, res) => {
     req.query.tag ||
     req.query.sort ||
     req.query.page ||
-    req.query.limit;
+    req.query.limit ||
+    req.query.price_min ||
+    req.query.price_max ||
+    req.query.availability;
 
   if (hasAdvancedFilters && typeof Product.search === "function") {
-    Product.search(filters, handler);
+    const respond = (err, results) => {
+      if (!err && filters.includePagination) {
+        res.set("Cache-Control", "no-store");
+      }
+      handler(err, results);
+    };
+    Product.search(filters, respond);
     return;
   }
 
@@ -138,12 +229,14 @@ export const getProduct = async (req, res) => {
       .then((imageRows) => {
         product.imagesDetailed = imageRows;
         product.images = imageRows.length ? imageRows.map((image) => image.url).filter(Boolean) : fallbackImages;
-        return attachVariantsToProduct(product);
+        return attachVariantsToProduct(product, { includeCost: filters.adminRequest === true });
       })
-      .then((productWithVariants) => res.json(productWithVariants))
+      .then((productWithVariants) =>
+        res.json(filters.adminRequest === true ? productWithVariants : stripConfidentialCostFields(productWithVariants))
+      )
       .catch(() => {
         product.images = fallbackImages;
-        res.json(product);
+        res.json(filters.adminRequest === true ? product : stripConfidentialCostFields(product));
       });
   }, filters);
 };
@@ -204,8 +297,9 @@ export const getProductVariantDetail = async (req, res) => {
   }
 
   try {
-    const payload = await getProductVariants(id);
-    res.json(payload);
+    const isAdmin = await adminRequest(req);
+    const payload = await getProductVariants(id, { includeCost: isAdmin });
+    res.json(isAdmin ? payload : stripConfidentialCostFields(payload));
   } catch (error) {
     res.status(500).json({ message: "Failed to load product variants" });
   }
@@ -457,7 +551,7 @@ export const updateProduct = async (req, res) => {
       }
     }
 
-    const variantPayload = await getProductVariants(id).catch(() => ({
+    const variantPayload = await getProductVariants(id, { includeCost: true }).catch(() => ({
       variants: [],
       variantOptions: [],
     }));

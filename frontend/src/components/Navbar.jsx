@@ -20,36 +20,15 @@ import {
   pushDataLayer,
 } from "../lib/api";
 import { brandMenuChildren } from "../lib/brandCatalog";
+import {
+  isBrandDropdownMenu,
+  removeLegacyBrandPenMenuItems,
+  resolveStorefrontMenuUrl,
+} from "../lib/menuBrandDropdown";
 
-const staticNavItems = [
-  { id: "all", title: "All Products", url: "/writing-essentials", children: [] },
-  { id: "bundles", title: "Shop Bundles", url: "/bundles", children: [] },
-  { id: "corporate", title: "Corporate Orders", url: "/corporate-orders", children: [] },
-  { id: "brands", title: "Shop By Brand", url: "/brands", mega_menu: true, children: [] },
-];
-
-function removeBrandPenMenuItems(items) {
-  if (!Array.isArray(items)) return [];
-
-  return items
-    .filter((item) => {
-      const title = String(item?.title || "").trim().toLowerCase();
-      const url = String(item?.url || "").toLowerCase();
-      return title !== "brand pen" && !url.includes("category=440");
-    })
-    .map((item) => ({
-      ...item,
-      children: Array.isArray(item.children)
-        ? removeBrandPenMenuItems(item.children)
-        : [],
-    }));
-}
-
-function isBrandMenuItem(item) {
-  return (
-    String(item?.title || "").toLowerCase().includes("brand") ||
-    String(item?.url || "").replace(/\/$/, "") === "/brands"
-  );
+/** Customer website dropdowns are limited to the configured brands mega-menu only. */
+function menuSupportsDropdown(item) {
+  return isBrandDropdownMenu(item);
 }
 
 function hydrateBrandMenus(items, brands) {
@@ -57,7 +36,7 @@ function hydrateBrandMenus(items, brands) {
 
   return items.map((item) => ({
     ...item,
-    children: isBrandMenuItem(item)
+    children: isBrandDropdownMenu(item)
       ? children
       : Array.isArray(item.children)
       ? hydrateBrandMenus(item.children, brands)
@@ -131,7 +110,7 @@ const Navbar = () => {
     ])
       .then(([items, brandResult]) => {
         if (ignore) return;
-        const sourceItems = removeBrandPenMenuItems(items);
+        const sourceItems = removeLegacyBrandPenMenuItems(items);
         const brandChildren = brandResult.ok
           ? null
           : [{ id: "brand-error", title: "Brands could not be loaded", url: "/brands", children: [] }];
@@ -140,14 +119,15 @@ const Navbar = () => {
             ? hydrateBrandMenus(sourceItems, brandResult.brands)
             : sourceItems.map((item) => ({
                 ...item,
-                children: isBrandMenuItem(item) ? brandChildren : item.children || [],
+                children: isBrandDropdownMenu(item) ? brandChildren : item.children || [],
               }))
         );
+        // Intentionally empty DB menus stay empty — never inject a hardcoded static order.
         setMenuState(sourceItems.length ? "ready" : "empty");
       })
       .catch(() => {
         if (!ignore) {
-          setMenuItems(staticNavItems);
+          setMenuItems([]);
           setMenuState("error");
         }
       });
@@ -268,15 +248,16 @@ const Navbar = () => {
   const profileImageUrl = currentUser?.profileImage || currentUser?.profile_image || currentUser?.image;
 
   const navItemClass =
-    "w-full max-w-full rounded-full px-2 py-1.5 text-center text-[10px] font-semibold leading-tight tracking-wide text-white transition-all duration-200 hover:bg-white hover:text-[#A06422] border border-transparent hover:border-white/40 lg:text-[11px] xl:px-2.5";
+    "rounded-full px-2 py-1.5 text-center text-[11px] font-semibold leading-tight tracking-wide text-white transition-all duration-200 hover:bg-[#93C57287] hover:text-[#1B332F] border border-transparent hover:border-white/40 xl:px-2.5 xl:text-xs";
 
   const handleMenuNavigate = (item) => {
-    if (!item?.url) return;
+    const destination = resolveStorefrontMenuUrl(item?.url);
+    if (!destination) return;
 
-    if (/^https?:\/\//i.test(item.url)) {
-      window.open(item.url, "_blank", "noopener,noreferrer");
+    if (/^https?:\/\//i.test(destination)) {
+      window.open(destination, "_blank", "noopener,noreferrer");
     } else {
-      navigate(item.url);
+      navigate(destination);
     }
 
     setOpen(false);
@@ -347,7 +328,7 @@ const Navbar = () => {
               count={cartCount}
               onClick={() => navigate("/cart")}
               label="Cart"
-              countClass="bg-[#C2863F]"
+              countClass="bg-[#1B332F]"
               activePopup={activeHeaderPopup}
               onOpen={openHeaderPopup}
               onClose={closeHeaderPopup}
@@ -355,7 +336,7 @@ const Navbar = () => {
               <PopupTitle title="Cart" meta={`${cartCount} item${cartCount === 1 ? "" : "s"}`} />
               <MiniItemList items={cartItems} emptyText="Your cart is empty." showQuantity />
               {!!cartItems.length && (
-                <p className="mt-2 border-t pt-2 text-right text-sm font-semibold text-[#8A541E]">
+                <p className="mt-2 border-t pt-2 text-right text-sm font-semibold text-[#1B332F]">
                   {formatCurrency(cartItems.reduce((sum, item) => sum + Number(item.price || 0) * Number(item.quantity || 1), 0))}
                 </p>
               )}
@@ -373,7 +354,7 @@ const Navbar = () => {
                 <button
                   type="button"
                   onClick={() => navigate("/profile")}
-                  className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full bg-[#C2863F] text-xs font-semibold text-white shadow-sm transition hover:bg-[#A06422]"
+                  className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full bg-[#1B332F] text-xs font-semibold text-white shadow-sm transition hover:bg-[#142621]"
                   aria-label="Account"
                 >
                   {profileImageUrl ? (
@@ -413,7 +394,7 @@ const Navbar = () => {
               <button
                 type="button"
                 onClick={() => navigate("/login")}
-                className="hidden rounded-full border border-[#C2863F] px-4 py-2 text-sm font-semibold text-[#8A541E] transition hover:bg-[#FFF4E6] md:flex"
+                className="hidden rounded-full border border-[#1B332F] px-4 py-2 text-sm font-semibold text-[#1B332F] transition hover:bg-[#93C57287] md:flex"
               >
                 Sign In
               </button>
@@ -490,7 +471,7 @@ const Navbar = () => {
                   navigate(path);
                   setOpen(false);
                 }}
-                className="rounded-lg px-3 py-2 text-left text-sm font-medium hover:bg-white"
+                className="rounded-lg px-3 py-2 text-left text-sm font-medium hover:bg-[#93C57287] hover:text-[#1B332F]"
               >
                 {label}
               </button>
@@ -501,16 +482,16 @@ const Navbar = () => {
 
       {/* SECONDARY MENU */}
 
-      <div className="relative z-[3000] hidden border-t border-[#d39a4a] bg-[#1B332F] px-2 shadow-sm lg:block lg:px-4">
-        <div className="flex w-full flex-wrap items-center gap-1 overflow-visible px-1 py-2">
+      <div className="relative z-[3000] hidden border-t border-[#1B332F] bg-[#1B332F] px-2 shadow-sm lg:block lg:px-4">
+        <div className="flex w-full items-center gap-1 overflow-x-auto overflow-y-visible px-1 py-2 [scrollbar-width:thin]">
           {menuState === "loading" && (
-            <p className="px-3 py-2 text-sm text-[#F6E7C1]">Loading menu…</p>
+            <p className="px-3 py-2 text-sm text-white/90">Loading menu…</p>
           )}
           {menuState === "empty" && (
-            <p className="px-3 py-2 text-sm text-[#F6E7C1]">No menu items are published.</p>
+            <p className="px-3 py-2 text-sm text-white/90">No menu items are published.</p>
           )}
           {menuState === "error" && (
-            <p className="px-3 py-2 text-sm text-[#F6E7C1]">Menu could not be loaded.</p>
+            <p className="px-3 py-2 text-sm text-white/90">Menu could not be loaded.</p>
           )}
           {menuItems.map((item) => (
             <DesktopMenuItem
@@ -535,9 +516,10 @@ function DesktopMenuItem({
   onActivate,
   onNavigate,
 }) {
-  const hasChildren = Array.isArray(item.children) && item.children.length > 0;
+  const supportsDropdown = menuSupportsDropdown(item);
+  const hasChildren = supportsDropdown && Array.isArray(item.children) && item.children.length > 0;
   const isOpen = activeMenuId === item.id;
-  const scrollableMenu = item.mega_menu || isBrandMenuItem(item) || item.children?.length > 12;
+  const scrollableMenu = item.mega_menu || isBrandDropdownMenu(item) || item.children?.length > 12;
   const menuPanelRef = useRef(null);
 
   useEffect(() => {
@@ -547,7 +529,7 @@ function DesktopMenuItem({
 
   return (
     <div
-      className="relative max-w-[11rem] shrink-0"
+      className="relative shrink-0"
       onMouseEnter={() => hasChildren && onActivate(item.id)}
       onMouseLeave={() => hasChildren && onActivate(null)}
       onKeyDown={(event) => {
@@ -562,12 +544,12 @@ function DesktopMenuItem({
       <button
         type="button"
         onClick={() => (hasChildren ? onActivate(isOpen ? null : item.id) : onNavigate(item))}
-        className={`${navItemClass} flex items-center justify-center gap-1`}
+        className={`${navItemClass} flex items-center justify-center gap-1 whitespace-nowrap`}
         title={item.title}
         aria-expanded={hasChildren ? isOpen : undefined}
       >
         {item.icon && <img src={item.icon} alt="" className="h-4 w-4 object-contain" />}
-        <span className="min-w-0 truncate">{item.title}</span>
+        <span>{item.title}</span>
         {hasChildren && <img src={caretDown} className="h-3 w-3 object-contain brightness-0 invert" />}
       </button>
 
@@ -583,11 +565,11 @@ function DesktopMenuItem({
               {item.image ? (
                 <img src={item.image} alt="" className="h-24 w-full rounded-md object-cover" />
               ) : (
-                <div className="flex h-24 items-center justify-center rounded-md bg-[#FFF4CC] text-sm font-semibold text-[#8A541E]">
+                <div className="flex h-24 items-center justify-center rounded-md bg-[#93C57287] text-sm font-semibold text-[#1B332F]">
                   {item.title}
                 </div>
               )}
-              <button type="button" onClick={() => onNavigate(item)} className="mt-3 text-sm font-semibold text-[#8A541E]">
+              <button type="button" onClick={() => onNavigate(item)} className="mt-3 text-sm font-semibold text-[#1B332F]">
                 View all
               </button>
             </div>
@@ -624,21 +606,22 @@ function MenuBranch({ item, onNavigate }) {
 
 function MobileMenuItem({ item, onNavigate, depth = 0 }) {
   const [expanded, setExpanded] = useState(false);
-  const hasChildren = Array.isArray(item.children) && item.children.length > 0;
+  const supportsDropdown = menuSupportsDropdown(item);
+  const hasChildren = supportsDropdown && Array.isArray(item.children) && item.children.length > 0;
 
   return (
     <div>
       <button
         type="button"
         onClick={() => (hasChildren ? setExpanded((current) => !current) : onNavigate(item))}
-        className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm font-medium hover:bg-white"
+        className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm font-medium hover:bg-[#93C57287] hover:text-[#1B332F]"
         style={{ paddingLeft: `${12 + depth * 16}px` }}
       >
         <span>{item.title}</span>
         {hasChildren && <span>{expanded ? "-" : "+"}</span>}
       </button>
       {expanded && hasChildren && (
-        <div className={`mt-1 space-y-1 ${isBrandMenuItem(item) || item.children.length > 12 ? "max-h-[50vh] overflow-y-auto overscroll-contain" : ""}`}>
+        <div className={`mt-1 space-y-1 ${isBrandDropdownMenu(item) || item.children.length > 12 ? "max-h-[50vh] overflow-y-auto overscroll-contain" : ""}`}>
           {item.children.map((child) => (
             <MobileMenuItem key={child.id} item={child} onNavigate={onNavigate} depth={depth + 1} />
           ))}
@@ -646,7 +629,7 @@ function MobileMenuItem({ item, onNavigate, depth = 0 }) {
             <button
               type="button"
               onClick={() => onNavigate(item)}
-              className="w-full rounded-lg px-3 py-2 text-left text-xs font-semibold text-[#8A541E] hover:bg-white"
+              className="w-full rounded-lg px-3 py-2 text-left text-xs font-semibold text-[#1B332F] hover:bg-[#93C57287]"
               style={{ paddingLeft: `${28 + depth * 16}px` }}
             >
               View all {item.title}
@@ -667,7 +650,7 @@ function SearchBox({
   onBlur,
 }) {
   return (
-    <div className="flex items-center gap-2 rounded-full border border-gray-200 bg-[#F7F5EF] px-4 py-2.5 focus-within:border-[#C2863F] focus-within:bg-white">
+    <div className="flex items-center gap-2 rounded-full border border-gray-200 bg-[#F7F5EF] px-4 py-2.5 focus-within:border-[#1B332F] focus-within:bg-white">
       <button
         type="button"
         onClick={onSubmit}
@@ -789,7 +772,7 @@ function SearchResults({
               </div>
 
               {product.type === "brand" ? (
-                <span className="shrink-0 rounded-full bg-[#FFF4CC] px-2 py-1 text-xs font-semibold text-[#8A541E]">
+                <span className="shrink-0 rounded-full bg-[#93C57287] px-2 py-1 text-xs font-semibold text-[#1B332F]">
                   Brand
                 </span>
               ) : product.type === "collection" ? (
@@ -797,7 +780,7 @@ function SearchResults({
                   Collection
                 </span>
               ) : (
-                <span className="shrink-0 text-xs font-semibold text-[#C2863F]">
+                <span className="shrink-0 text-xs font-semibold text-[color:var(--gc-price,#1B332F)]">
                   {formatCurrency(product.price)}
                 </span>
               )}
@@ -811,7 +794,7 @@ function SearchResults({
           event.preventDefault()
         }
         onClick={onViewAll}
-        className="flex w-full items-center justify-between border-t border-gray-100 px-4 py-3 text-sm font-semibold text-[#8A5A22] transition hover:bg-[#FFF9C9]"
+        className="flex w-full items-center justify-between border-t border-gray-100 px-4 py-3 text-sm font-semibold text-[#1B332F] transition hover:bg-[#93C57287]"
       >
         View all results for "{term}"
 
@@ -832,7 +815,7 @@ function IconButton({
     <button
       type="button"
       onClick={onClick}
-      className="relative flex h-9 w-9 items-center justify-center rounded-full border border-gray-200 bg-white transition hover:border-[#C2863F] hover:bg-[#FFF9C9]"
+      className="relative flex h-9 w-9 items-center justify-center rounded-full border border-gray-200 bg-white transition hover:border-[#1B332F] hover:bg-[#93C57287]"
       aria-label={label}
     >
       <img src={icon} className="h-5 w-5" />
@@ -907,8 +890,8 @@ function MiniItemList({ items = [], emptyText, showQuantity = false }) {
           </div>
           <div className="min-w-0 flex-1">
             <p className="truncate text-xs font-semibold text-[#242414]">{item.name}</p>
-            <p className="text-[11px] text-gray-500">
-              {showQuantity ? `Qty ${item.quantity || 1} - ` : ""}
+            <p className="text-[11px] text-[color:var(--gc-price,#1B332F)]">
+              {showQuantity ? <span className="text-gray-500">Qty {item.quantity || 1} - </span> : null}
               {formatCurrency(item.price)}
             </p>
           </div>
@@ -921,7 +904,7 @@ function MiniItemList({ items = [], emptyText, showQuantity = false }) {
 
 function PopupButton({ children, onClick }) {
   return (
-    <button onClick={onClick} className="mt-3 w-full rounded-lg bg-[#C2863F] px-3 py-2 text-sm font-semibold text-white hover:bg-[#A06422]">
+    <button onClick={onClick} className="mt-3 w-full rounded-lg bg-[#1B332F] px-3 py-2 text-sm font-semibold text-white hover:bg-[#142621]">
       {children}
     </button>
   );

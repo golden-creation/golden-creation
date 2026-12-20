@@ -1,5 +1,273 @@
 # Changelog
 
+## [Prepared] STEP 41-D5A security-baseline freeze and rollback compatibility
+
+20 December 2026. Follow-up on `release/catalog-cost-security-baseline` from deployed `fc6792b`. No production DB writes, production migration, deployment, or PR merge. STEP 41 navigation is not included.
+
+This follow-up adds the same durable catalog-write freeze used by the catalog candidate. Freeze state is stored in `store_settings`, survives PM2 restart and code rollback, and blocks catalog mutations with HTTP 503. Public reads, checkout, payments, orders, and Delhivery remain available except during the short migration lock. Product delete removes leftover `product_categories` memberships when that additive table exists, without adding STEP 41 navigation or the catalog migration.
+
+Files: backend/services/catalog-write-freeze.service.js, backend/scripts/catalog-write-freeze.js, backend/app.js, backend/server.js, backend/models/product.model.js, backend/controllers/admin-modules.controller.js, backend/controllers/merchandising.controller.js, backend/controllers/removal-requests.controller.js, backend/test/catalog-write-freeze.test.js, backend/test/public-catalog-cost.test.js, backend/test/product-categories-rollback-compat.test.js, CHANGELOG.md.
+
+## [Prepared] STEP 41-D3 security-only purchase-cost baseline
+
+20 December 2026. Security-only branch `release/catalog-cost-security-baseline` from confirmed production SHA `92c42a9197a85825def1d853f2bfa23abcfd66c1`. No production DB writes, production migration, deployment, or PR merge. STEP 41 navigation, multi-category schema, product import changes, and finance G2/G3 are not included.
+
+Public product, variant, brand, category, collection, search, tag, homepage, bundle, and wishlist responses omit `cost_price`, `costPrice`, `purchase_price`, `purchasePrice`, `purchase_cost`, and `purchaseCost`. Authorized admin product reads still return variant purchase cost. Selling price, MRP, stock, checkout, Delhivery, homepage membership, and menu configuration are unchanged. No production database migration is required.
+
+Files: backend/services/variant.service.js, backend/controllers/product.fallback.controller.js, backend/controllers/merchandising.controller.js, backend/controllers/brand.controller.js, backend/controllers/homepage-bestsellers.controller.js, backend/controllers/category.fallback.controller.js, backend/controllers/customer.controller.js, backend/controllers/bundle.controller.js, backend/test/public-catalog-cost.test.js, frontend/src/lib/productListShape.js, frontend/src/pages/ConnectedHome.jsx, frontend/src/pages/WritingEssentials.jsx, frontend/test/announcement-bar.test.js, CHANGELOG.md.
+
+Inherited 92c42a9 storefront CI lint and announcement-bar assertion defects are corrected without catalog, checkout, or announcement styling changes. Homepage sections still supply bestsellers and writing, desk, and art products.
+
+Tests: focused public-catalog-cost 6/6; isolated MariaDB `gc_ci` public product/variant/search/brand/collection/homepage/category reads omitted cost keys and kept selling price 199; authorized admin product and variant reads retained purchase cost. Storefront lint 0 errors / 1 pre-existing Profile warning; storefront CI tests 11/11; storefront production build passed. Admin lint 0 errors / 27 warnings; admin library tests 7/7; admin production build passed. GitHub CI is required on the security-only branch. Deployment status: not deployed.
+
+## [Released to branch] STEP 40-A / 40-B dynamic homepage hero and curated bundle images
+
+17 December 2026. Commit/push to `release/delhivery-packaging-admin-b46` only. No production SQL, deployment, provider calls, image uploads, or PM2 restart. Parent baseline `1d21c64`. STEP 38-G2/G3 finance work remains local/uncommitted.
+
+Extends Homepage Management with independent Hero Banner and Curated Bundles image tabs (upload / library / preview / restore default / Save & publish). Persists in existing `store_settings` (`homepage_hero_banner_image`, `homepage_curated_bundles_image`) with Spaces/`media_assets` uploads under `homepage/*` folders — no schema migration. Public `GET /api/homepage/images`; storefront ConnectedHome uses published URLs with `a2.webp` / `curated.webp` defaults. Four product section memberships are not reseeded or overwritten. Frontend + saas-panel production builds verified.
+
+## [Released to branch] STEP 39-M / 39-N / 39-O / 39-O2 homepage sections and admin list state
+
+17 December 2026. Commit/push to `release/delhivery-packaging-admin-b46` only. No production SQL, deployment, provider calls, or PM2 restart. Parent baseline `90ea012`. STEP 38-G2/G3 finance work remains local/uncommitted.
+
+Homepage Management curates four independent five-slot sections via reserved `collections` / `collection_products` (`our-bestsellers`, `homepage-writing-essentials`, `homepage-desk-supplies`, `homepage-art-craft-picks`). Section-local atomic save; cross-section product reuse allowed; production never auto-seeds empty membership (admin first-time publish required for new empty sections). Storefront ConnectedHome renders published IDs only. Admin Product/Brand list state preserved across edit/save/back (39-N/O). Focused tests and frontend/admin builds verified locally.
+
+## [Released to branch] STEP 39-I / 39-J prevent automatic storefront refresh on admin updates
+
+17 December 2026. Commit/push to `release/delhivery-packaging-admin-b46` only. No production SQL, deployment, provider calls, or PM2 restart. Parent baseline `2b77b25`. STEP 38-G2/G3 finance work remains local/uncommitted.
+
+Root cause: no admin→storefront WebSocket/SSE/polling/service-worker/`location.reload()` path exists. The confirmed refresh-like reset was `RouteContainer` remounting the entire route tree whenever `location.search` changed (filters, pagination, variant query), plus `ScrollToTop` firing on search changes — fade-in, scroll jump, remounted page data fetches. SPA HTML also used `Cache-Control: public, max-age=300`, which could serve stale shells to new/manual loads. Fix: pathname-only route transition key + scroll-to-top; SPA HTML `Cache-Control: no-cache`. Catalog/menu APIs stay `no-store`. Checkout continues server-side price/stock validation with inline messages (no full-page reload). Colours, hover, Shop Bundles, Corporate Orders preserved.
+
+Focused tests: `routeTransitionKey` + productListShape + menuBrandDropdown **9/9 pass**. Frontend production build OK. Two-session local verify: Session A (`127.0.0.1:5174` writing-essentials with Parker filter) kept `reloadCount=0`, session marker, scroll, and cart across local product/menu writes; fresh API GETs returned updated published name/title; local product/menu titles restored after verify.
+
+## [Released to branch] STEP 39-E / 39-F bundles and corporate orders white-screen fix
+
+17 December 2026. Commit/push to `release/delhivery-packaging-admin-b46` only. No production SQL, deployment, provider calls, or PM2 restart. Parent baseline `69f6edf`. STEP 38-G2/G3 finance work remains local/uncommitted.
+
+Fixes blank white pages on Shop Bundles and Corporate Orders: `getProducts({ limit })` no longer returns `{ products, pagination }` for bare limit (still returns meta for `withMeta` / `page` / `paginate` / branded-pens). `asProductArray` hardens BundleShopping, CorporateOrders, and product-detail fallbacks. Announcement ribbon text set to `#FFFFFF` on `#FF6600` background. Green palette and hover states preserved. Focused product-shape + menu tests pass; frontend production build OK.
+
+## [Released to branch] STEP 39-A2 / 39-A storefront colours, hover states and menu navigation
+
+17 December 2026. Commit/push of STEP 39-A + 39-A2 to `release/delhivery-packaging-admin-b46` only. No production SQL, deployment, provider calls, or PM2 restart. Parent baseline `a337c27`. STEP 38-G2/G3 finance work remains local/uncommitted.
+
+Storefront palette: surface `#93C57287`, ink/primary `#1B332F`, ribbon `#FF6600`; remaining yellow/gold hover and interactive states remapped (nav/dropdown/mobile, product cards, cart/checkout CTAs, filters/tabs). Shop Bundles canonical `/bundles` (legacy aliases); Corporate Orders `/corporate-orders` + client validation. Admin `staticPages` + storefront URL aliases; dynamic menus remain SSOT. Focused menu/corporate tests pass; frontend production build OK. Finance/Delhivery/Razorpay/checkout logic untouched.
+
+## [Released to branch] STEP 38-C / 38-B / 38-A finance duplicate protection for AWB-less invoice charges
+
+17 December 2026. Commit/push of STEP 38-A/B source to `release/delhivery-packaging-admin-b46` only. No production SQL, migration execution, deployment, PM2 restart, provider calls, COD collection/settlement, or gate activation. Parent baseline `706bb05`.
+
+Enforces duplicate protection for missing-AWB courier invoice charge lines: app stores `''` (never NULL) with `COALESCE` pre-INSERT; additive migration `delhivery-invoice-charge-line-awb-unique-f38a-migration.sql` preflight-aborts on conflicts (`F38A_ABORT_CONFLICTING_CHARGE_LINES_<n>` / ER_NO_SUCH_TABLE) before any UPDATE/ALTER — mysql client must not use `-f`/`--force`. No automatic DELETE/MERGE. F78 not re-run. Validated on isolated MariaDB 10.11.14; focused tests **11/11**. Gates remain OFF. Order 108 / AWB 48351010003194 protected. Production migration awaits separate approval after conflict inventory is empty.
+
+## [Released to branch] STEP 34-B / 34-A production dependency security remediation
+
+17 December 2026. Commit/push of STEP 34-A overrides to `release/delhivery-packaging-admin-b46` only. No production SQL, install, deployment, PM2 restart, provider calls, or gate activation. Website baseline on branch remains STEP 33-A (`f41b187` parent).
+
+Resumes STEP 30-B1 (not restarted). HEAD `npm audit --omit=dev` before: backend **8** (6 moderate, 2 high); saas-panel **7** (5 moderate, 2 high); frontend **0**. Fixes: `exceljs.unzipper` → **0.12.5** (GHSA-2756-j7rr-9464); `archiver-utils.glob` → **14.0.8** (GHSA-c6wh-w8c3-cv3g); backend `semver` → **7.8.6**; saas-panel `semver` → **6.3.2**. ExcelJS stays **4.4.0**. No `npm audit fix --force`, no ExcelJS downgrade, no Node major upgrade. After: backend / frontend / saas-panel → **0** vulnerabilities. Engine check vs production Node **20.20.2**: `glob@14.0.8` (`18 || 20 || >=22`), `semver@7.8.6` (`>=10`), ExcelJS (`>=8.3.0`) — compatible. Validation reused from STEP 34-A: focused Excel/import/packaging **139 pass / 0 fail / 1 skipped**; accounts/weight **14/14**; saas-panel build OK. Full isolated backend regression required in production deployment pipeline against combined website+security release. Files: `backend/package.json`, `backend/package-lock.json`, `saas-panel/package.json`, `saas-panel/package-lock.json`, `CHANGELOG.md`.
+
+## [Released to branch] STEP 33-A / STEP 32 homepage UI, catalog pagination and storefront colour alignment
+
+17 December 2026. Commit/push of STEP 32 (with STEP 31-E3 already on branch) to `release/delhivery-packaging-admin-b46` only. No production SQL execution, schema migration, deployment, provider calls, or gate activation.
+
+Homepage hero: Shop All Products button `#1B332F` / white text; announcement ribbon `#FFA500`; left hero logo white-corner root cause fixed via oval `clip-path` (source JPEG has opaque white corners outside the oval). Shop by Category no longer slices to 10 — all **15** active top-level categories; brands carousel retains all **108** active brands with View All Brands. Tailored for Your Workflow section restyled to `#1B332F` with white titles. Selling price colour token `--gc-price: #1B332F` via `PriceOffer` and storefront price surfaces (MRP strikethrough preserved). All Products reuses server-side pagination (`paginate` / page / limit, max 120) with descendant category filters and `Cache-Control: no-store`; local eligible active products **3890**. Branded Pen pagination preserved (**1244**). Focused tests **11 pass**; backend **1066 / 1057 pass / 0 fail / 9 skipped**; frontend production build OK. Screenshots: `outputs/step32-screenshots/`. Delhivery/checkout/Razorpay/inventory/accounts untouched. STEP 30-B1 and STEP 31 navbar work preserved.
+
+## [Released to branch] STEP 31-E3 / 31-E4 admin-controlled dynamic navbar management
+
+17 December 2026. Commit/push of STEP 31-E3 to `release/delhivery-packaging-admin-b46` only. No production SQL execution, schema migration, deployment, provider calls, or gate activation.
+
+Completes Admin Menu Management as the single navbar control plane: add/edit/mapping, drag + move up/down reorder, show/hide, parent/child, soft-delete + restore, Visible-only preview, persistent `sort_order`. Storefront reads `menus` by DB order only (no hardcoded names/positions/IDs/Branded Pen slot). Shop By Brand dropdown identified by stable `mega_menu` + `/brands` config. `PUT /admin/menus/reorder` transactional with duplicate/unknown/cycle checks; `POST /admin/menus/:id/restore` added. Navbar `Cache-Control: no-store`; empty DB menus stay empty. Production activation SQL rewritten for verified active ID 37 “Branded Pens” (guarded/idempotent; does not restore 33–36 or reset full order) — not executed. Local admin→DB→storefront E2E verified (reorder/rename/hide/show/add/soft-delete/restore) then intended local order restored; order persisted across backend restart. Screenshots: `outputs/step31e3-screenshots/`. Focused menu tests 11 pass; full backend **1064 / 1055 pass / 0 fail / 9 skipped**; frontend + saas-panel production builds OK. Schema migration: not required. Delhivery/checkout/Razorpay/inventory/accounts untouched. STEP 30-B1 overrides remain local/uncommitted.
+
+## [Released to branch] STEP 31-D dynamic navbar and branded pen catalog navigation
+
+17 December 2026. Commit/push of STEP 31-A/B/C to `release/delhivery-packaging-admin-b46` only. No production SQL execution, schema migration, deployment, provider calls, or gate activation.
+
+Website navbar: dropdowns limited to Shop By Brand; other items are direct links. Branded Pen route `/branded-pens` with dynamic category+brand eligibility (excludes pencils/notebooks/refills/cartridges/inks/nibs/markers/highlighters; includes fountain/ballpoint/rollerball/gel/fineliner/calligraphy/pen sets). Server-side branded-pens pagination `{ products, pagination }` with brand/category/price/availability/search/sort; max page size remains 120. Local activation verified on `goldencreation_local` (eligible **1244**, brands **108**). Production activation SQL prepared (identity-guarded, no hardcoded local IDs): `backend/scripts/branded-pen-menu-activation-production.sql` — not executed. Validation reused: backend **1060 / 1051 pass / 0 fail / 9 skipped**; frontend/admin builds OK. Delhivery/checkout/Razorpay/inventory/accounts untouched. STEP 30-B1 dependency overrides remain local/uncommitted.
+
+## [Corrected locally] STEP 31-C dynamic menu activation and Branded Pen corrections
+
+17 December 2026. Local only on `goldencreation_local` until 31-D commit/push. No production SQL, schema migration, or deployment.
+
+Activated local Branded Pen → `custom` `/branded-pens`; hid legacy Brand Pen; reordered visible top nav. Eligibility excludes cartridges/inks/nibs; actual eligible count **1244**. Branded-pens API pagination + filters. Image mismatch report only.
+
+## [Corrected locally] STEP 31-A dynamic menu bar and Branded Pen navigation
+
+17 December 2026. Local only until 31-D commit/push. No production SQL or deployment.
+
+Website navbar dropdowns limited to Shop By Brand. Added `/branded-pens` listing and eligibility service. Dev navbar fallback includes Branded Pen after School Stationery.
+
+## [Corrected locally] STEP 30-B1 targeted production dependency security remediation
+
+17 December 2026. Local only. No commit, push, production install, SQL, deployment, provider calls, or gate activation.
+
+Resolves production `npm audit --omit=dev` findings (8: 6 moderate, 2 high) without downgrading ExcelJS. Targeted npm overrides only: `exceljs.unzipper` → `0.12.5` (GHSA-2756-j7rr-9464), `archiver-utils.glob` → `14.0.8` (GHSA-c6wh-w8c3-cv3g), backend `semver` → `7.8.6` (GHSA-rfgr-cjwv-66j6), saas-panel `semver` → `6.3.2` (Babel major line). ExcelJS remains `4.4.0`. `npm audit fix --force` not used. Frontend unchanged (already clean). After: backend and saas-panel `npm audit` / `--omit=dev` → **0 vulnerabilities**. Focused Excel/packaging tests **45/45**; courier/finance Excel **10 pass / 1 skip**; full backend **1055 / 1046 pass / 0 fail / 9 skipped**; saas-panel production build OK. Delhivery gates unchanged (booking/tracking/label ON; pickup/recon/notifications/finance/cancel/NDR/reverse/accounts/checkout OFF; Order 106 blocked). Files: `backend/package.json`, `backend/package-lock.json`, `saas-panel/package.json`, `saas-panel/package-lock.json`.
+
+## [Released to branch] STEP 29-F81-B checkout shipping integration and pricing alignment
+
+17 December 2026. Commit/push of F81 + F81-A to `release/delhivery-packaging-admin-b46` only. No production SQL, deployment, provider calls, checkout activation, or financial posting.
+
+F81 gate hardening plus F81-A authoritative customer shipping: Standard ₹99 below ₹1000 / ₹0 from ₹1000; Express = Standard + max(0, verified Express − Surface); Porter ₹0; COD handling borne by GC; signed `gcContribution` is accounting residual only (not billing authority or auto-posting). Checkout activation/execution remain OFF with emergency kill-switch. No migration. Validation reused: backend **1055 / 1046 pass / 0 fail / 9 skipped**; focused pricing **69/69**; frontend checkout **3/3**; admin UI **82/82**; frontend/admin builds OK. Dist/reports/outputs excluded.
+
+## [Corrected locally] STEP 29-F81-A checkout pricing alignment release candidate
+
+Local only until F81-B commit/push. Aligns commercial customer shipping to the approved Golden Creation formula; removes ₹99 contribution-cap billing from customer payable.
+
+## [Corrected locally] STEP 29-F81 final checkout shipping integration release candidate
+
+Local only until F81-B commit/push. Gate hardening, kill-switch, legacy preservation while gates closed, customer UI hides internal courier costs.
+
+## [Released to branch] STEP 29-F80-A consolidated cancellation/NDR/RTO/returns release candidate
+
+16 December 2026. Commit/push of F80 + F80-A tracking hardenings to `release/delhivery-packaging-admin-b46` only. No production SQL, deployment, provider calls, refunds, inventory writes, or gate activation.
+
+F80-A validates server-side cancellation/NDR/reverse/returns write gates remain false; expands tracking coverage so RTO Delivered, Delivered to Origin (including DL + origin text), reverse DL never mark customer Delivered while forward Delivered continues; multi-parcel partial delivery blocked; missing/ambiguous shipment type stays fail-safe for origin-delivery text and still allows plain forward DL. No migration required. Full backend suite: **1041 tests, 1032 pass, 0 fail, 9 skipped**. Admin UI suite: **82 pass / 0 fail**. Dist/reports/outputs excluded from commit.
+
+## [Corrected locally] STEP 29-F80 consolidated cancellation, NDR, RTO, reverse and returns
+
+Local only on 16 December 2026 until F80-A commit/push. No production SQL, provider calls, refunds, inventory writes, or gate activation.
+
+Reuses cancellation operations (`delhivery-shipment-lifecycle.js`), NDR/RTO/reverse helpers (`delhivery-returns.js`), returns tables, and tracking scheduler. Adds F80 operations module with execution gates default OFF; unbooked vs booked cancellation distinction; NDR/reverse/inspection previews; RTO phases that never count as customer delivery; protected Order 106/108 guards. **Tracking safety fix:** `mapProviderStatusToLifecycleEvent` no longer treats “RTO Delivered” / reverse DL as customer `delivered`; order sync skips reverse/RTO lanes; multi-parcel partial delivery still blocked. No new migration (existing returns/cancellation tables sufficient). Focused tests `delhivery-returns-lifecycle-f80.test.js` + related returns/tracking.
+
+## [Released to branch] STEP 29-F79-A final pickup reconciliation release candidate
+
+16 December 2026. Commit/push of F79 + F79-A hardenings to `release/delhivery-packaging-admin-b46` only. No production SQL, provider call, pickup retry, claim release, deployment, or gate activation.
+
+F79-A: `provider_confirmed_absent` requires portal screen/ticket evidence anchored to the request (reference/AWB/manifest), `authorizedReviewConfirmed`, and rejects empty portal search / generic support / arbitrary refs / attestation-alone. Isolated MariaDB 10.11 (`127.0.0.1:3312`) dual-applied F79 migration with pre-seeded pickup requests/attempts; seed rows, active location claims, and indexes preserved. Live isolated checks cover write-gate denial, stale evidence rejection, unresolved claim retention, exists without picked-up/order mutation, concurrent single-winner, admin authorization, authoritative absence claim release + audit columns. Source gates remain OFF for pickup execution and reconciliation write.
+
+## [Corrected locally] STEP 29-F79 final pickup reconciliation and operational closure
+
+Local only on 16 December 2026 until F79-A commit/push. No production DB write, provider call, pickup retry, claim release, or gate activation.
+
+Completes gated manual pickup reconciliation for uncertain requests (production request id 1 / `PU-1797419946890-1`, Order 108 AWB `48351010003194`). Reuses durable pickup request/attempt tables, `/fm/request/new/` create contract only (no invented lookup API), and shipping-role admin routes. Adds evidence-validated outcomes: provider confirmed exists / confirmed absent / unresolved; portal Delhivery One workflow copy; atomic persist behind `DELHIVERY_PICKUP_RECONCILIATION_WRITE_ENABLED=false`; concurrency via `WHERE request_status='reconciliation_required'`; history preserved; no blind claim release; no shipment picked-up marking; booking/tracking preserved; notifications/finance persist/auto settlement/accounts/checkout shipping remain OFF. Additive migration `delhivery-pickup-reconciliation-f79-migration.sql` prepared locally (not executed on production).
+
+## [Released to branch] STEP 29-F78-A gated courier finance and COD reconciliation
+
+16 December 2026. Commit/push of F78 + F78-A finance safety to `release/delhivery-packaging-admin-b46` only. No production migration, deployment, provider API call, financial posting, or gate activation.
+
+F78-A safety: separate manual finance import persist gate `DELHIVERY_FINANCE_IMPORT_PERSIST_ENABLED=false`; server-owned `DELHIVERY_FINANCE_PROVIDER_FORMAT_VERIFIED=false` (client boolean ignored; controllers never forward `isolatedFake`); persist rejected with `PROVIDER_FORMAT_UNVERIFIED` / `FINANCE_IMPORT_PERSIST_DISABLED`; atomic import TX via `withFinanceImportTransaction`; INR-only currency; previews remain for `requireFinanceAccess`; automatic import and accounts posting remain OFF. Collision: operational ledger stays `delhivery_courier_expenses`; invoice lines use non-colliding `delhivery_invoice_charge_lines` (accounts-migration sketch that reused the ledger name must not overwrite production ledger). Order 106 blocked; Order 108 AWB 48351010003194 protected from estimate/wallet-as-actual; Delivered alone never marks COD collected. Migration SHA256 `72DEEC6BDB2DE84B685F64F740CB31088EC0DBA2C0EECC306FD0DCBBBDDA7446`, 18418 bytes; additive only, no historical backfill. Full backend suite: **1022 tests, 1013 pass, 0 fail, 9 skipped**. Admin UI suite: **80 pass / 0 fail**. Production admin build OK. Dist/reports/outputs excluded from commit.
+
+## [Corrected locally] STEP 29-F78 courier expenses, wallet and COD reconciliation
+
+Local only on 16 December 2026 until F78-A commit/push. No production DB access, provider API calls, accounts posting, or gate activation.
+
+Reuses B111 preview math (`delhivery-accounts.js`), courier expense ledger (`courier-expenses.js`), finance-gated admin routes, and closed posting gates. Implements operational gaps: additive F78 migration (`delhivery-finance-reconciliation-f78-migration.sql`) for wallet/COD/settlement/invoice charge-line columns; wallet import/list/export; COD receivable lifecycle (Delivered ≠ Collected ≠ Settled); settlement/invoice import preview+persist with duplicate protection; finance posting preview with duplicate refs blocked; admin finance UI sections; Order 108 / AWB 48351010003194 protected from estimate/wallet-as-actual backfill. Accounts posting, automatic settlement import, pickup, notifications, and checkout shipping remain OFF. Focused tests: `delhivery-finance-reconciliation-f78.test.js` + accounts/courier-expenses → **17 pass / 0 fail** including isolated MariaDB dual-apply.
+
+## [Released to branch] STEP 29-F77-B commit verified notification migration corrections
+
+16 December 2026. Commit/push of F77-A migration hardenings to `release/delhivery-packaging-admin-b46` only. No production migration, deployment, real customer messages, API access, or gate activation.
+
+Safety before commit: durable workers stamp `NOTIFICATION_DISPATCH_IN_FLIGHT` under the claim before provider I/O; expired in-flight / `provider_accepted_at` / claim-lost-after-accept paths quarantine to `reconciliation_required` only (no automatic duplicate send). Full backend suite: **1013 tests, 1005 pass, 0 fail, 8 skipped**. UI suites reused (no UI file changes). All notification gates remain false.
+
+## [Corrected locally] STEP 29-F77-A isolated MariaDB notification migration verification
+
+Local only on 16 December 2026 until F77-B commit/push. No production access, production migration, real messages, or notification gate activation.
+
+Isolated MariaDB **10.11.14** on `127.0.0.1:3312` (`D:\gc-test-environments\mariadb-10.11.14-step370`, datadir under that tree; separate from local app DB on 3306). Recreated known production outbox schema (`delivery_status VARCHAR(20)`) in dedicated `gc_notif_f77_itest`, applied `delhivery-notification-outbox-f76-migration.sql` twice (both exit 0). Existing seed row preserved; unique `event_reference` still rejects duplicates; claim/failure columns present; concurrent claims single-owner; expired pre-dispatch claims recoverable; no historical backfill.
+
+**Defect found and fixed locally:** `reconciliation_required` (23 chars) did not fit `delivery_status VARCHAR(20)`. Migration now widens to `VARCHAR(40)` via `information_schema` length check. Claim path quarantines expired rows with `provider_accepted_at` set to `reconciliation_required` instead of reclaim/resend; claim-lost mark after provider accept also quarantines. Greenfield lifecycle CREATE aligned to VARCHAR(40). Durable workers stamp `NOTIFICATION_DISPATCH_IN_FLIGHT` under the claim **before** provider I/O so a crash after provider acceptance but before DB acknowledgement cannot auto-resend (expired in-flight → reconciliation-only). Consent + approved SMS template still mandatory; all notification gates remain false.
+
+Focused tests: `delhivery-notification-outbox-migration-f77.test.js` + `delhivery-notification-integration-f76.test.js` (plus in-flight stamp coverage). Production migration still optional until worker activation; prerequisite: apply F76 SQL (incl. status widen) on production outbox before enabling multi-process worker claims.
+
+## [Released to branch] STEP 29-F77 finalize gated notification package and push
+
+16 December 2026. Commit/push of F76 notification integration plus F77 verification fixes to `release/delhivery-packaging-admin-b46` only. No production deployment, real customer messages, production migration, or notification activation.
+
+F77 verification: rewritten outbox migration to MariaDB 10.11 idempotent `information_schema` ADD COLUMN pattern (safe double-apply; preserves rows and unique `event_reference`). Durable multi-process worker claims via `claim_owner` / `claim_expires_at` with expired-claim recovery and claim-guarded mark writes (lost claim → reconciliation_required; no blind resend). Worker refuses production multi-process path without claim columns (`claim_schema_required`). Consent required before email/SMS send; SMS refuses missing DLT template (no `test-template` fallback). Quota exhaustion remains blocked. All notification execution gates stay false. Isolated MariaDB live apply skipped when local 10.11 server is unreachable; static SQL + fake durable-claim tests pass.
+
+## [Corrected locally] STEP 29-F76 customer notification final integration package
+
+Local only on 16 December 2026. Not committed, pushed, or deployed. No real customer notifications, production API/DB access, production migrations, dependency upgrades, commit, push, or deployment.
+
+Completes production-ready automatic customer notification integration on top of B110 outbox + MailerCloud + Nimbus SMS adapters and F72/F73 tracking automation. Adds verified-event enqueue helpers (shipment booked / picked up / in transit / OFD / delivered / NDR / RTO), durable outbox repository list/claim/retry, MailerCloud quota vs auth vs network classification (451 plan limit is non-retryable / blocked), channel-separated source gates (enqueue/worker/email/SMS/WhatsApp) all remaining **OFF**, runtime `DELHIVERY_NOTIFICATION_GATE_CLOSED` kill-switch, historical suppression, admin notification management API/UI (IST times, sanitized failures, authorized retry, no credentials). WhatsApp stays unimplemented: no Nimbus WhatsApp API evidence in repo. Booking/tracking success paths call enqueue helpers but cannot send while gates are closed. Optional additive outbox columns documented in `backend/scripts/delhivery-notification-outbox-f76-migration.sql` (not executed). Preserves all-eligible booking, tracking persist/scheduler/sync, Order 106 block, Order 108 AWB protection, closed pickup/accounts/checkout/cancellation/automatic booking.
+
+## [Released to branch] STEP 29-F73 finalize tracking automation verification and push
+
+16 December 2026. Commit/push of F72 activation plus F73 wiring fixes to `release/delhivery-packaging-admin-b46` only. No production deployment, provider call, production DB write, migration, or dependency upgrade.
+
+F73 verification found two genuine production wiring gaps and fixed them without rewriting modules: (1) scheduler ticks now pass repository `loadDueRows` results as `due` so pre-selected AWB rows are not dropped by a second `booking_status` filter; (2) `runTrackingCycle` returns locked poll `rows` into persist/order-sync so production does not poll without applying results or double-fetch when `fetchImpl` is injected. Durable `delhivery_scheduler_lock` remains inside `runTrackingCycle` and is exercised via production `query` wiring. Due-window `maxAgeMs` aligns with the configured poll interval (default 30 minutes). Official Delhivery track API documents **750 requests / 5 minutes / IP** and **up to 50 waybills per request**; 30-minute polling stays inside that envelope. Kill-switch `DELHIVERY_TRACKING_AUTOMATION_GATE_CLOSED` closes scheduler, persist, and order sync; manual live tracking execution remains available as read-only when automation is closed. Delivered order-status updates touch only `orders.order_status` (no inventory, payment, COD collection, accounts, or notifications).
+
+## [Corrected locally] STEP 29-F72 automatic tracking and order status sync activation
+
+Local only on 16 December 2026. Not committed, pushed, or deployed. No production API call, production DB access, SQL write, migration, dependency upgrade, commit, push, or deployment.
+
+Opens source gates `DELHIVERY_TRACKING_PERSIST_ENABLED`, `DELHIVERY_TRACKING_SCHEDULER_ENABLED`, and `DELHIVERY_ORDER_STATUS_SYNC_ENABLED` using existing B109/F55 scheduler, repository, manual live tracking, and lifecycle mapping. Scheduler still requires runtime `DELHIVERY_TRACKING_ENABLED=true` to arm; default poll interval 30 minutes (`DELHIVERY_TRACKING_INTERVAL_MS`, minimum 30s). Immediate kill-switch: `DELHIVERY_TRACKING_AUTOMATION_GATE_CLOSED=true` + worker restart. Durable close: set the three source gates false, commit, push, redeploy. Tracks only booked real AWBs (MOCK excluded). Overlap protected via in-process tick lock + due selection. Persist uses duplicate-key protection and chronological event order; IST display unchanged in admin UI. Status map: Manifested→shipment_booked (no order change); Picked Up→Dispatched; In Transit/Out for Delivery→In Transit; Delivered→Delivered; NDR/RTO/Cancelled→tracking events only (no invented order statuses). No backward transitions; no mock/stale/ambiguous delivered; payment/COD/inventory/accounts untouched; COD not auto-collected. Preserves all-eligible manual booking, Order 106 block, Order 108 AWB protection. Pickup execution remains false; pickup request id 1 stays reconciliation_required. Notifications, accounts posting, checkout shipping, automatic booking, inventory-on-AWB, and cancellation execution remain disabled.
+
+## [Corrected locally] STEP 29-F71-B align B2/B75 fixtures with all-eligible activation
+
+Local only on 16 December 2026. Not committed, pushed, or deployed. No provider call, production DB write, or live booking.
+
+Root cause of 9 deploy failures: F69 opened source `ALL_ELIGIBLE=true`, so legacy B2 fixtures that injected only `singleOrderBookingEnabled` inherited the activated default and advanced past authorization into eligibility/serviceability (`ORDER_ITEMS_MISSING`, `SERVICEABILITY_MOCK_FORBIDDEN`, `SYNTHETIC_ORDER_REJECTED`). Fix: `mockDeps` defaults `allEligibleOrdersBookingEnabled=false`; single-order unauthorized fixtures set trusted gate config explicitly; `liveDeps` opts into all-eligible for injected live paths; `stagingDeps` forces all-eligible/single closed so staging cannot inherit production permission; B75 expects eligible-order workflow while preserving Packaging Master independence and Order 106 block. No production security regression.
+
+## [Released to branch] STEP 29-F70 / F69 all-eligible orders manual booking activation
+
+16 December 2026. Commit/push of F69 activation to `release/delhivery-packaging-admin-b46` only. No production deployment, provider call, production DB write, pickup retry, claim release, or live shipment booking from Cursor.
+
+Opens `DELHIVERY_ALL_ELIGIBLE_ORDERS_BOOKING_ENABLED=true` for routine manual Book Shipment of genuine eligible orders. Keeps `SINGLE_ORDER_BOOKING_ENABLED=false`, `BLOCKED=["106"]`, and independent duplicate/AWB/unresolved-attempt protection (blocks rebooking Order 108 once an AWB or active attempt exists). Adds runtime `DELHIVERY_BOOKING_GATE_CLOSED` kill-switch plus durable source-closure procedure. Pickup execution remains `false`; pickup request id 1 stays `reconciliation_required`. Tracking persist/scheduler, order-status sync, notifications, accounts, inventory-on-AWB, checkout shipping activation, automatic booking, and cancellation stay closed. Customer shipping policy unchanged. Admin UI copy updated for all-eligible path; eligibility and disabled-button reasons retained.
+
+## [Released to branch] STEP 29-F67 finalize pickup diagnostics and closed-gate release
+
+16 December 2026. Commit/push of F66 corrections to `release/delhivery-packaging-admin-b46` only. No production deployment, provider retry, claim release, SQL write, or new booking.
+
+Verifies `error_code` fits `VARCHAR(80)` via `formatPickupAttemptErrorCode` (`DELHIVERY_REQUEST_FAILED:HTTP_<status>`). `sanitizeProviderDetail` strips tokens, Authorization headers, phones, emails, and address-like spans before logs/API fields. Source `DELHIVERY_PICKUP_EXECUTION_ENABLED=false`; runtime `DELHIVERY_PICKUP_GATE_CLOSED` kill-switch retained. Pickup request id 1 and its active claim preserved. Booking/tracking-persist/scheduler/notifications/accounts/checkout/cancellation gates remain closed. AWB “Ready to ship” alone must not infer provider pickup absence — reconcile only with authoritative Delhivery confirmation for the registered facility and requested date.
+
+## [Corrected locally] STEP 29-F66 pickup reconciliation diagnostics and source gate closure
+
+Local only on 16 December 2026 until F67 commit/push. No provider retry, claim release, or production DB write from Cursor.
+
+Production pickup request id 1 ended `reconciliation_required` with attempt error `DELHIVERY_REQUEST_FAILED` after a durable pre-provider claim. Trace: provider transport was invoked; `delhiveryRequest` throws `DELHIVERY_REQUEST_FAILED` on non-2xx (not 401/403); HTTP status and provider body were discarded so the exact Delhivery remark could not be reconstructed from DB alone. JSON `POST /fm/request/new/` matches the documented contract. Fixes: persist `DELHIVERY_REQUEST_FAILED:HTTP_<status>` plus short sanitized `providerDetail` on future attempts; emit sanitized reconciliation log line; always enforce frozen activation scope even while the source gate is closed; set `DELHIVERY_PICKUP_EXECUTION_ENABLED=false`. Existing claim id 1 untouched.
+
+## [Corrected locally] STEP 29-F64-C enable Submit Pickup UI for controlled activation
+
+Local only on 16 December 2026. Not committed, pushed, or deployed. No provider call, production DB write, or pickup submission from Cursor.
+
+Root cause: `DelhiveryManagement.jsx` hard-coded `Submit pickup` as `disabled` with a stale title (“pending separate owner approval”), ignoring `status.pickupExecutionEnabled`. Minimal fix: `evaluateSubmitPickupUi` + `submitDelhiveryPickup` wire the button to effective gate, facility match, date/time (HH:MM→HH:MM:SS), manifest, and one booked real AWB; visible disabled reason in UI; server still enforces authorized scope and duplicate protection.
+
+## [Corrected locally] STEP 29-F63-B align pickup status with controlled activation
+
+Local only on 16 December 2026 until commit/push. No production deployment, provider call, database change, booking, or pickup submission.
+
+Root cause: B107 still expected `Pickup scheduling=implemented_gated` while F61/F62 opened controlled pickup (`DELHIVERY_PICKUP_EXECUTION_ENABLED=true`), so admin status correctly reported `active`. Status calculation now uses `isPickupExecutionEnabled(env)` so the emergency kill-switch returns `implemented_gated` / `pickupExecutionEnabled=false` without weakening other safety assertions. B107 expectations updated for enabled + kill-switch-closed cases.
+
+## [Corrected locally] STEP 29-F61 controlled production pickup activation
+
+Local only on 16 December 2026 until F62 commit/push of this activation package. No production database connection, SQL execution, provider API call, or pickup submission was performed in Cursor during packaging.
+
+Opens `DELHIVERY_PICKUP_EXECUTION_ENABLED=true` with server-owned restriction to manifest `GC-MF-20261216T09250`, shipment `4`, AWB `48351010003194`, order `108`, IST window `2026-12-17` / `12:00:00`, package count `1`. Scope validation runs before provider submission. Durable pre-provider claim uses `reconciliation_required` + `active_location_key` uniqueness so concurrent callers cannot both dispatch; the loser returns `PICKUP_DUPLICATE` with zero provider call. Ambiguous or interrupted responses stay `reconciliation_required` / fail-closed with `retried: false` and never auto-retry (`DELHIVERY_PICKUP_CONTRACT.retry=false`). Confirmed `pickup_id` is written only after acceptance. Pickup never marks the shipment picked up or dispatched. Production `pickupRequest` composes `createProductionBookingRunTransaction` plus `createServerOwnedProductionFetch`. Immediate closure: set `DELHIVERY_PICKUP_GATE_CLOSED=true` and restart workers (no code redeploy). Durable closure: set `DELHIVERY_PICKUP_EXECUTION_ENABLED=false`, commit, push, redeploy. Booking, tracking persist/scheduler/sync, notifications, accounts, checkout, and cancellation gates remain closed. Existing AWB/shipment/manifest/packing/payment/inventory/financial records preserved.
+
+## [Verified locally] STEP 29-F56 final pre-deployment verification
+
+Local only on 16 December 2026. Not committed, pushed, or deployed. No production database connection, SQL execution, provider API call, pickup submission, booking, recovery, or AWB creation was performed in Cursor.
+
+F56 consolidated verification of F55: full Delhivery regression `node --test test/delhivery-*.test.js test/order-shipping-schema.test.js` → **529 pass / 0 fail**; saas-panel `delhiveryAdminUi` → **47 pass**; focused pickup/tracking/policy/cost/accounts → **29 pass**. Backend syntax OK on F55 files. saas-panel and frontend production builds OK. Mid-verification companion fixes: null/empty estimate must not coerce via `Number(null)===0`; B2 unauthorized-order tests inject `singleOrderBookingEnabled: true` so closed SINGLE gate is asserted separately; B2 UPDATE harnesses accept optional `estimated_courier_cost`. Unintended worktree noise (saas-panel/dist churn, dist-* archives, reports/, outputs/) excluded from activation package. Gates remain closed: SINGLE=false, ALL=false, AUTH=108, BLOCKED=[106], pickup/tracking-persist/order-sync/scheduler/notifications/accounts/checkout/cancellation disabled. Shipping policy ₹99 below ₹1,000 / free standard from ₹1,000 preserved. No new DB migration required (`estimated_courier_cost` / `actual_courier_cost` already in shipment schema). Production shipment 4 / AWB 48351010003194 / order 108 / manifest GC-MF-20261216T09250 not touched. Verdict: **CONDITIONAL GO** for closed-gate code packaging after owner commit approval; **NO-GO** for opening booking/pickup/tracking or production deploy without separate activation.
+
+## [Corrected locally] STEP 29-F55 consolidated Delhivery operational completion
+
+Local only on 16 December 2026. Not committed, pushed, or deployed. No production database connection, SQL execution, provider API call, pickup submission, booking, or recovery was performed in Cursor.
+
+Consolidated post-booking operational fixes after successful production Order 108 / shipment 4 / AWB 48351010003194 verification: admin UI horizontal scroll and responsive action toolbars; post-booking preview merge preserves order/customer/payment/address/estimate and selects the booked shipment identity; mock tracking preview separated from Fetch Live Tracking; manifest timestamps shown in IST. Phone/address mapping audited (phone is sent unmasked in the provider CMU payload; official PDFs untouched; phone redacted from transport error text). Successful booking now persists `estimated_courier_cost` separately from `actual_courier_cost` (no automatic financial backfill; wallet 114 is not treated as final billed charge). Production pickup dependency composition added with fake-only one-request + duplicate rejection regression; pickup execution remains disabled and never marks picked up from a request alone. Manual live tracking composition added with fake-only mapping/persist/duplicate/order-sync-gated tests; tracking persist/scheduler/order sync stay closed. Source `SINGLE_ORDER_BOOKING_ENABLED` restored to false; ALL_ELIGIBLE false; Order 106 blocked; checkout/accounts/notifications/cancellation remain disabled. Existing production shipment 4 / AWB / manifest / packing / payment / inventory / financial records preserved.
+
+## [Corrected locally] STEP 29-F42 controlled live booking activation candidate
+
+Local only on 16 December 2026 until commit/push of this activation packaging step. No production database connection, SQL execution, recovery execution, provider API call, deployment, or real booking was performed in Cursor.
+
+Opens `DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED=true` for authorized Order 108 only. Preserves `AUTHORIZED=108`, `ALL_ELIGIBLE=false`, `BLOCKED=["106"]`, and F33–F37 production composition (transaction repository, fresh quote transport, dispatch grant, AWB persistence/reconciliation). Pickup, automatic booking, tracking scheduler, notifications, accounts posting, and checkout activation remain disabled. Fake-only F42 regression confirms recovered historical rows (shipment 3 `failed`/`108-1-abandoned-3`, attempt 1 `failed`, audit `not_sent`, packing 2 intact, keys NULL) do not block a fresh `108-1` reservation. Recovery CLI execute still refuses while the booking gate is open; fake recovery tests use `isolatedTestClosedGates` only. Focused activation + F33 composition tests run in this step.
+
+## [Corrected locally] STEP 29-F37 finalize recovery executor and commit package
+
+Local only on 16 December 2026 until commit/push of this packaging step. No production database connection, SQL execution, recovery execution, provider API call, deployment, or booking was performed in Cursor.
+
+F37 finalizes the restricted recovery CLI: static/injected dry-run stays read-only; separately authorized execute wires `createProductionBookingRunTransaction`, requires owner token, provider-absence verification, exact target confirmation, and closed booking gates; schema/terminal-status/rebooking-clearance checks are explicit; no HTTP route and no startup/deploy auto-recovery or auto-booking. Focused F36+F37 fake-only tests: 15 pass. F33 production booking dependency wiring and closed gates remain included in the same commit package.
+
+## [Corrected locally] STEP 29-F36 guarded pre-dispatch orphan recovery
+
+Local only on 16 December 2026. Not committed, pushed, or deployed. No production SQL, provider API, or booking retry was executed.
+
+Implemented a restricted one-time recovery service for the confirmed Order 108 pre-dispatch orphan (shipment 3 / attempt 1 / ref 108-1) left by `RESERVATION_REPOSITORY_REQUIRED` before dispatch grant. Recovery requires owner Symbol authorization, verified provider absence, closed booking gates, exact identity checks, and a trusted `runTransaction` with row locks. It audits the original booking reference, closes the `in_flight` attempt to `failed`, renames the reference to `108-1-abandoned-3`, sets shipment status to `failed` (releasing `active_parcel_key`), preserves packing shipment 2, and rejects AWB/provider-reference/dispatch-grant/ambiguous/repeat cases with atomic rollback. Operational command `backend/scripts/run-pre-dispatch-orphan-recovery-f36.mjs` is unrouted and hard-blocks real DB execution in this step. Fake-only tests: 10 pass. F33 wiring and closed gates preserved. Payment, inventory, accounts, checkout untouched.
+
+## [Corrected locally] STEP 29-F33 production booking dependency audit
+
+Local only on 16 December 2026. Not committed, pushed, or deployed. No production DB, provider API, or AWB request was made.
+
+Production `postBookShipment` left `runTransaction` undefined after the quote-transport fix, so controlled live booking failed at dispatch claim with `RESERVATION_REPOSITORY_REQUIRED` after reservation. The production dependency composition is now centralized in `buildProductionPostBookShipmentDeps` / `createProductionBookingRunTransaction`: trusted MySQL transaction runner for reserve/claim/finish, server-owned provider transport for fresh quotes and dispatch, fail-closed before reserve when the repository is missing, and reserve clock binding via `nowMs`. `DELHIVERY_SINGLE_ORDER_BOOKING_ENABLED` restored to `false` with companions; `AUTHORIZED=108`, `ALL_ELIGIBLE=false`, `BLOCKED=["106"]` preserved. Fake-only F33 integration exercises the real production deps builder through synthetic AWB persistence, duplicate rejection, provider rejection, and ambiguous response. Files: `backend/controllers/delhivery-admin.controller.js`, `backend/services/delhivery-admin-booking-flow.js`, `backend/services/delhivery-booking-save.js`, `backend/services/delhivery-live-booking-adapter.js`, companion tests, `backend/test/delhivery-production-booking-deps-f33.test.js`. Checkout shipping, payment, inventory, and accounts were not changed.
+
 ## [Corrected locally] Legacy checkout and CI sequence guard
 
 Local only on 08 December 2026. Not committed, pushed, or deployed. No production request was sent.

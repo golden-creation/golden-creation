@@ -5,6 +5,7 @@ export { cleanString, dbQuery };
 const staticPages = {
   home: "/home",
   products: "/writing-essentials",
+  "branded-pens": "/branded-pens",
   brands: "/brands",
   cart: "/cart",
   orders: "/orders",
@@ -12,7 +13,13 @@ const staticPages = {
   contact: "/contact",
   blog: "/blog",
   faqs: "/faqs",
-  "bundle-kits": "/bundle-kits",
+  // Shop Bundles canonical route is /bundles (BundleShopping). Keep legacy aliases.
+  bundles: "/bundles",
+  "shop-bundles": "/bundles",
+  "bundle-kits": "/bundles",
+  // Corporate Orders page must be selectable in Admin Menu Management.
+  "corporate-orders": "/corporate-orders",
+  "corporate-order": "/corporate-orders",
   "shipping-policy": "/shipping-policy",
   "return-policy": "/return-policy",
   "privacy-policy": "/privacy-policy",
@@ -158,15 +165,20 @@ export function mergeCategoryChildren(tree = [], categories = []) {
   return walk(tree);
 }
 
-export async function getMenuRows({ admin = false } = {}) {
-  const where = admin ? "deleted_at IS NULL" : "deleted_at IS NULL AND visibility = 'Visible'";
+export async function getMenuRows({ admin = false, includeDeleted = false } = {}) {
+  let where = "deleted_at IS NULL AND visibility = 'Visible'";
+  if (admin && includeDeleted) {
+    where = "1 = 1";
+  } else if (admin) {
+    where = "deleted_at IS NULL";
+  }
 
   return dbQuery(
     `
       SELECT *
       FROM menus
       WHERE ${where}
-      ORDER BY COALESCE(parent_id, 0), sort_order, title
+      ORDER BY COALESCE(parent_id, 0), sort_order, title, id
     `
   );
 }

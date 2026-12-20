@@ -1,5 +1,6 @@
 import db from "../config/db.js";
 import { slugify } from "../services/brand.service.js";
+import { stripConfidentialCostFields } from "../services/variant.service.js";
 
 function dbQuery(sql, values = []) {
   return new Promise((resolve, reject) => {
@@ -134,9 +135,9 @@ export async function getBundles(req, res) {
       .map((row) => normalizeBundle(row, itemsByBundle.get(Number(row.id)) || []))
       .filter((bundle) => bundle.items.length > 0);
 
-    res.json({
+    res.json(stripConfidentialCostFields({
       bundles,
-    });
+    }));
   } catch (error) {
     console.log("Bundles Error:", error);
     res.status(500).json({ message: "Failed to load bundles" });
@@ -170,7 +171,7 @@ export async function getBundleBySlug(req, res) {
       return res.status(404).json({ message: "Bundle has no active products" });
     }
 
-    res.json({ bundle });
+    res.json(stripConfidentialCostFields({ bundle }));
   } catch (error) {
     res.status(500).json({ message: "Failed to load bundle" });
   }

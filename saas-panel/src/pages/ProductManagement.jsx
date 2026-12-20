@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { captureProductListState, readProductListState } from "../lib/productListState";
 import boxIcon from "../assets/box.png";
 import clockIcon from "../assets/clock.png";
 import searchIcon from "../assets/search.png";
@@ -89,13 +90,15 @@ function productImage(product, index = 0) {
 
 const ProductManagement = () => {
   const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams] = useSearchParams();
   const importInputRef = useRef(null);
-  const [activePage, setActivePage] = useState(1);
-  const [activeFilter, setActiveFilter] = useState("All");
-  const [categoryFilter, setCategoryFilter] = useState("");
-  const [brandFilter, setBrandFilter] = useState("");
-  const [search, setSearch] = useState("");
+  const restoredListState = readProductListState(location.state);
+  const [activePage, setActivePage] = useState(restoredListState?.activePage || 1);
+  const [activeFilter, setActiveFilter] = useState(restoredListState?.activeFilter || "All");
+  const [categoryFilter, setCategoryFilter] = useState(restoredListState?.categoryFilter || "");
+  const [brandFilter, setBrandFilter] = useState(restoredListState?.brandFilter || "");
+  const [search, setSearch] = useState(restoredListState?.search || "");
   const [products, setProducts] = useState([]);
   const [categories, setCategories] = useState([]);
   const [brands, setBrands] = useState([]);
@@ -113,6 +116,7 @@ const ProductManagement = () => {
   const [pendingImport, setPendingImport] = useState(null);
   const [previewTokens, setPreviewTokens] = useState([]);
   const importLock = useRef(false);
+  const scrollRestoredRef = useRef(false);
   const [mediaMigration, setMediaMigration] = useState(null);
   const [mediaMigrationRunning, setMediaMigrationRunning] = useState(false);
 
@@ -122,6 +126,17 @@ const ProductManagement = () => {
       setSearch(query);
     }
   }, [searchParams]);
+
+  useEffect(() => {
+    if (scrollRestoredRef.current) return;
+    const scrollY = restoredListState?.scrollY;
+    if (scrollY == null) return;
+    scrollRestoredRef.current = true;
+    const frame = window.requestAnimationFrame(() => {
+      window.scrollTo(0, scrollY);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [restoredListState, loading, products]);
 
   const showToast = (message) => {
     setToast(message);
@@ -208,10 +223,12 @@ const ProductManagement = () => {
     pagedProducts.length > 0 && pagedProducts.every((product) => selectedIds.includes(product.id));
 
   useEffect(() => {
+    // STEP 39-N — wait until catalog pagination is known so restore is not clamped to page 1.
+    if (loading || !pagination?.total) return;
     if (activePage > totalPages) {
       setActivePage(totalPages);
     }
-  }, [activePage, totalPages]);
+  }, [activePage, totalPages, loading, pagination?.total]);
 
   const viewProduct = async (product) => {
     try {
@@ -232,7 +249,18 @@ const ProductManagement = () => {
     }
   };
 
+  const currentListState = () =>
+    captureProductListState({
+      search,
+      categoryFilter,
+      brandFilter,
+      activeFilter,
+      activePage,
+      scrollY: typeof window !== "undefined" ? window.scrollY : 0,
+    });
+
   const editProduct = async (product) => {
+    const listState = currentListState();
     try {
       const fullProduct =
         await apiRequest(
@@ -245,11 +273,12 @@ const ProductManagement = () => {
             ...product,
             ...fullProduct,
           },
+          listState,
         },
       });
     } catch {
       navigate("/edit-product", {
-        state: { product },
+        state: { product, listState },
       });
     }
   };
@@ -602,7 +631,7 @@ const ProductManagement = () => {
           </button>
           <button
             onClick={() =>
-              navigate("/add-product")
+              navigate("/add-product", { state: { listState: currentListState() } })
             }
             className="bg-[#A68B5BFF] hover:opacity-90 text-white px-4 py-2 rounded-full flex items-center gap-2 shadow transition"
           >

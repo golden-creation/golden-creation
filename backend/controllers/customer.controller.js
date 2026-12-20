@@ -4,6 +4,7 @@ import {
   revokeCustomerSession,
   rotateCustomerSession,
 } from "../services/customer-session.service.js";
+import { stripConfidentialCostFields } from "../services/variant.service.js";
 
 function cleanString(value) {
   return String(value || "").trim();
@@ -85,7 +86,7 @@ async function loadState(userId) {
   ]);
   return {
     cart: cartRows.map(cartItem),
-    wishlist: wishlistRows,
+    wishlist: stripConfidentialCostFields(wishlistRows),
     addresses: addressRows.map(address),
   };
 }
