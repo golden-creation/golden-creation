@@ -20,10 +20,13 @@ import { allocateCustomerOrderNumber, withOrderTransaction } from "../services/o
 import { isApprovedLocalMediaPath } from "../services/remote-image-policy.js";
 import { ensureProductSlug } from "../services/seo.service.js";
 import {
-  loadProductCategoryMemberships,
   probeProductCategoryMembership,
-  syncProductCategoryMembership,
 } from "../services/category-membership.service.js";
+import {
+  resolveImportedAdditionalCategoryIds,
+  syncImportedProductMembership,
+  validateImportedCategoryAssignment,
+} from "../services/product-import-catalog.service.js";
 import {
   releaseEligibleCommissions,
   reverseOrderCommissions,
@@ -1425,6 +1428,28 @@ export async function importAdminProducts(req, res) {
       for (const { row } of group.rows) problems.push(...planShippingUpdate(row, existingProduct).problems);
       if (categoryResult.error) problems.push(categoryResult.error);
       if (brandResult.error) problems.push(brandResult.error);
+      const category = categoryResult.blank ? null : categoryResult;
+      const categorySource = Boolean(category);
+      const categoryId = category?.id || existingProduct?.category_id || null;
+      const additionalSource = importValue(firstRow, ["Additional Category IDs", "additional_category_ids"]);
+      const importedAdditional = await resolveImportedAdditionalCategoryIds(
+        existingProduct?.id || null,
+        additionalSource
+      );
+      try {
+        const validationConnection = await getConnection();
+        try {
+          await validateImportedCategoryAssignment({
+            primaryCategoryId: categorySource ? categoryId : existingProduct?.category_id || categoryId || null,
+            additionalCategoryIds: importedAdditional.additionalCategoryIds,
+            connection: validationConnection,
+          });
+        } finally {
+          validationConnection.release();
+        }
+      } catch (error) {
+        problems.push(error.message);
+      }
       if (!existingProduct && !productResult.error) {
         if (!resolvedName || !hasPriceData || !resolvedPrice) {
           problems.push("title/name and a variant price above 0 are required");
@@ -1443,10 +1468,6 @@ export async function importAdminProducts(req, res) {
         if (key) seenSkus.add(key);
       });
       if (serialKey) seenSerials.add(serialKey);
-
-      const category = categoryResult.blank ? null : categoryResult;
-      const categorySource = Boolean(category);
-      const categoryId = category?.id || existingProduct?.category_id || null;
       const description = stripHtml(importValue(firstRow, ["Body (HTML)", "description", "Description"]));
       const brandName = brandResult.blank ? "" : brandResult.name;
       const brandId = brandResult.id || existingProduct?.brand_id || null;
@@ -1559,6 +1580,7 @@ export async function importAdminProducts(req, res) {
             expected: decision.expected,
             actualQuery: (connection) => lockProductImportState(connection, { productId: baseline.productId, sku: baseline.sku, create: baseline.create }),
             write: async (connection) => {
+              const primaryCategoryId = categorySource ? categoryId : existingProduct?.category_id || categoryId || null;
               if (!baseline.create) {
                 if (hasPriceData) await connectionQuery(connection, "UPDATE products SET price = ? WHERE id = ?", [resolvedPrice, existingProduct.id]);
                 if (hasStockData) await connectionQuery(connection, "UPDATE products SET stock_quantity = ? WHERE id = ?", [nextStock, existingProduct.id]);
@@ -1571,8 +1593,15 @@ export async function importAdminProducts(req, res) {
                     [existingProduct.id, nextShopStock]
                   );
                 }
+                if (categorySource) {
+                  await connectionQuery(connection, "UPDATE products SET category_id = ? WHERE id = ?", [categoryId, existingProduct.id]);
+                }
                 await connectionQuery(connection, "UPDATE products SET updated_at = DATE_ADD(GREATEST(COALESCE(updated_at, CURRENT_TIMESTAMP), CURRENT_TIMESTAMP), INTERVAL 1 SECOND) WHERE id = ?", [existingProduct.id]);
-                return {};
+                await syncImportedProductMembership(connection, existingProduct.id, {
+                  primaryCategoryId,
+                  additionalCategoryIds: importedAdditional.additionalCategoryIds,
+                });
+                return { productId: existingProduct.id };
               }
               const inserted = await connectionQuery(
                 connection,
@@ -1580,6 +1609,10 @@ export async function importAdminProducts(req, res) {
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
                 [firstSku || handle || null, resolvedName, description || null, resolvedPrice, categoryId, brandId, hasStockData ? nextStock : 0, normalizeProductStatus(importValue(firstRow, ["Status", "Published"], "Active"))]
               );
+              await syncImportedProductMembership(connection, inserted.insertId, {
+                primaryCategoryId,
+                additionalCategoryIds: importedAdditional.additionalCategoryIds,
+              });
               return { productId: inserted.insertId };
             },
           });
@@ -1593,7 +1626,7 @@ export async function importAdminProducts(req, res) {
           guardedShop = hasShopStockData && !baseline.create;
           guardedProductId = guarded.result?.productId || null;
         } catch (error) {
-          if (error.statusCode === 409) {
+          if (error.statusCode === 409 || error.statusCode === 400) {
             results.skipped += 1;
             results.errors.push({ row: firstRowNumber, message: error.message });
             continue;
@@ -1751,32 +1784,47 @@ export async function importAdminProducts(req, res) {
         productId = guardedProductId;
         results.created += 1;
       } else {
-        const insertResult = await dbQuery(
-          `
+        const insertConnection = await getConnection();
+        try {
+          await beginTransaction(insertConnection);
+          const insertResult = await connectionQuery(
+            insertConnection,
+            `
             INSERT INTO products
               (sku, name, description, price, image, category_id, brand_id, stock_quantity,
                reorder_level, status, barcode, weight, weight_unit, dimensions, specifications)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           `,
-          [
-            firstSku || handle || null,
-            resolvedName,
-            description || null,
-            resolvedPrice,
-            image || null,
-            categoryId,
-            brandId,
-            stockQuantity,
-            reorderLevel,
-            status,
-            productBarcode || null,
-            productWeight,
-            productWeightUnit || null,
-            productDimensions ? JSON.stringify(productDimensions) : null,
-            productSpecifications ? JSON.stringify(productSpecifications) : null,
-          ]
-        );
-        productId = insertResult.insertId;
+            [
+              firstSku || handle || null,
+              resolvedName,
+              description || null,
+              resolvedPrice,
+              image || null,
+              categoryId,
+              brandId,
+              stockQuantity,
+              reorderLevel,
+              status,
+              productBarcode || null,
+              productWeight,
+              productWeightUnit || null,
+              productDimensions ? JSON.stringify(productDimensions) : null,
+              productSpecifications ? JSON.stringify(productSpecifications) : null,
+            ]
+          );
+          productId = insertResult.insertId;
+          await syncImportedProductMembership(insertConnection, productId, {
+            primaryCategoryId: categorySource ? categoryId : existing[0]?.category_id || categoryId || null,
+            additionalCategoryIds: importedAdditional.additionalCategoryIds,
+          });
+          await commit(insertConnection);
+        } catch (error) {
+          await rollback(insertConnection);
+          throw error;
+        } finally {
+          insertConnection.release();
+        }
         await dbQuery("UPDATE products SET slug = ? WHERE id = ?", [
           await ensureProductSlug(productId, resolvedName, handle),
           productId,
@@ -1790,27 +1838,6 @@ export async function importAdminProducts(req, res) {
 
       if (productId && imageSources.length) {
         await mergeImportedProductImages(productId, imageSources);
-      }
-
-      if (productId) {
-        const additionalSource = importValue(firstRow, ["Additional Category IDs", "additional_category_ids"]);
-        const additionalProvided = String(additionalSource || "").trim() !== "";
-        let additionalCategoryIds = String(additionalSource || "")
-          .split(/[,\|]/)
-          .map((item) => Number(String(item).trim()))
-          .filter((id) => Number.isInteger(id) && id > 0);
-        if (!additionalProvided) {
-          const existingMemberships = await loadProductCategoryMemberships([productId]).catch(() => []);
-          additionalCategoryIds = existingMemberships
-            .filter((row) => !row.is_primary)
-            .map((row) => Number(row.category_id))
-            .filter((id) => id > 0);
-        }
-        const primaryCategoryId = categorySource ? categoryId : existing[0]?.category_id || categoryId || null;
-        await syncProductCategoryMembership(productId, {
-          primaryCategoryId,
-          additionalCategoryIds,
-        });
       }
 
       if (productId) {

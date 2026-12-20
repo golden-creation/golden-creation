@@ -648,7 +648,32 @@ export const Product = {
         callback
       );
     };
-    probeProductCategoryMembership().then(run).catch(run);
+    const start = () => {
+      if (admin) {
+        probeProductCategoryMembership().then(run).catch(run);
+        return;
+      }
+      db.query(
+        `SELECT id
+           FROM categories
+          WHERE id = ?
+            AND COALESCE(status, 'Active') = 'Active'
+          LIMIT 1`,
+        [categoryId],
+        (statusError, statusRows) => {
+          if (statusError) {
+            callback(statusError);
+            return;
+          }
+          if (!statusRows?.length) {
+            callback(null, []);
+            return;
+          }
+          probeProductCategoryMembership().then(run).catch(run);
+        }
+      );
+    };
+    start();
   },
 
   getById: (id, callback, filters = {}) => {
@@ -808,25 +833,69 @@ export const Product = {
   },
 
   delete: (id, callback) => {
-    db.query("SELECT id FROM order_items WHERE product_id = ? LIMIT 1", [id], (lookupError, rows) => {
-      if (lookupError) {
-        callback(lookupError);
+    const queryOn = (connection, sql, values = []) =>
+      new Promise((resolve, reject) => {
+        connection.query(sql, values, (error, results) => {
+          if (error) reject(error);
+          else resolve(results);
+        });
+      });
+
+    db.getConnection((connectionError, connection) => {
+      if (connectionError) {
+        callback(connectionError);
         return;
       }
-      if (rows?.length) {
-        const blocked = new Error("This product is used by existing orders and was not deleted");
-        blocked.statusCode = 409;
-        callback(blocked);
-        return;
-      }
-      db.query("DELETE FROM products WHERE id = ?", [id], (error, result) => {
-        if (error && (error.code === "ER_ROW_IS_REFERENCED_2" || error.errno === 1451)) {
-          const blocked = new Error("This product is used by existing orders and was not deleted");
-          blocked.statusCode = 409;
-          callback(blocked);
+
+      const finish = (error, result) => {
+        connection.release();
+        callback(error, result);
+      };
+
+      const rollbackAndFinish = (error) => {
+        connection.query("ROLLBACK", () => finish(error));
+      };
+
+      connection.query("START TRANSACTION", async (startError) => {
+        if (startError) {
+          finish(startError);
           return;
         }
-        callback(error, result);
+        try {
+          const orderRows = await queryOn(
+            connection,
+            "SELECT id FROM order_items WHERE product_id = ? LIMIT 1",
+            [id]
+          );
+          if (orderRows?.length) {
+            const blocked = new Error("This product is used by existing orders and was not deleted");
+            blocked.statusCode = 409;
+            throw blocked;
+          }
+
+          const membershipTables = await queryOn(
+            connection,
+            `SELECT COUNT(*) AS n
+               FROM information_schema.TABLES
+              WHERE TABLE_SCHEMA = DATABASE()
+                AND TABLE_NAME = 'product_categories'`
+          );
+          if (Number(membershipTables?.[0]?.n || 0) > 0) {
+            await queryOn(connection, "DELETE FROM product_categories WHERE product_id = ?", [id]);
+          }
+
+          const result = await queryOn(connection, "DELETE FROM products WHERE id = ?", [id]);
+          await queryOn(connection, "COMMIT");
+          finish(null, result);
+        } catch (error) {
+          if (error && (error.code === "ER_ROW_IS_REFERENCED_2" || error.errno === 1451)) {
+            const blocked = new Error("This product is used by existing records and was not deleted");
+            blocked.statusCode = 409;
+            rollbackAndFinish(blocked);
+            return;
+          }
+          rollbackAndFinish(error);
+        }
       });
     });
   },

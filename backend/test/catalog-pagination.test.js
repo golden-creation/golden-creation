@@ -37,6 +37,12 @@ test("STEP 41-B product search returns scoped category and brand facets", () => 
   assert.match(modelSource, /includeFacets/);
 });
 
+test("STEP 41-D1 public category listing rejects inactive category scopes", () => {
+  assert.match(controllerSource, /COALESCE\(status, 'Active'\) = 'Active'/);
+  assert.match(modelSource, /COALESCE\(status, 'Active'\) = 'Active'/);
+  assert.match(modelSource, /callback\(null, \[\]\)/);
+});
+
 test("STEP 41-B6 catalog filters apply variant options and genuine ratings before pagination", () => {
   assert.match(modelSource, /appendCatalogAttributeFilters/);
   assert.match(modelSource, /filter_vpv/);

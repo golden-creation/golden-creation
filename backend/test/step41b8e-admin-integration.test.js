@@ -3,10 +3,16 @@ import test from "node:test";
 import dotenv from "dotenv";
 import bcrypt from "bcrypt";
 import mysql from "mysql2/promise";
+import { spawn } from "node:child_process";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { applyProductCategoriesMigration } from "../scripts/product-categories-b8-schema.js";
 
 dotenv.config({ path: process.env.DOTENV_CONFIG_PATH });
 
-const API = String(process.env.STEP41_B8E_API || "").trim();
+const here = path.dirname(fileURLToPath(import.meta.url));
+let API = String(process.env.STEP41_B8E_API || "").trim();
 const PRODUCTS_EMAIL = "step41-b8e-products@goldencreation.test";
 const LIMITED_EMAIL = "step41-b8e-limited@goldencreation.test";
 const FIXTURE_PREFIX = "STEP41-B8E-HTTP-";
@@ -89,6 +95,109 @@ async function ensureSyntheticAdmins(connection, password) {
   }
 }
 
+async function waitForHealth(url, timeoutMs = 30000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const health = await fetch(`${url}/api/health`).catch(() => null);
+    if (health?.ok) return;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  throw new Error("isolated admin API did not become healthy");
+}
+
+async function ensureIsolatedCatalogSchema(connection) {
+  const [lockRows] = await connection.query("SELECT GET_LOCK(?, 120) AS locked", ["step41_d1_schema"]);
+  if (Number(lockRows[0]?.locked) !== 1) {
+    throw new Error("catalog schema lock was not acquired");
+  }
+  try {
+    await initializeIsolatedCatalogSchema(connection);
+  } finally {
+    await connection.query("SELECT RELEASE_LOCK(?)", ["step41_d1_schema"]);
+  }
+}
+
+async function initializeIsolatedCatalogSchema(connection) {
+  const schema = spawn(process.execPath, [path.join(here, "../scripts/ensure-admin-modules-schema.js")], {
+    cwd: path.join(here, ".."),
+    env: {
+      ...process.env,
+      NODE_ENV: "development",
+      ALLOW_DATA_SEED: "no",
+      SCHEMA_INIT_TIMEOUT_MS: "120000",
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let output = "";
+  schema.stdout.on("data", (chunk) => {
+    output += chunk;
+  });
+  schema.stderr.on("data", (chunk) => {
+    output += chunk;
+  });
+  const status = await new Promise((resolve, reject) => {
+    const killer = setTimeout(() => {
+      schema.kill();
+      reject(new Error(`schema initialization hung\n${output}`));
+    }, 130000);
+    schema.on("exit", (code) => {
+      clearTimeout(killer);
+      resolve(code);
+    });
+  });
+  if (status !== 0) {
+    throw new Error(`schema initialization failed\n${output}`);
+  }
+  await applyProductCategoriesMigration(connection);
+  const [categories] = await connection.query(
+    "SELECT id FROM categories WHERE COALESCE(status, 'Active') = 'Active' ORDER BY id LIMIT 2"
+  );
+  if (categories.length < 2) {
+    await connection.query(
+      `INSERT INTO categories (name, slug, status)
+       VALUES ('STEP41-B8E Fixture A', 'step41-b8e-fixture-a', 'Active'),
+              ('STEP41-B8E Fixture B', 'step41-b8e-fixture-b', 'Active')
+       ON DUPLICATE KEY UPDATE status = 'Active'`
+    );
+  }
+}
+
+async function startIsolatedApi() {
+  const port = 18000 + Math.floor(Math.random() * 1000);
+  const child = spawn(process.execPath, ["server.js"], {
+    cwd: path.join(here, ".."),
+    env: {
+      ...process.env,
+      NODE_ENV: "development",
+      PORT: String(port),
+      RUN_STARTUP_JOBS: "false",
+      ALLOW_DATA_SEED: "no",
+      MAILER_CLOUD_ENABLED: "false",
+      NIMBUS_SMS_ENABLED: "false",
+      JWT_SECRET: process.env.JWT_SECRET || "step41-d1-isolated-jwt-secret",
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let output = "";
+  child.stdout.on("data", (chunk) => {
+    output += chunk;
+  });
+  child.stderr.on("data", (chunk) => {
+    output += chunk;
+  });
+  child.on("exit", (code) => {
+    output += `\nserver_exit=${code}`;
+  });
+  const url = `http://127.0.0.1:${port}`;
+  try {
+    await waitForHealth(url);
+  } catch (error) {
+    child.kill();
+    throw new Error(`${error.message}\n${output}`);
+  }
+  return { child, url };
+}
+
 async function cleanup(connection) {
   const [products] = await connection.query("SELECT id FROM products WHERE sku LIKE ?", [`${FIXTURE_PREFIX}%`]);
   const ids = products.map((row) => Number(row.id)).filter(Boolean);
@@ -113,22 +222,25 @@ async function cleanup(connection) {
   await connection.query("DELETE FROM admins WHERE email IN (?, ?)", [PRODUCTS_EMAIL, LIMITED_EMAIL]);
 }
 
-test("STEP 41-B8E authenticated admin APIs persist catalog changes and protect cost", async (t) => {
-  if (!API) {
-    t.skip("isolated admin API is required");
-    return;
-  }
+test("STEP 41-B8E authenticated admin APIs persist catalog changes and protect cost", { timeout: 180000 }, async () => {
   isolatedDatabase(process.env.DB_NAME);
-  const health = await fetch(`${API}/api/health`).catch(() => null);
-  if (!health?.ok) {
-    t.skip("isolated backend is required");
-    return;
-  }
 
   const connection = await localConnection();
   const password = `B8E-${Date.now()}-local`;
   let homepageSnapshot = null;
+  let apiProcess = null;
   try {
+    await ensureIsolatedCatalogSchema(connection);
+    const existingHealth = API ? await fetch(`${API}/api/health`).catch(() => null) : null;
+    if (!existingHealth?.ok) {
+      const started = await startIsolatedApi();
+      apiProcess = started.child;
+      API = started.url;
+    }
+    const health = await fetch(`${API}/api/health`).catch(() => null);
+    if (!health?.ok) {
+      throw new Error("isolated backend is required");
+    }
     await cleanup(connection);
     await ensureSyntheticAdmins(connection, password);
     const token = await login(PRODUCTS_EMAIL, password);
@@ -182,6 +294,22 @@ test("STEP 41-B8E authenticated admin APIs persist catalog changes and protect c
     const publicRead = await api(`/api/products/${productId}`);
     assert.equal(publicRead.status, 200);
     assert.deepEqual(costKeys(publicRead.payload), []);
+
+    const rejectedCategory = await api(`/api/products/${productId}`, {
+      method: "PUT",
+      token,
+      body: {
+        name: "STEP41 B8E HTTP fixture",
+        price: 140,
+        category_id: primary,
+        additional_category_ids: [99999991],
+        sku: `${FIXTURE_PREFIX}1`,
+        stock_quantity: 4,
+      },
+    });
+    assert.equal(rejectedCategory.status, 400);
+    const unchanged = await api(`/api/products/${productId}`, { token });
+    assert.equal(Number(unchanged.payload.category_id), primary);
 
     const publicList = await api(`/api/products?paginate=true&limit=1&q=${encodeURIComponent(`${FIXTURE_PREFIX}1`)}`);
     assert.deepEqual(costKeys(publicList.payload), []);
@@ -318,5 +446,8 @@ test("STEP 41-B8E authenticated admin APIs persist catalog changes and protect c
     }
     await cleanup(connection);
     await connection.end();
+    if (apiProcess) {
+      apiProcess.kill();
+    }
   }
 });

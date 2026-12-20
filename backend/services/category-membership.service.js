@@ -23,6 +23,48 @@ export function setProductCategoryMembershipReady(ready) {
   membershipTableReady = Boolean(ready);
 }
 
+export function resetProductCategoryMembershipProbe() {
+  membershipTableReady = false;
+  membershipProbe = null;
+}
+
+export const MEMBERSHIP_MIGRATION_REQUIRED_MESSAGE =
+  "Additional categories require the product category membership migration";
+
+export function requestedAdditionalCategoryIds(value) {
+  if (value === undefined || value === null || value === "") return [];
+  const list = Array.isArray(value) ? value : String(value).split(/[,\|]/);
+  return [...new Set(list.map(Number).filter((id) => Number.isInteger(id) && id > 0))];
+}
+
+export function assertAdditionalCategoriesAvailable(
+  additionalCategoryIds,
+  ready = membershipTableReady
+) {
+  const ids = requestedAdditionalCategoryIds(additionalCategoryIds);
+  if (ids.length && !ready) {
+    const error = new Error(MEMBERSHIP_MIGRATION_REQUIRED_MESSAGE);
+    error.statusCode = 409;
+    throw error;
+  }
+  return ids;
+}
+
+export async function isPublicCategoryActive(categoryId, connection = db) {
+  const id = Number(categoryId);
+  if (!id) return false;
+  const rows = await dbQuery(
+    `SELECT id
+       FROM categories
+      WHERE id = ?
+        AND COALESCE(status, 'Active') = 'Active'
+      LIMIT 1`,
+    [id],
+    connection
+  );
+  return rows.length > 0;
+}
+
 export async function probeProductCategoryMembership(connection = db) {
   if (membershipProbe) return membershipProbe;
   membershipProbe = dbQuery(
@@ -244,6 +286,7 @@ export async function syncProductCategoryMembership(
   if (!id) throw new Error("Product ID is required");
   await probeProductCategoryMembership(connection);
   const assignment = normalizeCategoryAssignment({ primaryCategoryId, additionalCategoryIds });
+  assertAdditionalCategoriesAvailable(assignment.additionalCategoryIds);
 
   if (assignment.primaryCategoryId) {
     const categoryRows = await dbQuery(

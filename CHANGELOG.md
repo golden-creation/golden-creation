@@ -1,5 +1,21 @@
 # Changelog
 
+## [Corrected locally] STEP 41-D1 catalog safety correction
+
+20 December 2026. Local correction on `release/delhivery-packaging-admin-b46` from CI-green `2a64a9c`. No production DB writes, production migration, deployment, or PR merge. STEP 38-G2/G3 finance work remains local/uncommitted.
+
+Product delete now removes `product_categories` memberships and the product in one transaction, rolls membership deletion back when orders or another dependency block the delete, and no longer reports every foreign-key failure as an order constraint. Databases without `product_categories` still delete the product. Foreign-key checks stay enabled and no broad cascade was added.
+
+Product import now validates category IDs and writes additional-category memberships in the same transaction as the product create or update. A membership failure rolls that product back. Explicit additional categories are rejected with a migration-required error when `product_categories` is absent. Single-category editing remains available.
+
+Public `getAllByCategory` listings return no products for inactive categories. Admin listings can still read those scopes. Paginated public category filters already ignored inactive categories.
+
+The authenticated STEP 41 admin integration test now starts an isolated API when needed, uses synthetic admins and normal login, and no longer skips in CI. A guarded production migration script and read-only identity procedure are prepared and were not executed.
+
+Files: backend/models/product.model.js, backend/services/category-membership.service.js, backend/services/product-import-catalog.service.js, backend/controllers/admin-modules.controller.js, backend/scripts/product-categories-production-migrate.js, docs/step41-d1-catalog-safety-release.md, backend/test/product-delete-membership.test.js, backend/test/product-import-membership.test.js, backend/test/public-inactive-category.test.js, backend/test/missing-membership-table.test.js, backend/test/step41b8e-admin-integration.test.js, backend/test/catalog-pagination.test.js, CHANGELOG.md.
+
+Tests: focused catalog regressions 25/25; isolated MariaDB committed-set backend suite 1137 tests, 1132 passed, 0 failed, 5 skipped; Product.delete 3/3 plus absent-table delete on isolated `gc_d1_absent_itest`; import create/update rollback 2/2; inactive public listing 1/1; missing-table additional-category rejection 3/3; authenticated admin integration 1/1 on populated `gc_ci` and empty `gc_d1_itest`. Frontend and admin suites were not rerun. GitHub CI is required on the correction commit. Deployment status: not deployed.
+
 ## [Corrected locally] STEP 41-C1 backend GitHub CI hang correction
 
 19 December 2026. Local only on `release/delhivery-packaging-admin-b46`. No production DB writes, production migration, or deployment. STEP 41-A through 41-C and pending finance G2/G3 preserved.
