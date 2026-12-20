@@ -13,6 +13,7 @@ import {
 } from "./services/delhivery-tracking-scheduler-startup.js";
 import { isTrackingSchedulerEnabled } from "./services/delhivery-lifecycle.js";
 import { probeProductCategoryMembership } from "./services/category-membership.service.js";
+import { readCatalogWriteFreezeState } from "./services/catalog-write-freeze.service.js";
 
 // Checkout courier registration stays withheld unless source activation/execution
 // gates are opened and the owner later sets DELHIVERY_CHECKOUT_ACTIVATE with both
@@ -27,9 +28,14 @@ prepareProductionCheckoutStartup({
 const PORT = Number(process.env.PORT) || 5000;
 
 if (startupJobsEnabled(process.env)) {
-  await recoverInterruptedCatalogGenerations().catch((error) => {
-    console.log("Catalog generation recovery skipped:", error.message);
-  });
+  const freezeState = await readCatalogWriteFreezeState().catch(() => ({ frozen: false }));
+  if (freezeState.frozen) {
+    console.log("Catalog generation recovery skipped: catalog writes are frozen");
+  } else {
+    await recoverInterruptedCatalogGenerations().catch((error) => {
+      console.log("Catalog generation recovery skipped:", error.message);
+    });
+  }
   await expirePendingPayments().catch((error) => {
     console.log("Payment hold cleanup skipped:", error.message);
   });

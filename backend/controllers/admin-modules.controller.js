@@ -3053,6 +3053,11 @@ export async function updateAdminStoreSetting(req, res) {
   if (!key) {
     return res.status(400).json({ message: "Setting key is required" });
   }
+  if (key === "catalog_write_freeze") {
+    return res.status(403).json({
+      message: "Catalog write freeze can only be changed with the owner freeze command",
+    });
+  }
 
   try {
     await dbQuery(

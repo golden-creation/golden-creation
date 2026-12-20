@@ -18,6 +18,7 @@ import {
   saveHomepageImageAdminConfig,
   uploadHomepageImageBuffer,
 } from "../services/homepage-images.service.js";
+import { stripConfidentialCostFields } from "../services/variant.service.js";
 
 function moduleError(res, error, fallback) {
   const status = Number(error?.statusCode) || 500;
@@ -51,7 +52,7 @@ export async function getPublicHomepageBestsellers(_req, res) {
   try {
     const config = await getBestsellersPublicConfig();
     res.set("Cache-Control", "no-store");
-    res.json(config);
+    res.json(stripConfidentialCostFields(config));
   } catch (error) {
     moduleError(res, error, "Failed to load homepage bestsellers");
   }
@@ -113,7 +114,7 @@ export async function getPublicHomepageSections(_req, res) {
   try {
     const payload = await getAllHomepageSectionsPublicConfig();
     res.set("Cache-Control", "no-store");
-    res.json(payload);
+    res.json(stripConfidentialCostFields(payload));
   } catch (error) {
     moduleError(res, error, "Failed to load homepage sections");
   }
@@ -126,7 +127,7 @@ export async function getPublicHomepageSection(req, res) {
     }
     const config = await getHomepageSectionPublicConfig(req.params.sectionKey);
     res.set("Cache-Control", "no-store");
-    res.json(config);
+    res.json(stripConfidentialCostFields(config));
   } catch (error) {
     moduleError(res, error, "Failed to load homepage section");
   }
@@ -219,7 +220,7 @@ export async function getPublicHomepageImages(_req, res) {
   try {
     const payload = await getAllHomepageImagesPublicConfig();
     res.set("Cache-Control", "no-store");
-    res.json(payload);
+    res.json(stripConfidentialCostFields(payload));
   } catch (error) {
     moduleError(res, error, "Failed to load homepage images");
   }

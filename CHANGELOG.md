@@ -1,5 +1,15 @@
 # Changelog
 
+## [Corrected locally] STEP 41-D5A catalog confidentiality and write-freeze corrections
+
+20 December 2026. Local correction on `release/delhivery-packaging-admin-b46` from CI-green `be44996`. No production DB writes, production migration, deployment, restart, or PR merge. STEP 38-G2/G3 finance work remains local/uncommitted.
+
+Public brand, category, collection, tag, homepage, bundle, and wishlist responses now apply the same recursive purchase-cost stripping already used on live security baseline `fc6792b`. Authorized admin product reads still return variant purchase cost. Selling price, MRP, stock, GST, checkout, and payment calculations are unchanged.
+
+A durable catalog-write freeze is stored in `store_settings` so it survives PM2 restarts and code rollback. Catalog mutations return HTTP 503 while frozen. Public reads, admin reads, checkout, payment callbacks, order processing, and Delhivery operations remain available except during the short migration lock, which pauses checkout and stock-changing order writes because `CREATE TABLE product_categories` takes metadata locks on `products` and `categories`. The production migration now verifies the durable freeze and drain state. Failed migration or deployment does not unfreeze writes.
+
+Files: backend/controllers/brand.controller.js, backend/controllers/bundle.controller.js, backend/controllers/category.fallback.controller.js, backend/controllers/customer.controller.js, backend/controllers/homepage-bestsellers.controller.js, backend/controllers/merchandising.controller.js, backend/controllers/admin-modules.controller.js, backend/controllers/removal-requests.controller.js, backend/services/catalog-write-freeze.service.js, backend/scripts/catalog-write-freeze.js, backend/scripts/product-categories-production-migrate.js, backend/app.js, backend/server.js, backend/test/public-catalog-cost.test.js, backend/test/catalog-write-freeze.test.js, docs/step41-d5a-catalog-release.md, CHANGELOG.md.
+
 ## [Corrected locally] STEP 41-D1 catalog safety correction
 
 20 December 2026. Local correction on `release/delhivery-packaging-admin-b46` from CI-green `2a64a9c`. No production DB writes, production migration, deployment, or PR merge. STEP 38-G2/G3 finance work remains local/uncommitted.

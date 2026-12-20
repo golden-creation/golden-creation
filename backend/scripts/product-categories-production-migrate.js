@@ -7,6 +7,11 @@ import fs from "fs";
 import crypto from "crypto";
 import mysql from "mysql2/promise";
 import { applyProductCategoriesMigration } from "./product-categories-b8-schema.js";
+import {
+  assertCatalogWritesFrozenForMigration,
+  readCatalogWriteFreezeState,
+  writeCatalogWriteFreezeState,
+} from "../services/catalog-write-freeze.service.js";
 
 function required(name) {
   const value = String(process.env[name] || "").trim();
@@ -58,6 +63,19 @@ async function main() {
     if (identity.db_name !== "goldencreation_db") {
       throw new Error("STOP: connected database is not goldencreation_db");
     }
+
+    await assertCatalogWritesFrozenForMigration(connection);
+    const freezeState = await readCatalogWriteFreezeState(connection);
+    await writeCatalogWriteFreezeState(
+      {
+        ...freezeState,
+        frozen: true,
+        drained: true,
+        migrationLock: true,
+        reason: "migration lock",
+      },
+      connection
+    );
 
     const [tables] = await connection.query(
       `SELECT TABLE_NAME
@@ -142,7 +160,9 @@ async function main() {
           second,
           counts,
           additional_memberships_preserved: preserved,
+          catalog_writes_frozen: true,
           next_steps: [
+            "Clear the migration lock",
             "Restart PM2 for goldencreation-api",
             "Confirm membership readiness after restart",
             "Check /api/health, storefront, and admin",
@@ -154,6 +174,22 @@ async function main() {
       )
     );
   } finally {
+    try {
+      const freezeState = await readCatalogWriteFreezeState(connection);
+      if (freezeState.migrationLock) {
+        await writeCatalogWriteFreezeState(
+          {
+            ...freezeState,
+            frozen: true,
+            migrationLock: false,
+            reason: "migration lock cleared; catalog writes remain frozen",
+          },
+          connection
+        );
+      }
+    } catch {
+      // Leave durable freeze state unchanged if lock cleanup cannot be verified.
+    }
     await connection.end();
   }
 }

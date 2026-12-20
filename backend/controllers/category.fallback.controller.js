@@ -5,6 +5,7 @@ import {
   probeProductCategoryMembership,
   rollupCategoryFacetCounts,
 } from "../services/category-membership.service.js";
+import { stripConfidentialCostFields } from "../services/variant.service.js";
 
 function dbQuery(sql, values = []) {
   return new Promise((resolve, reject) => {
@@ -82,20 +83,20 @@ export const getCategories = (_req, res) => {
     if (err) {
       db.query("SELECT * FROM categories ORDER BY name", (fallbackError, fallbackResult) => {
         if (fallbackError) {
-          res.json(attachCategoryPaths(mockCategories));
+          res.json(stripConfidentialCostFields(attachCategoryPaths(mockCategories)));
           return;
         }
 
         attachCategoryProductCounts(attachCategoryPaths(fallbackResult))
-          .then((rows) => res.json(rows))
-          .catch(() => res.json(attachCategoryPaths(fallbackResult)));
+          .then((rows) => res.json(stripConfidentialCostFields(rows)))
+          .catch(() => res.json(stripConfidentialCostFields(attachCategoryPaths(fallbackResult))));
       });
       return;
     }
 
     attachCategoryProductCounts(attachCategoryPaths(result))
-      .then((rows) => res.json(rows))
-      .catch(() => res.json(attachCategoryPaths(result)));
+      .then((rows) => res.json(stripConfidentialCostFields(rows)))
+      .catch(() => res.json(stripConfidentialCostFields(attachCategoryPaths(result))));
   });
 };
 
