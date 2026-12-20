@@ -1,5 +1,13 @@
 # Changelog
 
+## [Corrected locally] STEP 41-D6C13 production catalog migration Promise/callback compatibility
+
+20 December 2026. Correction on `release/delhivery-packaging-admin-b46` from approved catalog candidate `81d1ec7`. No production DB connection, production SQL, migration, deployment, or restart. STEP 38-G2/G3 finance work remains local/uncommitted.
+
+The production `product_categories` migration uses a mysql2 Promise connection, while freeze-state read/write wrapped `connection.query()` with callbacks. mysql2 Promise `query(sql, values, callback)` ignores that callback and returns `[rows, fields]`, so the migration hung before `migrationLock` activation. A shared query helper now supports callback and Promise connections/pools and executes each SQL statement once. It follows only real Promises, because mysql2 callback Query objects expose throwing `then`/`catch` methods. The schema helper no longer re-runs callback queries. Migration lock acquisition is compare-and-swap and release requires the owning lock id, so a second process cannot overwrite or clear another migration's active lock. The migration logs bounded progress, and CLI processes close database connections before exit.
+
+Files: backend/services/mysql-query.js, backend/services/catalog-write-freeze.service.js, backend/scripts/product-categories-b8-schema.js, backend/scripts/product-categories-production-migrate.js, backend/scripts/catalog-write-freeze.js, backend/test/mysql-query-compat.test.js, backend/test/catalog-write-freeze.test.js, CHANGELOG.md.
+
 ## [Corrected locally] STEP 41-D5A catalog confidentiality and write-freeze corrections
 
 20 December 2026. Local correction on `release/delhivery-packaging-admin-b46` from CI-green `be44996`. No production DB writes, production migration, deployment, restart, or PR merge. STEP 38-G2/G3 finance work remains local/uncommitted.

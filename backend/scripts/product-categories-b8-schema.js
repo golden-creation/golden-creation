@@ -1,6 +1,7 @@
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
+import { queryMysql } from "../services/mysql-query.js";
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 
@@ -10,17 +11,7 @@ export const PRODUCT_CATEGORIES_MIGRATION_SQL = fs.readFileSync(
 );
 
 async function query(connection, sql, values = []) {
-  const result = connection.query(sql, values);
-  if (result && typeof result.then === "function") {
-    const [rows] = await result;
-    return rows;
-  }
-  return new Promise((resolve, reject) => {
-    connection.query(sql, values, (error, results) => {
-      if (error) reject(error);
-      else resolve(results);
-    });
-  });
+  return queryMysql(connection, sql, values);
 }
 
 export async function readInvalidPrimaryCategoryReferences(connection, {

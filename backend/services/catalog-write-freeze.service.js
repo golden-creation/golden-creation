@@ -1,4 +1,6 @@
+import crypto from "crypto";
 import db from "../config/db.js";
+import { queryMysql } from "./mysql-query.js";
 
 export const CATALOG_WRITE_FREEZE_SETTING_KEY = "catalog_write_freeze";
 export const CATALOG_WRITE_FREEZE_MESSAGE =
@@ -11,12 +13,7 @@ const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 let inFlightCatalogMutations = 0;
 
 function dbQuery(sql, values = []) {
-  return new Promise((resolve, reject) => {
-    db.query(sql, values, (error, results) => {
-      if (error) reject(error);
-      else resolve(results || []);
-    });
-  });
+  return queryMysql(db, sql, values).then((results) => results || []);
 }
 
 function parseState(raw) {
@@ -25,6 +22,7 @@ function parseState(raw) {
       frozen: false,
       drained: false,
       migrationLock: false,
+      migrationLockId: "",
       updatedAt: null,
       reason: "",
     };
@@ -35,6 +33,7 @@ function parseState(raw) {
       frozen: parsed?.frozen === true,
       drained: parsed?.drained === true,
       migrationLock: parsed?.migrationLock === true,
+      migrationLockId: parsed?.migrationLock === true ? String(parsed?.migrationLockId || "") : "",
       updatedAt: parsed?.updatedAt || null,
       reason: String(parsed?.reason || ""),
     };
@@ -43,6 +42,7 @@ function parseState(raw) {
       frozen: true,
       drained: false,
       migrationLock: true,
+      migrationLockId: "",
       updatedAt: null,
       reason: "unreadable freeze state",
     };
@@ -59,13 +59,7 @@ export function resetInFlightCatalogMutations() {
 
 export async function readCatalogWriteFreezeState(connection = null) {
   const query = connection
-    ? (sql, values = []) =>
-        new Promise((resolve, reject) => {
-          connection.query(sql, values, (error, results) => {
-            if (error) reject(error);
-            else resolve(results || []);
-          });
-        })
+    ? (sql, values = []) => queryMysql(connection, sql, values).then((results) => results || [])
     : dbQuery;
 
   try {
@@ -83,21 +77,17 @@ export async function readCatalogWriteFreezeState(connection = null) {
 }
 
 export async function writeCatalogWriteFreezeState(nextState, connection = null) {
+  const migrationLock = nextState.migrationLock === true;
   const payload = JSON.stringify({
     frozen: nextState.frozen === true,
     drained: nextState.drained === true,
-    migrationLock: nextState.migrationLock === true,
+    migrationLock,
+    migrationLockId: migrationLock ? String(nextState.migrationLockId || "") : "",
     updatedAt: new Date().toISOString(),
     reason: String(nextState.reason || ""),
   });
   const query = connection
-    ? (sql, values = []) =>
-        new Promise((resolve, reject) => {
-          connection.query(sql, values, (error, results) => {
-            if (error) reject(error);
-            else resolve(results || []);
-          });
-        })
+    ? (sql, values = []) => queryMysql(connection, sql, values)
     : dbQuery;
 
   await query(
@@ -111,6 +101,48 @@ export async function writeCatalogWriteFreezeState(nextState, connection = null)
   return parseState(payload);
 }
 
+async function readFreezeRow(connection = null) {
+  const query = connection
+    ? (sql, values = []) => queryMysql(connection, sql, values).then((results) => results || [])
+    : dbQuery;
+  const rows = await query(
+    "SELECT setting_value FROM store_settings WHERE setting_key = ? LIMIT 1",
+    [CATALOG_WRITE_FREEZE_SETTING_KEY]
+  );
+  return rows[0]?.setting_value ?? null;
+}
+
+function serializeFreezeState(nextState) {
+  const migrationLock = nextState.migrationLock === true;
+  return JSON.stringify({
+    frozen: nextState.frozen === true,
+    drained: nextState.drained === true,
+    migrationLock,
+    migrationLockId: migrationLock ? String(nextState.migrationLockId || "") : "",
+    updatedAt: nextState.updatedAt || new Date().toISOString(),
+    reason: String(nextState.reason || ""),
+  });
+}
+
+async function compareAndSwapFreezeState(connection, previousValue, nextState) {
+  const payload = serializeFreezeState(nextState);
+  const query = connection
+    ? (sql, values = []) => queryMysql(connection, sql, values)
+    : dbQuery;
+  const result = await query(
+    `UPDATE store_settings
+        SET setting_value = ?,
+            category = 'maintenance'
+      WHERE setting_key = ?
+        AND setting_value = ?`,
+    [payload, CATALOG_WRITE_FREEZE_SETTING_KEY, previousValue]
+  );
+  return {
+    payload,
+    affectedRows: Number(result?.affectedRows || 0),
+  };
+}
+
 export async function assertCatalogWritesFrozenForMigration(connection) {
   const state = await readCatalogWriteFreezeState(connection);
   if (state.frozen !== true) {
@@ -119,7 +151,68 @@ export async function assertCatalogWritesFrozenForMigration(connection) {
   if (state.drained !== true) {
     throw new Error("STOP: in-flight catalog mutations have not been drained");
   }
+  if (state.migrationLock === true) {
+    throw new Error("STOP: catalog migration lock is already active");
+  }
   return state;
+}
+
+export async function acquireCatalogMigrationLock(connection = null) {
+  const previousValue = await readFreezeRow(connection);
+  const current = parseState(previousValue);
+  if (current.frozen !== true) {
+    throw new Error("STOP: catalog writes are not frozen in durable maintenance state");
+  }
+  if (current.drained !== true) {
+    throw new Error("STOP: in-flight catalog mutations have not been drained");
+  }
+  if (current.migrationLock === true) {
+    throw new Error("STOP: catalog migration lock is already active");
+  }
+  if (previousValue == null) {
+    throw new Error("STOP: durable catalog freeze state is missing");
+  }
+
+  const nextState = {
+    frozen: true,
+    drained: true,
+    migrationLock: true,
+    migrationLockId: crypto.randomUUID(),
+    updatedAt: new Date().toISOString(),
+    reason: "migration lock",
+  };
+  const swapped = await compareAndSwapFreezeState(connection, previousValue, nextState);
+  if (swapped.affectedRows !== 1) {
+    const latest = await readCatalogWriteFreezeState(connection);
+    if (latest.migrationLock === true) {
+      throw new Error("STOP: catalog migration lock is already active");
+    }
+    throw new Error("STOP: catalog migration lock could not be acquired");
+  }
+  return parseState(swapped.payload);
+}
+
+export async function releaseCatalogMigrationLock(connection = null, lockId = "") {
+  const previousValue = await readFreezeRow(connection);
+  const current = parseState(previousValue);
+  if (current.migrationLock !== true) {
+    return current;
+  }
+  if (!lockId || current.migrationLockId !== String(lockId)) {
+    throw new Error("STOP: migration lock is owned by another process");
+  }
+  const swapped = await compareAndSwapFreezeState(connection, previousValue, {
+    frozen: true,
+    drained: current.drained === true,
+    migrationLock: false,
+    migrationLockId: "",
+    updatedAt: new Date().toISOString(),
+    reason: "migration lock cleared; catalog writes remain frozen",
+  });
+  if (swapped.affectedRows !== 1) {
+    throw new Error("STOP: migration lock could not be released safely");
+  }
+  return parseState(swapped.payload);
 }
 
 function requestPath(req) {

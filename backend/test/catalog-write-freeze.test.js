@@ -74,8 +74,14 @@ test("STEP 41-D5A freeze covers catalog mutation paths and leaves reads open", (
 
 test("STEP 41-D5A migration verifies durable freeze state rather than the environment variable alone", () => {
   assert.match(migrateSource, /assertCatalogWritesFrozenForMigration/);
-  assert.match(migrateSource, /migrationLock: true/);
-  assert.match(migrateSource, /catalog writes remain frozen/);
+  assert.match(migrateSource, /acquireCatalogMigrationLock/);
+  assert.match(migrateSource, /releaseCatalogMigrationLock/);
+  const freezeService = fs.readFileSync(
+    path.join(__dirname, "../services/catalog-write-freeze.service.js"),
+    "utf8"
+  );
+  assert.match(freezeService, /catalog writes remain frozen/);
+  assert.match(freezeService, /AND setting_value = \?/);
   assert.match(freezeCliSource, /STEP41-D5A-FREEZE/);
   assert.match(freezeCliSource, /unfreeze/);
   assert.match(freezeCliSource, /live API freeze status is required/);
@@ -154,6 +160,24 @@ test("STEP 41-D5A durable freeze persists and blocks catalog writes while reads 
   const frozen = await readCatalogWriteFreezeState();
   assert.equal(frozen.frozen, true);
   assert.equal(frozen.drained, true);
+  await assertCatalogWritesFrozenForMigration();
+
+  await writeCatalogWriteFreezeState({
+    frozen: true,
+    drained: true,
+    migrationLock: true,
+    reason: "already locked",
+  });
+  await assert.rejects(
+    () => assertCatalogWritesFrozenForMigration(),
+    /migration lock is already active/
+  );
+  await writeCatalogWriteFreezeState({
+    frozen: true,
+    drained: true,
+    migrationLock: false,
+    reason: "test drain restored",
+  });
 
   const blocked = mockRes();
   let nextCalled = false;

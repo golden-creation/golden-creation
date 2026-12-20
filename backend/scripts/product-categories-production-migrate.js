@@ -8,9 +8,9 @@ import crypto from "crypto";
 import mysql from "mysql2/promise";
 import { applyProductCategoriesMigration } from "./product-categories-b8-schema.js";
 import {
+  acquireCatalogMigrationLock,
   assertCatalogWritesFrozenForMigration,
-  readCatalogWriteFreezeState,
-  writeCatalogWriteFreezeState,
+  releaseCatalogMigrationLock,
 } from "../services/catalog-write-freeze.service.js";
 
 function required(name) {
@@ -23,6 +23,10 @@ function required(name) {
 
 function sha256File(filePath) {
   return crypto.createHash("sha256").update(fs.readFileSync(filePath)).digest("hex");
+}
+
+function progress(step) {
+  console.error(`migration_progress=${step}`);
 }
 
 async function main() {
@@ -57,25 +61,21 @@ async function main() {
     password: process.env.DB_PASSWORD,
     database: targetDb,
   });
+  progress("connected");
 
+  let lockId = "";
   try {
     const [[identity]] = await connection.query("SELECT DATABASE() AS db_name, @@hostname AS host_name");
     if (identity.db_name !== "goldencreation_db") {
       throw new Error("STOP: connected database is not goldencreation_db");
     }
+    progress("identity_verified");
 
     await assertCatalogWritesFrozenForMigration(connection);
-    const freezeState = await readCatalogWriteFreezeState(connection);
-    await writeCatalogWriteFreezeState(
-      {
-        ...freezeState,
-        frozen: true,
-        drained: true,
-        migrationLock: true,
-        reason: "migration lock",
-      },
-      connection
-    );
+    progress("freeze_verified");
+    const acquired = await acquireCatalogMigrationLock(connection);
+    lockId = acquired.migrationLockId;
+    progress("lock_acquired");
 
     const [tables] = await connection.query(
       `SELECT TABLE_NAME
@@ -105,7 +105,9 @@ async function main() {
       : [];
 
     const first = await applyProductCategoriesMigration(connection);
+    progress("schema_applied");
     const second = await applyProductCategoriesMigration(connection);
+    progress("schema_reapplied");
 
     const [[counts]] = await connection.query(
       `SELECT
@@ -149,6 +151,7 @@ async function main() {
     if (Number(counts.primaries) < 1 && Number(counts.assigned_products) > 0) {
       throw new Error("STOP: primary membership backfill did not persist");
     }
+    progress("verified");
 
     console.log(
       JSON.stringify(
@@ -175,26 +178,23 @@ async function main() {
     );
   } finally {
     try {
-      const freezeState = await readCatalogWriteFreezeState(connection);
-      if (freezeState.migrationLock) {
-        await writeCatalogWriteFreezeState(
-          {
-            ...freezeState,
-            frozen: true,
-            migrationLock: false,
-            reason: "migration lock cleared; catalog writes remain frozen",
-          },
-          connection
-        );
+      if (lockId) {
+        await releaseCatalogMigrationLock(connection, lockId);
+        progress("lock_released");
       }
     } catch {
       // Leave durable freeze state unchanged if lock cleanup cannot be verified.
     }
     await connection.end();
+    progress("connection_closed");
   }
 }
 
-main().catch((error) => {
-  console.error(error.message);
-  process.exit(1);
-});
+main()
+  .then(() => {
+    process.exit(0);
+  })
+  .catch((error) => {
+    console.error(error.message);
+    process.exit(1);
+  });

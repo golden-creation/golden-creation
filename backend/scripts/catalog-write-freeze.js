@@ -3,7 +3,9 @@
  * Durable state lives in store_settings so it survives PM2 restarts and code rollback.
  * This script never unfreezes automatically.
  */
+import db from "../config/db.js";
 import {
+  acquireCatalogMigrationLock,
   getInFlightCatalogMutationCount,
   readCatalogWriteFreezeState,
   writeCatalogWriteFreezeState,
@@ -85,15 +87,7 @@ async function main() {
   }
 
   if (action === "migration-lock") {
-    const current = await readCatalogWriteFreezeState();
-    if (current.frozen !== true || current.drained !== true) {
-      throw new Error("STOP: freeze and drain are required before the migration lock");
-    }
-    const state = await writeCatalogWriteFreezeState({
-      ...current,
-      migrationLock: true,
-      reason: "owner migration lock",
-    });
+    const state = await acquireCatalogMigrationLock();
     console.log(JSON.stringify({ action, ...state }, null, 2));
     return;
   }
@@ -128,7 +122,23 @@ async function main() {
   throw new Error("STOP: use status, freeze, drain, migration-lock, migration-unlock, or unfreeze");
 }
 
-main().catch((error) => {
-  console.error(error.message);
-  process.exit(1);
-});
+function closeDb() {
+  return new Promise((resolve, reject) => {
+    db.end((error) => (error ? reject(error) : resolve()));
+  });
+}
+
+main()
+  .then(async () => {
+    await closeDb();
+    process.exit(0);
+  })
+  .catch(async (error) => {
+    console.error(error.message);
+    try {
+      await closeDb();
+    } catch {
+      // Exit even if the pool cannot be closed cleanly.
+    }
+    process.exit(1);
+  });
