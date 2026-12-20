@@ -38,55 +38,70 @@ async function localConnection() {
   });
 }
 
+async function tableExists(connection, table) {
+  const [rows] = await connection.query(
+    `SELECT COUNT(*) AS n
+       FROM information_schema.TABLES
+      WHERE TABLE_SCHEMA = DATABASE()
+        AND TABLE_NAME = ?`,
+    [table]
+  );
+  return Number(rows[0]?.n || 0) > 0;
+}
+
+async function columnExists(connection, table, column) {
+  const [rows] = await connection.query(
+    `SELECT COUNT(*) AS n
+       FROM information_schema.COLUMNS
+      WHERE TABLE_SCHEMA = DATABASE()
+        AND TABLE_NAME = ?
+        AND COLUMN_NAME = ?`,
+    [table, column]
+  );
+  return Number(rows[0]?.n || 0) > 0;
+}
+
 const hasDb = ["gc_ci"].includes(String(process.env.DB_NAME || "").trim())
   || String(process.env.DB_NAME || "").trim().endsWith("_itest");
 
-test("STEP 41-D5A rollback Product.delete removes leftover memberships", { skip: !hasDb, timeout: 180000 }, async () => {
+test("STEP 41-D5A rollback Product.delete removes leftover memberships", { skip: !hasDb, timeout: 180000 }, async (t) => {
   const connection = await localConnection();
+  let createdMembershipTable = false;
   try {
-    await connection.query(`
-      CREATE TABLE IF NOT EXISTS categories (
-        id INT AUTO_INCREMENT PRIMARY KEY,
-        name VARCHAR(180) NOT NULL,
-        status VARCHAR(40) NOT NULL DEFAULT 'Active'
-      )
-    `);
-    await connection.query(`
-      CREATE TABLE IF NOT EXISTS products (
-        id INT AUTO_INCREMENT PRIMARY KEY,
-        name VARCHAR(255) NOT NULL,
-        price DECIMAL(10,2) NOT NULL DEFAULT 0,
-        category_id INT NULL,
-        sku VARCHAR(120) NULL,
-        status VARCHAR(40) NOT NULL DEFAULT 'Active'
-      )
-    `);
-    await connection.query(`
-      CREATE TABLE IF NOT EXISTS order_items (
-        id INT AUTO_INCREMENT PRIMARY KEY,
-        product_id INT NOT NULL
-      )
-    `);
-    await connection.query(`
-      CREATE TABLE IF NOT EXISTS product_categories (
-        product_id INT NOT NULL,
-        category_id INT NOT NULL,
-        is_primary TINYINT(1) NOT NULL DEFAULT 0,
-        sort_order INT NOT NULL DEFAULT 0,
-        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        PRIMARY KEY (product_id, category_id)
-      )
-    `);
+    const ready =
+      (await tableExists(connection, "products")) &&
+      (await tableExists(connection, "categories")) &&
+      (await tableExists(connection, "order_items")) &&
+      (await columnExists(connection, "products", "sku")) &&
+      (await columnExists(connection, "products", "category_id")) &&
+      (await columnExists(connection, "products", "image"));
+    if (!ready) {
+      t.skip("rollback membership delete needs the existing catalog schema");
+      return;
+    }
+
+    createdMembershipTable = !(await tableExists(connection, "product_categories"));
+    if (createdMembershipTable) {
+      await connection.query(`
+        CREATE TABLE product_categories (
+          product_id INT NOT NULL,
+          category_id INT NOT NULL,
+          is_primary TINYINT(1) NOT NULL DEFAULT 0,
+          sort_order INT NOT NULL DEFAULT 0,
+          created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          PRIMARY KEY (product_id, category_id)
+        )
+      `);
+    }
+
     const [existingCategories] = await connection.query(
       "SELECT id FROM categories ORDER BY id LIMIT 1"
     );
-    let categoryId = Number(existingCategories[0]?.id || 0);
-    if (!categoryId) {
-      const [created] = await connection.query(
-        "INSERT INTO categories (name, status) VALUES ('D5A rollback category', 'Active')"
-      );
-      categoryId = Number(created.insertId);
+    if (!existingCategories.length) {
+      t.skip("rollback membership delete needs at least one category");
+      return;
     }
+    const categoryId = Number(existingCategories[0].id);
     const sku = `${FIXTURE_PREFIX}OK`;
     await connection.query("DELETE FROM products WHERE sku = ?", [sku]);
     const [inserted] = await connection.query(
@@ -109,6 +124,9 @@ test("STEP 41-D5A rollback Product.delete removes leftover memberships", { skip:
     assert.equal(memberships.length, 0);
   } finally {
     await connection.query("DELETE FROM products WHERE sku LIKE ?", [`${FIXTURE_PREFIX}%`]).catch(() => {});
+    if (createdMembershipTable) {
+      await connection.query("DROP TABLE IF EXISTS product_categories").catch(() => {});
+    }
     await connection.end();
   }
 });
