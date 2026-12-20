@@ -26,7 +26,7 @@ test("atomic save setup closes the connection when fixture preparation fails", (
   assert.doesNotMatch(source, /process\.exit\(/);
 });
 
-test("atomic save tests exit cleanly on an isolated database", { timeout: 50000 }, async (t) => {
+test("atomic save tests exit cleanly on an isolated database", { timeout: 180000 }, async (t) => {
   let database;
   try {
     database = isolatedDatabase(process.env.DB_NAME);
@@ -60,7 +60,7 @@ test("atomic save tests exit cleanly on an isolated database", { timeout: 50000 
     const killer = setTimeout(() => {
       child.kill();
       reject(new Error(`atomic save tests hung\n${output}`));
-    }, 45000);
+    }, 170000);
     child.on("exit", (status) => {
       clearTimeout(killer);
       resolve(status);

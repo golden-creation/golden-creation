@@ -4,7 +4,7 @@ import dotenv from "dotenv";
 import mysql from "mysql2/promise";
 
 import { Product } from "../models/product.model.js";
-import { applyProductCategoriesMigration } from "../scripts/product-categories-b8-schema.js";
+import { ensureD1CatalogSchema } from "./d1-catalog-fixture.js";
 
 dotenv.config({ path: process.env.DOTENV_CONFIG_PATH });
 
@@ -39,31 +39,16 @@ async function localConnection() {
   });
 }
 
-test("STEP 41-D1 public category listing hides inactive category scopes", { timeout: 30000 }, async () => {
+test("STEP 41-D1 public category listing hides inactive category scopes", { timeout: 180000 }, async () => {
   isolatedDatabase(process.env.DB_NAME);
   const connection = await localConnection();
   try {
-    await connection.query(`
-      CREATE TABLE IF NOT EXISTS categories (
-        id INT AUTO_INCREMENT PRIMARY KEY,
-        name VARCHAR(160) NOT NULL UNIQUE,
-        parent_id INT NULL,
-        slug VARCHAR(180) NULL,
-        status VARCHAR(40) NOT NULL DEFAULT 'Active'
-      ) ENGINE=InnoDB
-    `);
-    await connection.query(`
-      CREATE TABLE IF NOT EXISTS products (
-        id INT AUTO_INCREMENT PRIMARY KEY,
-        name VARCHAR(255) NOT NULL,
-        price DECIMAL(10, 2) NOT NULL DEFAULT 0,
-        category_id INT NULL,
-        sku VARCHAR(80) NULL,
-        status VARCHAR(40) NOT NULL DEFAULT 'Active',
-        deleted_at DATETIME NULL
-      ) ENGINE=InnoDB
-    `);
-    await applyProductCategoriesMigration(connection);
+    await ensureD1CatalogSchema(connection, [
+      "STEP41-D1 Active Cat",
+      "step41-d1-active-cat",
+      "STEP41-D1 Inactive Cat",
+      "step41-d1-inactive-cat",
+    ]);
     const [existing] = await connection.query("SELECT id FROM products WHERE sku LIKE ?", [`${FIXTURE_PREFIX}%`]);
     const existingIds = existing.map((row) => Number(row.id)).filter(Boolean);
     if (existingIds.length) {

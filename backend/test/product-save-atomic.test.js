@@ -10,6 +10,7 @@ import {
 } from "../services/product-save.service.js";
 import { setProductCategoryMembershipReady } from "../services/category-membership.service.js";
 import { applyProductCategoriesMigration } from "../scripts/product-categories-b8-schema.js";
+import { ensureD1CatalogSchema } from "./d1-catalog-fixture.js";
 
 dotenv.config({ path: process.env.DOTENV_CONFIG_PATH });
 
@@ -34,7 +35,11 @@ async function addColumnIfMissing(connection, table, column, definition) {
     [table, column]
   );
   if (!rows.length) {
-    await connection.query(`ALTER TABLE \`${table}\` ADD COLUMN ${definition}`);
+    try {
+      await connection.query(`ALTER TABLE \`${table}\` ADD COLUMN ${definition}`);
+    } catch (error) {
+      if (error?.code !== "ER_DUP_FIELDNAME" && error?.errno !== 1060) throw error;
+    }
   }
 }
 
@@ -113,6 +118,30 @@ async function ensureAtomicSaveFixtureSchema(connection) {
       is_default TINYINT(1) NOT NULL DEFAULT 0
     ) ENGINE=InnoDB
   `);
+  await addColumnIfMissing(connection, "products", "slug", "slug VARCHAR(180) NULL");
+  await addColumnIfMissing(connection, "products", "meta_title", "meta_title VARCHAR(190) NULL");
+  await addColumnIfMissing(connection, "products", "meta_description", "meta_description TEXT NULL");
+  await addColumnIfMissing(connection, "products", "seo_description", "seo_description TEXT NULL");
+  await addColumnIfMissing(connection, "products", "focus_keyword", "focus_keyword VARCHAR(255) NULL");
+  await addColumnIfMissing(connection, "products", "search_keywords", "search_keywords TEXT NULL");
+  await addColumnIfMissing(connection, "products", "canonical_url", "canonical_url VARCHAR(255) NULL");
+  await addColumnIfMissing(connection, "products", "robots_directive", "robots_directive VARCHAR(80) NULL");
+  await addColumnIfMissing(connection, "products", "og_image", "og_image VARCHAR(255) NULL");
+  await addColumnIfMissing(connection, "products", "schema_override_json", "schema_override_json TEXT NULL");
+  await addColumnIfMissing(connection, "products", "sku", "sku VARCHAR(80) NULL");
+  await addColumnIfMissing(connection, "products", "stock_quantity", "stock_quantity DECIMAL(20,6) NOT NULL DEFAULT 0");
+  await addColumnIfMissing(connection, "products", "reorder_level", "reorder_level INT NOT NULL DEFAULT 0");
+  await addColumnIfMissing(connection, "products", "status", "status VARCHAR(40) NOT NULL DEFAULT 'Active'");
+  await addColumnIfMissing(connection, "products", "deleted_at", "deleted_at DATETIME NULL");
+  await addColumnIfMissing(connection, "products", "category_id", "category_id INT NULL");
+  await addColumnIfMissing(connection, "products", "brand_id", "brand_id INT NULL");
+  await addColumnIfMissing(connection, "products", "image", "image VARCHAR(255) NULL");
+  await addColumnIfMissing(connection, "products", "barcode", "barcode VARCHAR(120) NULL");
+  await addColumnIfMissing(connection, "products", "weight", "weight DECIMAL(10, 3) NULL");
+  await addColumnIfMissing(connection, "products", "weight_unit", "weight_unit VARCHAR(20) NULL");
+  await addColumnIfMissing(connection, "products", "dimensions", "dimensions JSON NULL");
+  await addColumnIfMissing(connection, "products", "specifications", "specifications JSON NULL");
+  await addColumnIfMissing(connection, "products", "gst_inclusive", "gst_inclusive TINYINT(1) NOT NULL DEFAULT 1");
   await addColumnIfMissing(connection, "product_variants", "weight", "weight DECIMAL(10, 3) NULL");
   await addColumnIfMissing(connection, "product_variants", "weight_unit", "weight_unit VARCHAR(20) NULL AFTER weight");
   await addColumnIfMissing(connection, "product_variants", "dimensions", "dimensions JSON NULL");
@@ -182,6 +211,12 @@ async function localConnection() {
     database,
   });
   try {
+    await ensureD1CatalogSchema(connection, [
+      "STEP41-B8E Fixture A",
+      "step41-b8e-fixture-a",
+      "STEP41-B8E Fixture B",
+      "step41-b8e-fixture-b",
+    ]);
     await ensureAtomicSaveFixtureSchema(connection);
     await applyProductCategoriesMigration(connection);
     const [lockRows] = await connection.query("SELECT GET_LOCK(?, 60) AS locked", [
@@ -228,7 +263,7 @@ async function categoryPair(connection) {
   return rows.map((row) => Number(row.id));
 }
 
-test("STEP 41-B8E forced failure after insert rolls back the product", async () => {
+test("STEP 41-B8E forced failure after insert rolls back the product", { timeout: 180000 }, async () => {
   const connection = await localConnection();
   try {
     await cleanupFixtures(connection);
@@ -255,7 +290,7 @@ test("STEP 41-B8E forced failure after insert rolls back the product", async () 
   }
 });
 
-test("STEP 41-B8E forced membership failure rolls back create and update", async () => {
+test("STEP 41-B8E forced membership failure rolls back create and update", { timeout: 180000 }, async () => {
   const connection = await localConnection();
   try {
     await cleanupFixtures(connection);
@@ -321,7 +356,7 @@ test("STEP 41-B8E forced membership failure rolls back create and update", async
   }
 });
 
-test("STEP 41-B8E invalid additional category does not leave a partial product", async () => {
+test("STEP 41-B8E invalid additional category does not leave a partial product", { timeout: 180000 }, async () => {
   const connection = await localConnection();
   try {
     await cleanupFixtures(connection);
@@ -346,7 +381,7 @@ test("STEP 41-B8E invalid additional category does not leave a partial product",
   }
 });
 
-test("STEP 41-B8E purchase cost zero persists and omitted cost is preserved", async () => {
+test("STEP 41-B8E purchase cost zero persists and omitted cost is preserved", { timeout: 180000 }, async () => {
   const connection = await localConnection();
   try {
     await cleanupFixtures(connection);

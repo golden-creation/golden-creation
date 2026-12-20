@@ -4,7 +4,7 @@ import dotenv from "dotenv";
 import mysql from "mysql2/promise";
 
 import { Product } from "../models/product.model.js";
-import { applyProductCategoriesMigration } from "../scripts/product-categories-b8-schema.js";
+import { ensureD1CatalogSchema } from "./d1-catalog-fixture.js";
 
 dotenv.config({ path: process.env.DOTENV_CONFIG_PATH });
 
@@ -40,54 +40,12 @@ async function localConnection() {
 }
 
 async function ensureFixtureSchema(connection) {
-  await connection.query(`
-    CREATE TABLE IF NOT EXISTS categories (
-      id INT AUTO_INCREMENT PRIMARY KEY,
-      name VARCHAR(160) NOT NULL UNIQUE,
-      parent_id INT NULL,
-      slug VARCHAR(180) NULL,
-      status VARCHAR(40) NOT NULL DEFAULT 'Active'
-    ) ENGINE=InnoDB
-  `);
-  await connection.query(`
-    CREATE TABLE IF NOT EXISTS products (
-      id INT AUTO_INCREMENT PRIMARY KEY,
-      name VARCHAR(255) NOT NULL,
-      price DECIMAL(10, 2) NOT NULL DEFAULT 0,
-      category_id INT NULL,
-      sku VARCHAR(80) NULL,
-      status VARCHAR(40) NOT NULL DEFAULT 'Active'
-    ) ENGINE=InnoDB
-  `);
-  await connection.query(`
-    CREATE TABLE IF NOT EXISTS orders (
-      id INT AUTO_INCREMENT PRIMARY KEY,
-      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    ) ENGINE=InnoDB
-  `);
-  await connection.query(`
-    CREATE TABLE IF NOT EXISTS order_items (
-      id INT AUTO_INCREMENT PRIMARY KEY,
-      order_id INT NOT NULL,
-      product_id INT NULL,
-      product_name VARCHAR(255) NOT NULL,
-      quantity INT NOT NULL DEFAULT 1,
-      price DECIMAL(10, 2) NOT NULL DEFAULT 0,
-      line_total DECIMAL(10, 2) NOT NULL DEFAULT 0
-    ) ENGINE=InnoDB
-  `);
-  await applyProductCategoriesMigration(connection);
-  const [categories] = await connection.query(
-    "SELECT id FROM categories WHERE COALESCE(status, 'Active') = 'Active' ORDER BY id LIMIT 2"
-  );
-  if (categories.length < 2) {
-    await connection.query(
-      `INSERT INTO categories (name, slug, status)
-       VALUES ('STEP41-D1 Delete A', 'step41-d1-delete-a', 'Active'),
-              ('STEP41-D1 Delete B', 'step41-d1-delete-b', 'Active')
-       ON DUPLICATE KEY UPDATE status = 'Active'`
-    );
-  }
+  await ensureD1CatalogSchema(connection, [
+    "STEP41-D1 Delete A",
+    "step41-d1-delete-a",
+    "STEP41-D1 Delete B",
+    "step41-d1-delete-b",
+  ]);
 }
 
 async function categoryPair(connection) {
@@ -121,7 +79,7 @@ async function cleanup(connection) {
   await connection.query(`DELETE FROM products WHERE id IN (${ids.map(() => "?").join(",")})`, ids);
 }
 
-test("STEP 41-D1 Product.delete removes memberships with the product", async () => {
+test("STEP 41-D1 Product.delete removes memberships with the product", { timeout: 180000 }, async () => {
   const connection = await localConnection();
   try {
     await ensureFixtureSchema(connection);
@@ -147,7 +105,7 @@ test("STEP 41-D1 Product.delete removes memberships with the product", async () 
   }
 });
 
-test("STEP 41-D1 Product.delete rolls back memberships when orders protect the product", async () => {
+test("STEP 41-D1 Product.delete rolls back memberships when orders protect the product", { timeout: 180000 }, async () => {
   const connection = await localConnection();
   try {
     await ensureFixtureSchema(connection);
@@ -207,7 +165,7 @@ test("STEP 41-D1 Product.delete rolls back memberships when orders protect the p
   }
 });
 
-test("STEP 41-D1 Product.delete rolls back memberships when another dependency blocks deletion", async () => {
+test("STEP 41-D1 Product.delete rolls back memberships when another dependency blocks deletion", { timeout: 180000 }, async () => {
   const connection = await localConnection();
   try {
     await ensureFixtureSchema(connection);

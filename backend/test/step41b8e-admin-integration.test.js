@@ -7,7 +7,7 @@ import { spawn } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { applyProductCategoriesMigration } from "../scripts/product-categories-b8-schema.js";
+import { ensureD1CatalogSchema, tableExistsForCleanup } from "./d1-catalog-fixture.js";
 
 dotenv.config({ path: process.env.DOTENV_CONFIG_PATH });
 
@@ -106,60 +106,12 @@ async function waitForHealth(url, timeoutMs = 30000) {
 }
 
 async function ensureIsolatedCatalogSchema(connection) {
-  const [lockRows] = await connection.query("SELECT GET_LOCK(?, 120) AS locked", ["step41_d1_schema"]);
-  if (Number(lockRows[0]?.locked) !== 1) {
-    throw new Error("catalog schema lock was not acquired");
-  }
-  try {
-    await initializeIsolatedCatalogSchema(connection);
-  } finally {
-    await connection.query("SELECT RELEASE_LOCK(?)", ["step41_d1_schema"]);
-  }
-}
-
-async function initializeIsolatedCatalogSchema(connection) {
-  const schema = spawn(process.execPath, [path.join(here, "../scripts/ensure-admin-modules-schema.js")], {
-    cwd: path.join(here, ".."),
-    env: {
-      ...process.env,
-      NODE_ENV: "development",
-      ALLOW_DATA_SEED: "no",
-      SCHEMA_INIT_TIMEOUT_MS: "120000",
-    },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  let output = "";
-  schema.stdout.on("data", (chunk) => {
-    output += chunk;
-  });
-  schema.stderr.on("data", (chunk) => {
-    output += chunk;
-  });
-  const status = await new Promise((resolve, reject) => {
-    const killer = setTimeout(() => {
-      schema.kill();
-      reject(new Error(`schema initialization hung\n${output}`));
-    }, 130000);
-    schema.on("exit", (code) => {
-      clearTimeout(killer);
-      resolve(code);
-    });
-  });
-  if (status !== 0) {
-    throw new Error(`schema initialization failed\n${output}`);
-  }
-  await applyProductCategoriesMigration(connection);
-  const [categories] = await connection.query(
-    "SELECT id FROM categories WHERE COALESCE(status, 'Active') = 'Active' ORDER BY id LIMIT 2"
-  );
-  if (categories.length < 2) {
-    await connection.query(
-      `INSERT INTO categories (name, slug, status)
-       VALUES ('STEP41-B8E Fixture A', 'step41-b8e-fixture-a', 'Active'),
-              ('STEP41-B8E Fixture B', 'step41-b8e-fixture-b', 'Active')
-       ON DUPLICATE KEY UPDATE status = 'Active'`
-    );
-  }
+  await ensureD1CatalogSchema(connection, [
+    "STEP41-B8E Fixture A",
+    "step41-b8e-fixture-a",
+    "STEP41-B8E Fixture B",
+    "step41-b8e-fixture-b",
+  ]);
 }
 
 async function startIsolatedApi() {
@@ -199,27 +151,39 @@ async function startIsolatedApi() {
 }
 
 async function cleanup(connection) {
-  const [products] = await connection.query("SELECT id FROM products WHERE sku LIKE ?", [`${FIXTURE_PREFIX}%`]);
-  const ids = products.map((row) => Number(row.id)).filter(Boolean);
-  if (ids.length) {
-    await connection.query(`DELETE FROM product_categories WHERE product_id IN (${ids.map(() => "?").join(",")})`, ids);
-    const [variantRows] = await connection.query(
-      `SELECT id FROM product_variants WHERE product_id IN (${ids.map(() => "?").join(",")})`,
-      ids
-    );
-    const variantIds = variantRows.map((row) => Number(row.id)).filter(Boolean);
-    if (variantIds.length) {
-      await connection.query(
-        `DELETE FROM variant_attribute_map WHERE variant_id IN (${variantIds.map(() => "?").join(",")})`,
-        variantIds
-      );
+  if (await tableExistsForCleanup(connection, "products")) {
+    const [products] = await connection.query("SELECT id FROM products WHERE sku LIKE ?", [`${FIXTURE_PREFIX}%`]);
+    const ids = products.map((row) => Number(row.id)).filter(Boolean);
+    if (ids.length) {
+      if (await tableExistsForCleanup(connection, "product_categories")) {
+        await connection.query(`DELETE FROM product_categories WHERE product_id IN (${ids.map(() => "?").join(",")})`, ids);
+      }
+      if (await tableExistsForCleanup(connection, "product_variants")) {
+        const [variantRows] = await connection.query(
+          `SELECT id FROM product_variants WHERE product_id IN (${ids.map(() => "?").join(",")})`,
+          ids
+        );
+        const variantIds = variantRows.map((row) => Number(row.id)).filter(Boolean);
+        if (variantIds.length && (await tableExistsForCleanup(connection, "variant_attribute_map"))) {
+          await connection.query(
+            `DELETE FROM variant_attribute_map WHERE variant_id IN (${variantIds.map(() => "?").join(",")})`,
+            variantIds
+          );
+        }
+        await connection.query(`DELETE FROM product_variants WHERE product_id IN (${ids.map(() => "?").join(",")})`, ids);
+      }
+      if (await tableExistsForCleanup(connection, "product_images")) {
+        await connection.query(`DELETE FROM product_images WHERE product_id IN (${ids.map(() => "?").join(",")})`, ids);
+      }
+      await connection.query(`DELETE FROM products WHERE id IN (${ids.map(() => "?").join(",")})`, ids);
     }
-    await connection.query(`DELETE FROM product_variants WHERE product_id IN (${ids.map(() => "?").join(",")})`, ids);
-    await connection.query(`DELETE FROM product_images WHERE product_id IN (${ids.map(() => "?").join(",")})`, ids);
-    await connection.query(`DELETE FROM products WHERE id IN (${ids.map(() => "?").join(",")})`, ids);
   }
-  await connection.query("DELETE FROM menus WHERE title LIKE 'STEP41-B8E %'");
-  await connection.query("DELETE FROM admins WHERE email IN (?, ?)", [PRODUCTS_EMAIL, LIMITED_EMAIL]);
+  if (await tableExistsForCleanup(connection, "menus")) {
+    await connection.query("DELETE FROM menus WHERE title LIKE 'STEP41-B8E %'");
+  }
+  if (await tableExistsForCleanup(connection, "admins")) {
+    await connection.query("DELETE FROM admins WHERE email IN (?, ?)", [PRODUCTS_EMAIL, LIMITED_EMAIL]);
+  }
 }
 
 test("STEP 41-B8E authenticated admin APIs persist catalog changes and protect cost", { timeout: 180000 }, async () => {
@@ -444,10 +408,13 @@ test("STEP 41-B8E authenticated admin APIs persist catalog changes and protect c
     if (homepageSnapshot?.payload?.sections) {
       // Original homepage mapping is restored in the writing-essentials branch above when present.
     }
-    await cleanup(connection);
-    await connection.end();
-    if (apiProcess) {
-      apiProcess.kill();
+    try {
+      await cleanup(connection);
+    } finally {
+      await connection.end().catch(() => {});
+      if (apiProcess) {
+        apiProcess.kill();
+      }
     }
   }
 });
