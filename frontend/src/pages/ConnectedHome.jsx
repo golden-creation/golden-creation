@@ -24,7 +24,6 @@ import {
   getGoogleReviews,
   getHomepageImages,
   getHomepageSections,
-  getProducts,
   productPath,
   subscribeNewsletter,
 } from "../lib/api";
@@ -40,35 +39,6 @@ const fallbackGoogleReviewData = {
   reviews: [],
 };
 
-function productSearchText(product) {
-  return [
-    product.name,
-    product.categoryName,
-    product.category_name,
-    product.category,
-    product.brandName,
-    product.brand_name,
-    product.brand,
-    Array.isArray(product.tags) ? product.tags.join(" ") : product.tags,
-  ]
-    .filter(Boolean)
-    .join(" ")
-    .toLowerCase();
-}
-
-function showcaseProducts(products, terms, fallbackOffset = 0) {
-  const matches = products.filter((product) =>
-    terms.some((term) => productSearchText(product).includes(term))
-  );
-  const matchIds = new Set(matches.map((product) => Number(product.id)));
-  const fallback = products
-    .slice(fallbackOffset)
-    .concat(products.slice(0, fallbackOffset))
-    .filter((product) => !matchIds.has(Number(product.id)));
-
-  return [...matches, ...fallback].slice(0, 5);
-}
-
 function findCollectionSlug(collections, name, fallback) {
   const match = collections.find(
     (collection) =>
@@ -80,7 +50,6 @@ function findCollectionSlug(collections, name, fallback) {
 
 function ConnectedHome() {
   const [categories, setCategories] = useState([]);
-  const [products, setProducts] = useState([]);
   const [homepageSections, setHomepageSections] = useState({
     bestsellers: { visible: true, products: [] },
     writing: { visible: true, products: [] },
@@ -114,10 +83,9 @@ function ConnectedHome() {
     const loadStorefront = async () => {
       try {
         setLoading(true);
-        const [categoryResponse, productResponse, brandResponse, collectionResponse, sectionsResponse, imagesResponse] =
+        const [categoryResponse, brandResponse, collectionResponse, sectionsResponse, imagesResponse] =
           await Promise.all([
             getCategories(),
-            getProducts(),
             getBrands({ sort: "name" }).catch(() => null),
             getCollections({ limit: 100, status: "Active" }).catch(() => []),
             getHomepageSections().catch(() => ({
@@ -134,7 +102,6 @@ function ConnectedHome() {
 
         if (!ignore) {
           setCategories(categoryResponse);
-          setProducts(productResponse);
           setHomepageSections({
             bestsellers: sectionsResponse?.bestsellers || { visible: false, products: [] },
             writing: sectionsResponse?.writing || { visible: false, products: [] },

@@ -12,6 +12,7 @@ import {
   dbQuery,
   getProductVariants,
   replaceProductVariants,
+  stripConfidentialCostFields,
 } from "../services/variant.service.js";
 import { resolveBrandedPenCategoryMap } from "../services/branded-pens.js";
 
@@ -108,7 +109,7 @@ export const getProducts = async (req, res) => {
       return;
     }
 
-    res.json(results);
+    res.json(filters.adminRequest === true ? results : stripConfidentialCostFields(results));
   };
 
   if (brandedPens) {
@@ -228,12 +229,14 @@ export const getProduct = async (req, res) => {
       .then((imageRows) => {
         product.imagesDetailed = imageRows;
         product.images = imageRows.length ? imageRows.map((image) => image.url).filter(Boolean) : fallbackImages;
-        return attachVariantsToProduct(product);
+        return attachVariantsToProduct(product, { includeCost: filters.adminRequest === true });
       })
-      .then((productWithVariants) => res.json(productWithVariants))
+      .then((productWithVariants) =>
+        res.json(filters.adminRequest === true ? productWithVariants : stripConfidentialCostFields(productWithVariants))
+      )
       .catch(() => {
         product.images = fallbackImages;
-        res.json(product);
+        res.json(filters.adminRequest === true ? product : stripConfidentialCostFields(product));
       });
   }, filters);
 };
@@ -294,8 +297,9 @@ export const getProductVariantDetail = async (req, res) => {
   }
 
   try {
-    const payload = await getProductVariants(id);
-    res.json(payload);
+    const isAdmin = await adminRequest(req);
+    const payload = await getProductVariants(id, { includeCost: isAdmin });
+    res.json(isAdmin ? payload : stripConfidentialCostFields(payload));
   } catch (error) {
     res.status(500).json({ message: "Failed to load product variants" });
   }
@@ -547,7 +551,7 @@ export const updateProduct = async (req, res) => {
       }
     }
 
-    const variantPayload = await getProductVariants(id).catch(() => ({
+    const variantPayload = await getProductVariants(id, { includeCost: true }).catch(() => ({
       variants: [],
       variantOptions: [],
     }));

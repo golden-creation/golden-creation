@@ -68,16 +68,6 @@ function WritingEssentials() {
     (product) => product.brandName || product.brand || "Golden Creation",
     []
   );
-  const getProductBrandSlug = useCallback(
-    (product) =>
-      product.brandSlug ||
-      String(getProductBrand(product))
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/^-+|-+$/g, ""),
-    [getProductBrand]
-  );
-
   useEffect(() => {
     const categoryParam = searchParams.get("category");
     const categoryFromQuery = Number(categoryParam);

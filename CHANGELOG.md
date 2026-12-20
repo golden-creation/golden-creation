@@ -1,5 +1,17 @@
 # Changelog
 
+## [Prepared] STEP 41-D3 security-only purchase-cost baseline
+
+20 December 2026. Security-only branch `release/catalog-cost-security-baseline` from confirmed production SHA `92c42a9197a85825def1d853f2bfa23abcfd66c1`. No production DB writes, production migration, deployment, or PR merge. STEP 41 navigation, multi-category schema, product import changes, and finance G2/G3 are not included.
+
+Public product, variant, brand, category, collection, search, tag, homepage, bundle, and wishlist responses omit `cost_price`, `costPrice`, `purchase_price`, `purchasePrice`, `purchase_cost`, and `purchaseCost`. Authorized admin product reads still return variant purchase cost. Selling price, MRP, stock, checkout, Delhivery, homepage membership, and menu configuration are unchanged. No production database migration is required.
+
+Files: backend/services/variant.service.js, backend/controllers/product.fallback.controller.js, backend/controllers/merchandising.controller.js, backend/controllers/brand.controller.js, backend/controllers/homepage-bestsellers.controller.js, backend/controllers/category.fallback.controller.js, backend/controllers/customer.controller.js, backend/controllers/bundle.controller.js, backend/test/public-catalog-cost.test.js, frontend/src/lib/productListShape.js, frontend/src/pages/ConnectedHome.jsx, frontend/src/pages/WritingEssentials.jsx, frontend/test/announcement-bar.test.js, CHANGELOG.md.
+
+Inherited 92c42a9 storefront CI lint and announcement-bar assertion defects are corrected without catalog, checkout, or announcement styling changes. Homepage sections still supply bestsellers and writing, desk, and art products.
+
+Tests: focused public-catalog-cost 6/6; isolated MariaDB `gc_ci` public product/variant/search/brand/collection/homepage/category reads omitted cost keys and kept selling price 199; authorized admin product and variant reads retained purchase cost. Storefront lint 0 errors / 1 pre-existing Profile warning; storefront CI tests 11/11; storefront production build passed. Admin lint 0 errors / 27 warnings; admin library tests 7/7; admin production build passed. GitHub CI is required on the security-only branch. Deployment status: not deployed.
+
 ## [Released to branch] STEP 40-A / 40-B dynamic homepage hero and curated bundle images
 
 17 December 2026. Commit/push to `release/delhivery-packaging-admin-b46` only. No production SQL, deployment, provider calls, image uploads, or PM2 restart. Parent baseline `1d21c64`. STEP 38-G2/G3 finance work remains local/uncommitted.

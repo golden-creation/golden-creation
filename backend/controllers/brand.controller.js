@@ -14,6 +14,7 @@ import {
   loadDevelopmentBrandCatalog,
   queryDevelopmentBrands,
 } from "../services/brand-fallback.js";
+import { stripConfidentialCostFields } from "../services/variant.service.js";
 
 function moduleError(res, error, message) {
   console.log(`${message}:`, error);
@@ -115,14 +116,14 @@ async function listBrands(req, res, { publicOnly = false, featuredOnly = false }
       values
     );
 
-    res.json({
+    res.json(stripConfidentialCostFields({
       brands: rows.map(normalizeBrand),
       pagination: {
         page,
         limit,
         total: Number(countRows[0]?.total || 0),
       },
-    });
+    }));
   } catch (error) {
     if (canUseDevelopmentBrandFallback() && isDatabaseUnavailable(error)) {
       const payload = queryDevelopmentBrands(loadDevelopmentBrandCatalog(), query, {
@@ -130,7 +131,7 @@ async function listBrands(req, res, { publicOnly = false, featuredOnly = false }
         featuredOnly,
       });
       console.log("Brand list is using the local development catalog because MySQL is unavailable.");
-      return res.json(payload);
+      return res.json(stripConfidentialCostFields(payload));
     }
 
     moduleError(res, error, "Failed to load brands");
@@ -196,10 +197,10 @@ export async function getBrandBySlug(req, res) {
       [brandRows[0].id]
     );
 
-    res.json({
+    res.json(stripConfidentialCostFields({
       brand: normalizeBrand(brandRows[0]),
       products,
-    });
+    }));
   } catch (error) {
     if (canUseDevelopmentBrandFallback() && isDatabaseUnavailable(error)) {
       const brand = findDevelopmentBrand(loadDevelopmentBrandCatalog(), slug);
@@ -208,10 +209,10 @@ export async function getBrandBySlug(req, res) {
       }
 
       console.log("Brand detail is using the local development catalog because MySQL is unavailable.");
-      return res.json({
+      return res.json(stripConfidentialCostFields({
         brand: normalizeBrand(brand),
         products: [],
-      });
+      }));
     }
 
     moduleError(res, error, "Failed to load brand");

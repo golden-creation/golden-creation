@@ -10,7 +10,7 @@
  */
 export function shouldIncludeProductsMeta(options) {
   if (!options || typeof options !== "object") return false;
-  if (Boolean(options.withMeta)) return true;
+  if (options.withMeta) return true;
   if (String(options.view || "").trim().toLowerCase() === "branded-pens") return true;
   if (options.page || options.paginate) return true;
   return false;

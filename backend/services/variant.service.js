@@ -32,7 +32,32 @@ function parseJson(value, fallbackValue = null) {
   }
 }
 
-function normalizeVariantRow(row = {}) {
+const CONFIDENTIAL_COST_KEYS = [
+  "cost_price",
+  "costPrice",
+  "purchase_price",
+  "purchasePrice",
+  "purchase_cost",
+  "purchaseCost",
+];
+
+export function stripConfidentialCostFields(value) {
+  if (Array.isArray(value)) {
+    return value.map((item) => stripConfidentialCostFields(item));
+  }
+  if (!value || typeof value !== "object" || value instanceof Date) {
+    return value;
+  }
+
+  const next = {};
+  for (const [key, nested] of Object.entries(value)) {
+    if (CONFIDENTIAL_COST_KEYS.includes(key)) continue;
+    next[key] = stripConfidentialCostFields(nested);
+  }
+  return next;
+}
+
+function normalizeVariantRow(row = {}, { includeCost = false } = {}) {
   const optionRows = cleanString(row.options_text)
     ? cleanString(row.options_text)
         .split("||")
@@ -66,8 +91,12 @@ function normalizeVariantRow(row = {}) {
     price: Number(row.price || 0),
     compare_price: row.compare_price === null ? null : Number(row.compare_price || 0),
     comparePrice: row.compare_price === null ? null : Number(row.compare_price || 0),
-    cost_price: row.cost_price === null ? null : Number(row.cost_price || 0),
-    costPrice: row.cost_price === null ? null : Number(row.cost_price || 0),
+    ...(includeCost
+      ? {
+          cost_price: row.cost_price === null ? null : Number(row.cost_price || 0),
+          costPrice: row.cost_price === null ? null : Number(row.cost_price || 0),
+        }
+      : {}),
     stock: Number(row.stock || 0),
     weight: row.weight === null ? null : Number(row.weight || 0),
     weight_unit: row.weight_unit || "",
@@ -137,7 +166,7 @@ async function ensureOptionValue(optionId, value) {
   return rows[0] || null;
 }
 
-export async function getProductVariants(productId) {
+export async function getProductVariants(productId, { includeCost = false } = {}) {
   const rows = await dbQuery(
     `
       SELECT
@@ -162,7 +191,7 @@ export async function getProductVariants(productId) {
     [productId]
   );
 
-  const variants = rows.map(normalizeVariantRow);
+  const variants = rows.map((row) => normalizeVariantRow(row, { includeCost }));
   const optionMap = new Map();
 
   variants.forEach((variant) => {
@@ -191,11 +220,11 @@ export async function getProductVariants(productId) {
   };
 }
 
-export async function attachVariantsToProduct(product) {
+export async function attachVariantsToProduct(product, { includeCost = false } = {}) {
   if (!product?.id) return product;
 
   try {
-    const { variants, variantOptions } = await getProductVariants(product.id);
+    const { variants, variantOptions } = await getProductVariants(product.id, { includeCost });
     const activeVariants = variants.filter(
       (variant) => variant.status === "Active" && variant.visibility !== "Hidden"
     );
@@ -238,7 +267,7 @@ export async function replaceProductVariants(productId, variantOptionsPayload = 
 
   if (!normalizedOptions.length || !normalizedVariants.length) {
     await dbQuery("DELETE FROM product_variants WHERE product_id = ?", [productIdNumber]);
-    return getProductVariants(productIdNumber);
+    return getProductVariants(productIdNumber, { includeCost: true });
   }
 
   const optionLookup = new Map();
@@ -357,7 +386,7 @@ export async function replaceProductVariants(productId, variantOptionsPayload = 
     );
   }
 
-  return getProductVariants(productIdNumber);
+  return getProductVariants(productIdNumber, { includeCost: true });
 }
 
 export async function findVariantForCart(productId, variantId) {
