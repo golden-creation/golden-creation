@@ -85,10 +85,10 @@ export async function getTags(req, res) {
       values
     );
 
-    res.json({
+    res.json(stripConfidentialCostFields({
       tags: tags.map(normalizeTag),
       pagination: { page, limit, total: Number(countRows[0]?.total || 0) },
-    });
+    }));
   } catch (error) {
     moduleError(res, error, "Failed to load tags");
   }
@@ -273,10 +273,10 @@ async function listCollections(req, res, { publicOnly = false } = {}) {
       })
     );
 
-    res.json({
+    res.json(stripConfidentialCostFields({
       collections: normalizedCollections,
       pagination: { page, limit, total: Number(countRows[0]?.total || 0) },
-    });
+    }));
   } catch (error) {
     moduleError(res, error, "Failed to load collections");
   }

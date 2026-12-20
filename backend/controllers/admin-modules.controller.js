@@ -1277,8 +1277,18 @@ export async function deleteAdminCategory(req, res) {
 
     const childRows = await dbQuery("SELECT COUNT(*) AS total FROM categories WHERE parent_id = ?", [id]);
     const productRows = await dbQuery("SELECT COUNT(*) AS total FROM products WHERE category_id = ?", [id]);
+    let membershipCount = 0;
+    try {
+      const membershipRows = await dbQuery(
+        "SELECT COUNT(*) AS total FROM product_categories WHERE category_id = ?",
+        [id]
+      );
+      membershipCount = Number(membershipRows[0]?.total || 0);
+    } catch {
+      membershipCount = 0;
+    }
     const childCount = Number(childRows[0]?.total || 0);
-    const productCount = Number(productRows[0]?.total || 0);
+    const productCount = Number(productRows[0]?.total || 0) + membershipCount;
     if (childCount || productCount) {
       return res.status(409).json({
         message: "This category cannot be deleted while subcategories or products still use it",
@@ -2960,6 +2970,11 @@ export async function updateAdminStoreSetting(req, res) {
 
   if (!key) {
     return res.status(400).json({ message: "Setting key is required" });
+  }
+  if (key === "catalog_write_freeze") {
+    return res.status(403).json({
+      message: "Catalog write freeze can only be changed with the owner freeze command",
+    });
   }
 
   try {

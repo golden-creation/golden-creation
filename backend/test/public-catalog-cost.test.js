@@ -68,6 +68,8 @@ test("STEP 41-D3 stripConfidentialCostFields removes nested purchase cost keys",
 test("STEP 41-D3 public catalog surfaces strip confidential cost fields", () => {
   assert.match(merchandisingController, /stripConfidentialCostFields\(\{ tag: normalizeTag/);
   assert.match(merchandisingController, /stripConfidentialCostFields\(\{ collection, products \}/);
+  assert.match(merchandisingController, /stripConfidentialCostFields\(\{\s*tags:/);
+  assert.match(merchandisingController, /stripConfidentialCostFields\(\{\s*collections:/);
   assert.match(brandController, /stripConfidentialCostFields/);
   assert.match(homepageController, /getBestsellersPublicConfig[\s\S]*stripConfidentialCostFields\(config\)/);
   assert.match(homepageController, /getAllHomepageSectionsPublicConfig[\s\S]*stripConfidentialCostFields\(payload\)/);
@@ -95,7 +97,7 @@ test("STEP 41-D3 checkout still charges selling price and variant or product sto
   assert.match(commerceSource, /variantId \? product.variant_stock : product.stock_quantity/);
 });
 
-test("STEP 41-D3 security baseline does not add product_categories schema", () => {
-  assert.doesNotMatch(productModel, /product_categories/);
+test("STEP 41-D5A security baseline can delete leftover product_categories memberships", () => {
+  assert.match(productModel, /DELETE FROM product_categories WHERE product_id = \?/);
   assert.equal(fs.existsSync(path.join(__dirname, "../scripts/product-categories-b8-migration.sql")), false);
 });

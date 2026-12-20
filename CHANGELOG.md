@@ -1,5 +1,13 @@
 # Changelog
 
+## [Prepared] STEP 41-D5A security-baseline freeze and rollback compatibility
+
+20 December 2026. Follow-up on `release/catalog-cost-security-baseline` from deployed `fc6792b`. No production DB writes, production migration, deployment, or PR merge. STEP 41 navigation is not included.
+
+This follow-up adds the same durable catalog-write freeze used by the catalog candidate. Freeze state is stored in `store_settings`, survives PM2 restart and code rollback, and blocks catalog mutations with HTTP 503. Public reads, checkout, payments, orders, and Delhivery remain available except during the short migration lock. Product delete removes leftover `product_categories` memberships when that additive table exists, without adding STEP 41 navigation or the catalog migration.
+
+Files: backend/services/catalog-write-freeze.service.js, backend/scripts/catalog-write-freeze.js, backend/app.js, backend/server.js, backend/models/product.model.js, backend/controllers/admin-modules.controller.js, backend/controllers/merchandising.controller.js, backend/controllers/removal-requests.controller.js, backend/test/catalog-write-freeze.test.js, backend/test/public-catalog-cost.test.js, backend/test/product-categories-rollback-compat.test.js, CHANGELOG.md.
+
 ## [Prepared] STEP 41-D3 security-only purchase-cost baseline
 
 20 December 2026. Security-only branch `release/catalog-cost-security-baseline` from confirmed production SHA `92c42a9197a85825def1d853f2bfa23abcfd66c1`. No production DB writes, production migration, deployment, or PR merge. STEP 41 navigation, multi-category schema, product import changes, and finance G2/G3 are not included.
