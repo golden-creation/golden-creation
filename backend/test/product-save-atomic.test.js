@@ -10,7 +10,12 @@ import {
 } from "../services/product-save.service.js";
 import { setProductCategoryMembershipReady } from "../services/category-membership.service.js";
 import { applyProductCategoriesMigration } from "../scripts/product-categories-b8-schema.js";
-import { ensureD1CatalogSchema } from "./d1-catalog-fixture.js";
+import {
+  acquireD1CatalogFixtureLock,
+  closeD1CatalogFixtureConnection,
+  deleteD1FixtureProducts,
+  ensureD1CatalogSchema,
+} from "./d1-catalog-fixture.js";
 
 dotenv.config({ path: process.env.DOTENV_CONFIG_PATH });
 
@@ -211,6 +216,7 @@ async function localConnection() {
     database,
   });
   try {
+    await acquireD1CatalogFixtureLock(connection);
     await ensureD1CatalogSchema(connection, [
       "STEP41-B8E Fixture A",
       "step41-b8e-fixture-a",
@@ -228,8 +234,26 @@ async function localConnection() {
     setProductCategoryMembershipReady(true);
     return connection;
   } catch (error) {
-    await connection.end();
+    await releaseAtomicSaveLock(connection, database);
+    await closeD1CatalogFixtureConnection(connection);
     throw error;
+  }
+}
+
+async function releaseAtomicSaveLock(connection, database) {
+  try {
+    await connection.query("SELECT RELEASE_LOCK(?)", [`step41_atomic_save_${database}`]);
+  } catch {
+    // Ending the same session also releases GET_LOCK.
+  }
+}
+
+async function closeAtomicSaveConnection(connection) {
+  const database = isolatedDatabase(process.env.DB_NAME);
+  try {
+    await releaseAtomicSaveLock(connection, database);
+  } finally {
+    await closeD1CatalogFixtureConnection(connection);
   }
 }
 
@@ -237,7 +261,6 @@ async function cleanupFixtures(connection) {
   const [rows] = await connection.query("SELECT id FROM products WHERE sku LIKE ?", [`${FIXTURE_PREFIX}%`]);
   const ids = rows.map((row) => Number(row.id)).filter(Boolean);
   if (!ids.length) return;
-  await connection.query(`DELETE FROM product_categories WHERE product_id IN (${ids.map(() => "?").join(",")})`, ids);
   const [variantRows] = await connection.query(
     `SELECT id FROM product_variants WHERE product_id IN (${ids.map(() => "?").join(",")})`,
     ids
@@ -252,7 +275,7 @@ async function cleanupFixtures(connection) {
   await connection.query(`DELETE FROM product_variants WHERE product_id IN (${ids.map(() => "?").join(",")})`, ids);
   await connection.query(`DELETE FROM product_images WHERE product_id IN (${ids.map(() => "?").join(",")})`, ids);
   await connection.query(`DELETE FROM product_tags WHERE product_id IN (${ids.map(() => "?").join(",")})`, ids);
-  await connection.query(`DELETE FROM products WHERE id IN (${ids.map(() => "?").join(",")})`, ids);
+  await deleteD1FixtureProducts(connection, ids);
 }
 
 async function categoryPair(connection) {
@@ -285,8 +308,11 @@ test("STEP 41-B8E forced failure after insert rolls back the product", { timeout
     assert.equal(leftover.length, 0);
   } finally {
     setProductSaveFailurePoint(null);
-    await cleanupFixtures(connection);
-    await connection.end();
+    try {
+      await cleanupFixtures(connection);
+    } finally {
+      await closeAtomicSaveConnection(connection);
+    }
   }
 });
 
@@ -351,8 +377,11 @@ test("STEP 41-B8E forced membership failure rolls back create and update", { tim
     );
   } finally {
     setProductSaveFailurePoint(null);
-    await cleanupFixtures(connection);
-    await connection.end();
+    try {
+      await cleanupFixtures(connection);
+    } finally {
+      await closeAtomicSaveConnection(connection);
+    }
   }
 });
 
@@ -376,8 +405,11 @@ test("STEP 41-B8E invalid additional category does not leave a partial product",
     const [leftover] = await connection.query("SELECT id FROM products WHERE sku = ?", [sku]);
     assert.equal(leftover.length, 0);
   } finally {
-    await cleanupFixtures(connection);
-    await connection.end();
+    try {
+      await cleanupFixtures(connection);
+    } finally {
+      await closeAtomicSaveConnection(connection);
+    }
   }
 });
 
@@ -446,7 +478,10 @@ test("STEP 41-B8E purchase cost zero persists and omitted cost is preserved", { 
     );
   } finally {
     setProductCategoryMembershipReady(true);
-    await cleanupFixtures(connection);
-    await connection.end();
+    try {
+      await cleanupFixtures(connection);
+    } finally {
+      await closeAtomicSaveConnection(connection);
+    }
   }
 });

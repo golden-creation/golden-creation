@@ -9,7 +9,12 @@ import {
   setImportCatalogFailurePoint,
   syncImportedProductMembership,
 } from "../services/product-import-catalog.service.js";
-import { ensureD1CatalogSchema } from "./d1-catalog-fixture.js";
+import {
+  acquireD1CatalogFixtureLock,
+  closeD1CatalogFixtureConnection,
+  deleteD1FixtureProducts,
+  ensureD1CatalogSchema,
+} from "./d1-catalog-fixture.js";
 
 dotenv.config({ path: process.env.DOTENV_CONFIG_PATH });
 
@@ -65,13 +70,13 @@ async function cleanup(connection) {
   const [products] = await connection.query("SELECT id FROM products WHERE sku LIKE ?", [`${FIXTURE_PREFIX}%`]);
   const ids = products.map((row) => Number(row.id)).filter(Boolean);
   if (!ids.length) return;
-  await connection.query(`DELETE FROM product_categories WHERE product_id IN (${ids.map(() => "?").join(",")})`, ids);
-  await connection.query(`DELETE FROM products WHERE id IN (${ids.map(() => "?").join(",")})`, ids);
+  await deleteD1FixtureProducts(connection, ids);
 }
 
 test("STEP 41-D1 import create rolls back when membership synchronization fails", { timeout: 180000 }, async () => {
   const connection = await localConnection();
   try {
+    await acquireD1CatalogFixtureLock(connection);
     await ensureFixtureSchema(connection);
     await cleanup(connection);
     const [primary, additional] = await categoryPair(connection);
@@ -101,14 +106,18 @@ test("STEP 41-D1 import create rolls back when membership synchronization fails"
     assert.equal(leftover.length, 0);
   } finally {
     setImportCatalogFailurePoint(null);
-    await cleanup(connection);
-    await connection.end();
+    try {
+      await cleanup(connection);
+    } finally {
+      await closeD1CatalogFixtureConnection(connection);
+    }
   }
 });
 
 test("STEP 41-D1 import update rolls back when membership synchronization fails", { timeout: 180000 }, async () => {
   const connection = await localConnection();
   try {
+    await acquireD1CatalogFixtureLock(connection);
     await ensureFixtureSchema(connection);
     await cleanup(connection);
     const [primary, additional] = await categoryPair(connection);
@@ -169,7 +178,10 @@ test("STEP 41-D1 import update rolls back when membership synchronization fails"
     );
   } finally {
     setImportCatalogFailurePoint(null);
-    await cleanup(connection);
-    await connection.end();
+    try {
+      await cleanup(connection);
+    } finally {
+      await closeD1CatalogFixtureConnection(connection);
+    }
   }
 });

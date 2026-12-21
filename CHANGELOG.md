@@ -1,5 +1,15 @@
 # Changelog
 
+## [Corrected locally] STEP 41-D6C15 MySQL CI catalog fixture lock and cleanup
+
+20 December 2026. Correction on `release/delhivery-packaging-admin-b46` from candidate `57f8567`. No production DB connection, production SQL, migration, deployment, or restart. STEP 38-G2/G3 finance work remains local/uncommitted.
+
+GitHub MySQL 8.0 CI failed because catalog fixture files ran in parallel against shared `gc_ci` tables. `ensureD1CatalogSchema` released `step41_d1_schema` after backfilling `product_categories`, so another file could insert memberships for a newly created product before the fixture wrote the same primary key, and cleanup could delete memberships only for the migration to restore them before `DELETE FROM products`. The order-protected `Product.delete` path was not reached on the first failure. A later cleanup foreign-key error skipped `connection.end()`, leaked the atomic-save `GET_LOCK` session, and left `node --test` alive until the 10-minute CI timeout. Catalog fixture tests now hold one advisory lock for schema setup, membership writes, and cleanup; `GET_LOCK`/`RELEASE_LOCK` stay on the same session; connections close even when cleanup fails. Product deletion rollback, foreign keys, and D6C13/D6C14 Promise compatibility are unchanged.
+
+Files: backend/test/d1-catalog-fixture.js, backend/test/d1-catalog-fixture-lock.test.js, backend/test/product-delete-membership.test.js, backend/test/product-import-membership.test.js, backend/test/public-inactive-category.test.js, backend/test/product-save-atomic.test.js, backend/test/product-save-atomic-setup.test.js, backend/test/step41b8e-admin-integration.test.js, CHANGELOG.md.
+
+Tests: isolated MySQL 8.0.46 `gc_d6c15_itest` on port 3308 reproduced Duplicate entry and `fk_product_categories_product` cleanup failure, then hung after the leaked connection. After the correction, focused catalog/D6C13 tests 31/31; parallel delete/import/inactive/atomic/setup/lock runs 5/5 at 15/15; authenticated admin integration 1/1. GitHub CI is required on the correction commit. Deployment status: not deployed.
+
 ## [Corrected locally] STEP 41-D6C13 production catalog migration Promise/callback compatibility
 
 20 December 2026. Correction on `release/delhivery-packaging-admin-b46` from approved catalog candidate `81d1ec7`. No production DB connection, production SQL, migration, deployment, or restart. STEP 38-G2/G3 finance work remains local/uncommitted.

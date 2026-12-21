@@ -4,7 +4,12 @@ import dotenv from "dotenv";
 import mysql from "mysql2/promise";
 
 import { Product } from "../models/product.model.js";
-import { ensureD1CatalogSchema } from "./d1-catalog-fixture.js";
+import {
+  acquireD1CatalogFixtureLock,
+  closeD1CatalogFixtureConnection,
+  deleteD1FixtureProducts,
+  ensureD1CatalogSchema,
+} from "./d1-catalog-fixture.js";
 
 dotenv.config({ path: process.env.DOTENV_CONFIG_PATH });
 
@@ -43,6 +48,7 @@ test("STEP 41-D1 public category listing hides inactive category scopes", { time
   isolatedDatabase(process.env.DB_NAME);
   const connection = await localConnection();
   try {
+    await acquireD1CatalogFixtureLock(connection);
     await ensureD1CatalogSchema(connection, [
       "STEP41-D1 Active Cat",
       "step41-d1-active-cat",
@@ -52,11 +58,7 @@ test("STEP 41-D1 public category listing hides inactive category scopes", { time
     const [existing] = await connection.query("SELECT id FROM products WHERE sku LIKE ?", [`${FIXTURE_PREFIX}%`]);
     const existingIds = existing.map((row) => Number(row.id)).filter(Boolean);
     if (existingIds.length) {
-      await connection.query(
-        `DELETE FROM product_categories WHERE product_id IN (${existingIds.map(() => "?").join(",")})`,
-        existingIds
-      );
-      await connection.query(`DELETE FROM products WHERE id IN (${existingIds.map(() => "?").join(",")})`, existingIds);
+      await deleteD1FixtureProducts(connection, existingIds);
     }
     await connection.query(
       `INSERT INTO categories (name, slug, status)
@@ -81,15 +83,14 @@ test("STEP 41-D1 public category listing hides inactive category scopes", { time
     assert.equal(publicInactive.length, 0);
     assert.equal(adminInactive.some((row) => row.sku === `${FIXTURE_PREFIX}I`), true);
   } finally {
-    const [leftover] = await connection.query("SELECT id FROM products WHERE sku LIKE ?", [`${FIXTURE_PREFIX}%`]);
-    const leftoverIds = leftover.map((row) => Number(row.id)).filter(Boolean);
-    if (leftoverIds.length) {
-      await connection.query(
-        `DELETE FROM product_categories WHERE product_id IN (${leftoverIds.map(() => "?").join(",")})`,
-        leftoverIds
-      );
-      await connection.query(`DELETE FROM products WHERE id IN (${leftoverIds.map(() => "?").join(",")})`, leftoverIds);
+    try {
+      const [leftover] = await connection.query("SELECT id FROM products WHERE sku LIKE ?", [`${FIXTURE_PREFIX}%`]);
+      const leftoverIds = leftover.map((row) => Number(row.id)).filter(Boolean);
+      if (leftoverIds.length) {
+        await deleteD1FixtureProducts(connection, leftoverIds);
+      }
+    } finally {
+      await closeD1CatalogFixtureConnection(connection);
     }
-    await connection.end();
   }
 });

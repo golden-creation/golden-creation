@@ -22,7 +22,10 @@ test("atomic save setup closes the connection when fixture preparation fails", (
   assert.match(source, /ensureAtomicSaveFixtureSchema/);
   assert.match(source, /weight DECIMAL\(10, 3\) NULL/);
   assert.match(source, /GET_LOCK/);
-  assert.match(source, /catch \(error\) \{\s*await connection\.end\(\);\s*throw error;/);
+  assert.match(source, /RELEASE_LOCK/);
+  assert.match(source, /acquireD1CatalogFixtureLock/);
+  assert.match(source, /closeD1CatalogFixtureConnection/);
+  assert.match(source, /catch \(error\) \{\s*await releaseAtomicSaveLock\(connection, database\);\s*await closeD1CatalogFixtureConnection\(connection\);\s*throw error;/);
   assert.doesNotMatch(source, /process\.exit\(/);
 });
 

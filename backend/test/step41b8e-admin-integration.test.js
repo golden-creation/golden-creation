@@ -7,7 +7,13 @@ import { spawn } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { ensureD1CatalogSchema, tableExistsForCleanup } from "./d1-catalog-fixture.js";
+import {
+  acquireD1CatalogFixtureLock,
+  closeD1CatalogFixtureConnection,
+  deleteD1FixtureProducts,
+  ensureD1CatalogSchema,
+  tableExistsForCleanup,
+} from "./d1-catalog-fixture.js";
 
 dotenv.config({ path: process.env.DOTENV_CONFIG_PATH });
 
@@ -155,9 +161,6 @@ async function cleanup(connection) {
     const [products] = await connection.query("SELECT id FROM products WHERE sku LIKE ?", [`${FIXTURE_PREFIX}%`]);
     const ids = products.map((row) => Number(row.id)).filter(Boolean);
     if (ids.length) {
-      if (await tableExistsForCleanup(connection, "product_categories")) {
-        await connection.query(`DELETE FROM product_categories WHERE product_id IN (${ids.map(() => "?").join(",")})`, ids);
-      }
       if (await tableExistsForCleanup(connection, "product_variants")) {
         const [variantRows] = await connection.query(
           `SELECT id FROM product_variants WHERE product_id IN (${ids.map(() => "?").join(",")})`,
@@ -175,7 +178,7 @@ async function cleanup(connection) {
       if (await tableExistsForCleanup(connection, "product_images")) {
         await connection.query(`DELETE FROM product_images WHERE product_id IN (${ids.map(() => "?").join(",")})`, ids);
       }
-      await connection.query(`DELETE FROM products WHERE id IN (${ids.map(() => "?").join(",")})`, ids);
+      await deleteD1FixtureProducts(connection, ids);
     }
   }
   if (await tableExistsForCleanup(connection, "menus")) {
@@ -194,6 +197,7 @@ test("STEP 41-B8E authenticated admin APIs persist catalog changes and protect c
   let homepageSnapshot = null;
   let apiProcess = null;
   try {
+    await acquireD1CatalogFixtureLock(connection);
     await ensureIsolatedCatalogSchema(connection);
     const existingHealth = API ? await fetch(`${API}/api/health`).catch(() => null) : null;
     if (!existingHealth?.ok) {
@@ -411,7 +415,7 @@ test("STEP 41-B8E authenticated admin APIs persist catalog changes and protect c
     try {
       await cleanup(connection);
     } finally {
-      await connection.end().catch(() => {});
+      await closeD1CatalogFixtureConnection(connection);
       if (apiProcess) {
         apiProcess.kill();
       }

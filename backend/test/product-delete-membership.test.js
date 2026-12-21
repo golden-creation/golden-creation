@@ -4,7 +4,12 @@ import dotenv from "dotenv";
 import mysql from "mysql2/promise";
 
 import { Product } from "../models/product.model.js";
-import { ensureD1CatalogSchema } from "./d1-catalog-fixture.js";
+import {
+  acquireD1CatalogFixtureLock,
+  closeD1CatalogFixtureConnection,
+  deleteD1FixtureProducts,
+  ensureD1CatalogSchema,
+} from "./d1-catalog-fixture.js";
 
 dotenv.config({ path: process.env.DOTENV_CONFIG_PATH });
 
@@ -74,14 +79,14 @@ async function cleanup(connection) {
   const ids = products.map((row) => Number(row.id)).filter(Boolean);
   if (!ids.length) return;
   await connection.query(`DELETE FROM order_items WHERE product_id IN (${ids.map(() => "?").join(",")})`, ids);
-  await connection.query(`DELETE FROM product_categories WHERE product_id IN (${ids.map(() => "?").join(",")})`, ids);
   await connection.query("DROP TABLE IF EXISTS d1_product_delete_guard");
-  await connection.query(`DELETE FROM products WHERE id IN (${ids.map(() => "?").join(",")})`, ids);
+  await deleteD1FixtureProducts(connection, ids);
 }
 
 test("STEP 41-D1 Product.delete removes memberships with the product", { timeout: 180000 }, async () => {
   const connection = await localConnection();
   try {
+    await acquireD1CatalogFixtureLock(connection);
     await ensureFixtureSchema(connection);
     await cleanup(connection);
     const [primary, additional] = await categoryPair(connection);
@@ -100,14 +105,18 @@ test("STEP 41-D1 Product.delete removes memberships with the product", { timeout
     assert.equal(products.length, 0);
     assert.equal(memberships.length, 0);
   } finally {
-    await cleanup(connection);
-    await connection.end();
+    try {
+      await cleanup(connection);
+    } finally {
+      await closeD1CatalogFixtureConnection(connection);
+    }
   }
 });
 
 test("STEP 41-D1 Product.delete rolls back memberships when orders protect the product", { timeout: 180000 }, async () => {
   const connection = await localConnection();
   try {
+    await acquireD1CatalogFixtureLock(connection);
     await ensureFixtureSchema(connection);
     await cleanup(connection);
     const [primary, additional] = await categoryPair(connection);
@@ -160,14 +169,18 @@ test("STEP 41-D1 Product.delete rolls back memberships when orders protect the p
     await connection.query("DELETE FROM order_items WHERE product_id = ?", [productId]);
     await connection.query("DELETE FROM orders WHERE id = ?", [order.insertId]);
   } finally {
-    await cleanup(connection);
-    await connection.end();
+    try {
+      await cleanup(connection);
+    } finally {
+      await closeD1CatalogFixtureConnection(connection);
+    }
   }
 });
 
 test("STEP 41-D1 Product.delete rolls back memberships when another dependency blocks deletion", { timeout: 180000 }, async () => {
   const connection = await localConnection();
   try {
+    await acquireD1CatalogFixtureLock(connection);
     await ensureFixtureSchema(connection);
     await cleanup(connection);
     const [primary, additional] = await categoryPair(connection);
@@ -196,7 +209,10 @@ test("STEP 41-D1 Product.delete rolls back memberships when another dependency b
     await connection.query("DELETE FROM d1_product_delete_guard WHERE product_id = ?", [productId]);
     await connection.query("DROP TABLE IF EXISTS d1_product_delete_guard");
   } finally {
-    await cleanup(connection);
-    await connection.end();
+    try {
+      await cleanup(connection);
+    } finally {
+      await closeD1CatalogFixtureConnection(connection);
+    }
   }
 });

@@ -84,6 +84,60 @@ async function spawnSchemaInit() {
   }
 }
 
+export const D1_CATALOG_FIXTURE_LOCK = "step41_d1_catalog_fixture";
+
+export async function acquireD1CatalogFixtureLock(connection, timeoutSeconds = 120) {
+  const [lockRows] = await connection.query("SELECT GET_LOCK(?, ?) AS locked", [
+    D1_CATALOG_FIXTURE_LOCK,
+    timeoutSeconds,
+  ]);
+  if (Number(lockRows[0]?.locked) !== 1) {
+    throw new Error("catalog fixture lock was not acquired");
+  }
+}
+
+export async function releaseD1CatalogFixtureLock(connection) {
+  if (!connection) return;
+  try {
+    await connection.query("SELECT RELEASE_LOCK(?)", [D1_CATALOG_FIXTURE_LOCK]);
+  } catch {
+    // Ending the same session also releases GET_LOCK.
+  }
+}
+
+export async function closeD1CatalogFixtureConnection(connection) {
+  if (!connection) return;
+  try {
+    await releaseD1CatalogFixtureLock(connection);
+  } finally {
+    await connection.end().catch(() => {});
+  }
+}
+
+export async function deleteD1FixtureProducts(connection, ids) {
+  const productIds = (ids || []).map((id) => Number(id)).filter(Boolean);
+  if (!productIds.length) return;
+  const placeholders = productIds.map(() => "?").join(",");
+  if (await tableExists(connection, "product_categories")) {
+    await connection.query(
+      `DELETE FROM product_categories WHERE product_id IN (${placeholders})`,
+      productIds
+    );
+  }
+  try {
+    await connection.query(`DELETE FROM products WHERE id IN (${placeholders})`, productIds);
+  } catch (error) {
+    if (error?.code !== "ER_ROW_IS_REFERENCED_2" && error?.errno !== 1451) throw error;
+    if (await tableExists(connection, "product_categories")) {
+      await connection.query(
+        `DELETE FROM product_categories WHERE product_id IN (${placeholders})`,
+        productIds
+      );
+    }
+    await connection.query(`DELETE FROM products WHERE id IN (${placeholders})`, productIds);
+  }
+}
+
 export async function ensureD1CatalogSchema(connection, fixtureCategories = []) {
   const [lockRows] = await connection.query("SELECT GET_LOCK(?, 120) AS locked", ["step41_d1_schema"]);
   if (Number(lockRows[0]?.locked) !== 1) {
