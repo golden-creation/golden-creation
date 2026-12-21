@@ -1,5 +1,25 @@
 # Changelog
 
+## [Release candidate] STEP 42-C Admin Order Print verification
+
+21 December 2026. Release preparation on `release/delhivery-packaging-admin-b46` from production baseline `22d391f`. No production database access, production writes, migration, deployment, PM2 restart, or provider API calls. STEP 38-G2/G3 finance work remains local/uncommitted. STEP 41 catalog functionality and catalog freeze state are unchanged.
+
+Order print PDFs now embed bundled Noto Sans Regular and Bold under the SIL Open Font License 1.1, including the Indian Rupee sign, without Windows font paths. Trusted synthetic thumbnails embed; missing, oversized, malformed, and unavailable images fall back to a placeholder. Isolated `gc_ci` Order Detail uses the existing admin-modules, commerce, orders, and shipping-snapshot schema initialization. Authenticated Orders list Print, Order Detail Print Order, and bulk preview were verified locally. Print remains a read-only GET path during catalog freeze.
+
+Files: backend/assets/fonts/NotoSans-Regular.ttf, backend/assets/fonts/NotoSans-Bold.ttf, backend/assets/fonts/OFL.txt, backend/services/order-print-pdf.js, backend/test/order-print.test.js, CHANGELOG.md.
+
+Tests: backend order-print 17/17; isolated MySQL gc_ci fixture 1/1; admin UI order-print 4/4; Delhivery admin UI 54/54. Admin lint 0 errors; admin production build succeeded. GitHub CI is required on the release commit. Deployment status: not deployed.
+
+## [Implemented locally] STEP 42-B Admin Order Print Management
+
+21 December 2026. Local implementation on `release/delhivery-packaging-admin-b46` from production baseline `22d391f`. No production database access, production writes, migration, deployment, PM2 restart, commit, push, or provider API calls. STEP 38-G2/G3 finance work remains local/uncommitted. STEP 41 catalog functionality is unchanged.
+
+Admins with orders permission can print an Order Sheet or Packing Slip from Order Detail, each Orders list row, or a bulk selection of up to 25 orders. Preview is authenticated, print-only, and outside the admin sidebar. Documents use the official logo and verified business identity, IST timestamps, stored payment amounts, historical item snapshots, and packing/checking signature fields. Order Sheets are marked “Not a tax invoice”. Packing slips omit prices, discounts, GST, totals, paid amounts, and COD amounts. Print GET JSON/PDF routes are read-only, send `Cache-Control: private, no-store`, and never expose purchase cost or margin. Existing GST/proforma billing PDFs, customer invoices, Delhivery labels, and manifests are unchanged.
+
+Files: backend/services/order-print.service.js, backend/services/order-print-images.js, backend/services/order-print-pdf.js, backend/controllers/order-print.controller.js, backend/routes/admin.routes.js, backend/test/order-print.test.js, backend/test/order-print-isolated.test.js, saas-panel/src/pages/Orders.jsx, saas-panel/src/pages/OrderDetail.jsx, saas-panel/src/pages/OrderPrint.jsx, saas-panel/src/components/OrderPrintDocument.jsx, saas-panel/src/lib/orderPrint.js, saas-panel/src/lib/orderPrint.test.js, saas-panel/src/lib/adminApi.js, saas-panel/src/App.jsx, saas-panel/src/styles/order-print.css, CHANGELOG.md.
+
+Tests: backend order-print 14/14; isolated MySQL gc_ci fixture 1/1; admin UI order-print 4/4; GST/order packing/cancellation 22/22; Delhivery B75 plus G2/G3 17/17; Delhivery admin UI 54/54. Admin production build succeeded. Deployment status: not deployed.
+
 ## [Corrected locally] STEP 41-D6C18 VPS isolated admin API health-check port
 
 21 December 2026. Correction on `release/delhivery-packaging-admin-b46` from candidate `39ee9e5`. No production DB connection, production SQL, migration, deployment, or restart. STEP 38-G2/G3 finance work remains local/uncommitted.

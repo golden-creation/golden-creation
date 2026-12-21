@@ -43,6 +43,64 @@ export async function getAdminOrderDetail(
   );
 }
 
+export async function getAdminOrderPrint(id, documentType = "order-sheet") {
+  const params = new URLSearchParams({ doc: documentType });
+  return apiRequest(`/admin/orders/${id}/print?${params.toString()}`);
+}
+
+export async function getAdminBulkOrderPrint(ids, documentType = "order-sheet") {
+  const params = new URLSearchParams({
+    ids: (Array.isArray(ids) ? ids : []).join(","),
+    doc: documentType,
+  });
+  return apiRequest(`/admin/orders/print?${params.toString()}`);
+}
+
+async function downloadAdminPrintPdf(path, filename) {
+  const token = getAdminToken();
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!response.ok) {
+    let message = "Unable to download the print PDF";
+    try {
+      const payload = await response.json();
+      message = payload?.message || message;
+    } catch {
+      // Keep the generic message for non-JSON PDF errors.
+    }
+    throw new Error(message);
+  }
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export async function downloadAdminOrderPrintPdf(id, documentType = "order-sheet") {
+  const params = new URLSearchParams({ doc: documentType });
+  return downloadAdminPrintPdf(
+    `/admin/orders/${id}/print.pdf?${params.toString()}`,
+    `order-${id}-${documentType}.pdf`
+  );
+}
+
+export async function downloadAdminBulkOrderPrintPdf(ids, documentType = "order-sheet") {
+  const params = new URLSearchParams({
+    ids: (Array.isArray(ids) ? ids : []).join(","),
+    doc: documentType,
+  });
+  return downloadAdminPrintPdf(
+    `/admin/orders/print.pdf?${params.toString()}`,
+    `orders-${documentType}.pdf`
+  );
+}
+
 export async function getOrderPacking(id) {
   return apiRequest(`/admin/orders/${id}/packing`);
 }

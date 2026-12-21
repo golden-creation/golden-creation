@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { useLocation } from "react-router-dom";
 import Sidebar from "./components/Sidebar";
 import Navbar from "./components/Navbar";
 import Dashboard from "./pages/Dashboard";
@@ -29,6 +30,7 @@ import StaffForm from "./pages/StaffForm";
 import StaffProfile from "./pages/StaffProfile";
 import ManageCategories from "./pages/ManageCategories";
 import OrderDetail from "./pages/OrderDetail";
+import OrderPrint from "./pages/OrderPrint";
 import CustomerDetail from "./pages/CustomerDetail";
 import CreateOrder from "./pages/CreateOrder";
 import ActivityLog from "./pages/ActivityLog";
@@ -62,6 +64,15 @@ import { Navigate } from "react-router-dom";
 import { apiRequest, clearAdminSession, getAdminToken, getStoredAdmin } from "./lib/api";
 import { expandPermissionKeys } from "./lib/permissions";
 function App() {
+  return (
+    <BrowserRouter basename={import.meta.env.BASE_URL.replace(/\/$/, "")}>
+      <AppShell />
+    </BrowserRouter>
+  );
+}
+
+function AppShell() {
+  const location = useLocation();
   const [admin, setAdmin] = useState(() => getStoredAdmin());
   const isLoggedIn = Boolean(getAdminToken() && admin);
   const role = String(admin?.role || "").trim().toLowerCase();
@@ -126,8 +137,10 @@ function App() {
     setAdmin(null);
   };
 
+  const printPreview = /^\/orders\/print$/.test(location.pathname) || /^\/orders\/[^/]+\/print$/.test(location.pathname);
+
   return (
-    <BrowserRouter basename={import.meta.env.BASE_URL.replace(/\/$/, "")}>
+    <>
       {isLoggedIn ? (
         isAffiliate ? (
           <div className="min-h-screen bg-[#F6F3ED]">
@@ -153,6 +166,11 @@ function App() {
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
           </div>
+        ) : printPreview && !isSalesman ? (
+          <Routes>
+            <Route path="/orders/print" element={guarded("orders", <OrderPrint />)} />
+            <Route path="/orders/:id/print" element={guarded("orders", <OrderPrint />)} />
+          </Routes>
         ) : (
         <>
           <Sidebar admin={admin} />
@@ -176,6 +194,8 @@ function App() {
               <Route path="/dashboard" element={guarded("dashboard", <Dashboard />)} />
               <Route path="/orders" element={guarded("orders", <Orders />)} />
               <Route path="/orders/new" element={guarded("orders", <CreateOrder />)} />
+              <Route path="/orders/print" element={guarded("orders", <OrderPrint />)} />
+              <Route path="/orders/:id/print" element={guarded("orders", <OrderPrint />)} />
               <Route path="/orders/:id" element={guarded("orders", <OrderDetail />)} />
               <Route path="/product" element={guarded("products", <ProductManagement />)} />
               <Route path="/products" element={guarded("products", <ProductManagement />)} />
@@ -264,7 +284,7 @@ function App() {
           <Route path="*" element={<Navigate to="/login" replace />} />
         </Routes>
       )}
-    </BrowserRouter>
+    </>
   );
 }
 

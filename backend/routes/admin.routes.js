@@ -31,6 +31,12 @@ import {
   verifyAdminPasswordReset,
 } from "../controllers/admin.controller.js";
 import {
+  getAdminBulkOrderPrint,
+  getAdminBulkOrderPrintPdf,
+  getAdminOrderPrint,
+  getAdminOrderPrintPdf,
+} from "../controllers/order-print.controller.js";
+import {
   approveOperationalMovement,
   bulkAction,
   createOperationalMovement,
@@ -718,8 +724,32 @@ router.post(
 );
 
 router.get(
+  "/orders/print",
+  requireOrderAccess,
+  getAdminBulkOrderPrint
+);
+
+router.get(
+  "/orders/print.pdf",
+  requireOrderAccess,
+  getAdminBulkOrderPrintPdf
+);
+
+router.get(
   "/orders/:id",
   getAdminOrderDetail
+);
+
+router.get(
+  "/orders/:id/print",
+  requireOrderAccess,
+  getAdminOrderPrint
+);
+
+router.get(
+  "/orders/:id/print.pdf",
+  requireOrderAccess,
+  getAdminOrderPrintPdf
 );
 
 router.get(

@@ -246,6 +246,13 @@ function OrderDetail() {
           <button onClick={() => navigate("/orders")} className="rounded-lg bg-white px-4 py-2 text-sm shadow">
             Back
           </button>
+          <button
+            type="button"
+            onClick={() => navigate(`/orders/${id}/print?doc=order-sheet`)}
+            className="rounded-lg bg-[#1B332F] px-4 py-2 text-sm text-white shadow"
+          >
+            Print Order
+          </button>
           <select
             value={order.order_status}
             onChange={(event) => changeStatus(event.target.value)}
