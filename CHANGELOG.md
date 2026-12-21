@@ -1,5 +1,15 @@
 # Changelog
 
+## [Corrected locally] STEP 41-D6C18 VPS isolated admin API health-check port
+
+21 December 2026. Correction on `release/delhivery-packaging-admin-b46` from candidate `39ee9e5`. No production DB connection, production SQL, migration, deployment, or restart. STEP 38-G2/G3 finance work remains local/uncommitted.
+
+VPS isolated deployment runs `npm test` with `GC_ISOLATED_TEST=true`, `PORT=5001`, and an isolated dotenv file that also sets `PORT=5001`. Isolated configuration loading overrides inherited values, so the spawned admin API bound `127.0.0.1:5001`. The B8E test still chose a random port and health-checked that other port, which is why GitHub CI passed and the VPS isolated suite failed. The test now uses port 5001 in isolated mode, waits for the listener log, and health-checks that same port. Child processes are stopped on success and failure. Isolated `PORT=5001` safety is unchanged.
+
+Files: backend/test/step41b8e-admin-integration.test.js, backend/test/step41b8e-isolated-port.test.js, CHANGELOG.md.
+
+Tests: local VPS-style isolated MySQL 8 `gc_ci` reproduced `isolated admin API did not become healthy` with `Server running on 127.0.0.1:5001`. After the correction, normal admin integration plus port regressions 3 passed / 1 skipped; VPS-style admin integration plus port regressions 4/4. GitHub CI is required on the correction commit. Deployment status: not deployed.
+
 ## [Corrected locally] STEP 41-D6C15 MySQL CI catalog fixture lock and cleanup
 
 20 December 2026. Correction on `release/delhivery-packaging-admin-b46` from candidate `57f8567`. No production DB connection, production SQL, migration, deployment, or restart. STEP 38-G2/G3 finance work remains local/uncommitted.

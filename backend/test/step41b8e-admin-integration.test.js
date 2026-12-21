@@ -101,6 +101,15 @@ async function ensureSyntheticAdmins(connection, password) {
   }
 }
 
+function isolatedTestEnabled() {
+  return ["1", "true", "yes", "on"].includes(String(process.env.GC_ISOLATED_TEST || "").trim().toLowerCase());
+}
+
+export function isolatedAdminApiPort() {
+  if (isolatedTestEnabled()) return 5001;
+  return 18000 + Math.floor(Math.random() * 1000);
+}
+
 async function waitForHealth(url, timeoutMs = 30000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -108,7 +117,21 @@ async function waitForHealth(url, timeoutMs = 30000) {
     if (health?.ok) return;
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
-  throw new Error("isolated admin API did not become healthy");
+  throw new Error(`isolated admin API did not become healthy at ${url}`);
+}
+
+async function waitForListenPort(child, readOutput, timeoutMs = 30000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const output = readOutput();
+    const match = output.match(/Server running on 127\.0\.0\.1:(\d+)/) || output.match(/Server running on port (\d+)/);
+    if (match) return Number(match[1]);
+    if (child.exitCode !== null) {
+      throw new Error(`isolated admin API exited before listening\n${output}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error(`isolated admin API did not report a listener\n${readOutput()}`);
 }
 
 async function ensureIsolatedCatalogSchema(connection) {
@@ -120,8 +143,20 @@ async function ensureIsolatedCatalogSchema(connection) {
   ]);
 }
 
+async function stopIsolatedApi(child) {
+  if (!child || child.exitCode !== null || child.killed) return;
+  child.kill();
+  await new Promise((resolve) => {
+    const timer = setTimeout(resolve, 2000);
+    child.once("exit", () => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+}
+
 async function startIsolatedApi() {
-  const port = 18000 + Math.floor(Math.random() * 1000);
+  const port = isolatedAdminApiPort();
   const child = spawn(process.execPath, ["server.js"], {
     cwd: path.join(here, ".."),
     env: {
@@ -146,14 +181,18 @@ async function startIsolatedApi() {
   child.on("exit", (code) => {
     output += `\nserver_exit=${code}`;
   });
-  const url = `http://127.0.0.1:${port}`;
   try {
+    const boundPort = await waitForListenPort(child, () => output);
+    if (boundPort !== port) {
+      throw new Error(`isolated admin API listener ${boundPort} did not match health-check port ${port}`);
+    }
+    const url = `http://127.0.0.1:${boundPort}`;
     await waitForHealth(url);
+    return { child, url, port: boundPort };
   } catch (error) {
-    child.kill();
+    await stopIsolatedApi(child);
     throw new Error(`${error.message}\n${output}`);
   }
-  return { child, url };
 }
 
 async function cleanup(connection) {
@@ -417,7 +456,7 @@ test("STEP 41-B8E authenticated admin APIs persist catalog changes and protect c
     } finally {
       await closeD1CatalogFixtureConnection(connection);
       if (apiProcess) {
-        apiProcess.kill();
+        await stopIsolatedApi(apiProcess);
       }
     }
   }
