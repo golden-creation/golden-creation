@@ -14,9 +14,17 @@ import {
   acquireD1CatalogFixtureLock,
   closeD1CatalogFixtureConnection,
 } from "./d1-catalog-fixture.js";
+import {
+  isolatedServerEnv,
+  listeningPids,
+  stopIsolatedApi,
+  waitForListenPort,
+  waitForOwnedHealth,
+} from "./isolated-admin-api-runtime.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const adminSource = fs.readFileSync(path.join(here, "step41b8e-admin-integration.test.js"), "utf8");
+const portSource = fs.readFileSync(path.join(here, "step41b8e-isolated-port.test.js"), "utf8");
 
 function isolatedDatabase(database) {
   const name = String(database || "").trim();
@@ -31,7 +39,13 @@ test("isolated admin API uses port 5001 and health-checks that same listener", (
   assert.match(adminSource, /boundPort !== port/);
   assert.match(adminSource, /http:\/\/127\.0\.0\.1:\$\{boundPort\}/);
   assert.match(adminSource, /stopIsolatedApi/);
+  assert.match(adminSource, /waitForOwnedHealth/);
+  assert.match(adminSource, /acquireD1CatalogFixtureLock/);
   assert.doesNotMatch(adminSource, /18000 \+ Math\.floor\(Math\.random\(\) \* 1000\);\s*const child = spawn/);
+  const lockIndex = portSource.indexOf("    await acquireD1CatalogFixtureLock(connection);");
+  const spawnIndex = portSource.indexOf("    child = spawn(process.execPath, [\"server.js\"], {");
+  assert.equal(lockIndex > 0 && spawnIndex > lockIndex, true);
+  assert.match(adminSource, /await stopIsolatedApi\(apiProcess, isolatedAdminApiPort\(\)\);[\s\S]*await closeD1CatalogFixtureConnection\(connection\);/);
 });
 
 test("inherited isolated PORT=5001 overrides a random spawn port", () => {
@@ -91,56 +105,37 @@ test("VPS-style isolated server listens on 5001 and answers health there", { tim
     password: process.env.DB_PASSWORD,
     database: process.env.DB_NAME,
   });
-  const child = spawn(process.execPath, ["server.js"], {
-    cwd: path.join(here, ".."),
-    env: {
-      ...process.env,
-      NODE_ENV: "development",
-      PORT: "18421",
-      RUN_STARTUP_JOBS: "false",
-      ALLOW_DATA_SEED: "no",
-      MAILER_CLOUD_ENABLED: "false",
-      NIMBUS_SMS_ENABLED: "false",
-    },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+  let child = null;
   let output = "";
-  child.stdout.on("data", (chunk) => {
-    output += chunk;
-  });
-  child.stderr.on("data", (chunk) => {
-    output += chunk;
-  });
 
   try {
     await acquireD1CatalogFixtureLock(connection);
-    const deadline = Date.now() + 30000;
-    let boundPort = 0;
-    while (Date.now() < deadline) {
-      const match = output.match(/Server running on 127\.0\.0\.1:(\d+)/);
-      if (match) {
-        boundPort = Number(match[1]);
-        break;
-      }
-      if (child.exitCode !== null) {
-        throw new Error(`isolated server exited before listening\n${output}`);
-      }
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
+    child = spawn(process.execPath, ["server.js"], {
+      cwd: path.join(here, ".."),
+      env: isolatedServerEnv({
+        PORT: "18421",
+      }),
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    child.stdout.on("data", (chunk) => {
+      output += chunk;
+    });
+    child.stderr.on("data", (chunk) => {
+      output += chunk;
+    });
+
+    const boundPort = await waitForListenPort(child, () => output);
     assert.equal(boundPort, 5001, output);
-    const health = await fetch("http://127.0.0.1:5001/api/health");
+    const health = await waitForOwnedHealth(child, 5001);
     assert.equal(health.ok, true);
+    assert.equal(listeningPids(5001).includes(child.pid), true);
     const wrongPort = await fetch("http://127.0.0.1:18421/api/health").catch(() => null);
     assert.equal(wrongPort?.ok === true, false);
   } finally {
-    if (child.exitCode === null) child.kill();
-    await new Promise((resolve) => {
-      const timer = setTimeout(resolve, 2000);
-      child.once("exit", () => {
-        clearTimeout(timer);
-        resolve();
-      });
-    });
-    await closeD1CatalogFixtureConnection(connection);
+    try {
+      if (child) await stopIsolatedApi(child, 5001);
+    } finally {
+      await closeD1CatalogFixtureConnection(connection);
+    }
   }
 });

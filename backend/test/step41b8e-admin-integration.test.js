@@ -14,6 +14,12 @@ import {
   ensureD1CatalogSchema,
   tableExistsForCleanup,
 } from "./d1-catalog-fixture.js";
+import {
+  isolatedServerEnv,
+  stopIsolatedApi,
+  waitForListenPort,
+  waitForOwnedHealth,
+} from "./isolated-admin-api-runtime.js";
 
 dotenv.config({ path: process.env.DOTENV_CONFIG_PATH });
 
@@ -110,30 +116,6 @@ export function isolatedAdminApiPort() {
   return 18000 + Math.floor(Math.random() * 1000);
 }
 
-async function waitForHealth(url, timeoutMs = 30000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const health = await fetch(`${url}/api/health`).catch(() => null);
-    if (health?.ok) return;
-    await new Promise((resolve) => setTimeout(resolve, 250));
-  }
-  throw new Error(`isolated admin API did not become healthy at ${url}`);
-}
-
-async function waitForListenPort(child, readOutput, timeoutMs = 30000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const output = readOutput();
-    const match = output.match(/Server running on 127\.0\.0\.1:(\d+)/) || output.match(/Server running on port (\d+)/);
-    if (match) return Number(match[1]);
-    if (child.exitCode !== null) {
-      throw new Error(`isolated admin API exited before listening\n${output}`);
-    }
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-  throw new Error(`isolated admin API did not report a listener\n${readOutput()}`);
-}
-
 async function ensureIsolatedCatalogSchema(connection) {
   await ensureD1CatalogSchema(connection, [
     "STEP41-B8E Fixture A",
@@ -143,32 +125,14 @@ async function ensureIsolatedCatalogSchema(connection) {
   ]);
 }
 
-async function stopIsolatedApi(child) {
-  if (!child || child.exitCode !== null || child.killed) return;
-  child.kill();
-  await new Promise((resolve) => {
-    const timer = setTimeout(resolve, 2000);
-    child.once("exit", () => {
-      clearTimeout(timer);
-      resolve();
-    });
-  });
-}
-
 async function startIsolatedApi() {
   const port = isolatedAdminApiPort();
   const child = spawn(process.execPath, ["server.js"], {
     cwd: path.join(here, ".."),
-    env: {
-      ...process.env,
-      NODE_ENV: "development",
+    env: isolatedServerEnv({
       PORT: String(port),
-      RUN_STARTUP_JOBS: "false",
-      ALLOW_DATA_SEED: "no",
-      MAILER_CLOUD_ENABLED: "false",
-      NIMBUS_SMS_ENABLED: "false",
       JWT_SECRET: process.env.JWT_SECRET || "step41-d1-isolated-jwt-secret",
-    },
+    }),
     stdio: ["ignore", "pipe", "pipe"],
   });
   let output = "";
@@ -187,10 +151,10 @@ async function startIsolatedApi() {
       throw new Error(`isolated admin API listener ${boundPort} did not match health-check port ${port}`);
     }
     const url = `http://127.0.0.1:${boundPort}`;
-    await waitForHealth(url);
+    await waitForOwnedHealth(child, boundPort);
     return { child, url, port: boundPort };
   } catch (error) {
-    await stopIsolatedApi(child);
+    await stopIsolatedApi(child, port);
     throw new Error(`${error.message}\n${output}`);
   }
 }
@@ -454,9 +418,12 @@ test("STEP 41-B8E authenticated admin APIs persist catalog changes and protect c
     try {
       await cleanup(connection);
     } finally {
-      await closeD1CatalogFixtureConnection(connection);
-      if (apiProcess) {
-        await stopIsolatedApi(apiProcess);
+      try {
+        if (apiProcess) {
+          await stopIsolatedApi(apiProcess, isolatedAdminApiPort());
+        }
+      } finally {
+        await closeD1CatalogFixtureConnection(connection);
       }
     }
   }

@@ -1,5 +1,15 @@
 # Changelog
 
+## [Corrected locally] STEP 42-D2 VPS isolated port test coordination
+
+21 December 2026. Correction on `release/delhivery-packaging-admin-b46` from candidate `d575876`. No production database access, production writes, migration, deployment, PM2 restart, catalog freeze, or provider API calls. STEP 38-G2/G3 finance work remains local/uncommitted. STEP 41 catalog functionality and catalog freeze state are unchanged.
+
+VPS isolated deployment runs the backend suite with `GC_ISOLATED_TEST=true` and `PORT=5001`. `step41b8e-admin-integration.test.js` and `step41b8e-isolated-port.test.js` both spawn `server.js` on that port. The port test spawned before taking the catalog fixture lock and treated a listener log as readiness, then issued one health fetch. The competing server could answer that fetch, or exit and leave `ECONNREFUSED` while the port-test child was still alive. Isolated admin API tests now take the existing catalog fixture lock before spawning, wait for HTTP health from the intended child PID, strip `NODE_TEST_CONTEXT` from the server child, and release port 5001 before unlocking. Production PORT and startup are unchanged. Order Print business logic is unchanged.
+
+Files: backend/test/isolated-admin-api-runtime.js, backend/test/step41b8e-admin-integration.test.js, backend/test/step41b8e-isolated-port.test.js, CHANGELOG.md.
+
+Tests: local VPS-style isolated full suite reproduced `fetch failed` / `ECONNREFUSED` on `step41b8e-isolated-port.test.js`. After the correction, isolated port + admin integration + print fixture passed 5/5 consecutive runs with port 5001 released and no leftover `server.js` children; full isolated suite 1191 tests, 1186 passed, 0 failed, 5 skipped, including the previously failing VPS-style health check and isolated print read-only verification. GitHub CI is required on the correction commit. Deployment status: not deployed.
+
 ## [Release candidate] STEP 42-C Admin Order Print verification
 
 21 December 2026. Release preparation on `release/delhivery-packaging-admin-b46` from production baseline `22d391f`. No production database access, production writes, migration, deployment, PM2 restart, or provider API calls. STEP 38-G2/G3 finance work remains local/uncommitted. STEP 41 catalog functionality and catalog freeze state are unchanged.
