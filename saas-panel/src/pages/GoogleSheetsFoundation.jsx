@@ -1,19 +1,33 @@
 import React, { useEffect, useState } from "react";
 import {
   getSheetFoundation,
+  initializeSheetWorksheets,
+  previewAuthorizedSheetSync,
   previewFakeSheetSync,
   saveSheetFoundationConfig,
   seedFakeSheet,
   stageFakeSheetCounts,
+  testSheetConnection,
 } from "../lib/adminApi";
+import {
+  lastSyncLabel,
+  sheetsConnectionLabel,
+  sheetsLiveLabel,
+  sheetsSchedulerLabel,
+  showOwnerSheetControls,
+  showSyntheticSheetControls,
+} from "../lib/googleSheetsAdminUi";
 
 export default function GoogleSheetsFoundation() {
   const [foundation, setFoundation] = useState({ structure: [], history: [], serverConfig: {} });
   const [spreadsheetId, setSpreadsheetId] = useState("");
   const [worksheetKey, setWorksheetKey] = useState("shop_physical");
   const [preview, setPreview] = useState(null);
+  const [connection, setConnection] = useState(null);
+  const [initialization, setInitialization] = useState(null);
   const [message, setMessage] = useState("");
-  const isolated = Boolean(foundation.isolatedFakeControls);
+  const isolated = showSyntheticSheetControls(foundation);
+  const owner = showOwnerSheetControls(foundation);
 
   const load = async () => {
     setFoundation(await getSheetFoundation());
@@ -27,13 +41,19 @@ export default function GoogleSheetsFoundation() {
     <div>
       <h1 className="text-2xl font-semibold">Google Sheets</h1>
       <p className="mt-2 text-sm text-gray-600">
-        Preparation only. Isolated fake transport is used for testing. Real service-account connectivity is not active. Backend remains authoritative. Live Google execution, scheduling, and credentials stay disabled. Historical inventory quantities stay unverified until current BUSY coverage and physical counts exist.
+        Backend remains authoritative. Staff counts enter controlled staging and verification. Live Google execution and scheduling stay disabled. Credentials are never shown.
       </p>
       <p className="mt-2 text-sm text-amber-800">
-        Server configuration: {foundation.serverConfig?.configured ? "present" : "pending owner setup"} · Live execution: off · Scheduler: off · Credentials exposed: no
+        Connection status: {sheetsConnectionLabel(foundation)} · Live execution: {sheetsLiveLabel()} · Scheduler: {sheetsSchedulerLabel()} · Credentials exposed: no
       </p>
+      <p className="mt-1 text-sm text-gray-700">Last synchronization: {lastSyncLabel(foundation)}</p>
       {foundation.serverConfig?.missing?.length > 0 && (
         <p className="mt-1 text-sm text-orange-800">Missing configuration: {foundation.serverConfig.missing.join(", ")}. Values are never displayed.</p>
+      )}
+      {connection && (
+        <p className="mt-1 text-sm text-gray-700">
+          Spreadsheet {connection.spreadsheetTitle || "verified"} · worksheets {connection.worksheetCount}
+        </p>
       )}
       <section className="mt-5 rounded bg-white p-4 shadow">
         <div className="grid gap-3 md:grid-cols-3">
@@ -66,6 +86,61 @@ export default function GoogleSheetsFoundation() {
             Save configuration
           </button>
         </div>
+        {owner && (
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  const result = await testSheetConnection();
+                  setConnection(result);
+                  setMessage("Connection verified. Live execution remains disabled.");
+                } catch (error) {
+                  setConnection(null);
+                  setMessage(error.message);
+                }
+              }}
+              className="rounded bg-[#A68B5B] px-4 py-2 text-sm font-semibold text-white"
+            >
+              Test Connection
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  const result = await initializeSheetWorksheets({ confirm: true, apply: false });
+                  setInitialization(result);
+                  setMessage("Worksheet initialization preview completed. Existing staff data is preserved.");
+                } catch (error) {
+                  setMessage(error.message);
+                }
+              }}
+              className="rounded border px-3 py-2 text-sm"
+            >
+              Initialize Worksheets
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  const next = await previewAuthorizedSheetSync({
+                    spreadsheetId: spreadsheetId || undefined,
+                    worksheetKey,
+                    mapping: { itemCode: "Item Code", quantity: "Counted Quantity" },
+                  });
+                  setPreview(next);
+                  setMessage("Synchronization preview completed. Operational stock was not changed.");
+                  await load();
+                } catch (error) {
+                  setMessage(error.message);
+                }
+              }}
+              className="rounded border px-3 py-2 text-sm"
+            >
+              Preview Synchronization
+            </button>
+          </div>
+        )}
         {isolated && (
           <div className="mt-3 flex flex-wrap gap-2">
             <button
@@ -121,9 +196,14 @@ export default function GoogleSheetsFoundation() {
           </div>
         )}
         {!isolated && (
-          <p className="mt-3 text-sm text-gray-600">Live synchronization stays blocked until the owner completes setup and separately approves activation.</p>
+          <p className="mt-3 text-sm text-gray-600">Live synchronization stays blocked until the owner separately approves activation. Synthetic development controls stay hidden.</p>
         )}
         {message && <p className="mt-3 text-sm text-gray-700">{message}</p>}
+        {initialization && (
+          <p className="mt-2 text-sm text-gray-700">
+            Initialization preview: {(initialization.worksheets || []).length} worksheets · staff data deleted: no
+          </p>
+        )}
       </section>
       <section className="mt-5 rounded bg-white p-4 shadow">
         <h2 className="text-lg font-semibold">Proposed worksheets</h2>
@@ -138,8 +218,9 @@ export default function GoogleSheetsFoundation() {
         <section className="mt-5 rounded bg-white p-4 shadow">
           <h2 className="text-lg font-semibold">Preview {preview.syncRef}</h2>
           <p className="text-sm">Accepted {preview.accepted.length} · rejected {preview.rejected.length} · conflicts {preview.conflicts.length}</p>
-          {preview.accepted.map((row) => <p key={row.itemCode} className="text-sm">{row.itemCode} · {row.quantity ?? "—"}</p>)}
+          {preview.accepted.map((row) => <p key={row.itemCode} className="text-sm">{row.itemCode} · {row.quantity ?? "—"} · {row.tone}</p>)}
           {preview.rejected.map((row) => <p key={`${row.row}-${row.error}`} className="text-sm text-red-700">{row.error}</p>)}
+          {preview.conflicts.map((row) => <p key={`${row.itemCode}-${row.error}`} className="text-sm text-orange-700">{row.error}</p>)}
         </section>
       )}
       <section className="mt-5 rounded bg-white p-4 shadow">
@@ -148,6 +229,9 @@ export default function GoogleSheetsFoundation() {
           <p key={row.id} className="text-sm">{row.sync_ref} · {row.worksheet_key} · {row.status}</p>
         ))}
         {!(foundation.history || []).length && <p className="text-sm text-gray-500">No synchronization history yet.</p>}
+        {foundation.history?.[0]?.error_json && (
+          <p className="mt-2 text-sm text-orange-800">Latest history includes recorded preview errors. Credential values are never stored in this view.</p>
+        )}
       </section>
     </div>
   );

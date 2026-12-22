@@ -22,12 +22,16 @@ import {
 } from "../services/order-inventory-lifecycle.service.js";
 import {
   createFakeSheetsTransport,
+  initializeAuthorizedWorksheets,
+  isGoogleSheetsOwner,
   listSheetHistory,
+  previewAuthorizedSheetSync,
   previewSheetSync,
   proposedSheetStructure,
+  publicSheetFoundationConfig,
   saveSheetConfig,
   stageSheetCounts,
-  validateGoogleSheetsServerConfig,
+  verifyGoogleSheetsConnection,
 } from "../services/google-sheets-adapter.js";
 import { isolatedOperationalApplicationEnabled } from "../services/physical-count.service.js";
 import { listMovementHistory } from "../services/inventory-movement-history.service.js";
@@ -202,8 +206,10 @@ export async function getSheetFoundation(req, res) {
       schedulerEnabled: false,
       credentialsExposed: false,
       isolatedFakeControls: isolatedOperationalApplicationEnabled(),
-      serverConfig: validateGoogleSheetsServerConfig(),
+      ownerControls: isGoogleSheetsOwner(req.admin),
+      serverConfig: publicSheetFoundationConfig(),
       history: await listSheetHistory(dbQuery).catch(() => []),
+      lastSync: (await listSheetHistory(dbQuery).catch(() => []))[0] || null,
     });
   } catch (error) {
     sendError(res, error, "Failed to load Google Sheets foundation");
@@ -236,6 +242,30 @@ export async function seedFakeSheet(req, res) {
 export async function previewFakeSheetSync(req, res) {
   try {
     res.json(await previewSheetSync(dbQuery, fakeTransport, req.body || {}, req.admin));
+  } catch (error) {
+    sendError(res, error, "Failed to preview Google Sheets synchronization");
+  }
+}
+
+export async function testSheetConnection(req, res) {
+  try {
+    res.json(await verifyGoogleSheetsConnection(req.admin));
+  } catch (error) {
+    sendError(res, error, "Failed to verify Google Sheets connection");
+  }
+}
+
+export async function initializeSheetWorksheets(req, res) {
+  try {
+    res.json(await initializeAuthorizedWorksheets(req.admin, req.body || {}));
+  } catch (error) {
+    sendError(res, error, "Failed to initialize Google Sheets worksheets");
+  }
+}
+
+export async function previewAuthorizedSheets(req, res) {
+  try {
+    res.json(await previewAuthorizedSheetSync(dbQuery, req.admin, req.body || {}));
   } catch (error) {
     sendError(res, error, "Failed to preview Google Sheets synchronization");
   }

@@ -51,6 +51,7 @@ Set these values only on the backend server environment. Do not put them in `saa
 | `GOOGLE_SHEETS_SPREADSHEET_ID` | Spreadsheet ID from the Sheets URL |
 | `GOOGLE_SHEETS_LIVE` | Must remain unset or `false` until a later owner-approved activation |
 | `GOOGLE_SHEETS_SCHEDULER` | Must remain unset or `false` |
+| `GOOGLE_SHEETS_NETWORK` | Must remain unset or `false` until a later owner-approved connection verification |
 
 The application validates that the three identity values are present. Missing values keep the adapter gated. Credential values are never returned by admin APIs.
 

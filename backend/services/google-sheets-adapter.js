@@ -2,79 +2,15 @@ import crypto from "node:crypto";
 import { preserveItemCode } from "./inventory-reconciliation.js";
 import { refuseHistoricalInventoryWrite } from "./inventory-schema-compat.js";
 import { isolatedOperationalApplicationEnabled } from "./physical-count.service.js";
+import {
+  createGoogleSheetsApiClient,
+  googleSheetsNetworkEnabled,
+  redactGoogleSheetsSecrets,
+} from "./google-sheets-client.js";
+import { initializeGoogleSheetsWorksheets, worksheetRangeTitle } from "./google-sheets-init.js";
+import { SHEET_WORKSHEETS } from "./google-sheets-worksheets.js";
 
-export const SHEET_WORKSHEETS = [
-  {
-    key: "item_master",
-    title: "Item Master",
-    headers: ["Item Code", "Product Name", "BUSY Book Stock", "Website Sellable Stock", "Approved Physical", "Verification Status", "Row Hash"],
-    staffInputFields: [],
-    protectedFields: ["website_stock", "busy_stock", "approved_physical"],
-  },
-  {
-    key: "busy_book_stock",
-    title: "BUSY Book Stock",
-    headers: ["Item Code", "BUSY Quantity", "UOM", "Snapshot Date", "Verification Status", "Row Hash"],
-    staffInputFields: [],
-    protectedFields: ["busy_stock"],
-  },
-  {
-    key: "shop_physical",
-    title: "Shop Physical Stock",
-    headers: ["Item Code", "Counted Quantity", "UOM", "Count Date", "Staff Remarks", "Adjustment Request", "Verification Status", "Row Hash"],
-    staffInputFields: ["counted_quantity", "uom", "count_date", "staff_remarks", "adjustment_request"],
-    protectedFields: ["approved_physical"],
-  },
-  {
-    key: "warehouse_physical",
-    title: "Warehouse Physical Stock",
-    headers: ["Item Code", "Counted Quantity", "UOM", "Count Date", "Staff Remarks", "Adjustment Request", "Verification Status", "Row Hash"],
-    staffInputFields: ["counted_quantity", "uom", "count_date", "staff_remarks", "adjustment_request"],
-    protectedFields: ["approved_physical"],
-  },
-  {
-    key: "btc",
-    title: "BTC Reconciliation",
-    headers: ["Item Code", "Original BTC Quantity", "Remaining Quantity", "Awaiting BUSY Synchronization", "Quarantined Quantity", "Reason", "Historical Status", "Row Hash"],
-    staffInputFields: [],
-    protectedFields: ["btc_difference", "status"],
-  },
-  {
-    key: "purchase",
-    title: "Purchase Register",
-    headers: ["Bill Number", "Transaction Date", "Item Code", "Quantity", "UOM", "Review Status", "Posting Status", "Row Hash"],
-    staffInputFields: [],
-    protectedFields: ["posting_status"],
-  },
-  {
-    key: "sales",
-    title: "Sales Register",
-    headers: ["Bill Number", "Transaction Date", "Item Code", "Quantity", "UOM", "Sale Source", "Website Order Reference", "Review Status", "Posting Status", "Row Hash"],
-    staffInputFields: [],
-    protectedFields: ["posting_status"],
-  },
-  {
-    key: "transfers",
-    title: "Stock Transfers",
-    headers: ["Transfer Ref", "Item Code", "From Bucket", "To Bucket", "Quantity", "Status", "Row Hash"],
-    staffInputFields: [],
-    protectedFields: ["status"],
-  },
-  {
-    key: "summary",
-    title: "Inventory Summary",
-    headers: ["Item Code", "BUSY Book Stock", "Shop Physical Stock", "Warehouse Physical Stock", "Website Sellable Stock", "Reconciliation", "Row Hash"],
-    staffInputFields: [],
-    protectedFields: ["website_stock", "busy_stock", "shop_stock", "warehouse_stock"],
-  },
-  {
-    key: "sync_history",
-    title: "Sync History",
-    headers: ["Sync Ref", "Worksheet", "Accepted", "Rejected", "Conflicts", "Status", "Actor", "Timestamp"],
-    staffInputFields: [],
-    protectedFields: ["sync_ref", "status"],
-  },
-];
+export { SHEET_WORKSHEETS };
 
 const CALCULATED_FIELDS = new Set([
   "website_stock",
@@ -86,6 +22,8 @@ const CALCULATED_FIELDS = new Set([
   "posting_status",
 ]);
 
+const processedBatches = new Set();
+
 function httpError(message, status) {
   const error = new Error(message);
   error.status = status;
@@ -94,6 +32,14 @@ function httpError(message, status) {
 
 function sha256(value) {
   return crypto.createHash("sha256").update(value).digest("hex");
+}
+
+export function isGoogleSheetsOwner(admin) {
+  return String(admin?.role || "").trim().toLowerCase() === "super admin";
+}
+
+export function assertGoogleSheetsOwner(admin, action = "Google Sheets owner action") {
+  if (!isGoogleSheetsOwner(admin)) throw httpError(`${action} requires Super Admin`, 403);
 }
 
 export function validateGoogleSheetsServerConfig(env = process.env) {
@@ -113,6 +59,7 @@ export function validateGoogleSheetsServerConfig(env = process.env) {
     schedulerEnabled: false,
     liveRequested,
     schedulerRequested,
+    networkEnabled: googleSheetsNetworkEnabled(env),
     credentialsExposed: false,
     backendAuthoritative: true,
   };
@@ -190,39 +137,197 @@ function validateStaffQuantity(value) {
   return { ok: true, quantity: numeric };
 }
 
-export async function previewSheetSync(query, transport, payload, admin) {
-  if (!transport || transport.live || !["fake", "google_service_account"].includes(transport.kind)) {
-    throw httpError("Only the isolated fake Google Sheets transport is enabled", 409);
+function publicConfig(config = validateGoogleSheetsServerConfig()) {
+  return {
+    configured: Boolean(config.configured),
+    missing: config.missing || [],
+    liveExecution: false,
+    schedulerEnabled: false,
+    networkEnabled: Boolean(config.networkEnabled),
+    credentialsExposed: false,
+    backendAuthoritative: true,
+  };
+}
+
+export function resolveGoogleSheetsClient(options = {}) {
+  if (options.client) return options.client;
+  return createGoogleSheetsApiClient({
+    env: options.env || process.env,
+    fetchImpl: options.fetchImpl,
+    getAccessToken: options.getAccessToken,
+    allowNetwork: options.allowNetwork,
+  });
+}
+
+export async function verifyGoogleSheetsConnection(admin, options = {}) {
+  assertGoogleSheetsOwner(admin, "Google Sheets connection verification");
+  const env = options.env || process.env;
+  const config = validateGoogleSheetsServerConfig(env);
+  if (!config.configured) {
+    throw httpError(`Missing Google Sheets configuration: ${config.missing.join(", ")}`, 422);
   }
-  if (transport.kind !== "fake") {
-    throw httpError("Only the isolated fake Google Sheets transport is enabled", 409);
+  const client = resolveGoogleSheetsClient({ ...options, env });
+  try {
+    const spreadsheet = await client.getSpreadsheet();
+    const titles = (spreadsheet.sheets || []).map((sheet) => sheet.properties?.title).filter(Boolean);
+    return {
+      connected: true,
+      spreadsheetId: spreadsheet.spreadsheetId || env.GOOGLE_SHEETS_SPREADSHEET_ID,
+      spreadsheetTitle: spreadsheet.properties?.title || "",
+      worksheetCount: titles.length,
+      worksheets: titles,
+      liveExecution: false,
+      schedulerEnabled: false,
+      credentialsExposed: false,
+      networkEnabled: config.networkEnabled,
+      backendAuthoritative: true,
+    };
+  } catch (error) {
+    const safe = httpError(redactGoogleSheetsSecrets(error.message, env), error.status || 502);
+    throw safe;
   }
-  await refuseHistoricalInventoryWrite(query, "Historical Google Sheets synchronization stays preview-only");
-  const spreadsheetId = String(payload.spreadsheetId || "").trim();
-  const worksheetKey = String(payload.worksheetKey || "").trim();
-  const worksheet = SHEET_WORKSHEETS.find((item) => item.key === worksheetKey);
-  if (!spreadsheetId || !worksheet) throw httpError("Spreadsheet and worksheet identifiers are required", 422);
-  if (/^fake-/i.test(spreadsheetId) && !isolatedOperationalApplicationEnabled()) {
-    throw httpError("Fake spreadsheet identifiers are limited to isolated testing", 409);
+}
+
+export async function initializeAuthorizedWorksheets(admin, payload = {}, options = {}) {
+  assertGoogleSheetsOwner(admin, "Google Sheets worksheet initialization");
+  if (payload.confirm !== true && payload.confirm !== "true") {
+    throw httpError("Worksheet initialization requires explicit owner confirmation", 422);
   }
-  const configRows = await query(
-    "SELECT * FROM inventory_sheet_configs WHERE spreadsheet_id = ? AND worksheet_key = ? LIMIT 1",
-    [spreadsheetId, worksheetKey]
-  ).catch(() => []);
-  const mapping = payload.mapping || (configRows[0] ? (typeof configRows[0].mapping_json === "string" ? JSON.parse(configRows[0].mapping_json) : configRows[0].mapping_json) : { itemCode: "Item Code", quantity: "Quantity" });
-  const worksheetId = payload.worksheetId || configRows[0]?.worksheet_id || worksheetKey;
-  const sheet = await transport.readWorksheet({ spreadsheetId, worksheetId });
-  if (worksheet.headers?.length && (sheet.headers || []).length) {
-    const missingHeaders = worksheet.headers.filter((header) => !(sheet.headers || []).includes(header) && header !== "Row Hash");
-    if (missingHeaders.length && worksheet.staffInputFields.length) {
-      // Staff worksheets may use the compact Item Code / Quantity mapping during isolated preview.
+  const env = options.env || process.env;
+  const config = validateGoogleSheetsServerConfig(env);
+  if (!config.configured && !options.client) {
+    throw httpError(`Missing Google Sheets configuration: ${config.missing.join(", ")}`, 422);
+  }
+  const apply = payload.apply === true && (Boolean(options.client) || config.networkEnabled);
+  if (payload.apply === true && !apply) {
+    throw httpError("Live Google Sheets writes stay disabled until owner activation", 409);
+  }
+  const client = resolveGoogleSheetsClient({ ...options, env });
+  try {
+    return await initializeGoogleSheetsWorksheets(client, { apply });
+  } catch (error) {
+    throw httpError(redactGoogleSheetsSecrets(error.message, env), error.status || 502);
+  }
+}
+
+async function tableExists(query, table) {
+  const rows = await query(
+    `SELECT COUNT(*) AS n FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?`,
+    [table]
+  ).catch(() => [{ n: 0 }]);
+  return Number(rows[0]?.n || 0) > 0;
+}
+
+export async function loadSheetCatalogIndex(query) {
+  const index = new Map();
+  const products = await query("SELECT id, sku, name FROM products").catch(() => []);
+  for (const row of products) {
+    const sku = preserveItemCode(row.sku).trim();
+    if (!sku) continue;
+    index.set(sku, {
+      itemCode: sku,
+      productId: row.id,
+      variantId: null,
+      productName: row.name || "",
+      matchKind: "product_sku",
+    });
+  }
+  const variants = await query("SELECT id, product_id, sku FROM product_variants").catch(() => []);
+  for (const row of variants) {
+    const sku = preserveItemCode(row.sku).trim();
+    if (!sku) continue;
+    if (!index.has(sku)) {
+      index.set(sku, {
+        itemCode: sku,
+        productId: row.product_id,
+        variantId: row.id,
+        productName: "",
+        matchKind: "verified_variant_sku",
+      });
     }
   }
+  const maps = await query(
+    "SELECT item_code, product_id, variant_id, inventory_uom, mapping_status FROM inventory_item_map"
+  ).catch(() => []);
+  for (const row of maps) {
+    const sku = preserveItemCode(row.item_code).trim();
+    if (!sku) continue;
+    const current = index.get(sku) || {
+      itemCode: sku,
+      productId: row.product_id,
+      variantId: row.variant_id,
+      productName: "",
+      matchKind: "item_map",
+    };
+    current.inventoryUom = row.inventory_uom || current.inventoryUom || null;
+    current.mappingStatus = row.mapping_status || current.mappingStatus || null;
+    index.set(sku, current);
+  }
+  return index;
+}
+
+async function loadApprovedPhysical(query, productId, bucket) {
+  if (!productId || !["shop", "warehouse"].includes(bucket)) return null;
+  const rows = await query(
+    "SELECT stock_on_hand FROM product_stock_counts WHERE product_id = ? AND bucket = ? LIMIT 1",
+    [productId, bucket]
+  ).catch(() => []);
+  if (!rows[0] || rows[0].stock_on_hand === null || rows[0].stock_on_hand === undefined || rows[0].stock_on_hand === "") {
+    return null;
+  }
+  const numeric = Number(rows[0].stock_on_hand);
+  return Number.isFinite(numeric) ? numeric : null;
+}
+
+function valuesToSheet(values = []) {
+  const headers = (values[0] || []).map((cell) => String(cell ?? ""));
+  const rows = values.slice(1).map((row) => {
+    const record = {};
+    headers.forEach((header, index) => {
+      record[header] = row?.[index] ?? "";
+    });
+    return record;
+  });
+  return { headers, rows };
+}
+
+async function persistHistory(query, payload) {
+  if (!(await tableExists(query, "inventory_sheet_sync_history"))) return false;
+  await query(
+    `INSERT INTO inventory_sheet_sync_history
+      (sync_ref, spreadsheet_id, worksheet_key, row_count, accepted_count, rejected_count, conflict_count, status, preview_only, actor_id, error_json)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+    [
+      payload.syncRef,
+      payload.spreadsheetId,
+      payload.worksheetKey,
+      payload.rowCount,
+      payload.acceptedCount,
+      payload.rejectedCount,
+      payload.conflictCount,
+      payload.status,
+      payload.actorId,
+      JSON.stringify(payload.errorJson || {}),
+    ]
+  );
+  return true;
+}
+
+async function previewRows(query, sheet, worksheet, payload, admin, { requireCatalogMatch = false } = {}) {
+  const mapping = payload.mapping || { itemCode: "Item Code", quantity: "Counted Quantity" };
+  const catalog = await loadSheetCatalogIndex(query);
   const accepted = [];
   const rejected = [];
   const conflicts = [];
   const seen = new Set();
-  const batchIdentity = payload.batchIdentity || `BATCH-${sha256(`${spreadsheetId}|${worksheetKey}|${Date.now()}`).slice(0, 12)}`;
+  const bucket = worksheet.key === "warehouse_physical" ? "warehouse" : worksheet.key === "shop_physical" ? "shop" : null;
+  if (payload.bucket === "godown") {
+    throw httpError("Warehouse and Godown are one physical location", 422);
+  }
+  const batchIdentity = payload.batchIdentity || `BATCH-${sha256(`${payload.spreadsheetId}|${worksheet.key}|${Date.now()}`).slice(0, 12)}`;
+  if (processedBatches.has(batchIdentity) || payload.duplicateBatch) {
+    throw httpError("Duplicate synchronization batch", 409);
+  }
   for (const [index, raw] of (sheet.rows || []).entries()) {
     const itemCode = preserveItemCode(raw[mapping.itemCode] ?? raw.itemCode ?? raw["Item Code"] ?? "");
     if (!itemCode) {
@@ -253,12 +358,39 @@ export async function previewSheetSync(query, transport, payload, admin) {
       }
       quantity = checked.quantity;
     }
-    const identity = itemCode;
+    const match = catalog.get(itemCode.trim()) || catalog.get(itemCode);
+    if (requireCatalogMatch && !match) {
+      rejected.push({
+        row: index + 2,
+        itemCode,
+        error: "Item code does not match an exact catalog SKU or verified variant SKU",
+        tone: "red",
+      });
+      continue;
+    }
+    const enteredUom = headerValue(raw, ["UOM", "uom", mapping.uom].filter(Boolean));
+    if (enteredUom && match?.inventoryUom && String(enteredUom) !== String(match.inventoryUom)) {
+      rejected.push({
+        row: index + 2,
+        itemCode,
+        error: "UOM does not match the preserved inventory UOM configuration",
+        tone: "red",
+      });
+      continue;
+    }
+    const approved = bucket ? await loadApprovedPhysical(query, match?.productId, bucket) : null;
+    let tone = classifySheetTone({ matched: Boolean(match) || !requireCatalogMatch, unresolved: requireCatalogMatch && !match });
+    if (worksheet.staffInputFields.includes("counted_quantity")) {
+      if (approved === null) tone = classifySheetTone({ missing: true });
+      else if (Number(approved) === Number(quantity)) tone = classifySheetTone({ matched: true });
+      else tone = classifySheetTone({ discrepancy: true });
+    }
+    if (!match && requireCatalogMatch) tone = classifySheetTone({ missing: true });
     const hash = rowHash({ ...raw, itemCode });
     const previous = await query(
       `SELECT row_version, row_hash FROM inventory_sheet_row_versions
         WHERE spreadsheet_id = ? AND worksheet_key = ? AND row_identity = ? LIMIT 1`,
-      [spreadsheetId, worksheetKey, identity]
+      [payload.spreadsheetId, worksheet.key, itemCode]
     ).catch(() => []);
     if (previous[0] && previous[0].row_hash === hash) {
       conflicts.push({ itemCode, error: "Duplicate sync of an unchanged row", tone: "orange" });
@@ -277,41 +409,145 @@ export async function previewSheetSync(query, transport, payload, admin) {
       hash,
       quantity,
       raw,
-      tone: classifySheetTone({ matched: true }),
+      tone,
+      catalogMatched: Boolean(match),
+      matchKind: match?.matchKind || null,
+      productId: match?.productId || null,
+      variantId: match?.variantId || null,
+      inventoryUom: match?.inventoryUom || enteredUom || null,
+      conversionFactorPreserved: true,
+      approvedPhysical: approved,
       adjustmentRequest: headerValue(raw, ["Adjustment Request", "adjustment_request"]) || "",
     });
   }
+  return { accepted, rejected, conflicts, mapping, batchIdentity };
+}
+
+export async function previewSheetSync(query, transport, payload, admin) {
+  if (!transport || transport.live || !["fake", "google_service_account"].includes(transport.kind)) {
+    throw httpError("Only the isolated fake Google Sheets transport is enabled", 409);
+  }
+  if (transport.kind !== "fake") {
+    throw httpError("Only the isolated fake Google Sheets transport is enabled", 409);
+  }
+  await refuseHistoricalInventoryWrite(query, "Historical Google Sheets synchronization stays preview-only");
+  const spreadsheetId = String(payload.spreadsheetId || "").trim();
+  const worksheetKey = String(payload.worksheetKey || "").trim();
+  const worksheet = SHEET_WORKSHEETS.find((item) => item.key === worksheetKey);
+  if (!spreadsheetId || !worksheet) throw httpError("Spreadsheet and worksheet identifiers are required", 422);
+  if (/^fake-/i.test(spreadsheetId) && !isolatedOperationalApplicationEnabled()) {
+    throw httpError("Fake spreadsheet identifiers are limited to isolated testing", 409);
+  }
+  const configRows = await query(
+    "SELECT * FROM inventory_sheet_configs WHERE spreadsheet_id = ? AND worksheet_key = ? LIMIT 1",
+    [spreadsheetId, worksheetKey]
+  ).catch(() => []);
+  const mapping = payload.mapping || (configRows[0] ? (typeof configRows[0].mapping_json === "string" ? JSON.parse(configRows[0].mapping_json) : configRows[0].mapping_json) : { itemCode: "Item Code", quantity: "Quantity" });
+  const worksheetId = payload.worksheetId || configRows[0]?.worksheet_id || worksheetKey;
+  const sheet = await transport.readWorksheet({ spreadsheetId, worksheetId });
+  if (worksheet.headers?.length && (sheet.headers || []).length) {
+    const missingHeaders = worksheet.headers.filter((header) => !(sheet.headers || []).includes(header) && header !== "Row Hash");
+    if (missingHeaders.length && worksheet.staffInputFields.length) {
+      // Staff worksheets may use the compact Item Code / Quantity mapping during isolated preview.
+    }
+  }
+  const preview = await previewRows(query, sheet, worksheet, { ...payload, spreadsheetId, mapping }, admin, { requireCatalogMatch: false });
   const syncRef = `SYN-${Date.now()}`;
-  await query(
-    `INSERT INTO inventory_sheet_sync_history
-      (sync_ref, spreadsheet_id, worksheet_key, row_count, accepted_count, rejected_count, conflict_count, status, preview_only, actor_id, error_json)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
-    [
-      syncRef,
-      spreadsheetId,
-      worksheetKey,
-      (sheet.rows || []).length,
-      accepted.length,
-      rejected.length,
-      conflicts.length,
-      rejected.length || conflicts.length ? "preview_with_errors" : "preview",
-      admin?.id || null,
-      JSON.stringify({ rejected, conflicts, batchIdentity }),
-    ]
-  );
+  await persistHistory(query, {
+    syncRef,
+    spreadsheetId,
+    worksheetKey,
+    rowCount: (sheet.rows || []).length,
+    acceptedCount: preview.accepted.length,
+    rejectedCount: preview.rejected.length,
+    conflictCount: preview.conflicts.length,
+    status: preview.rejected.length || preview.conflicts.length ? "preview_with_errors" : "preview",
+    actorId: admin?.id || null,
+    errorJson: { rejected: preview.rejected, conflicts: preview.conflicts, batchIdentity: preview.batchIdentity },
+  }).catch(() => false);
+  processedBatches.add(preview.batchIdentity);
   return {
     syncRef,
-    batchIdentity,
+    batchIdentity: preview.batchIdentity,
     spreadsheetId,
     previewOnly: true,
     liveExecution: false,
     schedulerEnabled: false,
     credentialsExposed: false,
+    operationalStockChanged: false,
     worksheet,
-    mapping,
-    accepted,
-    rejected,
-    conflicts,
+    mapping: preview.mapping,
+    accepted: preview.accepted,
+    rejected: preview.rejected,
+    conflicts: preview.conflicts,
+    calculatedFields: [...CALCULATED_FIELDS],
+    colorLegend: {
+      green: "Verified matching stock",
+      orange: "Verified discrepancy",
+      red: "Missing or unresolved information",
+    },
+  };
+}
+
+export async function previewAuthorizedSheetSync(query, admin, payload = {}, options = {}) {
+  assertGoogleSheetsOwner(admin, "Google Sheets synchronization preview");
+  const env = options.env || process.env;
+  const config = validateGoogleSheetsServerConfig(env);
+  const spreadsheetId = String(payload.spreadsheetId || env.GOOGLE_SHEETS_SPREADSHEET_ID || "").trim();
+  const worksheetKey = String(payload.worksheetKey || "").trim();
+  const worksheet = SHEET_WORKSHEETS.find((item) => item.key === worksheetKey);
+  if (!spreadsheetId || !worksheet) throw httpError("Spreadsheet and worksheet identifiers are required", 422);
+  if (/^fake-/i.test(spreadsheetId) && !isolatedOperationalApplicationEnabled()) {
+    throw httpError("Fake spreadsheet identifiers are limited to isolated testing", 409);
+  }
+  if (!options.client && !config.configured) {
+    throw httpError(`Missing Google Sheets configuration: ${config.missing.join(", ")}`, 422);
+  }
+  const client = resolveGoogleSheetsClient({ ...options, env });
+  const spreadsheet = await client.getSpreadsheet(spreadsheetId);
+  if (payload.expectedSnapshot && spreadsheet.modifiedToken && payload.expectedSnapshot !== spreadsheet.modifiedToken) {
+    throw httpError("Stale spreadsheet snapshot", 409);
+  }
+  const batch = await client.batchGet([worksheetRangeTitle(worksheet.title)], spreadsheetId);
+  const sheet = valuesToSheet(batch.valueRanges?.[0]?.values || []);
+  const preview = await previewRows(
+    query,
+    sheet,
+    worksheet,
+    { ...payload, spreadsheetId, mapping: payload.mapping || { itemCode: "Item Code", quantity: "Counted Quantity" } },
+    admin,
+    { requireCatalogMatch: true }
+  );
+  const syncRef = `SYN-${Date.now()}`;
+  const persisted = await persistHistory(query, {
+    syncRef,
+    spreadsheetId,
+    worksheetKey,
+    rowCount: sheet.rows.length,
+    acceptedCount: preview.accepted.length,
+    rejectedCount: preview.rejected.length,
+    conflictCount: preview.conflicts.length,
+    status: preview.rejected.length || preview.conflicts.length ? "preview_with_errors" : "preview",
+    actorId: admin?.id || null,
+    errorJson: { rejected: preview.rejected, conflicts: preview.conflicts, batchIdentity: preview.batchIdentity },
+  }).catch(() => false);
+  processedBatches.add(preview.batchIdentity);
+  return {
+    syncRef,
+    batchIdentity: preview.batchIdentity,
+    spreadsheetId,
+    snapshot: spreadsheet.modifiedToken || null,
+    previewOnly: true,
+    liveExecution: false,
+    schedulerEnabled: false,
+    credentialsExposed: false,
+    operationalStockChanged: false,
+    persisted,
+    worksheet,
+    mapping: preview.mapping,
+    accepted: preview.accepted,
+    rejected: preview.rejected,
+    conflicts: preview.conflicts,
     calculatedFields: [...CALCULATED_FIELDS],
     colorLegend: {
       green: "Verified matching stock",
@@ -326,15 +562,19 @@ export async function stageSheetCounts(query, preview, { bucket, admin }) {
   if (!isolatedOperationalApplicationEnabled()) {
     throw httpError("Staff count staging stays isolated until owner activation", 409);
   }
+  if (bucket === "godown") throw httpError("Warehouse and Godown are one physical location", 422);
   if (!["shop", "warehouse"].includes(bucket)) throw httpError("Count staging requires shop or warehouse", 422);
   if ((preview.conflicts || []).length) throw httpError("Resolve sheet conflicts before staging staff counts", 409);
   const stagingRef = `STG-${preview.batchIdentity || Date.now()}`;
   for (const row of preview.accepted || []) {
+    if (row.quantity === null || row.quantity === undefined || row.quantity === "") {
+      throw httpError("Missing counts cannot be staged as zero", 422);
+    }
     await query(
       `INSERT INTO inventory_sheet_count_staging
         (staging_ref, bucket, item_code, counted_qty, inventory_uom, row_hash, status, actor_id)
        VALUES (?, ?, ?, ?, ?, ?, 'staged', ?)`,
-      [stagingRef, bucket, row.itemCode, row.quantity, row.raw?.uom || row.raw?.UOM || null, row.hash, admin?.id || null]
+      [stagingRef, bucket, row.itemCode, row.quantity, row.inventoryUom || row.raw?.uom || row.raw?.UOM || null, row.hash, admin?.id || null]
     );
     await query(
       `INSERT INTO inventory_sheet_row_versions
@@ -373,7 +613,15 @@ export async function saveSheetConfig(query, payload, admin) {
 }
 
 export async function listSheetHistory(query) {
-  return query("SELECT * FROM inventory_sheet_sync_history ORDER BY id DESC LIMIT 100");
+  return query("SELECT * FROM inventory_sheet_sync_history ORDER BY id DESC LIMIT 100").catch(() => []);
+}
+
+export function publicSheetFoundationConfig() {
+  return publicConfig();
+}
+
+export function resetSheetBatchGuardForTests() {
+  processedBatches.clear();
 }
 
 export function rowIdentityForTests(row, mapping) {

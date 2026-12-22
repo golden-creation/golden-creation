@@ -129,6 +129,8 @@ import {
   getTransferCatalog,
   getTransfers,
   getTransferSlip,
+  initializeSheetWorksheets,
+  previewAuthorizedSheets,
   previewFakeSheetSync,
   rejectTransferRequest,
   runIsolatedLifecycleEvent,
@@ -136,6 +138,7 @@ import {
   saveTransfer,
   seedFakeSheet,
   stageFakeSheetCounts,
+  testSheetConnection,
   submitTransferRequest,
   updateManualOrderStockPolicy,
 } from "../controllers/inventory-hij.controller.js";
@@ -1144,6 +1147,9 @@ router.post("/inventory/sheets/config", saveSheetFoundationConfig);
 router.post("/inventory/sheets/fake-seed", seedFakeSheet);
 router.post("/inventory/sheets/preview", previewFakeSheetSync);
 router.post("/inventory/sheets/stage-counts", stageFakeSheetCounts);
+router.post("/inventory/sheets/test-connection", testSheetConnection);
+router.post("/inventory/sheets/initialize", initializeSheetWorksheets);
+router.post("/inventory/sheets/preview-sync", previewAuthorizedSheets);
 router.get("/inventory/movements", getMovementHistory);
 router.get("/inventory/movements/export", exportMovementHistory);
 router.get("/inventory/gates", getInventoryGates);

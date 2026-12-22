@@ -2097,6 +2097,18 @@ export async function stageFakeSheetCounts(payload) {
   return apiRequest("/admin/inventory/sheets/stage-counts", { method: "POST", body: JSON.stringify(payload) });
 }
 
+export async function testSheetConnection() {
+  return apiRequest("/admin/inventory/sheets/test-connection", { method: "POST", body: JSON.stringify({}) });
+}
+
+export async function initializeSheetWorksheets(payload) {
+  return apiRequest("/admin/inventory/sheets/initialize", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function previewAuthorizedSheetSync(payload) {
+  return apiRequest("/admin/inventory/sheets/preview-sync", { method: "POST", body: JSON.stringify(payload) });
+}
+
 export async function getMovementHistory(filters = {}) {
   return apiRequest(withQuery("/admin/inventory/movements", filters));
 }
