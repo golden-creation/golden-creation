@@ -7,7 +7,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import {
-  isolatedServerEnv,
+  inventoryIsolatedServerEnv,
   stopIsolatedApi,
   waitForListenPort,
   waitForOwnedHealth,
@@ -107,7 +107,7 @@ test("isolated KLM adjustment, website sync, reports, and inventory workflow", {
   let port;
   await acquireD1CatalogFixtureLock(db);
   try {
-    await ensureD1CatalogSchema(db, ["STEP43KLM Category", "step43klm-category"]);
+    await ensureD1CatalogSchema(db, ["STEP43KLM Category", "step43klm-category", "STEP43KLM Category B", "step43klm-category-b"]);
     await ensureBusyInventorySchema(db);
     await ensureInventoryCountSchema(db);
     await ensureBtcReconciliationSchema(db);
@@ -185,9 +185,8 @@ test("isolated KLM adjustment, website sync, reports, and inventory workflow", {
       : 18100 + Math.floor(Math.random() * 800);
     child = spawn(process.execPath, ["server.js"], {
       cwd: path.join(here, ".."),
-      env: isolatedServerEnv({
+      env: inventoryIsolatedServerEnv({
         PORT: String(port),
-        GC_ISOLATED_TEST: "true",
         DB_HOST: process.env.DB_HOST,
         DB_PORT: process.env.DB_PORT,
         DB_USER: process.env.DB_USER,

@@ -159,15 +159,26 @@ export async function ensureD1CatalogSchema(connection, fixtureCategories = []) 
     await addColumnIfMissing(connection, "products", "deleted_at", "deleted_at DATETIME NULL");
     await addColumnIfMissing(connection, "products", "brand_id", "brand_id INT NULL");
     await applyProductCategoriesMigration(connection);
+    await addColumnIfMissing(connection, "orders", "sequential_order_no", "sequential_order_no INT NULL");
+    await addColumnIfMissing(connection, "orders", "payment_status", "payment_status VARCHAR(40) NULL");
+    await addColumnIfMissing(connection, "orders", "amount_paid", "amount_paid DECIMAL(10,2) NOT NULL DEFAULT 0");
+    await addColumnIfMissing(connection, "orders", "cod_due", "cod_due DECIMAL(10,2) NOT NULL DEFAULT 0");
+    await addColumnIfMissing(connection, "orders", "delivery_method", "delivery_method VARCHAR(40) NULL");
+    await addColumnIfMissing(connection, "orders", "razorpay_order_id", "razorpay_order_id VARCHAR(100) NULL");
+    await addColumnIfMissing(connection, "orders", "stock_restored_at", "stock_restored_at DATETIME NULL");
+    await addColumnIfMissing(connection, "orders", "physical_stock_deducted_at", "physical_stock_deducted_at DATETIME NULL");
     const [categories] = await connection.query(
       "SELECT id FROM categories WHERE COALESCE(status, 'Active') = 'Active' ORDER BY id LIMIT 2"
     );
-    if (categories.length < 2 && fixtureCategories.length >= 2) {
+    if (categories.length < 2 && fixtureCategories.length >= 2 && fixtureCategories.length < 4) {
+      throw new Error("catalog fixture categories must include two name and slug pairs");
+    }
+    if (categories.length < 2 && fixtureCategories.length >= 4) {
       await connection.query(
         `INSERT INTO categories (name, slug, status)
          VALUES (?, ?, 'Active'), (?, ?, 'Active')
          ON DUPLICATE KEY UPDATE status = 'Active'`,
-        fixtureCategories
+        fixtureCategories.slice(0, 4)
       );
     }
   } finally {

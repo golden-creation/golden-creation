@@ -7,7 +7,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import {
-  isolatedServerEnv,
+  inventoryIsolatedServerEnv,
   stopIsolatedApi,
   waitForListenPort,
   waitForOwnedHealth,
@@ -110,7 +110,7 @@ test("isolated transfer, lifecycle, sheets, and movement history stay conservati
   let port;
   await acquireD1CatalogFixtureLock(db);
   try {
-    await ensureD1CatalogSchema(db, ["STEP43HIJ Category", "step43hij-category"]);
+    await ensureD1CatalogSchema(db, ["STEP43HIJ Category", "step43hij-category", "STEP43HIJ Category B", "step43hij-category-b"]);
     await ensureBusyInventorySchema(db);
     await ensureInventoryCountSchema(db);
     const first = await ensureInventoryHijSchema(db);
@@ -184,9 +184,8 @@ test("isolated transfer, lifecycle, sheets, and movement history stay conservati
       : 18100 + Math.floor(Math.random() * 800);
     child = spawn(process.execPath, ["server.js"], {
       cwd: path.join(here, ".."),
-      env: isolatedServerEnv({
+      env: inventoryIsolatedServerEnv({
         PORT: String(port),
-        GC_ISOLATED_TEST: "true",
         DB_NAME: process.env.DB_NAME,
         JWT_SECRET: process.env.JWT_SECRET || "step43hij-jwt",
       }),

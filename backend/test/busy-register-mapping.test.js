@@ -7,11 +7,12 @@ import {
   mapRegisterWorksheetRows,
   parseItemCode,
   parseLosslessIdentity,
+  parseRegisterDate,
   requireRegisterImportType,
   suggestRegisterColumnMapping,
   headerCells,
 } from "../services/inventory-spreadsheet-mapping.js";
-import { readInventoryWorkbook, worksheetMatrix } from "../services/inventory-spreadsheet-reader.js";
+import { excelCalendarDate, readInventoryWorkbook, worksheetMatrix } from "../services/inventory-spreadsheet-reader.js";
 import { inspectBusyRegisterWorkbook, previewBusyRegisterImport, confirmBusyRegisterImport } from "../services/busy-register-preview.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -37,6 +38,13 @@ test("register identities keep text leading zeros and lossless numeric codes", (
   assert.equal(unsafe.precisionLost, true);
   const scientific = parseLosslessIdentity({ text: "4.00E+12", raw: "4.00E+12", type: "text" }, { field: "Bar code" });
   assert.equal(scientific.ok, false);
+});
+
+test("Excel register dates keep the calendar day across time zones", () => {
+  const istMidnight = new Date("2026-12-15T18:30:00.000Z");
+  assert.equal(excelCalendarDate(istMidnight), "2026-12-16");
+  assert.equal(parseRegisterDate({ type: "date", text: "2026-12-15", raw: istMidnight }).value, "2026-12-16");
+  assert.equal(excelCalendarDate(new Date("2026-12-16T00:00:00.000Z")), "2026-12-16");
 });
 
 test("explicit import type is required and worksheet name is ignored", () => {

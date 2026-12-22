@@ -9,7 +9,7 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import ExcelJS from "exceljs";
 import {
-  isolatedServerEnv,
+  inventoryIsolatedServerEnv,
   stopIsolatedApi,
   waitForListenPort,
   waitForOwnedHealth,
@@ -152,7 +152,7 @@ test("isolated physical counts keep shop and warehouse separate and do not chang
   try {
     const [identity] = await db.query("SELECT DATABASE() AS db_name");
     assert.equal(identity[0].db_name, isolatedDatabase(process.env.DB_NAME));
-    await ensureD1CatalogSchema(db, ["STEP43D Category", "step43d-category"]);
+    await ensureD1CatalogSchema(db, ["STEP43D Category", "step43d-category", "STEP43D Category B", "step43d-category-b"]);
     await db.query(`
       CREATE TABLE IF NOT EXISTS product_stock_counts (
         id INT AUTO_INCREMENT PRIMARY KEY,
@@ -248,7 +248,7 @@ test("isolated physical counts keep shop and warehouse separate and do not chang
       : 18100 + Math.floor(Math.random() * 800);
     child = spawn(process.execPath, ["server.js"], {
       cwd: path.join(here, ".."),
-      env: isolatedServerEnv({
+      env: inventoryIsolatedServerEnv({
         PORT: String(port),
         JWT_SECRET: process.env.JWT_SECRET || "step43d-isolated-jwt-secret",
       }),

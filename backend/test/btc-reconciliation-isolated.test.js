@@ -7,7 +7,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import {
-  isolatedServerEnv,
+  inventoryIsolatedServerEnv,
   stopIsolatedApi,
   waitForListenPort,
   waitForOwnedHealth,
@@ -98,7 +98,7 @@ test("isolated BTC cases allocate, approve, and resolve without changing stock",
   let port;
   await acquireD1CatalogFixtureLock(db);
   try {
-    await ensureD1CatalogSchema(db, ["STEP43EBTC Category", "step43ebtc-category"]);
+    await ensureD1CatalogSchema(db, ["STEP43EBTC Category", "step43ebtc-category", "STEP43EBTC Category B", "step43ebtc-category-b"]);
     await ensureBusyInventorySchema(db);
     await ensureInventoryCountSchema(db);
     const first = await ensureBtcReconciliationSchema(db);
@@ -173,7 +173,7 @@ test("isolated BTC cases allocate, approve, and resolve without changing stock",
       : 18100 + Math.floor(Math.random() * 800);
     child = spawn(process.execPath, ["server.js"], {
       cwd: path.join(here, ".."),
-      env: isolatedServerEnv({ PORT: String(port), JWT_SECRET: process.env.JWT_SECRET || "step43e-btc-jwt" }),
+      env: inventoryIsolatedServerEnv({ PORT: String(port), JWT_SECRET: process.env.JWT_SECRET || "step43e-btc-jwt" }),
       stdio: ["ignore", "pipe", "pipe"],
     });
     let output = "";

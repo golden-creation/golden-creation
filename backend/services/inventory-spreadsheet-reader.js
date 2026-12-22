@@ -11,6 +11,17 @@ function text(value) {
   return String(value);
 }
 
+export function excelCalendarDate(date) {
+  const utcDay = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
+  const nextDay = utcDay + 86400000;
+  const nearest = date.getTime() - utcDay <= nextDay - date.getTime() ? utcDay : nextDay;
+  const calendar = new Date(nearest);
+  const year = calendar.getUTCFullYear();
+  const month = String(calendar.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(calendar.getUTCDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
 function cellPayload(cell) {
   if (!cell) return { text: "", raw: null, type: "empty", numericIdentityUnsafe: false };
   const raw = cell.value;
@@ -18,10 +29,7 @@ function cellPayload(cell) {
     return { text: "", raw: null, type: "empty", numericIdentityUnsafe: false };
   }
   if (raw instanceof Date && !Number.isNaN(raw.getTime())) {
-    const year = raw.getFullYear();
-    const month = String(raw.getMonth() + 1).padStart(2, "0");
-    const day = String(raw.getDate()).padStart(2, "0");
-    return { text: `${year}-${month}-${day}`, raw, type: "date", numericIdentityUnsafe: false };
+    return { text: excelCalendarDate(raw), raw, type: "date", numericIdentityUnsafe: false };
   }
   if (typeof raw === "object") {
     if (raw.formula || raw.sharedFormula) {

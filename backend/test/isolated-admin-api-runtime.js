@@ -1,5 +1,8 @@
 import { execFileSync } from "node:child_process";
+import fs from "node:fs";
 import net from "node:net";
+import os from "node:os";
+import path from "node:path";
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -17,6 +20,43 @@ export function isolatedServerEnv(extra = {}) {
   };
   delete env.NODE_TEST_CONTEXT;
   return env;
+}
+
+let isolatedInventoryEnvFile = "";
+
+export function ensureIsolatedInventoryEnvFile() {
+  const existing = String(process.env.DOTENV_CONFIG_PATH || "").trim();
+  if (existing && path.basename(existing) !== ".env" && fs.existsSync(existing)) return existing;
+  if (isolatedInventoryEnvFile && fs.existsSync(isolatedInventoryEnvFile)) return isolatedInventoryEnvFile;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gc-inventory-ci-"));
+  isolatedInventoryEnvFile = path.join(dir, ".env.gc-ci-isolated");
+  const lines = [
+    "GC_ISOLATED_TEST=true",
+    `DB_HOST=${process.env.DB_HOST || "127.0.0.1"}`,
+    `DB_PORT=${process.env.DB_PORT || "3306"}`,
+    `DB_USER=${process.env.DB_USER || ""}`,
+    `DB_PASSWORD=${process.env.DB_PASSWORD || ""}`,
+    `DB_NAME=${process.env.DB_NAME || ""}`,
+    "RUN_STARTUP_JOBS=false",
+    "ALLOW_DATA_SEED=no",
+    "MAILER_CLOUD_ENABLED=false",
+    "NIMBUS_SMS_ENABLED=false",
+    "RAZORPAY_KEY_ID=",
+    "RAZORPAY_KEY_SECRET=",
+    "RAZORPAY_WEBHOOK_SECRET=",
+    `JWT_SECRET=${process.env.JWT_SECRET || "gc-ci-isolated-jwt"}`,
+  ];
+  fs.writeFileSync(isolatedInventoryEnvFile, `${lines.join("\n")}\n`);
+  return isolatedInventoryEnvFile;
+}
+
+export function inventoryIsolatedServerEnv(extra = {}) {
+  return isolatedServerEnv({
+    GC_ISOLATED_TEST: "true",
+    DOTENV_CONFIG_PATH: ensureIsolatedInventoryEnvFile(),
+    JWT_SECRET: process.env.JWT_SECRET || extra.JWT_SECRET || "gc-ci-isolated-jwt",
+    ...extra,
+  });
 }
 
 export function listeningPids(port) {

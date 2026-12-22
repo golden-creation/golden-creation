@@ -8,7 +8,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import {
-  isolatedServerEnv,
+  inventoryIsolatedServerEnv,
   stopIsolatedApi,
   waitForListenPort,
   waitForOwnedHealth,
@@ -106,7 +106,7 @@ test("isolated register preview leaves operational stock unchanged and refuses p
   try {
     const [identity] = await db.query("SELECT DATABASE() AS db_name");
     assert.equal(identity[0].db_name, isolatedDatabase(process.env.DB_NAME));
-    await ensureD1CatalogSchema(db, ["STEP43E Category", "step43e-category"]);
+    await ensureD1CatalogSchema(db, ["STEP43E Category", "step43e-category", "STEP43E Category B", "step43e-category-b"]);
     await ensureBusyInventorySchema(db);
     await ensureRegisterStagingSchema(db);
     await cleanup(db);
@@ -152,7 +152,7 @@ test("isolated register preview leaves operational stock unchanged and refuses p
       : 18100 + Math.floor(Math.random() * 800);
     child = spawn(process.execPath, ["server.js"], {
       cwd: path.join(here, ".."),
-      env: isolatedServerEnv({
+      env: inventoryIsolatedServerEnv({
         PORT: String(port),
         JWT_SECRET: process.env.JWT_SECRET || "step43e-isolated-jwt-secret",
       }),

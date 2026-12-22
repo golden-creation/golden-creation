@@ -7,7 +7,7 @@ import { spawn } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  isolatedServerEnv,
+  inventoryIsolatedServerEnv,
   stopIsolatedApi,
   waitForListenPort,
   waitForOwnedHealth,
@@ -173,7 +173,7 @@ test("isolated inventory reconciliation is read-only and permissioned", { timeou
       : 18000 + Math.floor(Math.random() * 1000);
     child = spawn(process.execPath, ["server.js"], {
       cwd: path.join(here, ".."),
-      env: isolatedServerEnv({
+      env: inventoryIsolatedServerEnv({
         PORT: String(port),
         JWT_SECRET: process.env.JWT_SECRET || "step43b-isolated-jwt-secret",
       }),

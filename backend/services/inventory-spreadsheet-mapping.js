@@ -1,3 +1,5 @@
+import { excelCalendarDate } from "./inventory-spreadsheet-reader.js";
+
 const FIELD_ALIASES = {
   itemCode: ["item code", "itemcode", "sku", "code", "synthetic item code"],
   itemName: ["item name", "item details", "name", "product", "synthetic item name"],
@@ -316,23 +318,17 @@ export function parseLosslessIdentity(cell, { field = "Identity" } = {}) {
 
 export function parseRegisterDate(cell) {
   if (cellIsBlank(cell)) return { ok: true, missing: true, value: "" };
+  if (cell.raw instanceof Date && !Number.isNaN(cell.raw.getTime())) {
+    return { ok: true, missing: false, value: excelCalendarDate(cell.raw) };
+  }
   if (cell.type === "date" && /^\d{4}-\d{2}-\d{2}$/.test(String(cell.text || ""))) {
     return { ok: true, missing: false, value: String(cell.text) };
-  }
-  if (cell.raw instanceof Date && !Number.isNaN(cell.raw.getTime())) {
-    const year = cell.raw.getFullYear();
-    const month = String(cell.raw.getMonth() + 1).padStart(2, "0");
-    const day = String(cell.raw.getDate()).padStart(2, "0");
-    return { ok: true, missing: false, value: `${year}-${month}-${day}` };
   }
   const text = String(cell.text || "").trim();
   if (/^\d{4}-\d{2}-\d{2}/.test(text)) return { ok: true, missing: false, value: text.slice(0, 10) };
   const parsed = new Date(text);
   if (!Number.isNaN(parsed.getTime())) {
-    const year = parsed.getFullYear();
-    const month = String(parsed.getMonth() + 1).padStart(2, "0");
-    const day = String(parsed.getDate()).padStart(2, "0");
-    return { ok: true, missing: false, value: `${year}-${month}-${day}` };
+    return { ok: true, missing: false, value: excelCalendarDate(parsed) };
   }
   return { ok: false, missing: false, value: text, message: "Invalid date" };
 }

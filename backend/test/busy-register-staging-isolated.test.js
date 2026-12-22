@@ -8,7 +8,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import {
-  isolatedServerEnv,
+  inventoryIsolatedServerEnv,
   stopIsolatedApi,
   waitForListenPort,
   waitForOwnedHealth,
@@ -96,7 +96,7 @@ test("isolated purchase and sales registers stage without posting operational st
   let port;
   await acquireD1CatalogFixtureLock(db);
   try {
-    await ensureD1CatalogSchema(db, ["STEP43FG Category", "step43fg-category"]);
+    await ensureD1CatalogSchema(db, ["STEP43FG Category", "step43fg-category", "STEP43FG Category B", "step43fg-category-b"]);
     await ensureBusyInventorySchema(db);
     const first = await ensureRegisterStagingSchema(db);
     const second = await ensureRegisterStagingSchema(db);
@@ -136,7 +136,7 @@ test("isolated purchase and sales registers stage without posting operational st
       : 18100 + Math.floor(Math.random() * 800);
     child = spawn(process.execPath, ["server.js"], {
       cwd: path.join(here, ".."),
-      env: isolatedServerEnv({ PORT: String(port), JWT_SECRET: process.env.JWT_SECRET || "step43fg-jwt" }),
+      env: inventoryIsolatedServerEnv({ PORT: String(port), JWT_SECRET: process.env.JWT_SECRET || "step43fg-jwt" }),
       stdio: ["ignore", "pipe", "pipe"],
     });
     let output = "";
