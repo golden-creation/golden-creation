@@ -60,4 +60,10 @@ test("inventory production migration runner stays unexecuted and preserves isola
     GC_TARGET_DB: "goldencreation_local",
     DB_NAME: "goldencreation_local",
   }), /goldencreation_db/);
+  assert.throws(() => reviewInventoryMigrationRequest({
+    GC_EXECUTE_INVENTORY_MIGRATION: "yes",
+    GC_OWNER_APPROVAL: REQUIRED_APPROVAL,
+    GC_TARGET_DB: "goldencreation_db",
+    DB_NAME: "goldencreation_db",
+  }), /DB_HOST is required/);
 });

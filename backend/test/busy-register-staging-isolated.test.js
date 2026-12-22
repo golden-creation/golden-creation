@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import {
   acquireInventoryFixtureLock,
   closeInventoryFixtureConnection,
+  inventoryIsolatedListenPort,
   inventoryIsolatedServerEnv,
   releaseInventoryFixtureLock,
   stopIsolatedApi,
@@ -131,9 +132,7 @@ test("isolated purchase and sales registers stage without posting operational st
       productIds
     );
 
-    port = ["1", "true", "yes", "on"].includes(String(process.env.GC_ISOLATED_TEST || "").trim().toLowerCase())
-      ? 5001
-      : 18100 + Math.floor(Math.random() * 800);
+    port = inventoryIsolatedListenPort();
     child = spawn(process.execPath, ["server.js"], {
       cwd: path.join(here, ".."),
       env: inventoryIsolatedServerEnv({ PORT: String(port), JWT_SECRET: process.env.JWT_SECRET || "step43fg-jwt" }),

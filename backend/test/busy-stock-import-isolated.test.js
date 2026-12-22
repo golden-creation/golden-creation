@@ -11,6 +11,7 @@ import ExcelJS from "exceljs";
 import {
   acquireInventoryFixtureLock,
   closeInventoryFixtureConnection,
+  inventoryIsolatedListenPort,
   inventoryIsolatedServerEnv,
   releaseInventoryFixtureLock,
   stopIsolatedApi,
@@ -249,9 +250,7 @@ test("isolated BUSY stock import uses synthetic fixtures and leaves website stoc
       Object.values(ids).filter((value) => Number.isInteger(value))
     );
 
-    port = ["1", "true", "yes", "on"].includes(String(process.env.GC_ISOLATED_TEST || "").trim().toLowerCase())
-      ? 5001
-      : 18100 + Math.floor(Math.random() * 800);
+    port = inventoryIsolatedListenPort();
     child = spawn(process.execPath, ["server.js"], {
       cwd: path.join(here, ".."),
       env: inventoryIsolatedServerEnv({

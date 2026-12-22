@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import {
   acquireInventoryFixtureLock,
   closeInventoryFixtureConnection,
+  inventoryIsolatedListenPort,
   inventoryIsolatedServerEnv,
   releaseInventoryFixtureLock,
   stopIsolatedApi,
@@ -168,9 +169,7 @@ test("isolated inventory reconciliation is read-only and permissioned", { timeou
       [productId]
     );
 
-    port = ["1", "true", "yes", "on"].includes(String(process.env.GC_ISOLATED_TEST || "").trim().toLowerCase())
-      ? 5001
-      : 18000 + Math.floor(Math.random() * 1000);
+    port = inventoryIsolatedListenPort();
     child = spawn(process.execPath, ["server.js"], {
       cwd: path.join(here, ".."),
       env: inventoryIsolatedServerEnv({

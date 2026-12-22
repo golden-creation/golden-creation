@@ -1,5 +1,25 @@
 # Changelog
 
+## [Corrected locally] STEP 43-Q2 VPS compatibility and inventory migration safety
+
+22 December 2026. Safety correction on `release/delhivery-packaging-admin-b46` from CI-green `f4026eec407d6f631548ac61a8bdd38078bff623`. Production baseline remains `588a79cd4a8c2f03cdd2d28fc2cc5eed5950af8f`. No production migration, backup restore into production, deployment, PM2 restart, catalog freeze, operational stock change, BUSY posting, Google Sheets API calls, or feature activation. STEP 38-G2/G3 finance work remains local/uncommitted. Operational stock execution gates stay OFF.
+
+VPS isolated tests set `GC_ISOLATED_TEST=true` and a dotenv `PORT=5001`. Inventory isolated servers now use a dedicated dotenv file without `PORT=5001` and keep a free local port on the `gc_ci` localhost profile so they cannot collide with STEP 41-B8E on port 5001. The production migration runner now requires explicit `DB_HOST`, `DB_PORT`, `DB_USER`, and `GC_EXPECTED_HOSTNAME`; verifies connected hostname, database, and port; stores durable lock timestamps with `UTC_TIMESTAMP()`; refuses automatic takeover of a running or failed lock; requires `STEP43-Q2-INVENTORY-MIGRATION-RECOVERY-APPROVED` for interrupted recovery; finishes a durable lock only for the owning process; refuses incompatible pre-existing inventory table definitions before additional DDL; requires backup dump identity plus independent restore-verification evidence; and returns stock-change results only with before/after operational stock evidence. Isolated schema guards still refuse `goldencreation_db` and `goldencreation_local`. Migrations remain additive `CREATE TABLE IF NOT EXISTS` only.
+
+Files: backend/scripts/inventory-production-migration-runner.js, backend/test/step43q2-migration-safety.test.js, backend/test/step43o-catalog-and-migration.test.js, backend/test/isolated-admin-api-runtime.js, backend/test/busy-stock-import-isolated.test.js, backend/test/busy-register-preview-isolated.test.js, backend/test/busy-register-staging-isolated.test.js, backend/test/btc-reconciliation-isolated.test.js, backend/test/physical-count-isolated.test.js, backend/test/inventory-reconciliation-isolated.test.js, backend/test/inventory-hij-isolated.test.js, backend/test/inventory-klm-isolated.test.js, backend/test/step43p-release-safety.test.js, CHANGELOG.md.
+
+Tests: Q1 VPS-style focused tests 12/12 were reused because the port correction source did not change in Q2. Q2 safety unit and isolated tests 11/11 on MySQL `gc_ci` port 3308; isolated MariaDB `gc_ci` port 3312 safety tests 5/5. GitHub CI is required on the correction commit. Deployment status: not deployed. Production migration is not executed.
+
+## [Reviewed locally] STEP 43-Q1 production inventory migration readiness preflight
+
+22 December 2026. Readiness review of CI-green commit `f4026eec407d6f631548ac61a8bdd38078bff623` on `release/delhivery-packaging-admin-b46`. Production baseline remains `588a79cd4a8c2f03cdd2d28fc2cc5eed5950af8f`. GitHub Actions `51032910899` remains valid only for that exact SHA. No production database access, production migration, production table change, deployment, PM2 restart, catalog freeze, operational inventory change, commit, push, or PR #6 merge. STEP 38-G2/G3 finance work remains local/uncommitted. Operational stock execution gates stay OFF.
+
+Confirmed VPS deploy defect on `f4026ee`: `deploy/deploy.sh` runs isolated tests with `GC_ISOLATED_TEST=true` and a dotenv file that sets `PORT=5001`. Isolated configuration overrides the spawned server port, so inventory isolated servers and STEP 41-B8E admin tests both bound 5001 under different advisory locks. A local VPS-style isolated MySQL `gc_ci` run reproduced `port 5001 was not released` and a 45000ms timeout. GitHub CI did not set `GC_ISOLATED_TEST`, so that run did not exercise the VPS listener path. Inventory isolated servers now use a dedicated dotenv file without `PORT=5001` and keep a free local port on the `gc_ci` localhost profile. The production migration runner and six schema helpers were not changed. Any later commit of this correction requires a new exact-SHA CI verification and separate owner approval.
+
+Files: backend/test/isolated-admin-api-runtime.js, backend/test/busy-stock-import-isolated.test.js, backend/test/busy-register-preview-isolated.test.js, backend/test/busy-register-staging-isolated.test.js, backend/test/btc-reconciliation-isolated.test.js, backend/test/physical-count-isolated.test.js, backend/test/inventory-reconciliation-isolated.test.js, backend/test/inventory-hij-isolated.test.js, backend/test/inventory-klm-isolated.test.js, backend/test/step43p-release-safety.test.js, CHANGELOG.md.
+
+Tests: Q1 source review of runner, six schema helpers, live checkout/catalog/stock/admin/order paths, and `deploy/deploy.sh`. Local VPS-style isolated MySQL `gc_ci` port 3308 reproduced the port 5001 collision on `f4026ee` (10 pass, 1 fail, 1 timeout). After the correction, release-safety and catalog/migration unit tests 6/6, and the same VPS-style inventory plus admin subset 12/12. Full GitHub CI was not repeated. Production readiness remains blocked. Deployment status: not deployed.
+
 ## [Corrected locally] STEP 43-P2 GitHub CI inventory test failures
 
 22 December 2026. Correction on `release/delhivery-packaging-admin-b46` after inventory commit `8efffc8`. GitHub CI run `51030104602` failed on MySQL 8.0 and MariaDB 10.11 with 8 backend failures. No production database access, production migration, deployment, PM2 restart, catalog freeze, operational stock change, BUSY posting, Google Sheets API calls, or UOM persistence. STEP 38-G2/G3 finance work remains local/uncommitted. Operational stock execution gates stay OFF.
@@ -349,6 +369,7 @@ Fixes blank white pages on Shop Bundles and Corporate Orders: `getProducts({ lim
 17 December 2026. Commit/push of STEP 39-A + 39-A2 to `release/delhivery-packaging-admin-b46` only. No production SQL, deployment, provider calls, or PM2 restart. Parent baseline `a337c27`. STEP 38-G2/G3 finance work remains local/uncommitted.
 
 Storefront palette: surface `#93C57287`, ink/primary `#1B332F`, ribbon `#FF6600`; remaining yellow/gold hover and interactive states remapped (nav/dropdown/mobile, product cards, cart/checkout CTAs, filters/tabs). Shop Bundles canonical `/bundles` (legacy aliases); Corporate Orders `/corporate-orders` + client validation. Admin `staticPages` + storefront URL aliases; dynamic menus remain SSOT. Focused menu/corporate tests pass; frontend production build OK. Finance/Delhivery/Razorpay/checkout logic untouched.
+
 
 ## [Released to branch] STEP 38-C / 38-B / 38-A finance duplicate protection for AWB-less invoice charges
 

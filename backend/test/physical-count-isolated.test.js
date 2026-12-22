@@ -11,6 +11,7 @@ import ExcelJS from "exceljs";
 import {
   acquireInventoryFixtureLock,
   closeInventoryFixtureConnection,
+  inventoryIsolatedListenPort,
   inventoryIsolatedServerEnv,
   releaseInventoryFixtureLock,
   stopIsolatedApi,
@@ -243,9 +244,7 @@ test("isolated physical counts keep shop and warehouse separate and do not chang
     const [beforeVariants] = await db.query("SELECT id, stock FROM product_variants WHERE sku = '43D-VAR'");
     const [beforeBusy] = await db.query("SELECT COUNT(*) AS n FROM busy_stock_snapshots");
 
-    port = ["1", "true", "yes", "on"].includes(String(process.env.GC_ISOLATED_TEST || "").trim().toLowerCase())
-      ? 5001
-      : 18100 + Math.floor(Math.random() * 800);
+    port = inventoryIsolatedListenPort();
     child = spawn(process.execPath, ["server.js"], {
       cwd: path.join(here, ".."),
       env: inventoryIsolatedServerEnv({

@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import {
   acquireInventoryFixtureLock,
   closeInventoryFixtureConnection,
+  inventoryIsolatedListenPort,
   inventoryIsolatedServerEnv,
   releaseInventoryFixtureLock,
   stopIsolatedApi,
@@ -168,9 +169,7 @@ test("isolated BTC cases allocate, approve, and resolve without changing stock",
 
     const [before] = await db.query("SELECT id, stock_quantity FROM products WHERE name LIKE ? ORDER BY id", [`${NAME_PREFIX}%`]);
 
-    port = ["1", "true", "yes", "on"].includes(String(process.env.GC_ISOLATED_TEST || "").trim().toLowerCase())
-      ? 5001
-      : 18100 + Math.floor(Math.random() * 800);
+    port = inventoryIsolatedListenPort();
     child = spawn(process.execPath, ["server.js"], {
       cwd: path.join(here, ".."),
       env: inventoryIsolatedServerEnv({ PORT: String(port), JWT_SECRET: process.env.JWT_SECRET || "step43e-btc-jwt" }),

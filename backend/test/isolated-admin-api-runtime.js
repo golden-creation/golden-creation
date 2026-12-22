@@ -25,8 +25,8 @@ export function isolatedServerEnv(extra = {}) {
 let isolatedInventoryEnvFile = "";
 
 export function ensureIsolatedInventoryEnvFile() {
-  const existing = String(process.env.DOTENV_CONFIG_PATH || "").trim();
-  if (existing && path.basename(existing) !== ".env" && fs.existsSync(existing)) return existing;
+  // Do not reuse the parent VPS isolated dotenv. That file sets PORT=5001, and
+  // isolated configuration overrides the spawned inventory server back onto 5001.
   if (isolatedInventoryEnvFile && fs.existsSync(isolatedInventoryEnvFile)) return isolatedInventoryEnvFile;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gc-inventory-ci-"));
   isolatedInventoryEnvFile = path.join(dir, ".env.gc-ci-isolated");
@@ -57,6 +57,18 @@ export function inventoryIsolatedServerEnv(extra = {}) {
     JWT_SECRET: process.env.JWT_SECRET || extra.JWT_SECRET || "gc-ci-isolated-jwt",
     ...extra,
   });
+}
+
+export function inventoryIsolatedListenPort(env = process.env) {
+  const host = String(env.DB_HOST || "").trim().toLowerCase();
+  const database = String(env.DB_NAME || "").trim();
+  const githubCiProfile = database === "gc_ci" && (host === "127.0.0.1" || host === "localhost");
+  const isolated = ["1", "true", "yes", "on"].includes(String(env.GC_ISOLATED_TEST || "").trim().toLowerCase());
+  // VPS deploy sets GC_ISOLATED_TEST and binds the admin API to 5001. Inventory
+  // isolated servers must keep a free local port on the gc_ci localhost profile
+  // so they can run beside that admin listener.
+  if (!githubCiProfile && isolated) return 5001;
+  return 18100 + Math.floor(Math.random() * 800);
 }
 
 export const INVENTORY_FIXTURE_LOCK = "step43_inventory_fixture";
