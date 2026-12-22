@@ -7,16 +7,16 @@ import { spawn } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  acquireInventoryFixtureLock,
+  closeInventoryFixtureConnection,
   inventoryIsolatedServerEnv,
+  releaseInventoryFixtureLock,
   stopIsolatedApi,
   waitForListenPort,
   waitForOwnedHealth,
 } from "./isolated-admin-api-runtime.js";
 import {
-  acquireD1CatalogFixtureLock,
-  closeD1CatalogFixtureConnection,
   ensureD1CatalogSchema,
-  releaseD1CatalogFixtureLock,
 } from "./d1-catalog-fixture.js";
 
 dotenv.config({ path: process.env.DOTENV_CONFIG_PATH });
@@ -119,7 +119,7 @@ test("isolated inventory reconciliation is read-only and permissioned", { timeou
   const password = `S43B-${Date.now()}`;
   let child;
   let port;
-  await acquireD1CatalogFixtureLock(db);
+  await acquireInventoryFixtureLock(db);
   try {
     await ensureD1CatalogSchema(db, ["STEP43B Category A", "step43b-category-a", "STEP43B Category B", "step43b-category-b"]);
     await db.query(`
@@ -226,7 +226,7 @@ test("isolated inventory reconciliation is read-only and permissioned", { timeou
   } finally {
     if (child) await stopIsolatedApi(child, port);
     await cleanup(db).catch(() => {});
-    await releaseD1CatalogFixtureLock(db);
-    await closeD1CatalogFixtureConnection(db).catch(() => db.end());
+    await releaseInventoryFixtureLock(db);
+    await closeInventoryFixtureConnection(db).catch(() => db.end());
   }
 });

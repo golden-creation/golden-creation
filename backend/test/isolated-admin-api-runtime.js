@@ -59,6 +59,36 @@ export function inventoryIsolatedServerEnv(extra = {}) {
   });
 }
 
+export const INVENTORY_FIXTURE_LOCK = "step43_inventory_fixture";
+
+export async function acquireInventoryFixtureLock(connection, timeoutSeconds = 180) {
+  const [lockRows] = await connection.query("SELECT GET_LOCK(?, ?) AS locked", [
+    INVENTORY_FIXTURE_LOCK,
+    timeoutSeconds,
+  ]);
+  if (Number(lockRows[0]?.locked) !== 1) {
+    throw new Error("inventory fixture lock was not acquired");
+  }
+}
+
+export async function releaseInventoryFixtureLock(connection) {
+  if (!connection) return;
+  try {
+    await connection.query("SELECT RELEASE_LOCK(?)", [INVENTORY_FIXTURE_LOCK]);
+  } catch {
+    // Ending the same session also releases GET_LOCK.
+  }
+}
+
+export async function closeInventoryFixtureConnection(connection) {
+  if (!connection) return;
+  try {
+    await releaseInventoryFixtureLock(connection);
+  } finally {
+    await connection.end().catch(() => {});
+  }
+}
+
 export function listeningPids(port) {
   const pids = new Set();
   if (process.platform === "win32") {

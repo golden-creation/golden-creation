@@ -8,16 +8,16 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import {
+  acquireInventoryFixtureLock,
+  closeInventoryFixtureConnection,
   inventoryIsolatedServerEnv,
+  releaseInventoryFixtureLock,
   stopIsolatedApi,
   waitForListenPort,
   waitForOwnedHealth,
 } from "./isolated-admin-api-runtime.js";
 import {
-  acquireD1CatalogFixtureLock,
-  closeD1CatalogFixtureConnection,
   ensureD1CatalogSchema,
-  releaseD1CatalogFixtureLock,
 } from "./d1-catalog-fixture.js";
 import { ensureBusyInventorySchema, refuseInventorySchemaTarget } from "../scripts/inventory-busy-schema.js";
 import { ensureRegisterStagingSchema } from "../scripts/inventory-register-schema.js";
@@ -94,7 +94,7 @@ test("isolated purchase and sales registers stage without posting operational st
   const password = `S43FG-${Date.now()}`;
   let child;
   let port;
-  await acquireD1CatalogFixtureLock(db);
+  await acquireInventoryFixtureLock(db);
   try {
     await ensureD1CatalogSchema(db, ["STEP43FG Category", "step43fg-category", "STEP43FG Category B", "step43fg-category-b"]);
     await ensureBusyInventorySchema(db);
@@ -227,7 +227,7 @@ test("isolated purchase and sales registers stage without posting operational st
   } finally {
     if (child) await stopIsolatedApi(child, port);
     await cleanup(db).catch(() => {});
-    await releaseD1CatalogFixtureLock(db);
-    await closeD1CatalogFixtureConnection(db).catch(() => db.end());
+    await releaseInventoryFixtureLock(db);
+    await closeInventoryFixtureConnection(db).catch(() => db.end());
   }
 });

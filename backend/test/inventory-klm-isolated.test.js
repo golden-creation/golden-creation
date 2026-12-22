@@ -7,16 +7,16 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import {
+  acquireInventoryFixtureLock,
+  closeInventoryFixtureConnection,
   inventoryIsolatedServerEnv,
+  releaseInventoryFixtureLock,
   stopIsolatedApi,
   waitForListenPort,
   waitForOwnedHealth,
 } from "./isolated-admin-api-runtime.js";
 import {
-  acquireD1CatalogFixtureLock,
-  closeD1CatalogFixtureConnection,
   ensureD1CatalogSchema,
-  releaseD1CatalogFixtureLock,
 } from "./d1-catalog-fixture.js";
 import { ensureBusyInventorySchema, refuseInventorySchemaTarget } from "../scripts/inventory-busy-schema.js";
 import { ensureInventoryCountSchema } from "../scripts/inventory-count-schema.js";
@@ -105,7 +105,7 @@ test("isolated KLM adjustment, website sync, reports, and inventory workflow", {
   const password = `S43KLM-${Date.now()}`;
   let child;
   let port;
-  await acquireD1CatalogFixtureLock(db);
+  await acquireInventoryFixtureLock(db);
   try {
     await ensureD1CatalogSchema(db, ["STEP43KLM Category", "step43klm-category", "STEP43KLM Category B", "step43klm-category-b"]);
     await ensureBusyInventorySchema(db);
@@ -343,7 +343,7 @@ test("isolated KLM adjustment, website sync, reports, and inventory workflow", {
   } finally {
     if (child) await stopIsolatedApi(child, port);
     await cleanup(db).catch(() => {});
-    await releaseD1CatalogFixtureLock(db);
-    await closeD1CatalogFixtureConnection(db).catch(() => db.end());
+    await releaseInventoryFixtureLock(db);
+    await closeInventoryFixtureConnection(db).catch(() => db.end());
   }
 });

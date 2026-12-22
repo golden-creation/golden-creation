@@ -7,16 +7,16 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import {
+  acquireInventoryFixtureLock,
+  closeInventoryFixtureConnection,
   inventoryIsolatedServerEnv,
+  releaseInventoryFixtureLock,
   stopIsolatedApi,
   waitForListenPort,
   waitForOwnedHealth,
 } from "./isolated-admin-api-runtime.js";
 import {
-  acquireD1CatalogFixtureLock,
-  closeD1CatalogFixtureConnection,
   ensureD1CatalogSchema,
-  releaseD1CatalogFixtureLock,
 } from "./d1-catalog-fixture.js";
 import { ensureBusyInventorySchema, refuseInventorySchemaTarget } from "../scripts/inventory-busy-schema.js";
 import { ensureInventoryCountSchema } from "../scripts/inventory-count-schema.js";
@@ -108,7 +108,7 @@ test("isolated transfer, lifecycle, sheets, and movement history stay conservati
   const password = `S43HIJ-${Date.now()}`;
   let child;
   let port;
-  await acquireD1CatalogFixtureLock(db);
+  await acquireInventoryFixtureLock(db);
   try {
     await ensureD1CatalogSchema(db, ["STEP43HIJ Category", "step43hij-category", "STEP43HIJ Category B", "step43hij-category-b"]);
     await ensureBusyInventorySchema(db);
@@ -354,8 +354,8 @@ test("isolated transfer, lifecycle, sheets, and movement history stay conservati
   } finally {
     if (child) await stopIsolatedApi(child, port);
     await cleanup(db).catch(() => {});
-    await releaseD1CatalogFixtureLock(db);
-    await closeD1CatalogFixtureConnection(db).catch(() => db.end());
+    await releaseInventoryFixtureLock(db);
+    await closeInventoryFixtureConnection(db).catch(() => db.end());
   }
 });
 
