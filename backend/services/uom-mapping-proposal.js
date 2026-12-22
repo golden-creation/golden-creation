@@ -1,4 +1,6 @@
 import { normalizeSku } from "./catalog-sku-reconciliation.js";
+import { loadUnitConfigContext, reconcileUomMappingsAgainstExistingConfig } from "./inventory-unit-config.js";
+import { SCHEMA_KIND } from "./inventory-schema-compat.js";
 
 function unitOf(value) {
   return String(value || "").trim();
@@ -63,5 +65,33 @@ export function buildUomMappingProposal({
     excludedCount: excluded.length,
     applied: false,
     catalogChanged: false,
+  };
+}
+
+export async function reconcileProposedUomMappings(query, proposal) {
+  const context = await loadUnitConfigContext(query);
+  if (context.detection.kind !== SCHEMA_KIND.HISTORICAL) {
+    return {
+      ...proposal,
+      reconciliation: null,
+      configurationsCreated: 0,
+      persistence: "requires_explicit_owner_approval",
+    };
+  }
+  const reconciliation = reconcileUomMappingsAgainstExistingConfig({
+    proposed: proposal.proposed || [],
+    products: context.products,
+    configs: context.configs,
+    aliases: context.aliases,
+    units: context.units,
+    conversions: context.conversions,
+  });
+  return {
+    ...proposal,
+    reconciliation,
+    configurationsCreated: 0,
+    websitePricesChanged: false,
+    conversionFactorsChanged: false,
+    persistence: "requires_explicit_owner_approval",
   };
 }

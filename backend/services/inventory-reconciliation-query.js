@@ -4,6 +4,9 @@ import {
   preserveItemCode,
   websitePhysicalComparison,
 } from "./inventory-reconciliation.js";
+import { attachHistoricalInventoryUom } from "./inventory-historical-adapter.js";
+import { detectInventorySchema, SCHEMA_KIND } from "./inventory-schema-compat.js";
+import { loadHistoricalBusyEvidence, loadHistoricalLocations } from "./inventory-q5-compat.js";
 
 function number(value, fallback = 0) {
   const parsed = Number(value);
@@ -367,7 +370,9 @@ export async function loadInventoryReconciliation(query, filters = {}) {
   const variantsAvailable = await tableExists(query, "product_variants");
   const auditAvailable = await tableExists(query, "product_stock_audit_logs");
   const membershipReady = await tableExists(query, "product_categories");
-  const busyAvailable = await tableExists(query, "busy_stock_snapshots")
+  const detection = await detectInventorySchema(query);
+  const busyAvailable = detection.kind === SCHEMA_KIND.STEP43
+    && await tableExists(query, "busy_stock_snapshots")
     && await tableExists(query, "busy_stock_snapshot_lines")
     && await tableExists(query, "inventory_item_map");
   const countAvailable = await tableExists(query, "inventory_verified_product_counts")
@@ -383,32 +388,69 @@ export async function loadInventoryReconciliation(query, filters = {}) {
     busyAvailable,
     countAvailable,
   });
-  const mapped = sourceRows
-    .map((row) => mapReconciliationSourceRow(row, skuIndex))
-    .filter((item) => matchesComputedFilters(item, filters));
+  const mapped = await attachHistoricalInventoryUom(
+    query,
+    sourceRows.map((row) => mapReconciliationSourceRow(row, skuIndex))
+  );
+  const historicalEvidence = detection.kind === SCHEMA_KIND.HISTORICAL
+    ? await loadHistoricalBusyEvidence(query)
+    : { byProduct: new Map(), conflicts: [] };
+  const locations = detection.kind === SCHEMA_KIND.HISTORICAL
+    ? await loadHistoricalLocations(query)
+    : { mainStoreConflict: false, reviewRequired: false };
+  const withEvidence = mapped.map((item) => {
+    if (detection.kind !== SCHEMA_KIND.HISTORICAL) return item;
+    const history = [...(historicalEvidence.byProduct.get(Number(item.productId)) || [])]
+      .sort((left, right) => Number(left.snapshotId) - Number(right.snapshotId));
+    const latestEvidence = history.filter((row) => !row.excludedFromCurrentStock).slice(-1)[0] || history[history.length - 1] || null;
+    return {
+      ...item,
+      historicalBusyQuantity: latestEvidence ? latestEvidence.baseQuantity : null,
+      historicalBusyCutoff: latestEvidence ? latestEvidence.cutoff : null,
+      historicalBusyStatus: latestEvidence ? latestEvidence.status : null,
+      historicalBusyCoverage: latestEvidence ? latestEvidence.coverageStatus : "missing",
+      historicalBusyHistory: history,
+      historicalBusyConflict: historicalEvidence.conflicts.some((row) => Number(row.productId) === Number(item.productId)),
+      locationConflict: locations.mainStoreConflict,
+      locationReviewRequired: locations.reviewRequired,
+    };
+  });
+  const filtered = withEvidence.filter((item) => matchesComputedFilters(item, filters));
 
   const summary = {
-    totalInventoryItems: mapped.length,
-    matchedInventory: mapped.filter((item) => item.reconciliationStatus === "green").length,
-    inventoryDifferences: mapped.filter((item) => item.reconciliationStatus === "orange").length,
-    missingOrUnverifiedCounts: mapped.filter((item) =>
+    totalInventoryItems: filtered.length,
+    matchedInventory: filtered.filter((item) => item.reconciliationStatus === "green").length,
+    inventoryDifferences: filtered.filter((item) => item.reconciliationStatus === "orange").length,
+    missingOrUnverifiedCounts: filtered.filter((item) =>
       [DISPLAY.NOT_RECORDED, DISPLAY.NOT_COUNTED, DISPLAY.UNVERIFIED, DISPLAY.VARIANT_PENDING].includes(item.countVerification)
     ).length,
-    missingBusyStock: mapped.filter((item) => item.busyBookStock === null).length,
-    unmappedOrAmbiguousSku: mapped.filter((item) => item.skuStatus !== "mapped").length,
-    variantLevelPending: mapped.filter((item) => item.variantPending).length,
-    lowWebsiteStock: mapped.filter((item) => item.lowWebsiteStock).length,
-    pendingCountApprovals: mapped.filter((item) => item.pendingCountApproval).length,
+    missingBusyStock: filtered.filter((item) => item.busyBookStock === null).length,
+    unmappedOrAmbiguousSku: filtered.filter((item) => item.skuStatus !== "mapped").length,
+    variantLevelPending: filtered.filter((item) => item.variantPending).length,
+    lowWebsiteStock: filtered.filter((item) => item.lowWebsiteStock).length,
+    pendingCountApprovals: filtered.filter((item) => item.pendingCountApproval).length,
   };
 
   const exportAll = filters.exportAll === true;
   const { page, limit, offset } = pagination(filters);
   return {
     summary,
-    items: exportAll ? mapped : mapped.slice(offset, offset + limit),
-    pagination: { page, limit: exportAll ? mapped.length : limit, total: mapped.length },
+    items: exportAll ? filtered : filtered.slice(offset, offset + limit),
+    pagination: { page, limit: exportAll ? filtered.length : limit, total: filtered.length },
     readOnly: true,
-    busyImported: mapped.some((item) => item.busyBookStock !== null),
+    busyImported: filtered.some((item) => item.busyBookStock !== null),
+    schemaKind: detection.kind,
+    missingEvidence: detection.missingEvidence || [],
+    currentBusyStockReadable: detection.currentBusyStockReadable === true,
+    conversionBlocked: detection.kind === SCHEMA_KIND.HISTORICAL,
+    locationReviewRequired: locations.reviewRequired === true,
+    integrityExceptions: historicalEvidence.integrityExceptions || [],
+    sameCutoffConflicts: historicalEvidence.conflicts || [],
+    uomReview: {
+      persistence: "read_only",
+      mapped: withEvidence.filter((item) => item.inventoryUom && item.inventoryUom !== "Not Configured").length,
+      blocked: withEvidence.filter((item) => !item.inventoryUom || item.inventoryUom === "Not Configured").length,
+    },
   };
 }
 

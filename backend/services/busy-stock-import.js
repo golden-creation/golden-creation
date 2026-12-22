@@ -3,6 +3,12 @@ import { connectionQuery, getConnection } from "./commerce.service.js";
 import { mapWorksheetRows, suggestColumnMapping, headerCells, validateRequiredMapping, detectStockStatusHeader, extractStockStatusPeriod } from "./inventory-spreadsheet-mapping.js";
 import { readInventoryWorkbook, worksheetMatrix } from "./inventory-spreadsheet-reader.js";
 import { preserveItemCode } from "./inventory-reconciliation.js";
+import {
+  listHistoricalBusySnapshots,
+  loadHistoricalBusyImportDetail,
+} from "./inventory-historical-adapter.js";
+import { detectInventorySchema, isUnsafeSchema, SCHEMA_KIND } from "./inventory-schema-compat.js";
+import { loadUnitConfigContext, uomFromUnitConfigContext } from "./inventory-unit-config.js";
 
 function sha256(value) {
   return crypto.createHash("sha256").update(value).digest("hex");
@@ -28,7 +34,8 @@ function dateOnly(value) {
 }
 
 async function dropStaleItemMaps(query) {
-  await query(`
+  try {
+    await query(`
     DELETE map_row
       FROM inventory_item_map map_row
       LEFT JOIN products p
@@ -38,7 +45,10 @@ async function dropStaleItemMaps(query) {
         ON v.id = map_row.variant_id
      WHERE p.id IS NULL
         OR (map_row.variant_id IS NOT NULL AND v.id IS NULL)
-  `);
+    `);
+  } catch (error) {
+    if (error?.code !== "ER_NO_SUCH_TABLE" && error?.errno !== 1146) throw error;
+  }
 }
 
 async function schemaReady(query) {
@@ -157,12 +167,20 @@ export async function previewBusyStockImport(query, {
   snapshotDate,
   adminId = null,
 }) {
-  if (!(await schemaReady(query))) {
+  const detection = await detectInventorySchema(query);
+  if (isUnsafeSchema(detection)) {
+    const error = new Error(`BUSY inventory schema is incompatible: ${detection.kind}`);
+    error.status = 503;
+    throw error;
+  }
+  const historical = detection.kind === SCHEMA_KIND.HISTORICAL;
+  const previewTableReady = await schemaReady(query);
+  if (!historical && !previewTableReady) {
     const error = new Error("BUSY inventory schema is not installed on this isolated database");
     error.status = 503;
     throw error;
   }
-  await dropStaleItemMaps(query);
+  if (!historical) await dropStaleItemMaps(query);
   const workbook = await readInventoryWorkbook(buffer, fileName);
   const sheet = worksheetMatrix(workbook, worksheetName);
   const detected = detectStockStatusHeader(sheet);
@@ -179,6 +197,7 @@ export async function previewBusyStockImport(query, {
     throw error;
   }
   const catalog = await loadCatalogIndex(query);
+  const historicalContext = historical ? await loadUnitConfigContext(query) : null;
   const seen = new Map();
   const rows = mapped.rows.map((row) => {
     const errors = [...row.errors];
@@ -187,6 +206,10 @@ export async function previewBusyStockImport(query, {
       seen.set(code, (seen.get(code) || 0) + 1);
     }
     const match = row.itemCodeOk ? matchRow(row, catalog) : { matchStatus: "invalid" };
+    if (historicalContext && match.matchStatus === "mapped" && match.productId && !match.variantId) {
+      const mappedUom = uomFromUnitConfigContext(historicalContext, match.productId);
+      match.inventoryUom = mappedUom.blocked ? "" : mappedUom.uom;
+    }
     if (match.matchStatus === "unmatched") errors.push("Unmatched item code");
     if (match.matchStatus === "ambiguous") errors.push("Ambiguous SKU match");
     const warnings = [...(row.warnings || [])];
@@ -240,6 +263,10 @@ export async function previewBusyStockImport(query, {
     reportPeriod: period,
     bookStockScope: "combined_main_store",
     catalogFieldsUpdated: false,
+    historicalCompatibility: historical,
+    previewOnly: historical || !previewTableReady,
+    conversionBlocked: historical,
+    currentBusyStockReadable: detection.currentBusyStockReadable === true,
     summary: {
       totalRows: rows.length,
       accepted: accepted.length,
@@ -253,18 +280,20 @@ export async function previewBusyStockImport(query, {
     },
     rows,
   };
-  await query(
-    `INSERT INTO inventory_import_previews
-      (preview_token, import_kind, file_name, file_sha256, semantic_sha256, snapshot_date, mapping_json, preview_json, created_by, expires_at)
-     VALUES (?, 'busy_stock_status', ?, ?, ?, ?, ?, ?, ?, DATE_ADD(NOW(), INTERVAL 2 HOUR))`,
-    [previewToken, fileName, fileSha256, semanticSha256, resolvedDate, JSON.stringify(mapping), JSON.stringify(preview), adminId]
-  );
-  for (const row of rejected) {
+  if (previewTableReady) {
     await query(
-      `INSERT INTO inventory_import_errors (import_kind, preview_token, source_row, item_code, error_code, error_message)
-       VALUES ('busy_stock_status', ?, ?, ?, ?, ?)`,
-      [previewToken, row.rowNumber, row.itemCode, row.matchStatus, row.errors.join("; ")]
+      `INSERT INTO inventory_import_previews
+        (preview_token, import_kind, file_name, file_sha256, semantic_sha256, snapshot_date, mapping_json, preview_json, created_by, expires_at)
+       VALUES (?, 'busy_stock_status', ?, ?, ?, ?, ?, ?, ?, DATE_ADD(NOW(), INTERVAL 2 HOUR))`,
+      [previewToken, fileName, fileSha256, semanticSha256, resolvedDate, JSON.stringify(mapping), JSON.stringify(preview), adminId]
     );
+    for (const row of rejected) {
+      await query(
+        `INSERT INTO inventory_import_errors (import_kind, preview_token, source_row, item_code, error_code, error_message)
+         VALUES ('busy_stock_status', ?, ?, ?, ?, ?)`,
+        [previewToken, row.rowNumber, row.itemCode, row.matchStatus, row.errors.join("; ")]
+      );
+    }
   }
   return preview;
 }
@@ -275,6 +304,12 @@ export async function confirmBusyStockImport(query, {
   buffer = null,
   adminId = null,
 }) {
+  const detection = await detectInventorySchema(query);
+  if (detection.kind === SCHEMA_KIND.HISTORICAL || isUnsafeSchema(detection)) {
+    const error = new Error("Historical BUSY snapshots stay preview-only and cannot be overwritten");
+    error.status = 409;
+    throw error;
+  }
   const connection = await getConnection();
   try {
     const lockRows = await connectionQuery(connection, "SELECT GET_LOCK(?, 30) AS locked", ["busy_stock_import"]);
@@ -411,7 +446,9 @@ export async function confirmBusyStockImport(query, {
 }
 
 export async function listBusyImportHistory(query) {
-  if (!(await schemaReady(query))) return [];
+  const detection = await detectInventorySchema(query);
+  if (detection.kind === SCHEMA_KIND.HISTORICAL) return listHistoricalBusySnapshots(query);
+  if (isUnsafeSchema(detection) || !(await schemaReady(query))) return [];
   return query(
     `SELECT id, file_name, file_sha256, snapshot_date, imported_at, row_count, accepted_count, rejected_count, status, synthetic_fixture
        FROM busy_stock_snapshots
@@ -421,6 +458,9 @@ export async function listBusyImportHistory(query) {
 }
 
 export async function loadBusyImportDetail(query, snapshotId) {
+  const detection = await detectInventorySchema(query);
+  if (detection.kind === SCHEMA_KIND.HISTORICAL) return loadHistoricalBusyImportDetail(query, snapshotId);
+  if (isUnsafeSchema(detection)) return null;
   const snapshots = await query("SELECT * FROM busy_stock_snapshots WHERE id = ? LIMIT 1", [snapshotId]);
   if (!snapshots[0]) return null;
   const lines = await query(
@@ -435,6 +475,12 @@ export async function loadBusyImportDetail(query, snapshotId) {
 }
 
 export async function saveInventoryItemMap(query, { itemCode, productSku, variantSku, inventoryUom, adminId = null }) {
+  const detection = await detectInventorySchema(query);
+  if (detection.kind === SCHEMA_KIND.HISTORICAL || isUnsafeSchema(detection)) {
+    const error = new Error("Historical unit configuration cannot be overwritten by inventory_item_map");
+    error.status = 409;
+    throw error;
+  }
   const code = preserveItemCode(itemCode).trim();
   if (!code) {
     const error = new Error("Item code is required");
@@ -483,8 +529,25 @@ export async function saveInventoryItemMap(query, { itemCode, productSku, varian
 }
 
 export async function listInventoryItemMaps(query) {
+  const detection = await detectInventorySchema(query);
+  if (detection.kind === SCHEMA_KIND.HISTORICAL) {
+    const context = await loadUnitConfigContext(query);
+    return context.products
+      .filter((product) => product.active_unit_config_id != null)
+      .map((product) => {
+        const mapped = uomFromUnitConfigContext(context, product.id);
+        return {
+          item_code: product.sku,
+          product_id: Number(product.id),
+          variant_id: null,
+          inventory_uom: mapped.uom || "",
+          mapping_status: mapped.blocked ? "blocked" : "historical_config",
+          persistence: "read_only_unit_config",
+        };
+      });
+  }
   try {
-    return query(
+    return await query(
       "SELECT id, item_code, product_id, variant_id, inventory_uom, mapping_status FROM inventory_item_map ORDER BY item_code"
     );
   } catch (error) {
@@ -494,6 +557,12 @@ export async function listInventoryItemMaps(query) {
 }
 
 export async function saveMappingProfile(query, { profileName, importKind = "busy_stock_status", worksheetName, headerRow, mapping, adminId }) {
+  const detection = await detectInventorySchema(query);
+  if (detection.kind === SCHEMA_KIND.HISTORICAL || isUnsafeSchema(detection)) {
+    const error = new Error("Historical mapping profiles stay read-only");
+    error.status = 409;
+    throw error;
+  }
   await query(
     `INSERT INTO inventory_mapping_profiles (profile_name, import_kind, worksheet_name, header_row, mapping_json, created_by)
      VALUES (?, ?, ?, ?, ?, ?)
@@ -504,7 +573,7 @@ export async function saveMappingProfile(query, { profileName, importKind = "bus
 
 export async function listMappingProfiles(query, importKind = "busy_stock_status") {
   try {
-    return query(
+    return await query(
       "SELECT id, profile_name, import_kind, worksheet_name, header_row, mapping_json FROM inventory_mapping_profiles WHERE import_kind = ? ORDER BY profile_name",
       [importKind]
     );

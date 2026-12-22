@@ -9,6 +9,9 @@ import {
 } from "./inventory-spreadsheet-mapping.js";
 import { readInventoryWorkbook, worksheetMatrix } from "./inventory-spreadsheet-reader.js";
 import { preserveItemCode } from "./inventory-reconciliation.js";
+import { loadLatestVerifiedSnapshotDate } from "./inventory-historical-adapter.js";
+import { detectInventorySchema, SCHEMA_KIND } from "./inventory-schema-compat.js";
+import { loadUnitConfigContext, uomFromUnitConfigContext } from "./inventory-unit-config.js";
 
 function sha256(value) {
   return crypto.createHash("sha256").update(value).digest("hex");
@@ -136,18 +139,7 @@ async function loadWebsiteOrders(query, billNumbers) {
 
 async function loadLatestSnapshotDate(query) {
   if (!query) return "";
-  try {
-    const rows = await query(
-      "SELECT snapshot_date FROM busy_stock_snapshots WHERE status = 'confirmed' ORDER BY snapshot_date DESC, id DESC LIMIT 1"
-    );
-    const value = rows[0]?.snapshot_date;
-    if (!value) return "";
-    if (value instanceof Date && !Number.isNaN(value.getTime())) return value.toISOString().slice(0, 10);
-    return String(value).slice(0, 10);
-  } catch (error) {
-    if (error?.code !== "ER_NO_SUCH_TABLE" && error?.errno !== 1146) throw error;
-    return "";
-  }
+  return loadLatestVerifiedSnapshotDate(query);
 }
 
 function stockImpactFor(importType) {
@@ -234,9 +226,14 @@ export async function previewBusyRegisterImport(query, {
   let previousKeys = new Set();
   const ready = query ? await schemaReady(query) : false;
   let resolvedSnapshotEndDate = String(snapshotEndDate || "").slice(0, 10);
+  let historicalContext = null;
   if (query) {
     try {
       catalog = await loadCatalogIndex(query);
+      const detection = await detectInventorySchema(query);
+      if (detection.kind === SCHEMA_KIND.HISTORICAL) {
+        historicalContext = await loadUnitConfigContext(query);
+      }
     } catch (error) {
       if (error?.code !== "ER_NO_SUCH_TABLE" && error?.errno !== 1146) throw error;
     }
@@ -256,6 +253,10 @@ export async function previewBusyRegisterImport(query, {
   const lines = mapped.rows.map((row) => {
     const errors = [...row.errors];
     const match = row.itemCodeOk ? matchRow(row, catalog) : { matchStatus: "invalid" };
+    if (historicalContext && match.matchStatus === "mapped" && match.productId && !match.variantId) {
+      const mappedUom = uomFromUnitConfigContext(historicalContext, match.productId);
+      match.inventoryUom = mappedUom.blocked ? "" : mappedUom.uom;
+    }
     if (match.matchStatus === "unmatched") errors.push("Unmatched item code");
     if (match.matchStatus === "ambiguous") errors.push("Ambiguous SKU match");
     if (match.matchStatus === "mapped" && !String(match.inventoryUom || "").trim()) {
@@ -348,6 +349,9 @@ export async function previewBusyRegisterImport(query, {
     duplicateReviewCount: lines.filter((line) => line.duplicateReview).length,
     websiteAlreadyDeductedCount: lines.filter((line) => line.websiteAlreadyDeducted).length,
     unmatchedReviewCount: lines.filter((line) => line.reviewStatus === "manual_review_required").length,
+    previewOnly: Boolean(historicalContext) || !ready,
+    historicalOverlap: null,
+    accountingVouchers: null,
     movementPreview: lines.map((line) => ({
       rowNumber: line.rowNumber,
       itemCode: line.itemCode,
@@ -357,6 +361,22 @@ export async function previewBusyRegisterImport(query, {
       websiteAlreadyDeducted: line.websiteAlreadyDeducted,
     })),
   };
+
+  if (query && historicalContext) {
+    const { inspectHistoricalRegisterOverlap } = await import("./inventory-q5-compat.js");
+    preview.historicalOverlap = await inspectHistoricalRegisterOverlap(query, {
+      importType: resolvedType,
+      fileSha256: preview.fileSha256,
+      lineIdentities: lines.map((line) => line.lineIdentity).filter(Boolean),
+    });
+    preview.accountingVouchers = preview.historicalOverlap.voucherCompatibility;
+    if (preview.historicalOverlap.duplicateHash) {
+      preview.validationErrors.push({ rowNumber: null, message: "Duplicate register file hash already exists in historical import batches" });
+    }
+    if (preview.historicalOverlap.overlappingStagedIdentities.length) {
+      preview.validationErrors.push({ rowNumber: null, message: "Overlapping historical staged source-row identities require review" });
+    }
+  }
 
   if (ready) {
     const previewToken = token();
@@ -406,6 +426,12 @@ export async function confirmBusyRegisterImport(query, payload = {}) {
   } = payload;
   if (!query) {
     const error = new Error("Register staging confirmation requires an isolated database preview");
+    error.status = 409;
+    throw error;
+  }
+  const detection = await detectInventorySchema(query).catch(() => null);
+  if (detection?.kind === SCHEMA_KIND.HISTORICAL) {
+    const error = new Error("Historical staged register batches stay unposted; confirmation is preview-only");
     error.status = 409;
     throw error;
   }
@@ -542,6 +568,11 @@ export async function confirmBusyRegisterImport(query, payload = {}) {
 }
 
 export async function listRegisterHistory(query, filters = {}) {
+  const detection = await detectInventorySchema(query).catch(() => null);
+  if (detection?.kind === SCHEMA_KIND.HISTORICAL) {
+    const { listHistoricalRegisterBatches } = await import("./inventory-q5-compat.js");
+    return listHistoricalRegisterBatches(query);
+  }
   if (!(await registerSchemaReady(query))) {
     const error = new Error("Register staging schema is not installed on this isolated database");
     error.status = 503;
@@ -595,6 +626,28 @@ export async function loadRegisterPreview(query, previewToken) {
 
 export async function exportRegisterHistory(query, filters = {}) {
   const history = await listRegisterHistory(query, filters);
+  const detection = await detectInventorySchema(query).catch(() => null);
+  if (detection?.kind === SCHEMA_KIND.HISTORICAL) {
+    return {
+      history,
+      lines: history.map((row) => ({
+        bill_no: row.bill_no,
+        bill_date: row.bill_date,
+        item_code: "",
+        qty: null,
+        unit: "",
+        barcode: "",
+        item_amount: null,
+        match_status: "historical_unverified",
+        review_status: row.status,
+        movement_preview_qty: 0,
+        website_already_deducted: null,
+        import_kind: row.importKind,
+        file_sha256: row.fileSha256,
+        posting_enabled: 0,
+      })),
+    };
+  }
   const lines = await query(
     `SELECT line.bill_no, line.bill_date, line.item_code, line.qty, line.unit, line.barcode, line.item_amount,
             line.match_status, line.review_status, line.movement_preview_qty, line.website_already_deducted, batch.import_kind

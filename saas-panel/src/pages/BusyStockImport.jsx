@@ -277,8 +277,8 @@ export default function BusyStockImport() {
       )}
 
       <section className="mt-4 rounded bg-white p-4 shadow">
-        <h2 className="font-semibold">Explicit item mapping</h2>
-        <p className="mt-1 text-sm text-gray-600">Use this when a BUSY item code differs from the website SKU. Matching never uses product name.</p>
+        <h2 className="font-semibold">Unit mapping review</h2>
+        <p className="mt-1 text-sm text-gray-600">Historical unit configuration is read-only. Use this when a BUSY item code differs from the website SKU. Matching never uses product name. Invalid or blocked conversions stay red and are not saved as verified mappings.</p>
         <div className="mt-3 grid gap-3 md:grid-cols-4">
           <input placeholder="BUSY item code" value={mapForm.itemCode} onChange={(event) => setMapForm((current) => ({ ...current, itemCode: event.target.value }))} className="rounded border px-3 py-2 text-sm" />
           <input placeholder="Product SKU" value={mapForm.productSku} onChange={(event) => setMapForm((current) => ({ ...current, productSku: event.target.value }))} className="rounded border px-3 py-2 text-sm" />
@@ -301,7 +301,7 @@ export default function BusyStockImport() {
           Save explicit mapping
         </button>
         <ul className="mt-3 space-y-1 text-sm">
-          {maps.map((item) => <li key={item.id}>{item.item_code} → product {item.product_id}{item.variant_id ? ` / variant ${item.variant_id}` : ""} · {item.inventory_uom}</li>)}
+          {maps.map((item) => <li key={item.id || `${item.item_code}-${item.product_id}`}>{item.item_code} → product {item.product_id}{item.variant_id ? ` / variant ${item.variant_id}` : ""} · {item.inventory_uom || "Not Configured"} · {item.mapping_status || "unverified"}</li>)}
         </ul>
       </section>
 
@@ -314,7 +314,10 @@ export default function BusyStockImport() {
             onClick={async () => setDetail(await getBusyStockImportDetail(item.id))}
             className="block w-full border-b px-4 py-3 text-left text-sm"
           >
-            #{item.id} {item.file_name} · {String(item.snapshot_date).slice(0, 10)} · accepted {item.accepted_count} · rejected {item.rejected_count}
+            #{item.id} {item.file_name || item.source_name} · {String(item.snapshot_date || item.effectiveCutoff || "").slice(0, 19)} · {item.status} · lines {item.row_count ?? item.accepted_count}
+            {item.integrityException ? " · integrity exception" : ""}
+            {item.excludedFromCurrentStock ? " · excluded from current stock" : ""}
+            {item.coverageStatus ? ` · ${item.coverageStatus}` : ""}
             {Number(item.synthetic_fixture) ? " · SYNTHETIC" : ""}
           </button>
         ))}

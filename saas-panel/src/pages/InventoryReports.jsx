@@ -32,7 +32,7 @@ export default function InventoryReports() {
   return (
     <div>
       <h1 className="text-2xl font-semibold">Inventory Reports</h1>
-      <p className="mt-2 text-sm text-gray-600">Authorized inventory reports. Purchase costs are omitted unless the signed-in user has cost permission. Isolated previews are labelled as such and are not business inventory.</p>
+      <p className="mt-2 text-sm text-gray-600">Authorized inventory reports. Purchase costs are omitted unless the signed-in user has cost permission. Isolated previews are labelled as such and are not business inventory. Historical, stale, missing, blocked, and verified quantities stay distinct. Unknown quantities are not shown as verified zero.</p>
       <div className="mt-4 grid gap-3 md:grid-cols-4">
         <select value={report} onChange={(event) => setReport(event.target.value)} className="rounded border px-3 py-2 text-sm">
           {reports.map((item) => <option key={item.key} value={item.key}>{item.label}</option>)}

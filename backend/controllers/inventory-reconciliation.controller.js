@@ -42,7 +42,8 @@ function dbQuery(sql, values = []) {
 
 function respondError(res, error, message) {
   console.log(`${message}:`, error);
-  res.status(500).json({ message });
+  const status = error.status || (error.code === "ER_NO_SUCH_TABLE" || error.code === "ER_BAD_FIELD_ERROR" ? 503 : 500);
+  res.status(status).json({ message: error.message || message });
 }
 
 export async function getInventoryReconciliation(req, res) {

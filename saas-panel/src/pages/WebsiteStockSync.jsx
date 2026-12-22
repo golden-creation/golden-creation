@@ -63,6 +63,9 @@ export default function WebsiteStockSync() {
       {preview && (
         <section className="mt-5 overflow-x-auto rounded bg-white p-4 shadow">
           <h2 className="text-lg font-semibold">Preview {preview.batch?.batch_ref}</h2>
+          {preview.previewOnly && (
+            <p className="mt-2 text-sm text-red-800">Historical website synchronization stays preview-only. Unknown BUSY quantities are not shown as verified zero. Apply remains disabled.</p>
+          )}
           <table className="mt-3 min-w-full text-left text-sm">
             <thead>
               <tr className="border-b">
@@ -81,21 +84,25 @@ export default function WebsiteStockSync() {
               {(preview.lines || []).slice(0, 50).map((line) => (
                 <tr key={line.id || line.item_code} className="border-b">
                   <td className="px-2 py-2">{line.item_code || line.itemCode}</td>
-                  <td className="px-2 py-2">{line.busy_book_stock ?? line.busyBookStock ?? "—"}</td>
-                  <td className="px-2 py-2">{line.shop_stock ?? line.shopStock ?? "—"}</td>
-                  <td className="px-2 py-2">{line.warehouse_stock ?? line.warehouseStock ?? "—"}</td>
-                  <td className="px-2 py-2">{line.damaged_non_sellable ?? line.damagedNonSellable ?? "—"}</td>
-                  <td className="px-2 py-2">{line.outstanding_commitments ?? line.outstandingCommitments ?? "—"}</td>
-                  <td className="px-2 py-2">{line.current_website_stock ?? line.currentWebsiteStock ?? "—"}</td>
-                  <td className="px-2 py-2">{line.proposed_website_stock ?? line.proposedWebsiteStock ?? "—"}</td>
+                  <td className="px-2 py-2">{line.busy_book_stock ?? line.busyBookStock ?? "Unverified"}</td>
+                  <td className="px-2 py-2">{line.shop_stock ?? line.shopStock ?? "Not Counted"}</td>
+                  <td className="px-2 py-2">{line.warehouse_stock ?? line.warehouseStock ?? "Not Counted"}</td>
+                  <td className="px-2 py-2">{line.damaged_non_sellable ?? line.damagedNonSellable ?? "Unverified"}</td>
+                  <td className="px-2 py-2">{line.outstanding_commitments ?? line.outstandingCommitments ?? "Unverified"}</td>
+                  <td className="px-2 py-2">{line.current_website_stock ?? line.currentWebsiteStock ?? "Unverified"}</td>
+                  <td className="px-2 py-2">{line.proposed_website_stock ?? line.proposedWebsiteStock ?? "Blocked"}</td>
                   <td className="px-2 py-2">{line.reason}</td>
                 </tr>
               ))}
             </tbody>
           </table>
           <div className="mt-3 flex flex-wrap gap-2">
-            <button type="button" onClick={() => applyWebsiteStockSync(preview.batch.id).catch((error) => setMessage(error.message))} className="rounded border px-3 py-2 text-xs">Apply isolated synchronization</button>
-            <button type="button" onClick={() => downloadWebsiteSyncCorrection(preview.batch.id).catch((error) => setMessage(error.message))} className="rounded border px-3 py-2 text-xs">Correction workbook</button>
+            {preview.batch?.id ? (
+              <>
+                <button type="button" onClick={() => applyWebsiteStockSync(preview.batch.id).catch((error) => setMessage(error.message))} className="rounded border px-3 py-2 text-xs">Apply isolated synchronization</button>
+                <button type="button" onClick={() => downloadWebsiteSyncCorrection(preview.batch.id).catch((error) => setMessage(error.message))} className="rounded border px-3 py-2 text-xs">Correction workbook</button>
+              </>
+            ) : null}
           </div>
         </section>
       )}

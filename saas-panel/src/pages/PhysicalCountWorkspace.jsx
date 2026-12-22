@@ -117,7 +117,7 @@ export default function PhysicalCountWorkspace({ bucket }) {
     <div>
       <h1 className="text-2xl font-semibold">{label}</h1>
       <p className="mt-2 text-sm text-gray-600">
-        Staff count entry saves a draft session. Operational stock changes only after authorized approval. Blank quantity means not counted. Explicit zero is allowed.
+        Staff count entry saves a draft session. Operational stock changes only after authorized approval. Blank quantity means not counted. Explicit zero is allowed. Missing counts stay Not Counted. Shop physical quantity is never calculated as BUSY minus warehouse.
       </p>
       {message && <p className="mt-3 rounded border border-[#D6BE8C] bg-[#FFF9E6] p-3 text-sm text-[#6E4D13]">{message}</p>}
 

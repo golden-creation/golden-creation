@@ -26,10 +26,12 @@ export default function BtcReconciliation() {
   const [remarks, setRemarks] = useState("");
   const [evidence, setEvidence] = useState("");
   const [message, setMessage] = useState("");
+  const [discrepancyPreview, setDiscrepancyPreview] = useState(null);
 
   const load = async () => {
     const response = await getBtcCases({ status, q: query });
     setCases(response.cases || []);
+    setDiscrepancyPreview(response.discrepancyPreview || null);
   };
 
   useEffect(() => {
@@ -111,16 +113,27 @@ export default function BtcReconciliation() {
                   </button>
                 </td>
                 <td className="px-3 py-2">{item.item_code}</td>
-                <td className="px-3 py-2">{item.busy_qty}</td>
-                <td className="px-3 py-2">{item.physical_total}</td>
-                <td className="px-3 py-2">{item.btc_difference} · {item.difference_sign}</td>
-                <td className="px-3 py-2">{item.status}</td>
+                <td className="px-3 py-2">{item.historical ? (item.original_quantity ?? "Unverified") : item.busy_qty}</td>
+                <td className="px-3 py-2">{item.historical ? (item.remaining_quantity ?? "Unverified") : item.physical_total}</td>
+                <td className="px-3 py-2">{item.historical ? "Preview blocked" : `${item.btc_difference} · ${item.difference_sign}`}</td>
+                <td className="px-3 py-2">{item.status}{item.historical ? " · historical read-only" : ""}</td>
               </tr>
             ))}
           </tbody>
         </table>
         {!cases.length && <p className="p-4 text-sm text-gray-500">No BTC cases yet.</p>}
       </div>
+      {discrepancyPreview && (
+        <section className="mt-5 rounded bg-white p-4 shadow">
+          <h2 className="text-lg font-semibold">Discrepancy preview</h2>
+          <p className="mt-1 text-sm text-orange-800">Preview stays blocked until current BUSY book stock and physical counts are verified. Existing bill-to-cut quantities were not rounded or posted. Supported allocations: damaged, untraceable, shortage, excess, Bill to Cut.</p>
+          <div className="mt-3 max-h-64 overflow-auto text-sm">
+            {(discrepancyPreview.preview || []).slice(0, 50).map((row) => (
+              <p key={row.itemCode || row.productId}>{row.itemCode} · {row.previewStatus} · {row.reason} · count {row.countVerification}</p>
+            ))}
+          </div>
+        </section>
+      )}
       {detail && (
         <section className="mt-5 rounded bg-white p-4 shadow">
           <h2 className="text-lg font-semibold">{detail.case.case_ref}</h2>
@@ -133,7 +146,10 @@ export default function BtcReconciliation() {
           <p className="mt-1 text-sm">Allocations: {(detail.allocations || []).map((row) => `${row.reason_category} ${row.quantity}`).join(", ") || "None"}</p>
           {detail.case.remarks && <p className="mt-1 text-sm">Remarks: {detail.case.remarks}</p>}
           {detail.case.evidence_json && <p className="mt-1 text-sm">Evidence: {typeof detail.case.evidence_json === "string" ? detail.case.evidence_json : JSON.stringify(detail.case.evidence_json)}</p>}
-          {detail.case.status === "pending" && detail.case.difference_sign !== "zero" && (
+          {detail.historical && (
+            <p className="mt-1 text-sm text-orange-800">Historical bill-to-cut records and audit history stay read-only. Action names are not treated as verified lifecycle states.</p>
+          )}
+          {!detail.historical && detail.case.status === "pending" && detail.case.difference_sign !== "zero" && (
             <div className="mt-3 space-y-3">
               {allocations.map((row, index) => (
                 <div key={index} className="grid gap-3 md:grid-cols-3">
@@ -187,12 +203,14 @@ export default function BtcReconciliation() {
               </div>
             </div>
           )}
-          <div className="mt-3 flex flex-wrap gap-2">
-            <button type="button" onClick={() => run(async () => setDetail(await approveBtcCase(detail.case.id)))} className="rounded bg-black px-3 py-2 text-xs text-white">Approve</button>
-            <button type="button" onClick={() => run(async () => setDetail(await rejectBtcCase(detail.case.id, "Rejected from BTC workspace")))} className="rounded border px-3 py-2 text-xs">Reject</button>
-            <button type="button" onClick={() => run(async () => setDetail(await confirmBtcPosting(detail.case.id, "Independent posting confirmed")))} className="rounded border px-3 py-2 text-xs">Confirm independent posting</button>
-            <button type="button" onClick={() => run(async () => setDetail(await resolveBtcCase(detail.case.id)))} className="rounded border px-3 py-2 text-xs">Resolve</button>
-          </div>
+          {!detail.historical && (
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button type="button" onClick={() => run(async () => setDetail(await approveBtcCase(detail.case.id)))} className="rounded bg-black px-3 py-2 text-xs text-white">Approve</button>
+              <button type="button" onClick={() => run(async () => setDetail(await rejectBtcCase(detail.case.id, "Rejected from BTC workspace")))} className="rounded border px-3 py-2 text-xs">Reject</button>
+              <button type="button" onClick={() => run(async () => setDetail(await confirmBtcPosting(detail.case.id, "Independent posting confirmed")))} className="rounded border px-3 py-2 text-xs">Confirm independent posting</button>
+              <button type="button" onClick={() => run(async () => setDetail(await resolveBtcCase(detail.case.id)))} className="rounded border px-3 py-2 text-xs">Resolve</button>
+            </div>
+          )}
           <div className="mt-3 max-h-32 overflow-auto text-xs text-gray-600">
             {(detail.audit || []).map((entry) => <p key={entry.id}>{entry.action} · {entry.notes || ""}</p>)}
           </div>

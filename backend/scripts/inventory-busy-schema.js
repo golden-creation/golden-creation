@@ -1,4 +1,5 @@
 import mysql from "mysql2/promise";
+import { assertStep43DdlAllowed } from "../services/inventory-schema-compat.js";
 
 export function refuseInventorySchemaTarget(database) {
   const name = String(database || "").trim();
@@ -21,6 +22,7 @@ async function tableExists(connection, table) {
 }
 
 export async function ensureBusyInventorySchema(connection) {
+  await assertStep43DdlAllowed(connection);
   await connection.query(`
     CREATE TABLE IF NOT EXISTS inventory_mapping_profiles (
       id INT AUTO_INCREMENT PRIMARY KEY,

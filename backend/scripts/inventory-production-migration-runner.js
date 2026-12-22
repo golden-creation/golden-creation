@@ -12,6 +12,12 @@ import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import mysql from "mysql2/promise";
 import { ensureBusyInventorySchema, refuseInventorySchemaTarget } from "./inventory-busy-schema.js";
+import {
+  HISTORICAL_EXISTING_TABLES,
+  SCHEMA_KIND,
+  connectionAsQuery,
+  detectInventorySchema,
+} from "../services/inventory-schema-compat.js";
 import { ensureInventoryCountSchema } from "./inventory-count-schema.js";
 import { ensureRegisterStagingSchema } from "./inventory-register-schema.js";
 import { ensureBtcReconciliationSchema } from "./inventory-btc-schema.js";
@@ -242,6 +248,19 @@ async function tableColumns(connection, table) {
 }
 
 export async function assertCompatibleInventorySchema(connection, expected = loadExpectedInventoryColumns()) {
+  const detection = await detectInventorySchema(connectionAsQuery(connection));
+  if ([SCHEMA_KIND.HISTORICAL, SCHEMA_KIND.MIXED, SCHEMA_KIND.UNKNOWN, SCHEMA_KIND.INCOMPLETE].includes(detection.kind)) {
+    const detail = detection.issues?.length ? detection.issues.join("; ") : detection.kind;
+    throw new Error(`STOP: historical or incompatible inventory schema ${detection.kind}: ${detail}`);
+  }
+  const overlappingSnapshotTables = new Set(["busy_stock_snapshots", "busy_stock_snapshot_lines"]);
+  if (HISTORICAL_EXISTING_TABLES.some((table) => !overlappingSnapshotTables.has(table) && Object.prototype.hasOwnProperty.call(expected, table))) {
+    throw new Error("STOP: STEP 43 migration must not define or replace historical inventory tables, including product_unit_conversions");
+  }
+  const conversionColumns = await tableColumns(connection, "product_unit_conversions");
+  if (conversionColumns.length && detection.kind !== SCHEMA_KIND.STEP43) {
+    throw new Error("STOP: product_unit_conversions is a preserved historical table and cannot be migrated");
+  }
   const incompatible = [];
   for (const [table, columns] of Object.entries(expected)) {
     const present = await tableColumns(connection, table);

@@ -26,7 +26,7 @@ export default function GoogleSheetsFoundation() {
     <div>
       <h1 className="text-2xl font-semibold">Google Sheets</h1>
       <p className="mt-2 text-sm text-gray-600">
-        Controlled staff input and reporting foundation. Backend remains authoritative. Live Google execution, scheduling, and credentials stay disabled. Isolated preview uses a fake transport only.
+        Controlled staff input and reporting foundation. Backend remains authoritative. Live Google execution, scheduling, and credentials stay disabled. Isolated preview uses a fake transport only. Historical inventory quantities stay unverified until current BUSY coverage and physical counts exist.
       </p>
       <section className="mt-5 rounded bg-white p-4 shadow">
         <div className="grid gap-3 md:grid-cols-3">

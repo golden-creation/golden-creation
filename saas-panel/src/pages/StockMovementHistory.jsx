@@ -21,7 +21,7 @@ export default function StockMovementHistory() {
     <div>
       <h1 className="text-2xl font-semibold">Stock Movement History</h1>
       <p className="mt-2 text-sm text-gray-600">
-        Applied movements are separated from proposed, preview-only, staged, and pending records.
+        Applied movements are separated from proposed, preview-only, staged, and pending records. Historical transfer and movement rows keep stored conversion factors. Execution stays disabled.
       </p>
       <div className="mt-4 grid gap-3 md:grid-cols-4">
         <input value={sku} onChange={(event) => setSku(event.target.value)} placeholder="SKU" className="rounded border px-3 py-2 text-sm" />

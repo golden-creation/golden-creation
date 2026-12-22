@@ -1,5 +1,6 @@
 import { websiteStockWasDeducted } from "./order-cancellation.js";
 import { isolatedOperationalApplicationEnabled } from "./physical-count.service.js";
+import { refuseHistoricalInventoryWrite } from "./inventory-schema-compat.js";
 
 function httpError(message, status) {
   const error = new Error(message);
@@ -75,6 +76,7 @@ export async function getManualOrderStockPolicy(query) {
 }
 
 export async function setManualOrderStockPolicy(query, value, admin) {
+  await refuseHistoricalInventoryWrite(query, "Historical inventory lifecycle writes stay disabled");
   const allowed = new Set(["pending_owner_approval", "deduct_website", "do_not_deduct"]);
   if (!allowed.has(value)) throw httpError("Unknown manual order stock policy", 422);
   await query(
@@ -97,6 +99,7 @@ export async function applyIsolatedLifecycleEvent(query, payload, admin, env = p
   if (!isolatedOperationalApplicationEnabled(env)) {
     throw httpError("Isolated order lifecycle writes are disabled outside isolated tests", 409);
   }
+  await refuseHistoricalInventoryWrite(query, "Historical inventory lifecycle writes stay disabled");
   const orderId = Number(payload.orderId);
   const orders = await query("SELECT * FROM orders WHERE id = ? LIMIT 1", [orderId]);
   const order = orders[0];

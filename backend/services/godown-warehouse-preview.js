@@ -6,6 +6,7 @@ import {
 } from "./inventory-spreadsheet-mapping.js";
 import { readInventoryWorkbook, worksheetMatrix } from "./inventory-spreadsheet-reader.js";
 import { preserveItemCode } from "./inventory-reconciliation.js";
+import { loadHistoricalBusyIdentityIndex } from "./inventory-historical-adapter.js";
 
 function sha256(value) {
   return crypto.createHash("sha256").update(value).digest("hex");
@@ -26,27 +27,8 @@ async function schemaReady(query) {
 }
 
 async function loadBusyIdentityIndex(query) {
-  const index = new Map();
-  if (!query) return index;
-  try {
-    const rows = await query(`
-      SELECT line_row.item_code, line_row.uom
-        FROM busy_stock_snapshot_lines line_row
-        INNER JOIN busy_stock_snapshots snapshot_row
-          ON snapshot_row.id = line_row.snapshot_id
-         AND snapshot_row.status = 'confirmed'
-    `);
-    for (const row of rows) {
-      const code = preserveItemCode(row.item_code).trim();
-      if (!code) continue;
-      const current = index.get(code) || [];
-      current.push(String(row.uom || "").trim());
-      index.set(code, current);
-    }
-  } catch (error) {
-    if (error?.code !== "ER_NO_SUCH_TABLE" && error?.errno !== 1146) throw error;
-  }
-  return index;
+  if (!query) return new Map();
+  return loadHistoricalBusyIdentityIndex(query);
 }
 
 function mapUomFromBusy(sku, busyIndex) {

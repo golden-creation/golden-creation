@@ -152,7 +152,7 @@ export default function StockTransferWorkspace() {
         <div className="mt-3 grid gap-2">
           {transfers.map((item) => (
             <button key={item.id} type="button" className="rounded border px-3 py-2 text-left text-sm" onClick={() => run(async () => setDetail(await getTransfer(item.id)))}>
-              {item.transfer_ref} · {item.source_bucket} to {item.destination_bucket} · {item.status} · {item.transfer_date} · {item.staff_name || "—"}
+              {item.transfer_ref} · {item.source_bucket || "unverified"} to {item.destination_bucket || "unverified"} · {item.status} · {item.transfer_date || "date unverified"} · {item.staff_name || "—"}{item.historical ? " · execution disabled" : ""}
             </button>
           ))}
           {!transfers.length && <p className="text-sm text-gray-500">No transfers yet.</p>}

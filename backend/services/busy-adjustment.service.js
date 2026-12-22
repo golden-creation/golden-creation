@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { canApproveCounts } from "./physical-count.service.js";
 import { preserveItemCode } from "./inventory-reconciliation.js";
+import { detectInventorySchema, refuseHistoricalInventoryWrite, SCHEMA_KIND } from "./inventory-schema-compat.js";
 
 export const ADJUSTMENT_STATES = [
   "draft",
@@ -79,7 +80,11 @@ export async function loadAdjustment(query, adjustmentId) {
 }
 
 export async function listAdjustments(query, filters = {}) {
-  if (!(await schemaReady(query))) throw httpError("BUSY adjustment schema is not installed on this isolated database", 503);
+  if (!(await schemaReady(query))) {
+    const detection = await detectInventorySchema(query).catch(() => null);
+    if (detection?.kind === SCHEMA_KIND.HISTORICAL) return [];
+    throw httpError("BUSY adjustment schema is not installed on this isolated database", 503);
+  }
   const clauses = [];
   const values = [];
   if (filters.status) {
@@ -102,6 +107,10 @@ async function assertLatestSnapshot(query, snapshotId) {
 }
 
 export async function prepareAdjustments(query, admin, payload = {}) {
+  const detection = await detectInventorySchema(query).catch(() => null);
+  if (detection?.kind === SCHEMA_KIND.HISTORICAL) {
+    throw httpError("Historical BUSY adjustments stay blocked until an approved current snapshot and physical counts exist", 409);
+  }
   if (!(await schemaReady(query))) throw httpError("BUSY adjustment schema is not installed on this isolated database", 503);
   const prepared = [];
   const cases = await query(
@@ -208,6 +217,7 @@ export async function prepareAdjustments(query, admin, payload = {}) {
 }
 
 export async function submitAdjustment(query, adjustmentId, admin) {
+  await refuseHistoricalInventoryWrite(query, "Historical BUSY adjustments stay blocked until an approved current snapshot and physical counts exist");
   const detail = await loadAdjustment(query, adjustmentId);
   if (detail.adjustment.status !== "draft") throw httpError("Only draft adjustments can be submitted", 409);
   await query("UPDATE inventory_busy_adjustments SET status = 'pending_approval' WHERE id = ?", [adjustmentId]);
@@ -217,6 +227,7 @@ export async function submitAdjustment(query, adjustmentId, admin) {
 
 export async function approveAdjustment(query, adjustmentId, admin) {
   if (!canApproveCounts(admin)) throw httpError("Adjustment approval requires Super Admin or inventory_approve", 403);
+  await refuseHistoricalInventoryWrite(query, "Historical BUSY adjustments stay blocked until an approved current snapshot and physical counts exist");
   const detail = await loadAdjustment(query, adjustmentId);
   if (detail.adjustment.status === "approved" || detail.adjustment.status === "awaiting_busy_posting") {
     throw httpError("Adjustment was already approved", 409);
@@ -239,6 +250,7 @@ export async function approveAdjustment(query, adjustmentId, admin) {
 
 export async function rejectAdjustment(query, adjustmentId, admin, reason = "") {
   if (!canApproveCounts(admin)) throw httpError("Adjustment rejection requires Super Admin or inventory_approve", 403);
+  await refuseHistoricalInventoryWrite(query, "Historical BUSY adjustments stay blocked until an approved current snapshot and physical counts exist");
   const detail = await loadAdjustment(query, adjustmentId);
   if (!OPEN_STATES.has(detail.adjustment.status) || detail.adjustment.status === "posted_and_verified") {
     throw httpError("This adjustment cannot be rejected", 409);
@@ -253,6 +265,7 @@ export async function rejectAdjustment(query, adjustmentId, admin, reason = "") 
 
 export async function confirmAdjustmentPosting(query, adjustmentId, admin, evidence = {}) {
   if (!canApproveCounts(admin)) throw httpError("Posting confirmation requires Super Admin or inventory_approve", 403);
+  await refuseHistoricalInventoryWrite(query, "Historical BUSY adjustments stay blocked until an approved current snapshot and physical counts exist");
   const detail = await loadAdjustment(query, adjustmentId);
   if (detail.adjustment.status === "posting_confirmation_pending" || detail.adjustment.posting_confirmed_at) {
     throw httpError("Posting confirmation was already recorded", 409);
@@ -275,6 +288,7 @@ export async function confirmAdjustmentPosting(query, adjustmentId, admin, evide
 
 export async function verifyAdjustmentPosting(query, adjustmentId, admin, payload = {}) {
   if (!canApproveCounts(admin)) throw httpError("Posting verification requires Super Admin or inventory_approve", 403);
+  await refuseHistoricalInventoryWrite(query, "Historical BUSY adjustments stay blocked until an approved current snapshot and physical counts exist");
   const detail = await loadAdjustment(query, adjustmentId);
   if (detail.adjustment.status === "posted_and_verified") throw httpError("Adjustment was already verified", 409);
   if (detail.adjustment.status !== "posting_confirmation_pending") {

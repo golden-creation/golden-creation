@@ -5,6 +5,7 @@ import { loadInventoryReconciliation } from "./inventory-reconciliation-query.js
 import { preserveItemCode } from "./inventory-reconciliation.js";
 import { integerCompatibleQuantity } from "./inventory-spreadsheet-mapping.js";
 import { websiteStockWasDeducted } from "./order-cancellation.js";
+import { detectInventorySchema, refuseHistoricalInventoryWrite, SCHEMA_KIND } from "./inventory-schema-compat.js";
 
 export const SELLABLE_POLICIES = [
   "pending_owner_approval",
@@ -49,6 +50,7 @@ export async function getSellableStockPolicy(query) {
 
 export async function setSellableStockPolicy(query, payload, admin) {
   if (!canApproveCounts(admin)) throw httpError("Sellable-stock policy changes require Super Admin or inventory_approve", 403);
+  await refuseHistoricalInventoryWrite(query, "Historical website synchronization stays preview-only");
   const policy = String(payload.policy || "").trim();
   if (!SELLABLE_POLICIES.includes(policy)) throw httpError("Unknown sellable-stock policy", 422);
   const ownerApproved = policy !== "pending_owner_approval" && payload.ownerApproved === true;
@@ -111,6 +113,34 @@ function websiteVersion(item) {
 }
 
 export async function previewWebsiteSync(query, admin, filters = {}) {
+  const detection = await detectInventorySchema(query).catch(() => null);
+  if (detection?.kind === SCHEMA_KIND.HISTORICAL) {
+    const dashboard = await loadInventoryReconciliation(query, { ...filters, exportAll: true, page: 1, limit: 50 });
+    return {
+      batch: { id: null, batch_ref: "historical-preview-only", status: "blocked" },
+      lines: dashboard.items.map((item) => ({
+        itemCode: preserveItemCode(item.itemCode),
+        item_code: preserveItemCode(item.itemCode),
+        busyBookStock: null,
+        busy_book_stock: null,
+        shopStock: item.shopStock,
+        shop_stock: item.shopStock,
+        warehouseStock: item.warehouseStock,
+        warehouse_stock: item.warehouseStock,
+        currentWebsiteStock: item.websiteSellableStock,
+        current_website_stock: item.websiteSellableStock,
+        proposedWebsiteStock: null,
+        proposed_website_stock: null,
+        applicationStatus: "blocked",
+        reason: item.countVerification === "Not Counted"
+          ? "Missing physical count; website synchronization stays preview-only"
+          : "Current BUSY book stock is unverified; website synchronization stays preview-only",
+      })),
+      previewOnly: true,
+      productionActivation: false,
+      websiteStockChanged: false,
+    };
+  }
   if (!(await schemaReady(query))) throw httpError("Website synchronization schema is not installed on this isolated database", 503);
   const policy = await getSellableStockPolicy(query);
   const dashboard = await loadInventoryReconciliation(query, { ...filters, exportAll: true, page: 1, limit: 50 });
@@ -242,6 +272,7 @@ export async function applyWebsiteSync(batchId, admin, payload = {}, env = proce
   const connection = await getConnection();
   const query = (sql, values = []) => connectionQuery(connection, sql, values);
   try {
+    await refuseHistoricalInventoryWrite(query, "Historical website synchronization stays preview-only");
     await connectionQuery(connection, "START TRANSACTION");
     const batches = await query("SELECT * FROM inventory_website_sync_batches WHERE id = ? FOR UPDATE", [batchId]);
     const batch = batches[0];
@@ -326,7 +357,11 @@ export async function applyWebsiteSync(batchId, admin, payload = {}, env = proce
 }
 
 export async function listWebsiteSyncHistory(query) {
-  if (!(await schemaReady(query))) throw httpError("Website synchronization schema is not installed on this isolated database", 503);
+  if (!(await schemaReady(query))) {
+    const detection = await detectInventorySchema(query).catch(() => null);
+    if (detection?.kind === SCHEMA_KIND.HISTORICAL) return [];
+    throw httpError("Website synchronization schema is not installed on this isolated database", 503);
+  }
   return query("SELECT * FROM inventory_website_sync_batches ORDER BY id DESC LIMIT 100");
 }
 

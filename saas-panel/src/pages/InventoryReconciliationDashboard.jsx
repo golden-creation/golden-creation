@@ -190,6 +190,27 @@ export default function InventoryReconciliationDashboard() {
       </section>
 
       {message && <p className="mt-4 rounded border border-[#D6BE8C] bg-[#FFF9E6] p-3 text-sm text-[#6E4D13]">{message}</p>}
+      {data.locationReviewRequired && (
+        <p className="mt-4 rounded border border-orange-200 bg-orange-50 p-3 text-sm text-orange-800">
+          MAIN_STORE is mapped to the shop bucket. BUSY Main Store is combined shop and warehouse. This mapping is review-required and was not remapped.
+        </p>
+      )}
+      {data.schemaKind === "historical_production" && (
+        <p className="mt-4 rounded border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+          Current BUSY book stock is unverified. Historical quantities are shown with cutoff and coverage status only. Missing physical counts stay Not Counted.
+          {data.uomReview ? ` Unit mapping review: ${data.uomReview.mapped} configured, ${data.uomReview.blocked} blocked.` : ""}
+        </p>
+      )}
+      {(data.integrityExceptions || []).length > 0 && (
+        <p className="mt-4 rounded border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+          Integrity exception: {(data.integrityExceptions || []).map((row) => `snapshot ${row.snapshotId} posted with zero lines`).join("; ")}. Records were not repaired automatically.
+        </p>
+      )}
+      {(data.sameCutoffConflicts || []).length > 0 && (
+        <p className="mt-4 rounded border border-orange-200 bg-orange-50 p-3 text-sm text-orange-800">
+          Same-cutoff conflicting BUSY records need review and were not summed.
+        </p>
+      )}
 
       <section className="mt-4 hidden overflow-x-auto rounded bg-white shadow lg:block">
         <table className="w-full min-w-[1480px] text-sm">
@@ -222,7 +243,15 @@ export default function InventoryReconciliationDashboard() {
                 <td>{item.brand || "—"}</td>
                 <td>{item.variant || "—"}</td>
                 <td>{item.inventoryUom || "Not Configured"}</td>
-                <td>{displayBusyStock(item.busyBookStock)}</td>
+                <td>
+                  {displayBusyStock(item.busyBookStock)}
+                  {item.historicalBusyQuantity != null && (
+                    <div className="text-xs text-gray-500">
+                      Historical {item.historicalBusyQuantity} · {item.historicalBusyStatus || "unverified"} · {String(item.historicalBusyCutoff || "").slice(0, 19) || "cutoff unverified"} · {item.historicalBusyCoverage || "coverage unverified"}
+                      {item.historicalBusyConflict ? " · same-cutoff conflict" : ""}
+                    </div>
+                  )}
+                </td>
                 <td>{displayPhysicalCount(item.shopStock, item.shopStockLabel)}</td>
                 <td>{displayPhysicalCount(item.warehouseStock, item.warehouseStockLabel)}</td>
                 <td>{displayPhysicalCount(item.totalPhysicalStock, item.totalPhysicalStockLabel)}</td>

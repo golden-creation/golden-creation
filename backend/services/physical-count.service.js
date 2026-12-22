@@ -8,6 +8,8 @@ import {
   suggestCountColumnMapping,
 } from "./inventory-spreadsheet-mapping.js";
 import { readInventoryWorkbook, worksheetMatrix } from "./inventory-spreadsheet-reader.js";
+import { loadProductInventoryUom } from "./inventory-unit-config.js";
+import { detectInventorySchema, refuseHistoricalInventoryWrite, SCHEMA_KIND } from "./inventory-schema-compat.js";
 
 function sha256(value) {
   return crypto.createHash("sha256").update(value).digest("hex");
@@ -131,7 +133,11 @@ async function mappedInventoryUom(query, productId, variantId) {
     "SELECT inventory_uom FROM inventory_item_map WHERE product_id = ? AND ((variant_id IS NULL AND ? IS NULL) OR variant_id = ?) LIMIT 1",
     [productId, variantId, variantId]
   ).catch(() => []);
-  return String(rows[0]?.inventory_uom || "").trim();
+  const mapped = String(rows[0]?.inventory_uom || "").trim();
+  if (mapped) return mapped;
+  if (variantId) return "";
+  const historical = await loadProductInventoryUom(query, productId).catch(() => ({ uom: "" }));
+  return String(historical.uom || "").trim();
 }
 
 async function currentOperationalQty(query, { productId, variantId, bucket, forApproval = false }) {
@@ -188,7 +194,9 @@ function parseProposedQty(value) {
 }
 
 export async function listCountCatalog(query, filters = {}) {
-  await requireSchema(query);
+  const detection = await detectInventorySchema(query).catch(() => null);
+  const historical = detection?.kind === SCHEMA_KIND.HISTORICAL;
+  if (!historical) await requireSchema(query);
   const bucket = normalizeBucket(filters.bucket);
   const q = String(filters.q || "").trim();
   const variantsAvailable = await query(
@@ -277,12 +285,18 @@ export async function listCountCatalog(query, filters = {}) {
       category: row.category_name || "",
       variant: row.variant_title || "",
       recordedQty: recorded,
-      recordedLabel: recorded === null ? "Not Recorded" : recorded,
-      inventoryUom: uomRows[0]?.inventory_uom || "",
+      recordedLabel: recorded === null ? (historical ? "Not Counted" : "Not Recorded") : recorded,
+      inventoryUom: uomRows[0]?.inventory_uom || (historical ? await mappedInventoryUom(query, Number(row.product_id), row.variant_id ? Number(row.variant_id) : null) : ""),
       hasVariants: Boolean(Number(row.has_variants)),
     });
   }
-  return { bucket, items };
+  return {
+    bucket,
+    items,
+    historical,
+    operationalApplication: historical ? "disabled" : undefined,
+    shopPhysicalFromBusyMinusWarehouse: false,
+  };
 }
 
 async function insertSessionLines(query, sessionId, bucket, lines, catalog) {
@@ -323,6 +337,10 @@ async function insertSessionLines(query, sessionId, bucket, lines, catalog) {
 }
 
 export async function saveCountDraft(query, payload, admin) {
+  const detection = await detectInventorySchema(query).catch(() => null);
+  if (detection?.kind === SCHEMA_KIND.HISTORICAL) {
+    throw httpError("Historical physical counts stay read-only; missing counts remain Not Counted", 409);
+  }
   await requireSchema(query);
   const bucket = normalizeBucket(payload.bucket);
   const catalog = await loadCatalogIndex(query);
@@ -351,6 +369,7 @@ export async function saveCountDraft(query, payload, admin) {
 }
 
 export async function submitCountSession(query, sessionId, admin) {
+  await refuseHistoricalInventoryWrite(query, "Historical physical counts stay read-only");
   await requireSchema(query);
   const sessions = await query("SELECT * FROM inventory_count_sessions WHERE id = ? LIMIT 1", [sessionId]);
   const session = sessions[0];
@@ -539,6 +558,7 @@ async function writeReconciliationRefs(connection, session, lines) {
 
 export async function approveCountSession(query, sessionId, admin, { reviewedAdjustment = false, notes = "" } = {}) {
   if (!canApproveCounts(admin)) throw httpError("Count approval permission is required", 403);
+  await refuseHistoricalInventoryWrite(query, "Historical physical counts stay read-only");
   await requireSchema(query);
   const connection = await getConnection();
   try {
@@ -683,6 +703,7 @@ function countSemanticHash(rows, bucket) {
 }
 
 export async function previewCountImport(query, payload, admin) {
+  await refuseHistoricalInventoryWrite(query, "Historical physical counts stay read-only");
   await requireSchema(query);
   const bucket = normalizeBucket(payload.bucket);
   const workbook = await readInventoryWorkbook(payload.buffer, payload.fileName);
@@ -751,6 +772,7 @@ export async function previewCountImport(query, payload, admin) {
 }
 
 export async function confirmCountImport(query, { previewToken, buffer, admin }) {
+  await refuseHistoricalInventoryWrite(query, "Historical physical counts stay read-only");
   await requireSchema(query);
   const connection = await getConnection();
   try {

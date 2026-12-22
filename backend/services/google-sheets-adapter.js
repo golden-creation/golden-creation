@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { preserveItemCode } from "./inventory-reconciliation.js";
+import { refuseHistoricalInventoryWrite } from "./inventory-schema-compat.js";
 
 export const SHEET_WORKSHEETS = [
   { key: "item_master", title: "Item Master", protectedFields: ["website_stock", "busy_stock", "approved_physical"] },
@@ -72,6 +73,7 @@ export async function previewSheetSync(query, transport, payload, admin) {
   if (!transport || transport.kind !== "fake" || transport.live) {
     throw httpError("Only the isolated fake Google Sheets transport is enabled", 409);
   }
+  await refuseHistoricalInventoryWrite(query, "Historical Google Sheets synchronization stays preview-only");
   const spreadsheetId = String(payload.spreadsheetId || "").trim();
   const worksheetKey = String(payload.worksheetKey || "").trim();
   const worksheet = SHEET_WORKSHEETS.find((item) => item.key === worksheetKey);
@@ -162,6 +164,7 @@ export async function previewSheetSync(query, transport, payload, admin) {
 }
 
 export async function stageSheetCounts(query, preview, { bucket, admin }) {
+  await refuseHistoricalInventoryWrite(query, "Historical Google Sheets synchronization stays preview-only");
   if (!["shop", "warehouse"].includes(bucket)) throw httpError("Count staging requires shop or warehouse", 422);
   const stagingRef = `STG-${Date.now()}`;
   for (const row of preview.accepted || []) {
@@ -183,6 +186,7 @@ export async function stageSheetCounts(query, preview, { bucket, admin }) {
 }
 
 export async function saveSheetConfig(query, payload, admin) {
+  await refuseHistoricalInventoryWrite(query, "Historical Google Sheets synchronization stays preview-only");
   const worksheet = SHEET_WORKSHEETS.find((item) => item.key === payload.worksheetKey);
   if (!payload.spreadsheetId || !worksheet) throw httpError("Spreadsheet and worksheet identifiers are required", 422);
   await query(

@@ -1,5 +1,6 @@
 import mysql from "mysql2/promise";
 import { refuseInventorySchemaTarget } from "./inventory-busy-schema.js";
+import { assertStep43DdlAllowed } from "../services/inventory-schema-compat.js";
 
 async function tableExists(connection, table) {
   const [rows] = await connection.query(
@@ -13,6 +14,7 @@ async function tableExists(connection, table) {
 }
 
 export async function ensureRegisterStagingSchema(connection) {
+  await assertStep43DdlAllowed(connection);
   await connection.query(`
     CREATE TABLE IF NOT EXISTS inventory_register_batches (
       id INT AUTO_INCREMENT PRIMARY KEY,

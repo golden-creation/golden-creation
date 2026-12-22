@@ -1,6 +1,7 @@
 import dotenv from "dotenv";
 import mysql from "mysql2/promise";
 import { refuseInventorySchemaTarget } from "./inventory-busy-schema.js";
+import { assertStep43DdlAllowed } from "../services/inventory-schema-compat.js";
 
 dotenv.config({ path: process.env.DOTENV_CONFIG_PATH });
 
@@ -16,6 +17,7 @@ async function tableExists(connection, table) {
 }
 
 export async function ensureInventoryHijSchema(connection) {
+  await assertStep43DdlAllowed(connection);
   await connection.query(`
     CREATE TABLE IF NOT EXISTS inventory_stock_transfers (
       id INT AUTO_INCREMENT PRIMARY KEY,

@@ -238,6 +238,15 @@ export default function BusyRegisterPreview({ view }) {
             Movement preview only. Website orders already deducted stay at zero movement.
             {preview.unmatchedReviewCount ? ` ${preview.unmatchedReviewCount} lines need manual review.` : ""}
           </p>
+          {preview.accountingVouchers && (
+            <p className="mt-2 text-sm text-gray-700">
+              Accounting voucher history is read-only.
+              Schema {preview.accountingVouchers.schemaCompatible ? "verified" : "unverified"}.
+              Records {preview.accountingVouchers.recordCount ?? 0}.
+              Duplicate identities {(preview.accountingVouchers.duplicateIdentities || []).length}.
+              Posting remains disabled.
+            </p>
+          )}
           {preview.lines.some((line) => line.reviewStatus === "manual_review_required") && (
             <div className="mt-3 rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
               Unmatched transaction review is required before any later posting. Website order identity that cannot be established stays in manual review.
@@ -298,7 +307,11 @@ export default function BusyRegisterPreview({ view }) {
         </div>
         <div className="mt-3 max-h-64 overflow-auto text-sm">
           {history.map((row) => (
-            <p key={`${row.batch_id}-${row.bill_id}`}>{row.bill_date} · {row.bill_no} · {row.particulars || "—"} · {row.item_count} items · {row.review_status}</p>
+            <p key={`${row.batch_id}-${row.bill_id || row.id}`}>
+              {row.historical
+                ? `#${row.id || row.batch_id} · ${row.status || row.review_status} · hash ${row.fileSha256 || "unverified"} · staged ${row.stagedCount ?? row.item_count ?? "unverified"} · posting disabled`
+                : `${row.bill_date} · ${row.bill_no} · ${row.particulars || "—"} · ${row.item_count} items · ${row.review_status}`}
+            </p>
           ))}
           {!history.length && <p className="text-gray-500">No staged register bills yet.</p>}
         </div>

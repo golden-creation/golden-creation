@@ -37,7 +37,21 @@ export async function openBtcReconciliationCases(req, res) {
 
 export async function getBtcReconciliationCases(req, res) {
   try {
-    res.json({ cases: await listBtcCases(dbQuery, req.query) });
+    const cases = await listBtcCases(dbQuery, req.query);
+    if (cases.some((row) => row.historical)) {
+      const { loadInventoryReconciliation } = await import("../services/inventory-reconciliation-query.js");
+      const { previewHistoricalBtcDiscrepancies } = await import("../services/inventory-q5-compat.js");
+      const dashboard = await loadInventoryReconciliation(dbQuery, { exportAll: true, page: 1, limit: 50 });
+      const discrepancyPreview = await previewHistoricalBtcDiscrepancies(dbQuery, dashboard.items);
+      res.json({
+        cases,
+        discrepancyPreview,
+        historical: true,
+        postingEnabled: false,
+      });
+      return;
+    }
+    res.json({ cases });
   } catch (error) {
     sendError(res, error, "Failed to load BTC cases");
   }

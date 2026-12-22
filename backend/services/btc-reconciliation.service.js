@@ -1,6 +1,9 @@
 import { canApproveCounts } from "./physical-count.service.js";
 import { loadInventoryReconciliation } from "./inventory-reconciliation-query.js";
 import { preserveItemCode } from "./inventory-reconciliation.js";
+import { detectInventorySchema, SCHEMA_KIND } from "./inventory-schema-compat.js";
+import { listHistoricalBtcHistory, listHistoricalBtcRecords, previewHistoricalBtcDiscrepancies } from "./inventory-q5-compat.js";
+import { refuseHistoricalInventoryWrite } from "./inventory-schema-compat.js";
 
 export const BTC_REASONS = ["damaged", "untraceable", "bill_to_cut", "excess", "other"];
 
@@ -64,6 +67,10 @@ export function validateAllocations(btcDifference, allocations = []) {
 }
 
 export async function openBtcCases(query, admin) {
+  const detection = await detectInventorySchema(query).catch(() => null);
+  if (detection?.kind === SCHEMA_KIND.HISTORICAL) {
+    throw httpError("Historical BTC records are read-only; opening STEP 43 cases is blocked", 409);
+  }
   if (!(await schemaReady(query))) throw httpError("BTC reconciliation schema is not installed on this isolated database", 503);
   const dashboard = await loadInventoryReconciliation(query, { exportAll: true, page: 1, limit: 50 });
   const opened = [];
@@ -114,7 +121,14 @@ export async function openBtcCases(query, admin) {
 }
 
 export async function listBtcCases(query, filters = {}) {
-  if (!(await schemaReady(query))) throw httpError("BTC reconciliation schema is not installed on this isolated database", 503);
+  if (!(await schemaReady(query))) {
+    const detection = await detectInventorySchema(query).catch(() => null);
+    if (detection?.kind === SCHEMA_KIND.HISTORICAL) {
+      const historical = await listHistoricalBtcRecords(query);
+      return historical.records;
+    }
+    throw httpError("BTC reconciliation schema is not installed on this isolated database", 503);
+  }
   const clauses = [];
   const values = [];
   if (filters.status) {
@@ -130,6 +144,21 @@ export async function listBtcCases(query, filters = {}) {
 }
 
 export async function loadBtcCase(query, caseId) {
+  const detection = await detectInventorySchema(query).catch(() => null);
+  if (detection?.kind === SCHEMA_KIND.HISTORICAL) {
+    const historical = await listHistoricalBtcRecords(query);
+    const record = historical.records.find((row) => Number(row.id) === Number(caseId));
+    if (!record) throw httpError("Historical BTC record was not found", 404);
+    const history = await listHistoricalBtcHistory(query, record.id);
+    return {
+      case: record,
+      allocations: [],
+      audit: history.rows,
+      historical: true,
+      lifecycleInferred: false,
+      relyOnNullableUnique: false,
+    };
+  }
   const rows = await query("SELECT * FROM inventory_reconciliation_cases WHERE id = ? LIMIT 1", [caseId]);
   if (!rows[0]) throw httpError("Reconciliation case was not found", 404);
   const allocations = await query("SELECT * FROM inventory_btc_allocations WHERE case_id = ? ORDER BY id", [caseId]);
@@ -138,6 +167,7 @@ export async function loadBtcCase(query, caseId) {
 }
 
 export async function saveBtcAllocations(query, caseId, { allocations = [], remarks = "", evidence = null, admin }) {
+  await refuseHistoricalInventoryWrite(query, "Historical BTC records are read-only");
   const detail = await loadBtcCase(query, caseId);
   if (detail.case.status !== "pending") throw httpError("Only pending cases can be allocated", 409);
   const normalized = validateAllocations(detail.case.btc_difference, allocations);
@@ -158,6 +188,7 @@ export async function saveBtcAllocations(query, caseId, { allocations = [], rema
 
 export async function approveBtcCase(query, caseId, admin) {
   if (!canApproveCounts(admin)) throw httpError("BTC approval requires Super Admin or inventory_approve", 403);
+  await refuseHistoricalInventoryWrite(query, "Historical BTC records are read-only");
   const detail = await loadBtcCase(query, caseId);
   if (detail.case.status !== "pending") throw httpError("Only pending cases can be approved", 409);
   if (detail.case.difference_sign !== "zero") validateAllocations(detail.case.btc_difference, detail.allocations);
@@ -171,6 +202,7 @@ export async function approveBtcCase(query, caseId, admin) {
 
 export async function rejectBtcCase(query, caseId, admin, reason = "") {
   if (!canApproveCounts(admin)) throw httpError("BTC rejection requires Super Admin or inventory_approve", 403);
+  await refuseHistoricalInventoryWrite(query, "Historical BTC records are read-only");
   const detail = await loadBtcCase(query, caseId);
   if (!["pending", "approved"].includes(detail.case.status)) throw httpError("This case cannot be rejected", 409);
   await query(
@@ -183,6 +215,7 @@ export async function rejectBtcCase(query, caseId, admin, reason = "") {
 
 export async function confirmBtcPosting(query, caseId, admin, notes = "") {
   if (!canApproveCounts(admin)) throw httpError("Independent posting confirmation requires Super Admin or inventory_approve", 403);
+  await refuseHistoricalInventoryWrite(query, "Historical BTC records are read-only");
   const detail = await loadBtcCase(query, caseId);
   if (detail.case.status !== "approved") throw httpError("Posting can be confirmed only after case approval", 409);
   await query(
@@ -197,6 +230,7 @@ export async function confirmBtcPosting(query, caseId, admin, notes = "") {
 
 export async function resolveBtcCase(query, caseId, admin) {
   if (!canApproveCounts(admin)) throw httpError("Resolving a BTC case requires Super Admin or inventory_approve", 403);
+  await refuseHistoricalInventoryWrite(query, "Historical BTC records are read-only");
   const detail = await loadBtcCase(query, caseId);
   if (detail.case.status !== "approved" && !(detail.case.status === "resolved" && detail.case.difference_sign === "zero")) {
     throw httpError("Only approved cases can be resolved", 409);
@@ -216,7 +250,9 @@ export async function exportBtcCases(query) {
   const cases = await listBtcCases(query);
   const rows = [];
   for (const item of cases) {
-    const allocations = await query("SELECT reason_category, quantity, remarks FROM inventory_btc_allocations WHERE case_id = ?", [item.id]);
+    const allocations = item.historical
+      ? []
+      : await query("SELECT reason_category, quantity, remarks FROM inventory_btc_allocations WHERE case_id = ?", [item.id]);
     rows.push({
       case_ref: item.case_ref,
       item_code: preserveItemCode(item.item_code),

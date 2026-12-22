@@ -6,6 +6,9 @@ import { listSheetHistory } from "./google-sheets-adapter.js";
 import { exportAdjustmentProposal, listAdjustments } from "./busy-adjustment.service.js";
 import { listWebsiteSyncHistory } from "./website-stock-sync.service.js";
 import { preserveItemCode } from "./inventory-reconciliation.js";
+import { detectInventorySchema, SCHEMA_KIND } from "./inventory-schema-compat.js";
+import { listHistoricalBtcRecords, listHistoricalRegisterBatches } from "./inventory-q5-compat.js";
+import { listTransfers } from "./stock-transfer.service.js";
 import { omitPurchaseCost } from "./inventory-excel.js";
 
 export const INVENTORY_REPORTS = [
@@ -48,6 +51,20 @@ function filterRows(rows, filters = {}) {
 }
 
 async function allocationReport(query, reason) {
+  const detection = await detectInventorySchema(query).catch(() => null);
+  if (detection?.kind === SCHEMA_KIND.HISTORICAL) {
+    const historical = await listHistoricalBtcRecords(query);
+    return historical.records
+      .filter((row) => !reason || String(row.reason || "") === reason || (reason === "bill_to_cut" && String(row.reason || "").includes("bill")))
+      .map((row) => ({
+        case_ref: row.case_ref,
+        item_code: row.item_code,
+        status: row.status,
+        quantity: row.remaining_quantity,
+        reason: row.reason,
+        date: row.created_at,
+      }));
+  }
   const rows = await query(
     `SELECT c.case_ref, c.item_code, c.status, c.busy_snapshot_id, a.reason_category, a.quantity, a.remarks, c.opened_at AS date
        FROM inventory_btc_allocations a
@@ -69,6 +86,15 @@ async function allocationReport(query, reason) {
 }
 
 async function registerReport(query, kind) {
+  const detection = await detectInventorySchema(query).catch(() => null);
+  if (detection?.kind === SCHEMA_KIND.HISTORICAL) {
+    return (await listHistoricalRegisterBatches(query)).map((row) => ({
+      batch_ref: row.id,
+      date: row.createdAt,
+      status: row.status,
+      import_kind: row.importKind || kind,
+    }));
+  }
   const rows = await query(
     `SELECT batch.batch_ref, batch.imported_at AS date, line.item_code, line.qty, line.review_status AS status, line.bill_no
        FROM inventory_register_lines line
@@ -123,7 +149,7 @@ export async function loadInventoryReport(query, reportKey, filters = {}, admin)
     if (reportKey === "website_sellable") rows = rows.map((row) => ({ item_code: row.item_code, brand: row.brand, category: row.category, website_sellable_stock: row.website_sellable_stock, status: row.sku_status }));
     if (reportKey === "busy_vs_physical") rows = rows.map((row) => ({ item_code: row.item_code, busy_book_stock: row.busy_book_stock, total_physical_stock: row.total_physical_stock, btc_difference: row.btc_difference, status: row.status }));
     if (reportKey === "missing_sku_uom") rows = rows.filter((row) => row.sku_status !== "mapped" || !row.inventory_uom || row.inventory_uom === "Not Configured");
-    if (reportKey === "missing_physical_count") rows = rows.filter((row) => ["Not Recorded", "Unverified", "Variant count pending"].includes(row.count_verification));
+    if (reportKey === "missing_physical_count") rows = rows.filter((row) => ["Not Recorded", "Not Counted", "Unverified", "Variant count pending"].includes(row.count_verification));
   } else if (reportKey === "btc_cases") {
     rows = (await listBtcCases(query, { status: filters.status, q: filters.sku })).map((row) => ({
       case_ref: row.case_ref,
@@ -138,7 +164,7 @@ export async function loadInventoryReport(query, reportKey, filters = {}, admin)
   else if (reportKey === "purchase_register") rows = await registerReport(query, "purchase");
   else if (reportKey === "sales_register") rows = await registerReport(query, "sales");
   else if (reportKey === "stock_transfers") {
-    rows = (await exportTransfers(query)).map((row) => ({ ...row, date: row.transfer_date, location: row.source_bucket }));
+    rows = (await listTransfers(query).catch(() => exportTransfers(query))).map((row) => ({ ...row, date: row.transfer_date, location: row.source_bucket }));
   } else if (reportKey === "movement_history") {
     rows = (await listMovementHistory(query, filters)).map((row) => ({
       source: row.sourceRef,

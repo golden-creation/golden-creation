@@ -1,4 +1,7 @@
 import { preserveItemCode } from "./inventory-reconciliation.js";
+import { readHistoricalTransferLines } from "./inventory-historical-adapter.js";
+import { detectInventorySchema, SCHEMA_KIND } from "./inventory-schema-compat.js";
+import { listHistoricalMovements } from "./inventory-q5-compat.js";
 
 async function safeQuery(query, sql, values = []) {
   try {
@@ -97,15 +100,54 @@ export async function listMovementHistory(query, filters = {}) {
     });
   }
 
-  const transfers = await safeQuery(
-    query,
-    `SELECT a.id, a.action, a.notes, a.created_at, a.actor_id, t.transfer_ref, t.source_bucket, t.destination_bucket,
-            t.status, t.operational_application, l.item_code, l.quantity, l.source_before, l.source_after, l.application_status
-       FROM inventory_stock_transfer_audit a
-       INNER JOIN inventory_stock_transfers t ON t.id = a.transfer_id
-       LEFT JOIN inventory_stock_transfer_lines l ON l.transfer_id = t.id
-      ORDER BY a.id DESC, l.id ASC LIMIT 400`
-  );
+  const detection = await detectInventorySchema(query).catch(() => null);
+  const transfers = detection?.kind === SCHEMA_KIND.HISTORICAL
+    ? []
+    : await safeQuery(
+      query,
+      `SELECT a.id, a.action, a.notes, a.created_at, a.actor_id, t.transfer_ref, t.source_bucket, t.destination_bucket,
+              t.status, t.operational_application, l.item_code, l.quantity, l.source_before, l.source_after, l.application_status
+         FROM inventory_stock_transfer_audit a
+         INNER JOIN inventory_stock_transfers t ON t.id = a.transfer_id
+         LEFT JOIN inventory_stock_transfer_lines l ON l.transfer_id = t.id
+        ORDER BY a.id DESC, l.id ASC LIMIT 400`
+    );
+  if (detection?.kind === SCHEMA_KIND.HISTORICAL) {
+    const historicalMovements = await listHistoricalMovements(query);
+    for (const movement of historicalMovements.rows) {
+      rows.push({
+        kind: "historical_stock_movement",
+        sourceRef: `movement:${movement.id}`,
+        sku: "",
+        location: "",
+        quantity: movement.quantity,
+        previousBalance: null,
+        newBalance: null,
+        status: movement.status,
+        application: "unverified_semantics",
+        actor: null,
+        timestamp: movement.createdAt,
+        notes: `stored factor ${movement.factorToBase ?? "unverified"}; reversal ${movement.reversalReference ?? "none"}`,
+      });
+    }
+    const historicalTransfers = await readHistoricalTransferLines(query);
+    for (const line of historicalTransfers.lines) {
+      rows.push({
+        kind: "historical_transfer_line",
+        sourceRef: `transfer-line:${line.id}`,
+        sku: preserveItemCode(line.sku || ""),
+        location: "",
+        quantity: line.enteredQuantity,
+        previousBalance: null,
+        newBalance: line.baseQuantity,
+        status: "historical_read_only",
+        application: "unverified_header",
+        actor: null,
+        timestamp: line.createdAt,
+        notes: `entered ${line.enteredQuantity} ${line.enteredUnitCode}; stored factor ${line.factorToBase}; header status unverified`,
+      });
+    }
+  }
   for (const row of transfers) {
     const applied = row.action === "completed" && (row.application_status === "applied" || row.operational_application === "applied");
     rows.push({

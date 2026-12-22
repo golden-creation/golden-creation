@@ -3,6 +3,7 @@ import { connectionQuery, getConnection } from "./commerce.service.js";
 import { preserveItemCode } from "./inventory-reconciliation.js";
 import { integerCompatibleQuantity } from "./inventory-spreadsheet-mapping.js";
 import { canApproveCounts, isolatedOperationalApplicationEnabled } from "./physical-count.service.js";
+import { refuseHistoricalInventoryWrite } from "./inventory-schema-compat.js";
 
 const BUCKETS = new Set(["shop", "warehouse"]);
 const OPEN_STATES = new Set(["draft", "submitted", "approved"]);
@@ -151,6 +152,7 @@ async function normalizeLines(query, lines = []) {
 }
 
 export async function saveTransferDraft(query, payload, admin) {
+  await refuseHistoricalInventoryWrite(query, "Historical transfers stay read-only");
   if (!(await schemaReady(query))) throw httpError("Stock transfer schema is not installed on this isolated database", 503);
   const source = String(payload.sourceBucket || payload.source_bucket || "").trim();
   const destination = String(payload.destinationBucket || payload.destination_bucket || "").trim();
@@ -193,6 +195,24 @@ export async function saveTransferDraft(query, payload, admin) {
 }
 
 export async function listTransfers(query, filters = {}) {
+  const { detectInventorySchema, SCHEMA_KIND } = await import("./inventory-schema-compat.js");
+  const detection = await detectInventorySchema(query).catch(() => null);
+  if (detection?.kind === SCHEMA_KIND.HISTORICAL) {
+    const { listHistoricalTransferHeaders } = await import("./inventory-q5-compat.js");
+    const historical = await listHistoricalTransferHeaders(query);
+    return historical.lines.map((line) => ({
+      id: line.transferId,
+      transfer_ref: `historical-transfer-${line.transferId}`,
+      status: "historical_unverified_header",
+      source_bucket: "",
+      destination_bucket: "",
+      operational_application: "disabled",
+      item_code: line.sku,
+      quantity: line.enteredQuantity,
+      factor_to_base: line.factorToBase,
+      historical: true,
+    }));
+  }
   if (!(await schemaReady(query))) throw httpError("Stock transfer schema is not installed on this isolated database", 503);
   const clauses = [];
   const values = [];
@@ -213,6 +233,37 @@ export async function listTransfers(query, filters = {}) {
 }
 
 export async function loadTransfer(query, transferId) {
+  const { detectInventorySchema, SCHEMA_KIND } = await import("./inventory-schema-compat.js");
+  const detection = await detectInventorySchema(query).catch(() => null);
+  if (detection?.kind === SCHEMA_KIND.HISTORICAL) {
+    const { listHistoricalTransferHeaders } = await import("./inventory-q5-compat.js");
+    const historical = await listHistoricalTransferHeaders(query);
+    const lines = historical.lines.filter((line) => Number(line.transferId) === Number(transferId));
+    if (!lines.length) throw httpError("Transfer was not found", 404);
+    return {
+      transfer: {
+        id: Number(transferId),
+        transfer_ref: `historical-transfer-${transferId}`,
+        status: "historical_unverified_header",
+        source_bucket: "",
+        destination_bucket: "",
+        historical: true,
+        operational_application: "disabled",
+      },
+      lines: lines.map((line) => ({
+        id: line.id,
+        item_code: line.sku,
+        quantity: line.enteredQuantity,
+        inventory_uom: line.enteredUnitCode,
+        factor_to_base: line.factorToBase,
+        base_quantity: line.baseQuantity,
+        source_before: null,
+        source_after: null,
+      })),
+      audit: [],
+      executionEnabled: false,
+    };
+  }
   const rows = await query("SELECT * FROM inventory_stock_transfers WHERE id = ? LIMIT 1", [transferId]);
   if (!rows[0]) throw httpError("Transfer was not found", 404);
   const lines = await query("SELECT * FROM inventory_stock_transfer_lines WHERE transfer_id = ? ORDER BY id", [transferId]);
@@ -221,6 +272,7 @@ export async function loadTransfer(query, transferId) {
 }
 
 export async function submitTransfer(query, transferId, admin) {
+  await refuseHistoricalInventoryWrite(query, "Historical transfers stay read-only");
   const detail = await loadTransfer(query, transferId);
   if (detail.transfer.status !== "draft") throw httpError("Only draft transfers can be submitted", 409);
   await query(
@@ -233,6 +285,7 @@ export async function submitTransfer(query, transferId, admin) {
 
 export async function approveTransfer(query, transferId, admin) {
   if (!canApproveCounts(admin)) throw httpError("Transfer approval requires Super Admin or inventory_approve", 403);
+  await refuseHistoricalInventoryWrite(query, "Historical transfers stay read-only");
   const detail = await loadTransfer(query, transferId);
   if (detail.transfer.status === "approved") throw httpError("Transfer was already approved", 409);
   if (detail.transfer.status !== "submitted") throw httpError("Only submitted transfers can be approved", 409);
@@ -246,6 +299,7 @@ export async function approveTransfer(query, transferId, admin) {
 
 export async function rejectTransfer(query, transferId, admin, reason = "") {
   if (!canApproveCounts(admin)) throw httpError("Transfer rejection requires Super Admin or inventory_approve", 403);
+  await refuseHistoricalInventoryWrite(query, "Historical transfers stay read-only");
   const detail = await loadTransfer(query, transferId);
   if (!["submitted", "approved"].includes(detail.transfer.status)) throw httpError("This transfer cannot be rejected", 409);
   await query(
@@ -257,6 +311,7 @@ export async function rejectTransfer(query, transferId, admin, reason = "") {
 }
 
 export async function cancelTransfer(query, transferId, admin, reason = "") {
+  await refuseHistoricalInventoryWrite(query, "Historical transfers stay read-only");
   const detail = await loadTransfer(query, transferId);
   if (!OPEN_STATES.has(detail.transfer.status)) throw httpError("This transfer cannot be cancelled", 409);
   await query(
@@ -275,6 +330,7 @@ export async function completeTransfer(transferId, admin, env = process.env) {
   const connection = await getConnection();
   const query = (sql, values = []) => connectionQuery(connection, sql, values);
   try {
+    await refuseHistoricalInventoryWrite(query, "Historical transfers stay read-only");
     await connectionQuery(connection, "START TRANSACTION");
     const rows = await query("SELECT * FROM inventory_stock_transfers WHERE id = ? FOR UPDATE", [transferId]);
     const transfer = rows[0];
@@ -365,6 +421,17 @@ export async function exportTransfers(query) {
   const transfers = await listTransfers(query);
   const rows = [];
   for (const transfer of transfers) {
+    if (transfer.historical) {
+      rows.push({
+        transfer_ref: transfer.transfer_ref,
+        transfer_date: null,
+        status: transfer.status,
+        item_code: transfer.item_code,
+        quantity: transfer.quantity,
+        factor_to_base: transfer.factor_to_base,
+      });
+      continue;
+    }
     const lines = await query("SELECT * FROM inventory_stock_transfer_lines WHERE transfer_id = ?", [transfer.id]);
     for (const line of lines) {
       rows.push({
