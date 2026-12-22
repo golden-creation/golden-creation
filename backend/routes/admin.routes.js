@@ -1059,6 +1059,12 @@ router.get(
   downloadBusyStockCorrection
 );
 
+router.post(
+  "/inventory/busy-stock/correction",
+  busyStockUploadMiddleware,
+  downloadBusyStockCorrection
+);
+
 router.get(
   "/inventory/busy-stock/mapping-profiles",
   getBusyMappingProfiles
@@ -1097,6 +1103,7 @@ router.post("/inventory/busy-register/preview", busyStockUploadMiddleware, previ
 router.post("/inventory/busy-register/confirm", busyStockUploadMiddleware, confirmBusyRegisterWorkbookRequest);
 router.get("/inventory/busy-register/history", getBusyRegisterHistory);
 router.get("/inventory/busy-register/correction", downloadBusyRegisterCorrection);
+router.post("/inventory/busy-register/correction", busyStockUploadMiddleware, downloadBusyRegisterCorrection);
 router.get("/inventory/busy-register/export", exportBusyRegisterHistory);
 router.post("/inventory/godown/inspect", busyStockUploadMiddleware, inspectGodownWorkbookRequest);
 router.post("/inventory/godown/preview", busyStockUploadMiddleware, previewGodownWorkbookRequest);

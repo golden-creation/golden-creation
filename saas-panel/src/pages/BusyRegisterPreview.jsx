@@ -188,31 +188,45 @@ export default function BusyRegisterPreview({ view }) {
         >
           Preview register
         </button>
-        {preview?.previewToken && (
+        {preview && (
           <div className="mt-3 flex flex-wrap gap-2">
+            {preview.previewToken && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  try {
+                    const confirmed = await confirmBusyRegisterWorkbook(file, {
+                      previewToken: preview.previewToken,
+                      fileSha256: preview.fileSha256,
+                    });
+                    setMessage(`Staged ${confirmed.itemCount} lines. Operational stock posting remains disabled.`);
+                    await loadHistory();
+                  } catch (error) {
+                    setMessage(error.message || "Unable to confirm register staging");
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+                className="rounded border px-4 py-2 text-sm"
+              >
+                Confirm staging
+              </button>
+            )}
             <button
               type="button"
-              disabled={busy}
-              onClick={async () => {
-                setBusy(true);
-                try {
-                  const confirmed = await confirmBusyRegisterWorkbook(file, {
-                    previewToken: preview.previewToken,
-                    fileSha256: preview.fileSha256,
-                  });
-                  setMessage(`Staged ${confirmed.itemCount} lines. Operational stock posting remains disabled.`);
-                  await loadHistory();
-                } catch (error) {
-                  setMessage(error.message || "Unable to confirm register staging");
-                } finally {
-                  setBusy(false);
-                }
-              }}
+              onClick={() => downloadBusyRegisterCorrection(preview.previewToken, file, {
+                worksheetName,
+                headerRow,
+                mapping,
+                importType,
+                fileSha256: preview.fileSha256,
+                itemCount: preview.itemCount,
+                matchingSha256: preview.matchingSha256,
+              }).catch((error) => setMessage(error.message))}
               className="rounded border px-4 py-2 text-sm"
             >
-              Confirm staging
-            </button>
-            <button type="button" onClick={() => downloadBusyRegisterCorrection(preview.previewToken).catch((error) => setMessage(error.message))} className="rounded border px-4 py-2 text-sm">
               Correction workbook
             </button>
           </div>

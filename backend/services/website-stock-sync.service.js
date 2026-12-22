@@ -366,7 +366,13 @@ export async function listWebsiteSyncHistory(query) {
 }
 
 export async function exportWebsiteSyncCorrection(query, batchId) {
-  const lines = await query("SELECT * FROM inventory_website_sync_lines WHERE batch_id = ? ORDER BY id", [batchId]);
+  let lines = [];
+  try {
+    lines = await query("SELECT * FROM inventory_website_sync_lines WHERE batch_id = ? ORDER BY id", [batchId]);
+  } catch (error) {
+    if (error?.code !== "ER_NO_SUCH_TABLE" && error?.errno !== 1146) throw error;
+    lines = [];
+  }
   return lines.map((line) => ({
     item_code: preserveItemCode(line.item_code),
     current_website_stock: line.current_website_stock,

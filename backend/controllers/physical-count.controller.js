@@ -143,7 +143,15 @@ export async function confirmPhysicalCountWorkbook(req, res) {
 
 export async function downloadPhysicalCountCorrection(req, res) {
   try {
-    const rows = await dbQuery("SELECT preview_json FROM inventory_count_previews WHERE preview_token = ? LIMIT 1", [String(req.query.previewToken || "")]);
+    let rows;
+    try {
+      rows = await dbQuery("SELECT preview_json FROM inventory_count_previews WHERE preview_token = ? LIMIT 1", [String(req.query.previewToken || "")]);
+    } catch (error) {
+      if (error?.code === "ER_NO_SUCH_TABLE" || error?.errno === 1146) {
+        return res.status(409).json({ message: "Physical count preview storage is not available on this schema" });
+      }
+      throw error;
+    }
     if (!rows[0]) return res.status(404).json({ message: "Preview was not found" });
     const preview = typeof rows[0].preview_json === "string" ? JSON.parse(rows[0].preview_json) : rows[0].preview_json;
     const workbook = new ExcelJS.Workbook();

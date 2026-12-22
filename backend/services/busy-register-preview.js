@@ -17,6 +17,21 @@ function sha256(value) {
   return crypto.createHash("sha256").update(value).digest("hex");
 }
 
+export function registerMatchingSha256(lines) {
+  const payload = (lines || [])
+    .map((line) => [
+      line.rowNumber,
+      preserveItemCode(line.itemCode || ""),
+      line.matchStatus || "",
+      line.productId || "",
+      line.variantId || "",
+      line.reviewStatus || "",
+      (line.errors || []).join("|"),
+    ].join("\t"))
+    .join("\n");
+  return sha256(payload);
+}
+
 function token() {
   return crypto.randomBytes(24).toString("hex");
 }
@@ -203,6 +218,7 @@ export async function previewBusyRegisterImport(query, {
   importType,
   adminId = null,
   snapshotEndDate = "",
+  persist = true,
 }) {
   const resolvedType = requireRegisterImportType(importType);
   const workbook = await readInventoryWorkbook(buffer, fileName);
@@ -349,6 +365,7 @@ export async function previewBusyRegisterImport(query, {
     duplicateReviewCount: lines.filter((line) => line.duplicateReview).length,
     websiteAlreadyDeductedCount: lines.filter((line) => line.websiteAlreadyDeducted).length,
     unmatchedReviewCount: lines.filter((line) => line.reviewStatus === "manual_review_required").length,
+    matchingSha256: registerMatchingSha256(lines),
     previewOnly: Boolean(historicalContext) || !ready,
     historicalOverlap: null,
     accountingVouchers: null,
@@ -378,7 +395,7 @@ export async function previewBusyRegisterImport(query, {
     }
   }
 
-  if (ready) {
+  if (ready && persist) {
     const previewToken = token();
     const dates = bills.map((bill) => bill.date).filter(Boolean).sort();
     await query(
@@ -615,13 +632,23 @@ export async function listRegisterHistory(query, filters = {}) {
 }
 
 export async function loadRegisterPreview(query, previewToken) {
-  const rows = await query("SELECT preview_json FROM inventory_import_previews WHERE preview_token = ? LIMIT 1", [previewToken]);
-  if (!rows[0]) {
-    const error = new Error("Preview was not found");
-    error.status = 404;
+  try {
+    const rows = await query("SELECT preview_json FROM inventory_import_previews WHERE preview_token = ? LIMIT 1", [previewToken]);
+    if (!rows[0]) {
+      const error = new Error("Preview was not found");
+      error.status = 404;
+      throw error;
+    }
+    return typeof rows[0].preview_json === "string" ? JSON.parse(rows[0].preview_json) : rows[0].preview_json;
+  } catch (error) {
+    if (error?.status) throw error;
+    if (error?.code === "ER_NO_SUCH_TABLE" || error?.errno === 1146) {
+      const missing = new Error("Register correction workbook requires the previewed workbook because import previews are not persisted on this schema");
+      missing.status = 409;
+      throw missing;
+    }
     throw error;
   }
-  return typeof rows[0].preview_json === "string" ? JSON.parse(rows[0].preview_json) : rows[0].preview_json;
 }
 
 export async function exportRegisterHistory(query, filters = {}) {

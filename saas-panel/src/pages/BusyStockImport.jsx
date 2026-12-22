@@ -213,7 +213,30 @@ export default function BusyStockImport() {
           </button>
           {preview && (
             <>
-              <button type="button" onClick={() => downloadBusyStockCorrection(preview.previewToken)} className="rounded bg-white px-4 py-2 text-sm shadow">Download correction workbook</button>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await downloadBusyStockCorrection(file, {
+                      worksheetName,
+                      headerRow,
+                      mapping,
+                      snapshotDate,
+                      fileSha256: preview.fileSha256,
+                      semanticSha256: preview.semanticSha256,
+                      acceptedCount: preview.summary?.accepted,
+                      rejectedCount: preview.summary?.rejected,
+                      previewToken: preview.previewToken,
+                    });
+                    setMessage("Correction workbook downloaded");
+                  } catch (error) {
+                    setMessage(error.message || "Unable to download correction workbook");
+                  }
+                }}
+                className="rounded bg-white px-4 py-2 text-sm shadow"
+              >
+                Download correction workbook
+              </button>
               <button
                 type="button"
                 disabled={busy || !preview.summary.accepted || preview.genuineWorkbookPreviewOnly}

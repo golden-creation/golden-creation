@@ -14,12 +14,14 @@ import {
   listInventoryItemMaps,
   listMappingProfiles,
   loadBusyImportDetail,
+  loadPersistedBusyStockPreview,
   previewBusyStockImport,
   saveInventoryItemMap,
   saveMappingProfile,
 } from "../services/busy-stock-import.js";
+import { writeBusyStockCorrectionWorkbook } from "../services/busy-stock-correction.js";
 
-export const busyStockUploadMiddleware = multer({
+const busyStockUpload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 8 * 1024 * 1024, files: 1 },
   fileFilter: (_req, file, callback) => {
@@ -30,6 +32,16 @@ export const busyStockUploadMiddleware = multer({
     return callback(null, true);
   },
 }).single("file");
+
+export function busyStockUploadMiddleware(req, res, next) {
+  busyStockUpload(req, res, (error) => {
+    if (!error) return next();
+    const tooLarge = error.code === "LIMIT_FILE_SIZE";
+    return res.status(tooLarge ? 413 : 422).json({
+      message: tooLarge ? "Workbook exceeds the 8 MB upload limit" : (error.message || "Invalid workbook upload"),
+    });
+  });
+}
 
 function dbQuery(sql, values = []) {
   return new Promise((resolve, reject) => {
@@ -183,42 +195,52 @@ export async function getBusyStockImportDetail(req, res) {
 
 export async function downloadBusyStockCorrection(req, res) {
   try {
-    const token = String(req.query.previewToken || "");
-    const rows = await dbQuery(
-      "SELECT preview_json FROM inventory_import_previews WHERE preview_token = ? LIMIT 1",
-      [token]
-    );
-    if (!rows[0]) return res.status(404).json({ message: "Preview was not found" });
-    const preview = typeof rows[0].preview_json === "string" ? JSON.parse(rows[0].preview_json) : rows[0].preview_json;
-    const workbook = new ExcelJS.Workbook();
-    const sheet = workbook.addWorksheet("Correction");
-    sheet.columns = [
-      { header: "Row", key: "row", width: 10 },
-      { header: "Item Code", key: "item_code", width: 22 },
-      { header: "Item Name", key: "item_name", width: 32 },
-      { header: "Closing Qty", key: "closing_qty", width: 14 },
-      { header: "UOM", key: "uom", width: 12 },
-      { header: "Status", key: "status", width: 16 },
-      { header: "Errors", key: "errors", width: 48 },
-    ];
-    for (const row of preview.rows || []) {
-      if (row.matchStatus === "mapped" && !(row.errors || []).length) continue;
-      const added = sheet.addRow({
-        row: row.rowNumber,
-        item_code: preserveItemCode(row.itemCode),
-        item_name: row.itemName,
-        closing_qty: row.closingQty,
-        uom: row.uom,
-        status: row.matchStatus,
-        errors: (row.errors || []).join("; "),
+    let preview = null;
+    if (req.file?.buffer) {
+      preview = await previewBusyStockImport(dbQuery, {
+        buffer: req.file.buffer,
+        fileName: req.file.originalname,
+        worksheetName: req.body?.worksheetName,
+        headerRow: req.body?.headerRow,
+        mapping: parseMapping(req.body?.mapping),
+        snapshotDate: req.body?.snapshotDate,
+        adminId: req.admin?.id || null,
+        persist: false,
       });
-      added.getCell("item_code").numFmt = "@";
-      added.getCell("item_code").value = preserveItemCode(row.itemCode);
+      const expectedHash = String(req.body?.fileSha256 || "").trim();
+      if (expectedHash && expectedHash !== preview.fileSha256) {
+        return res.status(409).json({ message: "Correction workbook file does not match the validated preview" });
+      }
+      const expectedSemantic = String(req.body?.semanticSha256 || "").trim();
+      if (!expectedSemantic) {
+        return res.status(409).json({ message: "Preview the workbook again before downloading the correction workbook" });
+      }
+      if (expectedSemantic !== preview.semanticSha256) {
+        return res.status(409).json({
+          message: "Catalog matching changed after preview. Preview the workbook again.",
+          previewSummary: preview.summary,
+        });
+      }
+      const expectedRejected = req.body?.rejectedCount;
+      const expectedAccepted = req.body?.acceptedCount;
+      if (
+        (expectedRejected !== undefined && expectedRejected !== "" && Number(expectedRejected) !== Number(preview.summary?.rejected))
+        || (expectedAccepted !== undefined && expectedAccepted !== "" && Number(expectedAccepted) !== Number(preview.summary?.accepted))
+      ) {
+        return res.status(409).json({
+          message: "Catalog matching changed after preview. Preview the workbook again.",
+          previewSummary: preview.summary,
+        });
+      }
+    } else {
+      const token = String(req.query.previewToken || req.body?.previewToken || "");
+      if (!token) {
+        return res.status(400).json({ message: "Previewed BUSY workbook is required to download the correction workbook" });
+      }
+      preview = await loadPersistedBusyStockPreview(dbQuery, token);
+      if (!preview) return res.status(404).json({ message: "Preview was not found" });
     }
-    res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
-    res.setHeader("Content-Disposition", 'attachment; filename="busy-stock-correction.xlsx"');
-    await workbook.xlsx.write(res);
-    res.end();
+    await writeBusyStockCorrectionWorkbook(res, preview);
   } catch (error) {
     sendImportError(res, error, "Failed to download correction workbook");
   }

@@ -96,9 +96,9 @@ async function loadCatalogIndex(query) {
     current.push(target);
     skuIndex.set(key, current);
   };
-  for (const product of products) add(product.sku, { productId: Number(product.id), variantId: null, source: "product_sku" });
+  for (const product of products) add(product.sku, { productId: Number(product.id), variantId: null, sku: preserveItemCode(product.sku).trim(), source: "product_sku" });
   for (const variant of variants) {
-    add(variant.sku, { productId: Number(variant.product_id), variantId: Number(variant.id), source: "variant_sku" });
+    add(variant.sku, { productId: Number(variant.product_id), variantId: Number(variant.id), sku: preserveItemCode(variant.sku).trim(), source: "variant_sku" });
   }
   const mapIndex = new Map();
   for (const row of maps) {
@@ -119,7 +119,7 @@ function matchRow(row, catalog) {
   }
   const matches = catalog.skuIndex.get(code) || [];
   if (matches.length === 1) return { ...matches[0], inventoryUom: row.uom, matchStatus: "mapped" };
-  if (matches.length > 1) return { matchStatus: "ambiguous" };
+  if (matches.length > 1) return { matchStatus: "ambiguous", matchCandidates: matches };
   return { matchStatus: "unmatched" };
 }
 
@@ -166,6 +166,7 @@ export async function previewBusyStockImport(query, {
   mapping = {},
   snapshotDate,
   adminId = null,
+  persist = true,
 }) {
   const detection = await detectInventorySchema(query);
   if (isUnsafeSchema(detection)) {
@@ -209,6 +210,8 @@ export async function previewBusyStockImport(query, {
     if (historicalContext && match.matchStatus === "mapped" && match.productId && !match.variantId) {
       const mappedUom = uomFromUnitConfigContext(historicalContext, match.productId);
       match.inventoryUom = mappedUom.blocked ? "" : mappedUom.uom;
+      match.conversionBlocked = mappedUom.blocked === true;
+      match.conversionReason = mappedUom.reason || "";
     }
     if (match.matchStatus === "unmatched") errors.push("Unmatched item code");
     if (match.matchStatus === "ambiguous") errors.push("Ambiguous SKU match");
@@ -216,15 +219,20 @@ export async function previewBusyStockImport(query, {
     if (row.negativeBusyStock && !warnings.includes("Negative BUSY book quantity requires reconciliation")) {
       warnings.push("Negative BUSY book quantity requires reconciliation");
     }
+    if (match.conversionBlocked && !warnings.includes("Unit conversion is blocked for this catalog identity")) {
+      warnings.push("Unit conversion is blocked for this catalog identity");
+    }
     return {
       ...row,
       itemCode: preserveItemCode(row.itemCode).trim(),
       matchStatus: errors.length ? (match.matchStatus === "mapped" ? "invalid" : match.matchStatus) : match.matchStatus,
-      productId: match.productId || null,
-      variantId: match.variantId || null,
+      productId: match.matchStatus === "mapped" ? (match.productId || null) : null,
+      variantId: match.matchStatus === "mapped" ? (match.variantId || null) : null,
       inventoryUom: match.inventoryUom || row.uom,
       bookStockScope: "combined_main_store",
       catalogFieldsUpdated: false,
+      matchCandidates: match.matchCandidates || [],
+      conversionBlocked: Boolean(match.conversionBlocked),
       warnings,
       errors,
     };
@@ -234,6 +242,22 @@ export async function previewBusyStockImport(query, {
     if (code && seen.get(code) > 1) {
       row.errors.push("Duplicate item code");
       row.matchStatus = "duplicate";
+      row.productId = null;
+      row.variantId = null;
+    }
+  }
+  const duplicateRowsByCode = new Map();
+  for (const row of rows) {
+    const code = preserveItemCode(row.itemCode).trim();
+    if (!code) continue;
+    const current = duplicateRowsByCode.get(code) || [];
+    current.push(row.rowNumber);
+    duplicateRowsByCode.set(code, current);
+  }
+  for (const row of rows) {
+    const code = preserveItemCode(row.itemCode).trim();
+    if (code && (duplicateRowsByCode.get(code) || []).length > 1) {
+      row.duplicateRowNumbers = duplicateRowsByCode.get(code);
     }
   }
   const accepted = rows.filter((row) => row.matchStatus === "mapped" && row.errors.length === 0);
@@ -280,7 +304,7 @@ export async function previewBusyStockImport(query, {
     },
     rows,
   };
-  if (previewTableReady) {
+  if (previewTableReady && persist) {
     await query(
       `INSERT INTO inventory_import_previews
         (preview_token, import_kind, file_name, file_sha256, semantic_sha256, snapshot_date, mapping_json, preview_json, created_by, expires_at)
@@ -579,6 +603,25 @@ export async function listMappingProfiles(query, importKind = "busy_stock_status
     );
   } catch (error) {
     if (error?.code === "ER_NO_SUCH_TABLE" || error?.errno === 1146) return [];
+    throw error;
+  }
+}
+
+export async function loadPersistedBusyStockPreview(query, previewToken) {
+  try {
+    const rows = await query(
+      "SELECT preview_json FROM inventory_import_previews WHERE preview_token = ? LIMIT 1",
+      [previewToken]
+    );
+    if (!rows[0]) return null;
+    return typeof rows[0].preview_json === "string" ? JSON.parse(rows[0].preview_json) : rows[0].preview_json;
+  } catch (error) {
+    if (error?.code === "ER_NO_SUCH_TABLE" || error?.errno === 1146) {
+      const missing = new Error("BUSY correction workbook requires the previewed workbook because import previews are not persisted on this schema");
+      missing.status = 409;
+      missing.code = error.code;
+      throw missing;
+    }
     throw error;
   }
 }

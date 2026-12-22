@@ -116,7 +116,40 @@ export async function getBusyRegisterHistory(req, res) {
 
 export async function downloadBusyRegisterCorrection(req, res) {
   try {
-    const preview = await loadRegisterPreview(dbQuery, String(req.query.previewToken || ""));
+    let preview = null;
+    if (req.file?.buffer) {
+      preview = await previewBusyRegisterImport(dbQuery, {
+        buffer: req.file.buffer,
+        fileName: req.file.originalname,
+        worksheetName: req.body?.worksheetName,
+        headerRow: req.body?.headerRow,
+        mapping: parseMapping(req.body?.mapping),
+        importType: req.body?.importType,
+        snapshotEndDate: req.body?.snapshotEndDate,
+        adminId: req.admin?.id || null,
+        persist: false,
+      });
+      const expectedHash = String(req.body?.fileSha256 || "").trim();
+      if (expectedHash && expectedHash !== preview.fileSha256) {
+        return res.status(409).json({ message: "Correction workbook file does not match the validated preview" });
+      }
+      const expectedItems = req.body?.itemCount;
+      if (expectedItems !== undefined && expectedItems !== "" && Number(expectedItems) !== Number(preview.itemCount)) {
+        return res.status(409).json({ message: "Register preview evidence changed. Preview the workbook again." });
+      }
+      const expectedMatching = String(req.body?.matchingSha256 || "").trim();
+      if (!expectedMatching) {
+        return res.status(409).json({ message: "Preview the register again before downloading the correction workbook" });
+      }
+      if (expectedMatching !== preview.matchingSha256) {
+        return res.status(409).json({
+          message: "Catalog matching changed after preview. Preview the workbook again.",
+          unmatchedReviewCount: preview.unmatchedReviewCount,
+        });
+      }
+    } else {
+      preview = await loadRegisterPreview(dbQuery, String(req.query.previewToken || ""));
+    }
     const rows = (preview.lines || [])
       .filter((line) => (line.errors || []).length || line.reviewStatus === "manual_review_required" || line.matchStatus !== "mapped")
       .map((line) => ({

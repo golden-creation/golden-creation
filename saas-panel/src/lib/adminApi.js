@@ -1954,7 +1954,10 @@ async function downloadRegisterFile(path, fileName) {
   const response = await fetch(`${API_BASE_URL}${path}`, {
     headers: { Authorization: `Bearer ${getAdminToken()}` },
   });
-  if (!response.ok) throw new Error("Unable to download register workbook");
+  if (!response.ok) {
+    const payload = await response.json().catch(() => ({}));
+    throw new Error(payload.message || "Unable to download register workbook");
+  }
   const blob = await response.blob();
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
@@ -1966,8 +1969,15 @@ async function downloadRegisterFile(path, fileName) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export async function downloadBusyRegisterCorrection(previewToken) {
-  return downloadRegisterFile(`/admin/inventory/busy-register/correction?previewToken=${encodeURIComponent(previewToken)}`, "busy-register-correction.xlsx");
+export async function downloadBusyRegisterCorrection(previewToken, file, fields = {}) {
+  if (file) {
+    return downloadInventoryWorkbook("/admin/inventory/busy-register/correction", "busy-register-correction.xlsx", {
+      method: "POST",
+      file,
+      fields: { ...fields, previewToken },
+    });
+  }
+  return downloadRegisterFile(`/admin/inventory/busy-register/correction?previewToken=${encodeURIComponent(previewToken || "")}`, "busy-register-correction.xlsx");
 }
 
 export async function downloadBusyRegisterExport(importType) {
@@ -2214,20 +2224,48 @@ export async function getBusyStockImportDetail(id) {
   return apiRequest(`/admin/inventory/busy-stock/history/${id}`);
 }
 
-export async function downloadBusyStockCorrection(previewToken) {
-  const response = await fetch(`${API_BASE_URL}/admin/inventory/busy-stock/correction?previewToken=${encodeURIComponent(previewToken)}`, {
-    headers: { Authorization: `Bearer ${getAdminToken()}` },
-  });
-  if (!response.ok) throw new Error("Unable to download correction workbook");
+async function downloadInventoryWorkbook(path, fileName, { method = "GET", file, fields } = {}) {
+  const token = getAdminToken();
+  const options = {
+    method,
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  };
+  if (file) {
+    const formData = new FormData();
+    formData.append("file", file);
+    Object.entries(fields || {}).forEach(([key, value]) => {
+      if (value !== undefined && value !== null) formData.append(key, typeof value === "object" ? JSON.stringify(value) : String(value));
+    });
+    options.body = formData;
+  }
+  const response = await fetch(`${API_BASE_URL}${path}`, options);
+  if (!response.ok) {
+    const payload = await response.json().catch(() => ({}));
+    throw new Error(payload.message || "Unable to download correction workbook");
+  }
   const blob = await response.blob();
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = "busy-stock-correction.xlsx";
+  link.download = fileName;
   document.body.appendChild(link);
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export async function downloadBusyStockCorrection(file, fields = {}) {
+  if (file) {
+    return downloadInventoryWorkbook("/admin/inventory/busy-stock/correction", "busy-stock-correction.xlsx", {
+      method: "POST",
+      file,
+      fields,
+    });
+  }
+  return downloadInventoryWorkbook(
+    `/admin/inventory/busy-stock/correction?previewToken=${encodeURIComponent(fields.previewToken || "")}`,
+    "busy-stock-correction.xlsx"
+  );
 }
 
 export async function getPhysicalCountCatalog(filters = {}) {
@@ -2290,7 +2328,10 @@ async function downloadCountFile(path, fileName) {
   const response = await fetch(`${API_BASE_URL}${path}`, {
     headers: { Authorization: `Bearer ${getAdminToken()}` },
   });
-  if (!response.ok) throw new Error("Unable to download count workbook");
+  if (!response.ok) {
+    const payload = await response.json().catch(() => ({}));
+    throw new Error(payload.message || "Unable to download count workbook");
+  }
   const blob = await response.blob();
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
