@@ -31,6 +31,65 @@ async function loadBusyIdentityIndex(query) {
   return loadHistoricalBusyIdentityIndex(query);
 }
 
+async function loadWebsiteSkuIndex(query) {
+  const index = new Map();
+  if (!query) return index;
+  try {
+    let products;
+    try {
+      products = await query("SELECT id, sku FROM products WHERE deleted_at IS NULL AND sku IS NOT NULL AND sku <> ''");
+    } catch (error) {
+      if (error?.code !== "ER_BAD_FIELD_ERROR") throw error;
+      products = await query("SELECT id, sku FROM products WHERE sku IS NOT NULL AND sku <> ''");
+    }
+    for (const row of products) {
+      const sku = preserveItemCode(row.sku).trim();
+      if (!sku) continue;
+      const current = index.get(sku) || [];
+      current.push({ productId: row.id, variantId: null });
+      index.set(sku, current);
+    }
+  } catch (error) {
+    if (error?.code !== "ER_NO_SUCH_TABLE" && error?.errno !== 1146) throw error;
+  }
+  try {
+    const variants = await query("SELECT id, product_id, sku FROM product_variants WHERE sku IS NOT NULL AND sku <> ''");
+    for (const row of variants) {
+      const sku = preserveItemCode(row.sku).trim();
+      if (!sku) continue;
+      const current = index.get(sku) || [];
+      current.push({ productId: row.product_id, variantId: row.id });
+      index.set(sku, current);
+    }
+  } catch (error) {
+    if (error?.code !== "ER_NO_SUCH_TABLE" && error?.errno !== 1146 && error?.code !== "ER_BAD_FIELD_ERROR") throw error;
+  }
+  return index;
+}
+
+function matchWebsiteSku(sku, websiteIndex) {
+  if (!sku) return { matchStatus: "invalid", productId: null, variantId: null };
+  const matches = websiteIndex.get(sku) || [];
+  if (matches.length === 1) return { matchStatus: "mapped", productId: matches[0].productId, variantId: matches[0].variantId };
+  if (matches.length > 1) return { matchStatus: "ambiguous", productId: null, variantId: null };
+  return { matchStatus: "unmatched", productId: null, variantId: null };
+}
+
+export function warehouseMatchingSha256(rows) {
+  const payload = (rows || [])
+    .map((row) => [
+      row.rowNumber,
+      preserveItemCode(row.variantSku || ""),
+      row.balanceMissing ? "missing" : row.balance,
+      row.busyMatchStatus || "",
+      row.websiteMatchStatus || "",
+      row.productId || "",
+      row.variantId || "",
+    ].join("|"))
+    .join("\n");
+  return sha256(payload);
+}
+
 function mapUomFromBusy(sku, busyIndex) {
   const units = [...new Set((busyIndex.get(sku) || []).filter(Boolean))];
   if (units.length === 1) return { uom: units[0], uomSource: "unambiguous_busy_identity" };
@@ -69,6 +128,7 @@ export async function previewGodownWarehouseImport(query, {
   mapping = {},
   busyIdentityRows = [],
   adminId = null,
+  persist = true,
 }) {
   const workbook = await readInventoryWorkbook(buffer, fileName);
   const sheet = worksheetMatrix(workbook, worksheetName);
@@ -89,20 +149,38 @@ export async function previewGodownWarehouseImport(query, {
     current.push(String(row.uom || "").trim());
     busyIndex.set(code, current);
   }
+  const websiteIndex = await loadWebsiteSkuIndex(query);
   const seen = new Map();
   const rows = mapped.rows.map((row) => {
     const sku = preserveItemCode(row.variantSku).trim();
     if (sku) seen.set(sku, (seen.get(sku) || 0) + 1);
     const uomMap = mapUomFromBusy(sku, busyIndex);
+    const websiteMatch = matchWebsiteSku(sku, websiteIndex);
     const errors = [...row.errors];
     if (sku && !busyIndex.has(sku) && busyIndex.size) errors.push("Godown SKU is absent from BUSY");
+    const quantityKindValue = row.balanceMissing
+      ? "missing"
+      : Number(row.balance) === 0
+        ? "unverified_zero"
+        : "unverified";
     return {
       ...row,
       variantSku: sku,
+      productDescription: row.title || "",
       uom: uomMap.uom,
       uomSource: uomMap.uomSource,
+      uomEvidence: uomMap.uom
+        ? `BUSY identity ${uomMap.uomSource}`
+        : uomMap.uomSource === "ambiguous_busy_uom"
+          ? "Ambiguous BUSY UOM; conversion was not invented"
+          : "UOM not mapped; conversion was not invented",
       countDate: null,
       verificationStatus: "unverified_recorded_balance",
+      quantityKind: quantityKindValue,
+      busyMatchStatus: !sku ? "invalid" : busyIndex.has(sku) ? "matched" : busyIndex.size ? "absent_from_busy" : "unverified",
+      websiteMatchStatus: websiteMatch.matchStatus,
+      productId: websiteMatch.productId,
+      variantId: websiteMatch.variantId,
       staffReviewStatus: errors.length ? "staff_review_required" : "pending_staff_verification",
       operationalApplication: "not_applied",
       errors,
@@ -134,10 +212,17 @@ export async function previewGodownWarehouseImport(query, {
       balanceDisagreement: rows.filter((row) => row.errors.includes("QTY + IN - OUT does not agree with balance")).length,
       absentFromBusy: rows.filter((row) => row.errors.includes("Godown SKU is absent from BUSY")).length,
       duplicateSku: rows.filter((row) => row.errors.includes("Duplicate Variant SKU")).length,
+      unmatchedWebsite: rows.filter((row) => row.websiteMatchStatus !== "mapped").length,
+      unverifiedZero: rows.filter((row) => row.quantityKind === "unverified_zero").length,
     },
+    matchingSha256: warehouseMatchingSha256(rows),
+    physicalBuckets: ["shop", "warehouse"],
+    busyMainStoreIsCombinedBookStock: true,
+    shopPhysicalFromBusyMinusWarehouse: false,
+    duplicateWarehouseCountingPrevented: true,
     rows,
   };
-  if (query && await schemaReady(query)) {
+  if (persist && query && await schemaReady(query)) {
     const previewToken = token();
     await query(
       `INSERT INTO inventory_import_previews
@@ -152,7 +237,7 @@ export async function previewGodownWarehouseImport(query, {
 
 export async function reviewGodownWarehousePreview(query, { previewToken, staffNote = "" } = {}) {
   if (!query || !(await schemaReady(query))) {
-    const error = new Error("Godown staging review requires an isolated database preview");
+    const error = new Error("Warehouse Excel staging review requires an isolated database preview");
     error.status = 409;
     throw error;
   }
@@ -177,7 +262,7 @@ export async function reviewGodownWarehousePreview(query, { previewToken, staffN
 }
 
 export async function confirmGodownWarehouseImport() {
-  const error = new Error("Godown recorded balances stay staging-only and cannot update operational warehouse stock");
+  const error = new Error("Warehouse recorded balances stay staging-only and cannot update operational warehouse stock");
   error.status = 409;
   throw error;
 }

@@ -1,5 +1,6 @@
 import ExcelJS from "exceljs";
 import { preserveItemCode } from "./inventory-reconciliation.js";
+import { applyPopulatedAutoFilter } from "./inventory-xlsx.js";
 
 function listText(values) {
   return (values || []).filter(Boolean).join("; ");
@@ -124,12 +125,7 @@ export async function buildBusyStockCorrectionWorkbook(preview) {
     added.getCell("item_code").numFmt = "@";
     added.getCell("item_code").value = preserveItemCode(row.item_code);
   }
-  sheet.getRow(1).font = { bold: true };
-  sheet.views = [{ state: "frozen", ySplit: 1 }];
-  sheet.autoFilter = {
-    from: { row: 1, column: 1 },
-    to: { row: 1, column: sheet.columns.length },
-  };
+  applyPopulatedAutoFilter(sheet);
   return workbook;
 }
 

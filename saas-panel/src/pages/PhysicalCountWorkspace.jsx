@@ -30,8 +30,8 @@ function ProductImage({ src, name }) {
   return <img src={src} alt={name || "Product"} className="h-10 w-10 rounded object-cover" />;
 }
 
-export default function PhysicalCountWorkspace({ bucket }) {
-  const label = bucket === "warehouse" ? "Warehouse Stock" : "Shop Stock";
+export default function PhysicalCountWorkspace({ bucket, embedded = false }) {
+  const label = bucket === "warehouse" ? "Warehouse Physical Count" : "Shop Stock";
   const [query, setQuery] = useState("");
   const [brandId, setBrandId] = useState("");
   const [categoryId, setCategoryId] = useState("");
@@ -115,7 +115,8 @@ export default function PhysicalCountWorkspace({ bucket }) {
 
   return (
     <div>
-      <h1 className="text-2xl font-semibold">{label}</h1>
+      {!embedded && <h1 className="text-2xl font-semibold">{label}</h1>}
+      {embedded && <h2 className="text-lg font-semibold">{label}</h2>}
       <p className="mt-2 text-sm text-gray-600">
         Staff count entry saves a draft session. Operational stock changes only after authorized approval. Blank quantity means not counted. Explicit zero is allowed. Missing counts stay Not Counted. Shop physical quantity is never calculated as BUSY minus warehouse.
       </p>

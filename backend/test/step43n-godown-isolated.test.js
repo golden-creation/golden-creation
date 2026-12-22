@@ -3,7 +3,7 @@ import test from "node:test";
 import dotenv from "dotenv";
 import mysql from "mysql2/promise";
 import ExcelJS from "exceljs";
-import { refuseInventorySchemaTarget } from "../scripts/inventory-busy-schema.js";
+import { ensureBusyInventorySchema, refuseInventorySchemaTarget } from "../scripts/inventory-busy-schema.js";
 import { previewGodownWarehouseImport, reviewGodownWarehousePreview, confirmGodownWarehouseImport } from "../services/godown-warehouse-preview.js";
 
 dotenv.config({ path: process.env.DOTENV_CONFIG_PATH });
@@ -43,6 +43,7 @@ test("isolated Godown staging preview writes no operational warehouse stock", as
     return rows;
   };
   try {
+    await ensureBusyInventorySchema(connection);
     const before = await query("SELECT COALESCE(SUM(stock_on_hand),0) AS qty FROM product_stock_counts").catch(() => [{ qty: null }]);
     const preview = await previewGodownWarehouseImport(query, {
       buffer: await workbookBuffer(),

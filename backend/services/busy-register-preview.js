@@ -152,6 +152,48 @@ async function loadWebsiteOrders(query, billNumbers) {
   return found;
 }
 
+async function loadWebsiteOrderItems(query, orderIds) {
+  const found = new Map();
+  const unique = [...new Set((orderIds || []).filter(Boolean))];
+  if (!query || !unique.length) return found;
+  try {
+    const placeholders = unique.map(() => "?").join(",");
+    const rows = await query(
+      `SELECT id, order_id, product_id, variant_sku
+         FROM order_items
+        WHERE order_id IN (${placeholders})`,
+      unique
+    );
+    for (const row of rows) {
+      const key = `${row.order_id}|${preserveItemCode(row.variant_sku || "").trim()}`;
+      found.set(key, row);
+      found.set(`${row.order_id}|product:${row.product_id || ""}`, row);
+    }
+  } catch (error) {
+    if (error?.code !== "ER_NO_SUCH_TABLE" && error?.errno !== 1146 && error?.code !== "ER_BAD_FIELD_ERROR") throw error;
+  }
+  return found;
+}
+
+async function loadBtcReferences(query) {
+  const found = new Map();
+  if (!query) return found;
+  try {
+    const rows = await query(
+      `SELECT btc.id, product_row.sku
+         FROM bill_to_cut_records btc
+         LEFT JOIN products product_row ON product_row.id = btc.product_id`
+    );
+    for (const row of rows) {
+      const sku = preserveItemCode(row.sku).trim();
+      if (sku) found.set(sku, row.id == null ? `BTC-HIST-${sku}` : `BTC-HIST-${row.id}`);
+    }
+  } catch (error) {
+    if (error?.code !== "ER_NO_SUCH_TABLE" && error?.errno !== 1146 && error?.code !== "ER_BAD_FIELD_ERROR") throw error;
+  }
+  return found;
+}
+
 async function loadLatestSnapshotDate(query) {
   if (!query) return "";
   return loadLatestVerifiedSnapshotDate(query);
@@ -309,6 +351,12 @@ export async function previewBusyRegisterImport(query, {
       physicalAlreadyDeducted,
       websiteIdentityEstablished,
       websiteOrderId: websiteOrder?.id || null,
+      websiteOrderNumber: websiteOrder?.order_number || websiteOrder?.sequential_order_no || "",
+      websiteOrderItemRef: "",
+      btcReference: "",
+      saleSource: resolvedType === "sales"
+        ? (websiteOrder && !websiteOrder.ambiguous ? "Website" : "Unverified")
+        : "",
       snapshotBoundary,
       replayBlocked,
       physicalLocationAssignment: row.materialCentreStatus === "combined_busy_book_stock"
@@ -319,11 +367,24 @@ export async function previewBusyRegisterImport(query, {
         ? "manual_review_required"
         : "ready",
       mappedUom: String(match.inventoryUom || "").trim() || null,
-      movementPreviewQty,
+      movementPreviewQty: resolvedType === "sales" && (!websiteIdentityEstablished || match.matchStatus !== "mapped" || duplicateReview || replayBlocked)
+        ? 0
+        : movementPreviewQty,
       stockImpact: stockImpactFor(resolvedType),
       errors,
     };
   });
+
+  if (resolvedType === "sales" && query) {
+    const orderItems = await loadWebsiteOrderItems(query, lines.map((line) => line.websiteOrderId));
+    const btcRefs = await loadBtcReferences(query);
+    for (const line of lines) {
+      const item = orderItems.get(`${line.websiteOrderId}|${preserveItemCode(line.itemCode).trim()}`)
+        || orderItems.get(`${line.websiteOrderId}|product:${line.productId || ""}`);
+      line.websiteOrderItemRef = item?.id ? String(item.id) : "";
+      line.btcReference = btcRefs.get(preserveItemCode(line.itemCode).trim()) || "";
+    }
+  }
 
   const bills = mapped.bills.map((bill) => ({
     billNo: bill.billNo,

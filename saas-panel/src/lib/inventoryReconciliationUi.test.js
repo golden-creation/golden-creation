@@ -3,6 +3,8 @@ import test from "node:test";
 import {
   displayBusyStock,
   displayPhysicalCount,
+  displayPhysicalEvidence,
+  displayStockEvidence,
   INVENTORY_MODULES,
   moduleStatusLabel,
   reconciliationTone,
@@ -13,6 +15,14 @@ test("missing BUSY and physical values keep explicit labels", () => {
   assert.equal(displayBusyStock(0), "0");
   assert.equal(displayPhysicalCount(null), "Not Recorded");
   assert.equal(displayPhysicalCount(0), "0");
+  assert.equal(displayStockEvidence(null), "Not Counted");
+  assert.equal(displayStockEvidence(0, { verified: false }), "Unverified zero");
+  assert.equal(displayStockEvidence(0, { verified: true }), "Verified zero");
+  assert.equal(displayStockEvidence(4, { verified: true }), "4");
+  assert.equal(displayStockEvidence(4, { verified: false }), "4 · Unverified");
+  assert.equal(displayPhysicalEvidence(null, false), "Not Counted");
+  assert.equal(displayPhysicalEvidence(0, false), "Unverified zero");
+  assert.equal(displayPhysicalEvidence(0, true), "Verified zero");
 });
 
 test("reconciliation tones follow GREEN ORANGE RED", () => {
@@ -27,7 +37,8 @@ test("future inventory modules stay pending", () => {
   assert.equal(INVENTORY_MODULES.find((module) => module.key === "busy-import").status, "active");
   assert.equal(INVENTORY_MODULES.find((module) => module.key === "shop").status, "active");
   assert.equal(INVENTORY_MODULES.find((module) => module.key === "warehouse").status, "active");
-  assert.equal(INVENTORY_MODULES.find((module) => module.key === "godown").status, "active");
+  assert.equal(INVENTORY_MODULES.find((module) => module.key === "godown"), undefined);
+  assert.equal(INVENTORY_MODULES.filter((module) => module.view === "warehouse").length, 1);
   assert.equal(INVENTORY_MODULES.find((module) => module.key === "btc").status, "active");
   assert.equal(INVENTORY_MODULES.find((module) => module.key === "purchase").status, "active");
   assert.equal(INVENTORY_MODULES.find((module) => module.key === "sales").status, "active");

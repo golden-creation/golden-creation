@@ -4,6 +4,7 @@ import {
   displayBusyStock,
   displayConfiguredValue,
   displayPhysicalCount,
+  displayPhysicalEvidence,
   reconciliationRowTone,
   reconciliationTone,
 } from "../lib/inventoryReconciliationUi";
@@ -252,8 +253,8 @@ export default function InventoryReconciliationDashboard() {
                     </div>
                   )}
                 </td>
-                <td>{displayPhysicalCount(item.shopStock, item.shopStockLabel)}</td>
-                <td>{displayPhysicalCount(item.warehouseStock, item.warehouseStockLabel)}</td>
+                <td>{displayPhysicalEvidence(item.shopStock, item.shopVerified, item.shopStockLabel || "Not Counted")}</td>
+                <td>{displayPhysicalEvidence(item.warehouseStock, item.warehouseVerified, item.warehouseStockLabel || "Not Counted")}</td>
                 <td>{displayPhysicalCount(item.totalPhysicalStock, item.totalPhysicalStockLabel)}</td>
                 <td>{displayConfiguredValue(item.btcDifference, item.btcDifferenceLabel || "Not Imported")}</td>
                 <td>{displayPhysicalCount(item.websiteSellableStock, "Not Recorded")}</td>
@@ -287,8 +288,8 @@ export default function InventoryReconciliationDashboard() {
             <dl className="mt-3 grid grid-cols-2 gap-2 text-xs">
               <div><dt className="text-gray-500">UOM</dt><dd>{item.inventoryUom || "Not Configured"}</dd></div>
               <div><dt className="text-gray-500">BUSY Book Stock</dt><dd>{displayBusyStock(item.busyBookStock)}</dd></div>
-              <div><dt className="text-gray-500">Shop</dt><dd>{displayPhysicalCount(item.shopStock, item.shopStockLabel)}</dd></div>
-              <div><dt className="text-gray-500">Warehouse</dt><dd>{displayPhysicalCount(item.warehouseStock, item.warehouseStockLabel)}</dd></div>
+              <div><dt className="text-gray-500">Shop</dt><dd>{displayPhysicalEvidence(item.shopStock, item.shopVerified, item.shopStockLabel || "Not Counted")}</dd></div>
+              <div><dt className="text-gray-500">Warehouse</dt><dd>{displayPhysicalEvidence(item.warehouseStock, item.warehouseVerified, item.warehouseStockLabel || "Not Counted")}</dd></div>
               <div><dt className="text-gray-500">Total Physical</dt><dd>{displayPhysicalCount(item.totalPhysicalStock, item.totalPhysicalStockLabel)}</dd></div>
               <div><dt className="text-gray-500">BTC Difference</dt><dd>{item.btcDifferenceLabel || "Not Imported"}</dd></div>
               <div><dt className="text-gray-500">Website Sellable</dt><dd>{displayPhysicalCount(item.websiteSellableStock, "Not Recorded")}</dd></div>

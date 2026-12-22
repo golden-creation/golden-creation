@@ -5,7 +5,6 @@ import {
   downloadBtcExport,
   getBtcCase,
   getBtcCases,
-  openBtcCases,
   rejectBtcCase,
   resolveBtcCase,
   saveBtcAllocations,
@@ -52,11 +51,11 @@ export default function BtcReconciliation() {
     <div>
       <h1 className="text-2xl font-semibold">BTC Reconciliation</h1>
       <p className="mt-2 text-sm text-gray-600">
-        Compare BUSY book stock with verified physical counts. Approval does not change BUSY or website stock. A case stays unresolved until required posting is independently confirmed.
+        Historical bill-to-cut quantities are not current BUSY book stock or physical stock. New case creation, approval, resolution, and posting stay blocked until operational requirements are met.
       </p>
       <div className="mt-4 flex flex-wrap gap-2">
-        <button type="button" onClick={() => run(async () => openBtcCases())} className="rounded bg-[#A68B5B] px-4 py-2 text-sm font-semibold text-white">
-          Open cases from current snapshot
+        <button type="button" disabled className="rounded bg-[#A68B5B] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50" title="New BTC case creation stays blocked until operational requirements are met">
+          Open cases from current snapshot · blocked
         </button>
         <button type="button" onClick={() => downloadBtcExport().catch((error) => setMessage(error.message))} className="rounded border px-4 py-2 text-sm">
           Export Excel
@@ -81,11 +80,14 @@ export default function BtcReconciliation() {
           <thead>
             <tr className="border-b">
               <th className="px-3 py-2">Case</th>
-              <th className="px-3 py-2">Item</th>
-              <th className="px-3 py-2">BUSY</th>
-              <th className="px-3 py-2">Physical</th>
-              <th className="px-3 py-2">Difference</th>
-              <th className="px-3 py-2">Status</th>
+              <th className="px-3 py-2">Product</th>
+              <th className="px-3 py-2">Item code</th>
+              <th className="px-3 py-2">Original BTC quantity</th>
+              <th className="px-3 py-2">Remaining quantity</th>
+              <th className="px-3 py-2">Awaiting BUSY synchronization</th>
+              <th className="px-3 py-2">Quarantined quantity</th>
+              <th className="px-3 py-2">Reason</th>
+              <th className="px-3 py-2">Historical status</th>
             </tr>
           </thead>
           <tbody>
@@ -112,10 +114,13 @@ export default function BtcReconciliation() {
                     {item.case_ref}
                   </button>
                 </td>
+                <td className="px-3 py-2">{item.product_name || item.productName || "—"}</td>
                 <td className="px-3 py-2">{item.item_code}</td>
-                <td className="px-3 py-2">{item.historical ? (item.original_quantity ?? "Unverified") : item.busy_qty}</td>
-                <td className="px-3 py-2">{item.historical ? (item.remaining_quantity ?? "Unverified") : item.physical_total}</td>
-                <td className="px-3 py-2">{item.historical ? "Preview blocked" : `${item.btc_difference} · ${item.difference_sign}`}</td>
+                <td className="px-3 py-2">{item.historical ? (item.original_quantity ?? "Unverified") : (item.btc_difference ?? "Unverified")}</td>
+                <td className="px-3 py-2">{item.historical ? (item.remaining_quantity ?? "Unverified") : (item.physical_total ?? "Unverified")}</td>
+                <td className="px-3 py-2">{item.historical ? (item.awaiting_sync_quantity ?? "Unverified") : "—"}</td>
+                <td className="px-3 py-2">{item.historical ? (item.quarantined_quantity ?? "Unverified") : "—"}</td>
+                <td className="px-3 py-2">{item.reason || (item.historical ? "Unverified" : `${item.btc_difference ?? ""} ${item.difference_sign || ""}`)}</td>
                 <td className="px-3 py-2">{item.status}{item.historical ? " · historical read-only" : ""}</td>
               </tr>
             ))}
@@ -137,9 +142,18 @@ export default function BtcReconciliation() {
       {detail && (
         <section className="mt-5 rounded bg-white p-4 shadow">
           <h2 className="text-lg font-semibold">{detail.case.case_ref}</h2>
-          <p className="mt-1 text-sm text-gray-600">
-            Snapshot {detail.case.busy_snapshot_id || "none"} · Shop session {detail.case.shop_session_id || "none"} · Warehouse session {detail.case.warehouse_session_id || "none"}
-          </p>
+          {detail.historical ? (
+            <div className="mt-2 space-y-1 text-sm">
+              <p>Product {detail.case.product_name || "—"} · Item code {detail.case.item_code}</p>
+              <p>Original BTC quantity {detail.case.original_quantity ?? "Unverified"} · Remaining {detail.case.remaining_quantity ?? "Unverified"}</p>
+              <p>Awaiting BUSY synchronization {detail.case.awaiting_sync_quantity ?? "Unverified"} · Quarantined {detail.case.quarantined_quantity ?? "Unverified"}</p>
+              <p>Reason {detail.case.reason || "Unverified"} · Historical status {detail.case.status}</p>
+            </div>
+          ) : (
+            <p className="mt-1 text-sm text-gray-600">
+              Snapshot {detail.case.busy_snapshot_id || "none"} · Shop session {detail.case.shop_session_id || "none"} · Warehouse session {detail.case.warehouse_session_id || "none"}
+            </p>
+          )}
           <p className="mt-1 text-sm">
             Posting required: {Number(detail.case.posting_required) === 1 ? "yes" : "no"} · Independent posting confirmed: {Number(detail.case.posting_confirmed) === 1 ? "yes" : "no"}
           </p>
@@ -212,7 +226,11 @@ export default function BtcReconciliation() {
             </div>
           )}
           <div className="mt-3 max-h-32 overflow-auto text-xs text-gray-600">
-            {(detail.audit || []).map((entry) => <p key={entry.id}>{entry.action} · {entry.notes || ""}</p>)}
+            {(detail.audit || []).map((entry) => (
+              <p key={entry.id}>
+                {entry.action || "history"} · qty {entry.quantity ?? "—"} · remaining {entry.previous_remaining_quantity ?? entry.previousRemainingQuantity ?? "—"} → {entry.new_remaining_quantity ?? entry.newRemainingQuantity ?? "—"} · {entry.notes || ""}
+              </p>
+            ))}
           </div>
         </section>
       )}

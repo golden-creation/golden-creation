@@ -74,6 +74,8 @@ export async function getInventoryGates(req, res) {
     syntheticDataIsBusinessInventory: false,
     genuineBusyConfirmEnabled: false,
     godownApplyEnabled: false,
+    warehouseApplyEnabled: false,
+    isolatedFakeControls: isolatedOperationalApplicationEnabled(),
   });
 }
 

@@ -6,6 +6,7 @@ import { preserveItemCode } from "./inventory-reconciliation.js";
 import { integerCompatibleQuantity } from "./inventory-spreadsheet-mapping.js";
 import { websiteStockWasDeducted } from "./order-cancellation.js";
 import { detectInventorySchema, refuseHistoricalInventoryWrite, SCHEMA_KIND } from "./inventory-schema-compat.js";
+import { quantityKind } from "./inventory-xlsx.js";
 
 export const SELLABLE_POLICIES = [
   "pending_owner_approval",
@@ -125,13 +126,17 @@ export async function previewWebsiteSync(query, admin, filters = {}) {
         busy_book_stock: null,
         shopStock: item.shopStock,
         shop_stock: item.shopStock,
+        shopEvidence: quantityKind(item.shopStock, { missing: item.shopStock === null || item.shopStock === undefined, verified: item.shopVerified }),
         warehouseStock: item.warehouseStock,
         warehouse_stock: item.warehouseStock,
+        warehouseEvidence: quantityKind(item.warehouseStock, { missing: item.warehouseStock === null || item.warehouseStock === undefined, verified: item.warehouseVerified }),
         currentWebsiteStock: item.websiteSellableStock,
         current_website_stock: item.websiteSellableStock,
         proposedWebsiteStock: null,
         proposed_website_stock: null,
         applicationStatus: "blocked",
+        shopVerified: Boolean(item.shopVerified),
+        warehouseVerified: Boolean(item.warehouseVerified),
         reason: item.countVerification === "Not Counted"
           ? "Missing physical count; website synchronization stays preview-only"
           : "Current BUSY book stock is unverified; website synchronization stays preview-only",
@@ -189,6 +194,10 @@ export async function previewWebsiteSync(query, admin, filters = {}) {
       busyBookStock: item.busyBookStock,
       shopStock: item.shopStock,
       warehouseStock: item.warehouseStock,
+      shopVerified: Boolean(item.shopVerified),
+      warehouseVerified: Boolean(item.warehouseVerified),
+      shopEvidence: quantityKind(item.shopStock, { missing: item.shopStock === null || item.shopStock === undefined, verified: item.shopVerified }),
+      warehouseEvidence: quantityKind(item.warehouseStock, { missing: item.warehouseStock === null || item.warehouseStock === undefined, verified: item.warehouseVerified }),
       damagedNonSellable: damaged,
       outstandingCommitments: commitments.physicalStillOutstanding,
       websiteAlreadyDeducted: commitments.websiteAlreadyDeducted,

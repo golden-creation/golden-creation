@@ -5,6 +5,7 @@ import {
   previewGodownWarehouseImport,
   reviewGodownWarehousePreview,
 } from "../services/godown-warehouse-preview.js";
+import { writeWarehouseCorrectionWorkbook } from "../services/warehouse-stock-correction.js";
 
 function dbQuery(sql, values = []) {
   return new Promise((resolve, reject) => {
@@ -37,7 +38,7 @@ export async function inspectGodownWorkbookRequest(req, res) {
     res.setHeader("Cache-Control", "private, no-store");
     res.json(payload);
   } catch (error) {
-    sendImportError(res, error, "Failed to inspect Godown workbook");
+    sendImportError(res, error, "Failed to inspect warehouse workbook");
   }
 }
 
@@ -55,7 +56,7 @@ export async function previewGodownWorkbookRequest(req, res) {
     res.setHeader("Cache-Control", "private, no-store");
     res.json(payload);
   } catch (error) {
-    sendImportError(res, error, "Failed to preview Godown workbook");
+    sendImportError(res, error, "Failed to preview warehouse workbook");
   }
 }
 
@@ -67,7 +68,7 @@ export async function reviewGodownWorkbookRequest(req, res) {
     });
     res.json(payload);
   } catch (error) {
-    sendImportError(res, error, "Failed to review Godown staging preview");
+    sendImportError(res, error, "Failed to review warehouse staging preview");
   }
 }
 
@@ -75,6 +76,37 @@ export async function confirmGodownWorkbookRequest(req, res) {
   try {
     await confirmGodownWarehouseImport();
   } catch (error) {
-    sendImportError(res, error, "Failed to confirm Godown workbook");
+    sendImportError(res, error, "Failed to confirm warehouse workbook");
+  }
+}
+
+export async function downloadWarehouseCorrection(req, res) {
+  try {
+    if (!req.file?.buffer) {
+      return res.status(400).json({ message: "Previewed warehouse workbook is required to download the correction workbook" });
+    }
+    const preview = await previewGodownWarehouseImport(dbQuery, {
+      buffer: req.file.buffer,
+      fileName: req.file.originalname,
+      worksheetName: req.body?.worksheetName || "Products",
+      headerRow: req.body?.headerRow || 1,
+      mapping: parseMapping(req.body?.mapping),
+      adminId: req.admin?.id || null,
+      persist: false,
+    });
+    const expectedHash = String(req.body?.fileSha256 || "").trim();
+    if (expectedHash && expectedHash !== preview.fileSha256) {
+      return res.status(409).json({ message: "Correction workbook file does not match the validated preview" });
+    }
+    const expectedMatching = String(req.body?.matchingSha256 || "").trim();
+    if (!expectedMatching) {
+      return res.status(409).json({ message: "Preview the warehouse workbook again before downloading the correction workbook" });
+    }
+    if (expectedMatching !== preview.matchingSha256) {
+      return res.status(409).json({ message: "Catalog matching changed after preview. Preview the workbook again." });
+    }
+    await writeWarehouseCorrectionWorkbook(res, preview);
+  } catch (error) {
+    sendImportError(res, error, "Failed to download warehouse correction workbook");
   }
 }

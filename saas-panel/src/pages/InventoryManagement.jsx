@@ -11,7 +11,7 @@ import {
 } from "../lib/adminApi";
 import InventoryReconciliationDashboard from "./InventoryReconciliationDashboard";
 import BusyStockImport from "./BusyStockImport";
-import GodownWarehousePreview from "./GodownWarehousePreview";
+import WarehouseStockWorkspace from "./WarehouseStockWorkspace";
 import BusyRegisterPreview from "./BusyRegisterPreview";
 import BtcReconciliation from "./BtcReconciliation";
 import PhysicalCountWorkspace from "./PhysicalCountWorkspace";
@@ -557,7 +557,7 @@ export default function InventoryManagement() {
   return (
     <main className="min-h-screen bg-[#F8F6F2] p-4 md:p-6">
       <p className="mb-3 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-        Production execution gates stay disabled. BUSY API: {gates?.busyApiEnabled ? "enabled" : "disabled"} · Google Sheets live sync: {gates?.googleSheetsLive ? "enabled" : "disabled"} · Website stock synchronization: {gates?.websiteSyncProduction ? "enabled" : "disabled"} · Register posting: {gates?.registerPostingEnabled ? "enabled" : "disabled"} · Genuine BUSY confirm: {gates?.genuineBusyConfirmEnabled ? "enabled" : "disabled"} · Godown apply: {gates?.godownApplyEnabled ? "enabled" : "disabled"} · Sellable-stock policy: pending owner approval. Isolated synthetic fixtures are not business inventory. Missing shop counts stay Not Counted. Godown balances stay unverified until staff confirmation.
+        Production execution gates stay disabled. BUSY API: {gates?.busyApiEnabled ? "enabled" : "disabled"} · Google Sheets live sync: {gates?.googleSheetsLive ? "enabled" : "disabled"} · Website stock synchronization: {gates?.websiteSyncProduction ? "enabled" : "disabled"} · Register posting: {gates?.registerPostingEnabled ? "enabled" : "disabled"} · Genuine BUSY confirm: {gates?.genuineBusyConfirmEnabled ? "enabled" : "disabled"} · Warehouse apply: {gates?.warehouseApplyEnabled || gates?.godownApplyEnabled ? "enabled" : "disabled"} · Sellable-stock policy: pending owner approval. Missing shop counts stay Not Counted. Warehouse recorded balances stay unverified until staff confirmation.
       </p>
       <nav className="mb-5 flex flex-wrap gap-2">
         {INVENTORY_MODULES.map((module) => {
@@ -592,12 +592,12 @@ export default function InventoryManagement() {
         <InventoryReconciliationDashboard />
       ) : view === "busy-import" ? (
         <BusyStockImport />
-      ) : view === "shop" || view === "warehouse" ? (
-        <PhysicalCountWorkspace bucket={view} />
-      ) : view === "godown" ? (
-        <GodownWarehousePreview />
+      ) : view === "shop" ? (
+        <PhysicalCountWorkspace bucket="shop" />
+      ) : view === "warehouse" || view === "godown" ? (
+        <WarehouseStockWorkspace />
       ) : view === "purchase" || view === "sales" || view === "delivery-challan" ? (
-        <BusyRegisterPreview view={view} />
+        <BusyRegisterPreview key={view} view={view} />
       ) : view === "btc" ? (
         <BtcReconciliation />
       ) : view === "transfer" ? (

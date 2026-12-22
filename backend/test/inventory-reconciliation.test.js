@@ -271,7 +271,8 @@ test("pending inventory modules are labelled and not presented as active", () =>
   assert.equal(pending.some((module) => module.status === "coming_soon"), false);
   assert.equal(INVENTORY_MODULES.find((module) => module.key === "shop").view, "shop");
   assert.equal(INVENTORY_MODULES.find((module) => module.key === "warehouse").view, "warehouse");
-  assert.equal(INVENTORY_MODULES.find((module) => module.key === "godown").view, "godown");
+  assert.equal(INVENTORY_MODULES.find((module) => module.key === "godown"), undefined);
+  assert.equal(INVENTORY_MODULES.find((module) => module.key === "warehouse").label, "Warehouse Stock");
 });
 
 test("stale or conflicting verified counts stay RED", () => {

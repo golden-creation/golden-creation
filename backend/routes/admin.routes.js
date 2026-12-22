@@ -160,6 +160,7 @@ import {
 } from "../controllers/inventory-klm.controller.js";
 import {
   confirmGodownWorkbookRequest,
+  downloadWarehouseCorrection,
   inspectGodownWorkbookRequest,
   previewGodownWorkbookRequest,
   reviewGodownWorkbookRequest,
@@ -1109,6 +1110,12 @@ router.post("/inventory/godown/inspect", busyStockUploadMiddleware, inspectGodow
 router.post("/inventory/godown/preview", busyStockUploadMiddleware, previewGodownWorkbookRequest);
 router.post("/inventory/godown/review", reviewGodownWorkbookRequest);
 router.post("/inventory/godown/confirm", confirmGodownWorkbookRequest);
+router.post("/inventory/godown/correction", busyStockUploadMiddleware, downloadWarehouseCorrection);
+router.post("/inventory/warehouse/inspect", busyStockUploadMiddleware, inspectGodownWorkbookRequest);
+router.post("/inventory/warehouse/preview", busyStockUploadMiddleware, previewGodownWorkbookRequest);
+router.post("/inventory/warehouse/review", reviewGodownWorkbookRequest);
+router.post("/inventory/warehouse/confirm", confirmGodownWorkbookRequest);
+router.post("/inventory/warehouse/correction", busyStockUploadMiddleware, downloadWarehouseCorrection);
 router.post("/inventory/btc/open", openBtcReconciliationCases);
 router.get("/inventory/btc/cases", getBtcReconciliationCases);
 router.get("/inventory/btc/cases/:id", getBtcReconciliationCase);

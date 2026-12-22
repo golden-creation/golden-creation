@@ -129,6 +129,7 @@ test("BUSY correction workbook keeps rejected, duplicate, ambiguous, negative, a
   assert.equal(sheet.getRow(1).getCell(16).value, "Staff remarks");
   assert.equal(sheet.rowCount, 6);
   assert.ok(sheet.autoFilter);
+  assert.equal(String(sheet.autoFilter), "A1:Q6");
   const summarySheet = opened.getWorksheet("Summary");
   assert.equal(summarySheet.getRow(4).getCell(1).value, "Rejected");
   assert.equal(summarySheet.getRow(4).getCell(2).value, 3);

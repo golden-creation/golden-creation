@@ -12,6 +12,8 @@ import {
   saveBusyMappingProfile,
 } from "../lib/adminApi";
 
+const PAGE_SIZE = 50;
+
 const mappingFields = [
   ["itemCode", "Item code"],
   ["itemName", "Item name"],
@@ -33,10 +35,13 @@ export default function BusyStockImport() {
   const [detail, setDetail] = useState(null);
   const [profiles, setProfiles] = useState([]);
   const [maps, setMaps] = useState([]);
-  const [profileName, setProfileName] = useState("synthetic-stock-status");
+  const [profileName, setProfileName] = useState("");
   const [mapForm, setMapForm] = useState({ itemCode: "", productSku: "", variantSku: "", inventoryUom: "" });
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const [page, setPage] = useState(1);
+  const [rowFilter, setRowFilter] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
 
   const loadHistory = async () => {
     try {
@@ -200,6 +205,7 @@ export default function BusyStockImport() {
               try {
                 const response = await previewBusyStockWorkbook(file, { worksheetName, headerRow, mapping, snapshotDate });
                 setPreview(response);
+                setPage(1);
                 setMessage(`Preview ready: ${response.summary.accepted} accepted, ${response.summary.rejected} rejected`);
               } catch (error) {
                 setMessage(error.message || "Unable to preview workbook");
@@ -268,6 +274,16 @@ export default function BusyStockImport() {
           <div className="border-b px-4 py-3 text-sm">
             Total {preview.summary.totalRows} · Accepted {preview.summary.accepted} · Rejected {preview.summary.rejected} · Unmatched {preview.summary.unmatched} · Duplicate {preview.summary.duplicate} · Ambiguous {preview.summary.ambiguous}
           </div>
+          <div className="flex flex-wrap gap-2 px-4 py-3">
+            <input value={rowFilter} onChange={(event) => { setRowFilter(event.target.value); setPage(1); }} placeholder="Filter item code, name, or error" className="rounded border px-3 py-2 text-sm" />
+            <select value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value); setPage(1); }} className="rounded border px-3 py-2 text-sm">
+              <option value="">All match states</option>
+              <option value="mapped">Mapped</option>
+              <option value="unmatched">Unmatched</option>
+              <option value="ambiguous">Ambiguous</option>
+              <option value="invalid">Invalid</option>
+            </select>
+          </div>
           <table className="w-full min-w-[900px] text-sm">
             <thead className="bg-gray-50 text-left text-gray-500">
               <tr>
@@ -282,7 +298,15 @@ export default function BusyStockImport() {
               </tr>
             </thead>
             <tbody>
-              {preview.rows.map((row) => (
+              {preview.rows
+                .filter((row) => {
+                  if (statusFilter && row.matchStatus !== statusFilter) return false;
+                  const query = rowFilter.trim().toLowerCase();
+                  if (!query) return true;
+                  return `${row.itemCode} ${row.itemName} ${(row.errors || []).join(" ")}`.toLowerCase().includes(query);
+                })
+                .slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
+                .map((row) => (
                 <tr key={`${row.rowNumber}-${row.itemCode}`} className="border-t">
                   <td className="p-3">{row.rowNumber}</td>
                   <td className="font-mono text-xs">{row.itemCode}</td>
@@ -296,6 +320,11 @@ export default function BusyStockImport() {
               ))}
             </tbody>
           </table>
+          <div className="flex gap-2 px-4 py-3">
+            <button type="button" disabled={page <= 1} onClick={() => setPage((current) => current - 1)} className="rounded border px-3 py-2 text-sm">Previous</button>
+            <span className="px-2 py-2 text-sm">Page {page}</span>
+            <button type="button" onClick={() => setPage((current) => current + 1)} className="rounded border px-3 py-2 text-sm">Next</button>
+          </div>
         </section>
       )}
 

@@ -254,7 +254,7 @@ export async function listHistoricalBtcRecords(queryLike) {
   }
   const idSelect = columns.has("id") ? "btc.id," : "";
   const records = await query(
-    `SELECT ${idSelect} btc.product_id, product_row.sku, btc.original_quantity, btc.remaining_quantity,
+    `SELECT ${idSelect} btc.product_id, product_row.sku, product_row.name AS product_name, btc.original_quantity, btc.remaining_quantity,
             btc.awaiting_sync_quantity, btc.quarantined_quantity, btc.quarantine_initialized_at,
             btc.suspected_location, btc.reason, btc.status, btc.created_by, btc.created_by_name,
             btc.resolved_at, btc.created_at, btc.updated_at
@@ -269,6 +269,7 @@ export async function listHistoricalBtcRecords(queryLike) {
       case_ref: row.id == null ? `BTC-HIST-${row.product_id}` : `BTC-HIST-${row.id}`,
       productId: Number(row.product_id),
       item_code: preserveItemCode(row.sku),
+      product_name: row.product_name || "",
       original_quantity: row.original_quantity,
       remaining_quantity: row.remaining_quantity,
       awaiting_sync_quantity: row.awaiting_sync_quantity,

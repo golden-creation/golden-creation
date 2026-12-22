@@ -52,7 +52,13 @@ async function api(base, pathName, { token, method = "GET", body } = {}) {
     return { status: response.status, payload, contentType, buffer: null };
   }
   const buffer = Buffer.from(await response.arrayBuffer());
-  return { status: response.status, payload: {}, contentType, buffer };
+  return {
+    status: response.status,
+    payload: {},
+    contentType,
+    contentDisposition: response.headers.get("content-disposition") || "",
+    buffer,
+  };
 }
 
 async function upload(base, pathName, token, filePath, fields = {}) {
@@ -266,6 +272,7 @@ test("R3-C authenticated BUSY correction download on isolated historical schema"
       assert.equal(parsed.headers.includes(header), true, header);
     }
     assert.ok(sheet.autoFilter);
+    assert.equal(String(sheet.autoFilter), `A1:Q${sheet.rowCount}`);
     const summarySheet = workbook.getWorksheet("Summary");
     assert.ok(summarySheet);
 
@@ -353,9 +360,10 @@ test("R3-C authenticated BUSY correction download on isolated historical schema"
     });
     assert.equal(registerCorrection.status, 200, registerCorrection.payload.message);
     const registerWorkbook = await readWorkbook(registerCorrection.buffer);
-    const registerSheet = registerWorkbook.getWorksheet("Register");
+    const registerSheet = registerWorkbook.getWorksheet("Purchase");
     assert.ok(registerSheet);
-    assert.equal(registerSheet.getRow(1).getCell(1).value, "Row");
+    assert.equal(registerSheet.getRow(1).getCell(1).value, "Transaction date");
+    assert.match(String(registerCorrection.contentDisposition || ""), /purchase-register-correction\.xlsx/);
     const registerGet = await api(base, "/api/admin/inventory/busy-register/correction?previewToken=missing", { token });
     assert.equal(registerGet.status, 409, registerGet.payload.message);
     const unmatchedRegister = (purchasePreview.payload.lines || []).find((line) => line.matchStatus === "unmatched" && String(line.itemCode || "").trim());

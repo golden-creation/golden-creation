@@ -29,6 +29,8 @@ const importTypeByView = {
   "delivery-challan": "delivery_challan",
 };
 
+const PAGE_SIZE = 50;
+
 export default function BusyRegisterPreview({ view }) {
   const importType = importTypeByView[view] || "";
   const [file, setFile] = useState(null);
@@ -44,6 +46,8 @@ export default function BusyRegisterPreview({ view }) {
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [reviewStatus, setReviewStatus] = useState("");
+  const [page, setPage] = useState(1);
+  const [lineFilter, setLineFilter] = useState("");
 
   const loadHistory = async () => {
     const response = await getBusyRegisterHistory({
@@ -177,6 +181,7 @@ export default function BusyRegisterPreview({ view }) {
                 importType,
               });
               setPreview(response);
+              setPage(1);
               setMessage("");
             } catch (error) {
               setMessage(error.message || "Unable to preview register");
@@ -266,39 +271,54 @@ export default function BusyRegisterPreview({ view }) {
               Unmatched transaction review is required before any later posting. Website order identity that cannot be established stays in manual review.
             </div>
           )}
+          <div className="mt-3 flex flex-wrap gap-2">
+            <input value={lineFilter} onChange={(event) => { setLineFilter(event.target.value); setPage(1); }} placeholder="Filter bill, item code, or review" className="rounded border px-3 py-2 text-sm" />
+          </div>
           <div className="mt-4 overflow-x-auto">
             <table className="min-w-full text-left text-sm">
               <thead>
                 <tr className="border-b">
                   <th className="px-2 py-2">Row</th>
+                  <th className="px-2 py-2">Date</th>
                   <th className="px-2 py-2">Bill</th>
                   <th className="px-2 py-2">Item code</th>
                   <th className="px-2 py-2">SKU match</th>
                   <th className="px-2 py-2">Qty</th>
                   <th className="px-2 py-2">Unit</th>
                   <th className="px-2 py-2">Mapped UOM</th>
-                  <th className="px-2 py-2">Item amount</th>
-                  <th className="px-2 py-2">Bill total</th>
+                  {view === "sales" && <th className="px-2 py-2">Sale source</th>}
                   <th className="px-2 py-2">Status</th>
                 </tr>
               </thead>
               <tbody>
-                {preview.lines.map((line) => (
+                {preview.lines
+                  .filter((line) => {
+                    const query = lineFilter.trim().toLowerCase();
+                    if (!query) return true;
+                    return `${line.billNo} ${line.itemCode} ${line.reviewStatus} ${(line.errors || []).join(" ")}`.toLowerCase().includes(query);
+                  })
+                  .slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
+                  .map((line) => (
                   <tr key={`${line.rowNumber}-${line.itemCode}`} className="border-b">
                     <td className="px-2 py-2">{line.rowNumber}</td>
+                    <td className="px-2 py-2">{line.date || ""}</td>
                     <td className="px-2 py-2">{line.billNo}</td>
                     <td className="px-2 py-2">{line.itemCode}</td>
                     <td className="px-2 py-2">{line.matchStatus}</td>
                     <td className="px-2 py-2">{line.qty}</td>
                     <td className="px-2 py-2">{line.unit}</td>
                     <td className="px-2 py-2">{line.mappedUom || "Not mapped"}</td>
-                    <td className="px-2 py-2">{line.itemAmount ?? ""}</td>
-                    <td className="px-2 py-2">{line.billTotal ?? ""}</td>
-                    <td className="px-2 py-2">{line.errors?.length ? line.errors.join("; ") : `${line.reviewStatus || line.matchStatus} · move ${line.movementPreviewQty ?? "n/a"}`}</td>
+                    {view === "sales" && <td className="px-2 py-2">{line.saleSource || "Unverified"}</td>}
+                    <td className="px-2 py-2">{line.errors?.length ? line.errors.join("; ") : `${line.reviewStatus === "manual_review_required" ? "Manual review required" : (line.reviewStatus || line.matchStatus)} · stock effect ${line.movementPreviewQty ?? "blocked"}`}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
+          </div>
+          <div className="mt-3 flex gap-2">
+            <button type="button" disabled={page <= 1} onClick={() => setPage((current) => current - 1)} className="rounded border px-3 py-2 text-sm">Previous</button>
+            <span className="px-2 py-2 text-sm">Page {page}</span>
+            <button type="button" onClick={() => setPage((current) => current + 1)} className="rounded border px-3 py-2 text-sm">Next</button>
           </div>
         </section>
       )}

@@ -5,7 +5,6 @@ export const INVENTORY_MODULES = [
   { key: "busy-import", label: "BUSY Stock Import", status: "active", view: "busy-import" },
   { key: "shop", label: "Shop Stock", status: "active", view: "shop" },
   { key: "warehouse", label: "Warehouse Stock", status: "active", view: "warehouse" },
-  { key: "godown", label: "Godown Recorded Stock", status: "active", view: "godown" },
   { key: "btc", label: "BTC Reconciliation", status: "active", view: "btc" },
   { key: "purchase", label: "Purchase Register", status: "active", view: "purchase" },
   { key: "sales", label: "Sales Register", status: "active", view: "sales" },
@@ -34,6 +33,35 @@ export function displayBusyStock(value) {
 export function displayPhysicalCount(value, label) {
   if (value === null || value === undefined || value === "") return label || "Not Recorded";
   return formatQuantity(value) || "0";
+}
+
+export function displayStockEvidence(value, { missingLabel = "Not Counted", verified = false } = {}) {
+  if (value === null || value === undefined || value === "") return missingLabel;
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) return "Unverified";
+  if (!verified && numeric === 0) return "Unverified zero";
+  if (verified && numeric === 0) return "Verified zero";
+  if (!verified) return `${formatQuantity(value) || String(value)} · Unverified`;
+  return formatQuantity(value) || String(value);
+}
+
+export function displayPhysicalEvidence(value, verified, missingLabel = "Not Counted") {
+  return displayStockEvidence(value, { verified: Boolean(verified), missingLabel });
+}
+
+export function staffFacingStatus(value) {
+  const key = String(value || "").trim();
+  const labels = {
+    unverified_recorded_balance: "Unverified recorded balance",
+    pending_staff_verification: "Pending staff verification",
+    staff_review_required: "Staff review required",
+    manual_review_required: "Manual review required",
+    pending_owner_approval: "Pending owner approval",
+    not_applied: "Not applied",
+    preview_only: "Preview only",
+    blocked: "Blocked",
+  };
+  return labels[key] || key.replaceAll("_", " ");
 }
 
 export function displayConfiguredValue(value, missingLabel) {

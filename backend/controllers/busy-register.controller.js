@@ -9,6 +9,7 @@ import {
   loadRegisterPreview,
   previewBusyRegisterImport,
 } from "../services/busy-register-preview.js";
+import { writeRegisterCorrectionWorkbook } from "../services/busy-register-correction.js";
 
 function dbQuery(sql, values = []) {
   return new Promise((resolve, reject) => {
@@ -150,26 +151,7 @@ export async function downloadBusyRegisterCorrection(req, res) {
     } else {
       preview = await loadRegisterPreview(dbQuery, String(req.query.previewToken || ""));
     }
-    const rows = (preview.lines || [])
-      .filter((line) => (line.errors || []).length || line.reviewStatus === "manual_review_required" || line.matchStatus !== "mapped")
-      .map((line) => ({
-        row: line.rowNumber,
-        bill_no: line.billNo,
-        item_code: preserveItemCode(line.itemCode),
-        qty: line.qty,
-        unit: line.unit,
-        status: line.reviewStatus || line.matchStatus,
-        errors: (line.errors || []).join("; "),
-      }));
-    await writeWorkbook(res, "busy-register-correction.xlsx", [
-      { header: "Row", key: "row", width: 10 },
-      { header: "Bill No", key: "bill_no", width: 18 },
-      { header: "Item Code", key: "item_code", width: 22 },
-      { header: "Qty", key: "qty", width: 10 },
-      { header: "Unit", key: "unit", width: 12 },
-      { header: "Status", key: "status", width: 24 },
-      { header: "Errors", key: "errors", width: 48 },
-    ], rows);
+    await writeRegisterCorrectionWorkbook(res, preview);
   } catch (error) {
     sendImportError(res, error, "Failed to download register correction workbook");
   }

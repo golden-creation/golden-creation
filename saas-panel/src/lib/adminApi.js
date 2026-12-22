@@ -1970,14 +1970,27 @@ async function downloadRegisterFile(path, fileName) {
 }
 
 export async function downloadBusyRegisterCorrection(previewToken, file, fields = {}) {
+  const fileName = fields.importType === "sales"
+    ? "sales-register-correction.xlsx"
+    : fields.importType === "delivery_challan"
+      ? "delivery-challan-correction.xlsx"
+      : "purchase-register-correction.xlsx";
   if (file) {
-    return downloadInventoryWorkbook("/admin/inventory/busy-register/correction", "busy-register-correction.xlsx", {
+    return downloadInventoryWorkbook("/admin/inventory/busy-register/correction", fileName, {
       method: "POST",
       file,
       fields: { ...fields, previewToken },
     });
   }
-  return downloadRegisterFile(`/admin/inventory/busy-register/correction?previewToken=${encodeURIComponent(previewToken || "")}`, "busy-register-correction.xlsx");
+  return downloadRegisterFile(`/admin/inventory/busy-register/correction?previewToken=${encodeURIComponent(previewToken || "")}`, fileName);
+}
+
+export async function downloadWarehouseCorrection(file, fields = {}) {
+  return downloadInventoryWorkbook("/admin/inventory/warehouse/correction", "warehouse-correction.xlsx", {
+    method: "POST",
+    file,
+    fields,
+  });
 }
 
 export async function downloadBusyRegisterExport(importType) {

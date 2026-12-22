@@ -27,7 +27,9 @@ import {
   proposedSheetStructure,
   saveSheetConfig,
   stageSheetCounts,
+  validateGoogleSheetsServerConfig,
 } from "../services/google-sheets-adapter.js";
+import { isolatedOperationalApplicationEnabled } from "../services/physical-count.service.js";
 import { listMovementHistory } from "../services/inventory-movement-history.service.js";
 
 const fakeTransport = createFakeSheetsTransport();
@@ -199,6 +201,8 @@ export async function getSheetFoundation(req, res) {
       liveExecution: false,
       schedulerEnabled: false,
       credentialsExposed: false,
+      isolatedFakeControls: isolatedOperationalApplicationEnabled(),
+      serverConfig: validateGoogleSheetsServerConfig(),
       history: await listSheetHistory(dbQuery).catch(() => []),
     });
   } catch (error) {
@@ -216,6 +220,9 @@ export async function saveSheetFoundationConfig(req, res) {
 
 export async function seedFakeSheet(req, res) {
   try {
+    if (!isolatedOperationalApplicationEnabled()) {
+      return res.status(409).json({ message: "Fake Google Sheets controls are limited to isolated testing" });
+    }
     fakeTransport.seed(req.body?.spreadsheetId, req.body?.worksheetId || req.body?.worksheetKey, {
       headers: req.body?.headers || [],
       rows: req.body?.rows || [],
