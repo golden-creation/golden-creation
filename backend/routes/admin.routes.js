@@ -67,6 +67,104 @@ import {
   updateTaskAssignment,
 } from "../controllers/expansion.controller.js";
 import {
+  busyStockUploadMiddleware,
+  confirmBusyStockWorkbook,
+  downloadBusyStockCorrection,
+  exportInventoryReconciliation,
+  getBusyItemMaps,
+  getBusyMappingProfiles,
+  getBusyStockImportDetail,
+  getBusyStockImportHistory,
+  getInventoryReconciliation,
+  inspectBusyStockWorkbook,
+  previewBusyStockWorkbook,
+  saveBusyItemMap,
+  saveBusyMappingProfile,
+} from "../controllers/inventory-reconciliation.controller.js";
+import {
+  approvePhysicalCountSession,
+  confirmPhysicalCountWorkbook,
+  countUploadMiddleware,
+  downloadPhysicalCountCorrection,
+  exportPhysicalCounts,
+  getCountCatalog,
+  getPhysicalCountSession,
+  getPhysicalCountSessions,
+  inspectPhysicalCountWorkbook,
+  previewPhysicalCountWorkbook,
+  rejectPhysicalCountSession,
+  reviewPhysicalVariantReconciliation,
+  savePhysicalCountDraft,
+  submitPhysicalCountSession,
+} from "../controllers/physical-count.controller.js";
+import {
+  confirmBusyRegisterWorkbookRequest,
+  downloadBusyRegisterCorrection,
+  exportBusyRegisterHistory,
+  getBusyRegisterHistory,
+  inspectBusyRegisterWorkbookRequest,
+  previewBusyRegisterWorkbookRequest,
+} from "../controllers/busy-register.controller.js";
+import {
+  approveBtcReconciliationCase,
+  confirmBtcReconciliationPosting,
+  exportBtcReconciliationCases,
+  getBtcReconciliationCase,
+  getBtcReconciliationCases,
+  openBtcReconciliationCases,
+  rejectBtcReconciliationCase,
+  resolveBtcReconciliationCase,
+  saveBtcReconciliationAllocations,
+} from "../controllers/btc-reconciliation.controller.js";
+import {
+  approveTransferRequest,
+  cancelTransferRequest,
+  completeTransferRequest,
+  exportMovementHistory,
+  exportTransferWorkbook,
+  getMovementHistory,
+  getOrderLifecycleMatrix,
+  getSheetFoundation,
+  getTransfer,
+  getTransferCatalog,
+  getTransfers,
+  getTransferSlip,
+  previewFakeSheetSync,
+  rejectTransferRequest,
+  runIsolatedLifecycleEvent,
+  saveSheetFoundationConfig,
+  saveTransfer,
+  seedFakeSheet,
+  stageFakeSheetCounts,
+  submitTransferRequest,
+  updateManualOrderStockPolicy,
+} from "../controllers/inventory-hij.controller.js";
+import {
+  applyWebsiteStockSync,
+  approveBusyAdjustment,
+  confirmBusyAdjustmentPosting,
+  exportBusyAdjustmentProposal,
+  exportInventoryReports,
+  exportWebsiteStockSync,
+  getBusyAdjustment,
+  getBusyAdjustments,
+  getInventoryGates,
+  getInventoryReports,
+  getWebsiteSyncFoundation,
+  prepareBusyAdjustments,
+  previewWebsiteStockSync,
+  rejectBusyAdjustment,
+  submitBusyAdjustment,
+  updateWebsiteSyncPolicy,
+  verifyBusyAdjustmentPosting,
+} from "../controllers/inventory-klm.controller.js";
+import {
+  confirmGodownWorkbookRequest,
+  inspectGodownWorkbookRequest,
+  previewGodownWorkbookRequest,
+  reviewGodownWorkbookRequest,
+} from "../controllers/godown-warehouse.controller.js";
+import {
   createAdminBrand,
   deleteAdminBrand,
   getAdminBrandDetail,
@@ -919,6 +1017,142 @@ router.get(
 );
 
 router.get(
+  "/inventory/reconciliation",
+  getInventoryReconciliation
+);
+
+router.get(
+  "/inventory/reconciliation/export",
+  exportInventoryReconciliation
+);
+
+router.post(
+  "/inventory/busy-stock/inspect",
+  busyStockUploadMiddleware,
+  inspectBusyStockWorkbook
+);
+
+router.post(
+  "/inventory/busy-stock/preview",
+  busyStockUploadMiddleware,
+  previewBusyStockWorkbook
+);
+
+router.post(
+  "/inventory/busy-stock/confirm",
+  busyStockUploadMiddleware,
+  confirmBusyStockWorkbook
+);
+
+router.get(
+  "/inventory/busy-stock/history",
+  getBusyStockImportHistory
+);
+
+router.get(
+  "/inventory/busy-stock/history/:id",
+  getBusyStockImportDetail
+);
+
+router.get(
+  "/inventory/busy-stock/correction",
+  downloadBusyStockCorrection
+);
+
+router.get(
+  "/inventory/busy-stock/mapping-profiles",
+  getBusyMappingProfiles
+);
+
+router.post(
+  "/inventory/busy-stock/mapping-profiles",
+  saveBusyMappingProfile
+);
+
+router.get(
+  "/inventory/busy-stock/item-maps",
+  getBusyItemMaps
+);
+
+router.post(
+  "/inventory/busy-stock/item-maps",
+  saveBusyItemMap
+);
+
+router.get("/inventory/counts/catalog", getCountCatalog);
+router.get("/inventory/counts/sessions", getPhysicalCountSessions);
+router.get("/inventory/counts/sessions/:id", getPhysicalCountSession);
+router.post("/inventory/counts/sessions", savePhysicalCountDraft);
+router.post("/inventory/counts/sessions/:id/submit", submitPhysicalCountSession);
+router.post("/inventory/counts/sessions/:id/approve", approvePhysicalCountSession);
+router.post("/inventory/counts/sessions/:id/reject", rejectPhysicalCountSession);
+router.post("/inventory/counts/inspect", countUploadMiddleware, inspectPhysicalCountWorkbook);
+router.post("/inventory/counts/preview", countUploadMiddleware, previewPhysicalCountWorkbook);
+router.post("/inventory/counts/confirm", countUploadMiddleware, confirmPhysicalCountWorkbook);
+router.get("/inventory/counts/correction", downloadPhysicalCountCorrection);
+router.get("/inventory/counts/export", exportPhysicalCounts);
+router.post("/inventory/counts/variant-reconciliation", reviewPhysicalVariantReconciliation);
+router.post("/inventory/busy-register/inspect", busyStockUploadMiddleware, inspectBusyRegisterWorkbookRequest);
+router.post("/inventory/busy-register/preview", busyStockUploadMiddleware, previewBusyRegisterWorkbookRequest);
+router.post("/inventory/busy-register/confirm", busyStockUploadMiddleware, confirmBusyRegisterWorkbookRequest);
+router.get("/inventory/busy-register/history", getBusyRegisterHistory);
+router.get("/inventory/busy-register/correction", downloadBusyRegisterCorrection);
+router.get("/inventory/busy-register/export", exportBusyRegisterHistory);
+router.post("/inventory/godown/inspect", busyStockUploadMiddleware, inspectGodownWorkbookRequest);
+router.post("/inventory/godown/preview", busyStockUploadMiddleware, previewGodownWorkbookRequest);
+router.post("/inventory/godown/review", reviewGodownWorkbookRequest);
+router.post("/inventory/godown/confirm", confirmGodownWorkbookRequest);
+router.post("/inventory/btc/open", openBtcReconciliationCases);
+router.get("/inventory/btc/cases", getBtcReconciliationCases);
+router.get("/inventory/btc/cases/:id", getBtcReconciliationCase);
+router.post("/inventory/btc/cases/:id/allocations", saveBtcReconciliationAllocations);
+router.post("/inventory/btc/cases/:id/approve", approveBtcReconciliationCase);
+router.post("/inventory/btc/cases/:id/reject", rejectBtcReconciliationCase);
+router.post("/inventory/btc/cases/:id/confirm-posting", confirmBtcReconciliationPosting);
+router.post("/inventory/btc/cases/:id/resolve", resolveBtcReconciliationCase);
+router.get("/inventory/btc/export", exportBtcReconciliationCases);
+router.get("/inventory/transfers/catalog", getTransferCatalog);
+router.get("/inventory/transfers", getTransfers);
+router.post("/inventory/transfers", saveTransfer);
+router.get("/inventory/transfers/export", exportTransferWorkbook);
+router.get("/inventory/transfers/:id", getTransfer);
+router.get("/inventory/transfers/:id/slip", getTransferSlip);
+router.post("/inventory/transfers/:id/submit", submitTransferRequest);
+router.post("/inventory/transfers/:id/approve", approveTransferRequest);
+router.post("/inventory/transfers/:id/reject", rejectTransferRequest);
+router.post("/inventory/transfers/:id/cancel", cancelTransferRequest);
+router.post("/inventory/transfers/:id/complete", completeTransferRequest);
+router.get("/inventory/lifecycle", getOrderLifecycleMatrix);
+router.post("/inventory/lifecycle/manual-policy", updateManualOrderStockPolicy);
+router.post("/inventory/lifecycle/isolated-event", runIsolatedLifecycleEvent);
+router.get("/inventory/sheets", getSheetFoundation);
+router.post("/inventory/sheets/config", saveSheetFoundationConfig);
+router.post("/inventory/sheets/fake-seed", seedFakeSheet);
+router.post("/inventory/sheets/preview", previewFakeSheetSync);
+router.post("/inventory/sheets/stage-counts", stageFakeSheetCounts);
+router.get("/inventory/movements", getMovementHistory);
+router.get("/inventory/movements/export", exportMovementHistory);
+router.get("/inventory/gates", getInventoryGates);
+router.post("/inventory/adjustments/prepare", prepareBusyAdjustments);
+router.get("/inventory/adjustments", getBusyAdjustments);
+router.get("/inventory/adjustments/export", exportBusyAdjustmentProposal);
+router.get("/inventory/adjustments/:id", getBusyAdjustment);
+router.post("/inventory/adjustments/:id/submit", submitBusyAdjustment);
+router.post("/inventory/adjustments/:id/approve", approveBusyAdjustment);
+router.post("/inventory/adjustments/:id/reject", rejectBusyAdjustment);
+router.post("/inventory/adjustments/:id/confirm-posting", confirmBusyAdjustmentPosting);
+router.post("/inventory/adjustments/:id/verify", verifyBusyAdjustmentPosting);
+router.get("/inventory/website-sync", getWebsiteSyncFoundation);
+router.post("/inventory/website-sync/policy", updateWebsiteSyncPolicy);
+router.post("/inventory/website-sync/preview", previewWebsiteStockSync);
+router.post("/inventory/website-sync/:id/apply", applyWebsiteStockSync);
+router.get("/inventory/website-sync/:id/export", exportWebsiteStockSync);
+router.get("/inventory/reports", getInventoryReports);
+router.get("/inventory/reports/export", exportInventoryReports);
+
+router.use(handleMediaUploadError);
+
+router.get(
   "/inventory/products/:id/stock",
   getProductStockDetail
 );
@@ -1087,7 +1321,6 @@ router.delete(
   requireAdminDeleteApproval,
   deleteAdminCollection
 );
-
 
 /* HOMEPAGE — Our Bestsellers (STEP 39-M) + sections (39-O2) + images (40-A) */
 router.get("/homepage/bestsellers", getAdminHomepageBestsellers);

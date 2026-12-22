@@ -1,0 +1,203 @@
+import React, { useEffect, useState } from "react";
+import {
+  approveBtcCase,
+  confirmBtcPosting,
+  downloadBtcExport,
+  getBtcCase,
+  getBtcCases,
+  openBtcCases,
+  rejectBtcCase,
+  resolveBtcCase,
+  saveBtcAllocations,
+} from "../lib/adminApi";
+
+const reasons = ["damaged", "untraceable", "bill_to_cut", "excess", "other"];
+
+function emptyAllocation() {
+  return { reasonCategory: "bill_to_cut", quantity: "", remarks: "" };
+}
+
+export default function BtcReconciliation() {
+  const [cases, setCases] = useState([]);
+  const [detail, setDetail] = useState(null);
+  const [status, setStatus] = useState("");
+  const [query, setQuery] = useState("");
+  const [allocations, setAllocations] = useState([emptyAllocation()]);
+  const [remarks, setRemarks] = useState("");
+  const [evidence, setEvidence] = useState("");
+  const [message, setMessage] = useState("");
+
+  const load = async () => {
+    const response = await getBtcCases({ status, q: query });
+    setCases(response.cases || []);
+  };
+
+  useEffect(() => {
+    load().catch((error) => setMessage(error.message));
+  }, [status]);
+
+  const run = async (work) => {
+    try {
+      await work();
+      setMessage("");
+      await load();
+    } catch (error) {
+      setMessage(error.message || "BTC action failed");
+    }
+  };
+
+  return (
+    <div>
+      <h1 className="text-2xl font-semibold">BTC Reconciliation</h1>
+      <p className="mt-2 text-sm text-gray-600">
+        Compare BUSY book stock with verified physical counts. Approval does not change BUSY or website stock. A case stays unresolved until required posting is independently confirmed.
+      </p>
+      <div className="mt-4 flex flex-wrap gap-2">
+        <button type="button" onClick={() => run(async () => openBtcCases())} className="rounded bg-[#A68B5B] px-4 py-2 text-sm font-semibold text-white">
+          Open cases from current snapshot
+        </button>
+        <button type="button" onClick={() => downloadBtcExport().catch((error) => setMessage(error.message))} className="rounded border px-4 py-2 text-sm">
+          Export Excel
+        </button>
+      </div>
+      <div className="mt-3 grid gap-3 md:grid-cols-3">
+        <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Item code" className="rounded border px-3 py-2 text-sm" />
+        <select value={status} onChange={(event) => setStatus(event.target.value)} className="rounded border px-3 py-2 text-sm">
+          <option value="">All case states</option>
+          <option value="pending">Pending</option>
+          <option value="approved">Approved</option>
+          <option value="rejected">Rejected</option>
+          <option value="resolved">Resolved</option>
+        </select>
+        <button type="button" onClick={() => load().catch((error) => setMessage(error.message))} className="rounded border px-3 py-2 text-sm">
+          Apply history filters
+        </button>
+      </div>
+      {message && <p className="mt-3 text-sm text-red-700">{message}</p>}
+      <div className="mt-5 overflow-x-auto rounded bg-white shadow">
+        <table className="min-w-full text-left text-sm">
+          <thead>
+            <tr className="border-b">
+              <th className="px-3 py-2">Case</th>
+              <th className="px-3 py-2">Item</th>
+              <th className="px-3 py-2">BUSY</th>
+              <th className="px-3 py-2">Physical</th>
+              <th className="px-3 py-2">Difference</th>
+              <th className="px-3 py-2">Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {cases.map((item) => (
+              <tr key={item.id} className="border-b">
+                <td className="px-3 py-2">
+                  <button
+                    type="button"
+                    className="underline"
+                    onClick={() => run(async () => {
+                      const next = await getBtcCase(item.id);
+                      setDetail(next);
+                      setAllocations((next.allocations || []).length
+                        ? next.allocations.map((row) => ({
+                          reasonCategory: row.reason_category,
+                          quantity: String(row.quantity),
+                          remarks: row.remarks || "",
+                        }))
+                        : [emptyAllocation()]);
+                      setRemarks(next.case.remarks || "");
+                      setEvidence("");
+                    })}
+                  >
+                    {item.case_ref}
+                  </button>
+                </td>
+                <td className="px-3 py-2">{item.item_code}</td>
+                <td className="px-3 py-2">{item.busy_qty}</td>
+                <td className="px-3 py-2">{item.physical_total}</td>
+                <td className="px-3 py-2">{item.btc_difference} · {item.difference_sign}</td>
+                <td className="px-3 py-2">{item.status}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {!cases.length && <p className="p-4 text-sm text-gray-500">No BTC cases yet.</p>}
+      </div>
+      {detail && (
+        <section className="mt-5 rounded bg-white p-4 shadow">
+          <h2 className="text-lg font-semibold">{detail.case.case_ref}</h2>
+          <p className="mt-1 text-sm text-gray-600">
+            Snapshot {detail.case.busy_snapshot_id || "none"} · Shop session {detail.case.shop_session_id || "none"} · Warehouse session {detail.case.warehouse_session_id || "none"}
+          </p>
+          <p className="mt-1 text-sm">
+            Posting required: {Number(detail.case.posting_required) === 1 ? "yes" : "no"} · Independent posting confirmed: {Number(detail.case.posting_confirmed) === 1 ? "yes" : "no"}
+          </p>
+          <p className="mt-1 text-sm">Allocations: {(detail.allocations || []).map((row) => `${row.reason_category} ${row.quantity}`).join(", ") || "None"}</p>
+          {detail.case.remarks && <p className="mt-1 text-sm">Remarks: {detail.case.remarks}</p>}
+          {detail.case.evidence_json && <p className="mt-1 text-sm">Evidence: {typeof detail.case.evidence_json === "string" ? detail.case.evidence_json : JSON.stringify(detail.case.evidence_json)}</p>}
+          {detail.case.status === "pending" && detail.case.difference_sign !== "zero" && (
+            <div className="mt-3 space-y-3">
+              {allocations.map((row, index) => (
+                <div key={index} className="grid gap-3 md:grid-cols-3">
+                  <select
+                    value={row.reasonCategory}
+                    onChange={(event) => setAllocations((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, reasonCategory: event.target.value } : item))}
+                    className="rounded border px-3 py-2 text-sm"
+                  >
+                    {reasons.map((item) => <option key={item} value={item}>{item}</option>)}
+                  </select>
+                  <input
+                    value={row.quantity}
+                    onChange={(event) => setAllocations((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, quantity: event.target.value } : item))}
+                    placeholder="Quantity"
+                    className="rounded border px-3 py-2 text-sm"
+                  />
+                  <input
+                    value={row.remarks}
+                    onChange={(event) => setAllocations((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, remarks: event.target.value } : item))}
+                    placeholder="Allocation remarks"
+                    className="rounded border px-3 py-2 text-sm"
+                  />
+                </div>
+              ))}
+              <div className="grid gap-3 md:grid-cols-2">
+                <input value={remarks} onChange={(event) => setRemarks(event.target.value)} placeholder="Case remarks" className="rounded border px-3 py-2 text-sm" />
+                <input value={evidence} onChange={(event) => setEvidence(event.target.value)} placeholder="Supporting evidence" className="rounded border px-3 py-2 text-sm" />
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" onClick={() => setAllocations((current) => [...current, emptyAllocation()])} className="rounded border px-3 py-2 text-sm">
+                  Add allocation
+                </button>
+                <button
+                  type="button"
+                  onClick={() => run(async () => {
+                    const saved = await saveBtcAllocations(detail.case.id, {
+                      allocations: allocations.map((row) => ({
+                        reasonCategory: row.reasonCategory,
+                        quantity: Number(row.quantity),
+                        remarks: row.remarks,
+                      })),
+                      remarks,
+                      evidence: evidence ? { note: evidence } : null,
+                    });
+                    setDetail(saved);
+                  })}
+                  className="rounded border px-3 py-2 text-sm"
+                >
+                  Save allocation
+                </button>
+              </div>
+            </div>
+          )}
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button type="button" onClick={() => run(async () => setDetail(await approveBtcCase(detail.case.id)))} className="rounded bg-black px-3 py-2 text-xs text-white">Approve</button>
+            <button type="button" onClick={() => run(async () => setDetail(await rejectBtcCase(detail.case.id, "Rejected from BTC workspace")))} className="rounded border px-3 py-2 text-xs">Reject</button>
+            <button type="button" onClick={() => run(async () => setDetail(await confirmBtcPosting(detail.case.id, "Independent posting confirmed")))} className="rounded border px-3 py-2 text-xs">Confirm independent posting</button>
+            <button type="button" onClick={() => run(async () => setDetail(await resolveBtcCase(detail.case.id)))} className="rounded border px-3 py-2 text-xs">Resolve</button>
+          </div>
+          <div className="mt-3 max-h-32 overflow-auto text-xs text-gray-600">
+            {(detail.audit || []).map((entry) => <p key={entry.id}>{entry.action} · {entry.notes || ""}</p>)}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}
