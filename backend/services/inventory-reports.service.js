@@ -13,6 +13,7 @@ import { omitPurchaseCost } from "./inventory-excel.js";
 
 export const INVENTORY_REPORTS = [
   { key: "complete_reconciliation", label: "Complete stock reconciliation report" },
+  { key: "monthly_stock_reconciliation", label: "Monthly stock reconciliation report" },
   { key: "busy_vs_physical", label: "BUSY versus physical stock report" },
   { key: "shop_stock", label: "Shop stock report" },
   { key: "warehouse_stock", label: "Warehouse stock report" },
@@ -54,7 +55,7 @@ async function allocationReport(query, reason) {
   const detection = await detectInventorySchema(query).catch(() => null);
   if (detection?.kind === SCHEMA_KIND.HISTORICAL) {
     const historical = await listHistoricalBtcRecords(query);
-    return historical.records
+    const historicalRows = historical.records
       .filter((row) => !reason || String(row.reason || "") === reason || (reason === "bill_to_cut" && String(row.reason || "").includes("bill")))
       .map((row) => ({
         case_ref: row.case_ref,
@@ -64,6 +65,25 @@ async function allocationReport(query, reason) {
         reason: row.reason,
         date: row.created_at,
       }));
+    const prepared = await query(
+      "SELECT id, sync_ref, status, error_json, created_at FROM inventory_sheet_sync_history WHERE worksheet_key = 'btc' AND status LIKE 'btc_%' ORDER BY id DESC LIMIT 200"
+    ).catch(() => []);
+    const evidenceRows = [];
+    for (const row of prepared) {
+      const payload = typeof row.error_json === "string" ? JSON.parse(row.error_json || "{}") : (row.error_json || {});
+      for (const allocation of payload.allocations || []) {
+        if (reason && allocation.reasonCategory !== reason) continue;
+        evidenceRows.push({
+          case_ref: payload.caseRef || row.sync_ref,
+          item_code: payload.itemCode || "",
+          status: String(row.status || "").replace(/^btc_/, ""),
+          quantity: allocation.quantity,
+          reason: allocation.reasonCategory,
+          date: row.created_at,
+        });
+      }
+    }
+    return [...evidenceRows, ...historicalRows];
   }
   const rows = await query(
     `SELECT c.case_ref, c.item_code, c.status, c.busy_snapshot_id, a.reason_category, a.quantity, a.remarks, c.opened_at AS date
@@ -121,11 +141,12 @@ export async function loadInventoryReport(query, reportKey, filters = {}, admin)
     throw error;
   }
   let rows = [];
-  if (["complete_reconciliation", "busy_vs_physical", "shop_stock", "warehouse_stock", "website_sellable", "missing_sku_uom", "missing_physical_count"].includes(reportKey)) {
+  if (["complete_reconciliation", "monthly_stock_reconciliation", "busy_vs_physical", "shop_stock", "warehouse_stock", "website_sellable", "missing_sku_uom", "missing_physical_count"].includes(reportKey)) {
     const dashboard = await loadInventoryReconciliation(query, {
       q: filters.sku || filters.q,
       brandId: filters.brandId,
       categoryId: filters.categoryId,
+      month: filters.month || (filters.dateFrom ? String(filters.dateFrom).slice(0, 7) : ""),
       exportAll: true,
     });
     rows = dashboard.items.map((item) => ({
@@ -152,11 +173,11 @@ export async function loadInventoryReport(query, reportKey, filters = {}, admin)
     if (reportKey === "missing_physical_count") rows = rows.filter((row) => ["Not Recorded", "Not Counted", "Unverified", "Variant count pending"].includes(row.count_verification));
   } else if (reportKey === "btc_cases") {
     rows = (await listBtcCases(query, { status: filters.status, q: filters.sku })).map((row) => ({
-      case_ref: row.case_ref,
-      item_code: preserveItemCode(row.item_code),
+      case_ref: row.case_ref || row.caseRef,
+      item_code: preserveItemCode(row.item_code || row.itemCode),
       status: row.status,
-      btc_difference: row.btc_difference,
-      date: row.opened_at,
+      btc_difference: row.btc_difference ?? row.difference,
+      date: row.opened_at || row.createdAt,
     }));
   } else if (reportKey === "damaged") rows = await allocationReport(query, "damaged");
   else if (reportKey === "untraceable") rows = await allocationReport(query, "untraceable");

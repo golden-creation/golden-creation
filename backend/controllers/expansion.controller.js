@@ -19,6 +19,7 @@ import {
 import { expectedPreviewRow, lockProductImportState, signImportPreview, writeGuardedImportRow } from "../services/import-preview-guard.js";
 import { cancelStoredOrder } from "../services/order-cancellation-store.js";
 import { statusTransitionAllowed } from "../services/order-cancellation.js";
+import { detectInventorySchema, SCHEMA_KIND } from "../services/inventory-schema-compat.js";
 
 const TASK_STATUSES = ["Pending", "Ongoing", "Done", "Not Completed", "Abandoned"];
 const ATTENDANCE_STATUSES = ["Present", "Absent", "Half Day", "Leave"];
@@ -921,6 +922,14 @@ export async function updateProductStock(req, res) {
       quantity: req.body?.quantity ?? req.body?.delta,
     });
     if (!plan.ok) return res.status(400).json({ message: plan.message });
+    if (bucket === "website") {
+      const detection = await detectInventorySchema(dbQuery).catch(() => null);
+      if (detection?.kind === SCHEMA_KIND.HISTORICAL) {
+        return res.status(409).json({
+          message: "Website stock updates must use Website Stock Synchronization. Direct website stock writes stay blocked.",
+        });
+      }
+    }
     if (!(await auditHistoryAvailable(dbQuery))) {
       return res.status(503).json({ message: "Stock was not changed because the stock audit history table is not available." });
     }

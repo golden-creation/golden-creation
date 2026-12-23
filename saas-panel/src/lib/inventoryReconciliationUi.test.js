@@ -6,6 +6,7 @@ import {
   displayPhysicalEvidence,
   displayStockEvidence,
   INVENTORY_MODULES,
+  PRIMARY_INVENTORY_MODULES,
   moduleStatusLabel,
   reconciliationTone,
 } from "./inventoryReconciliationUi.js";
@@ -51,4 +52,8 @@ test("future inventory modules stay pending", () => {
   assert.equal(INVENTORY_MODULES.find((module) => module.key === "adjustment").status, "active");
   assert.equal(INVENTORY_MODULES.find((module) => module.key === "website-sync").status, "active");
   assert.equal(INVENTORY_MODULES.find((module) => module.key === "reports").status, "active");
+  assert.equal(PRIMARY_INVENTORY_MODULES.some((module) => module.key === "busy-api"), false);
+  assert.equal(PRIMARY_INVENTORY_MODULES.some((module) => module.key === "operational"), false);
+  assert.equal(PRIMARY_INVENTORY_MODULES.some((module) => module.key === "warehouse"), true);
+  assert.equal(PRIMARY_INVENTORY_MODULES.some((module) => module.key === "website-sync"), true);
 });

@@ -25,7 +25,7 @@ import OrderInventoryLifecycle from "./OrderInventoryLifecycle";
 import BusyAdjustmentWorkspace from "./BusyAdjustmentWorkspace";
 import WebsiteStockSync from "./WebsiteStockSync";
 import InventoryReports from "./InventoryReports";
-import { INVENTORY_MODULES, moduleStatusLabel } from "../lib/inventoryReconciliationUi";
+import { INVENTORY_MODULES, PRIMARY_INVENTORY_MODULES, moduleStatusLabel } from "../lib/inventoryReconciliationUi";
 import {
   groupedImportBatches,
   importErrorReportCsv,
@@ -563,7 +563,7 @@ export default function InventoryManagement() {
         Production execution gates stay disabled. BUSY API: {gates?.busyApiEnabled ? "enabled" : "disabled"} · Google Sheets live sync: {gates?.googleSheetsLive ? "enabled" : "disabled"} · Website stock synchronization: {gates?.websiteSyncProduction ? "enabled" : "disabled"} · Register posting: {gates?.registerPostingEnabled ? "enabled" : "disabled"} · Genuine BUSY confirm: {gates?.genuineBusyConfirmEnabled ? "enabled" : "disabled"} · Warehouse apply: {gates?.warehouseApplyEnabled || gates?.godownApplyEnabled ? "enabled" : "disabled"} · Sellable-stock policy: pending owner approval. Missing shop counts stay Not Counted. Warehouse recorded balances stay unverified until staff confirmation.
       </p>
       <nav className="mb-5 flex flex-wrap gap-2">
-        {INVENTORY_MODULES.map((module) => {
+        {PRIMARY_INVENTORY_MODULES.map((module) => {
           const pending = module.status !== "active";
           const selected = module.view === view || (view === "overview" && module.key === "overview");
           const className = `rounded px-3 py-2 text-xs ${

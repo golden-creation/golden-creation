@@ -7,6 +7,7 @@ import {
 import { attachHistoricalInventoryUom } from "./inventory-historical-adapter.js";
 import { detectInventorySchema, SCHEMA_KIND } from "./inventory-schema-compat.js";
 import { loadHistoricalBusyEvidence, loadHistoricalLocations } from "./inventory-q5-compat.js";
+import { overlayVerifiedInventoryEvidence } from "./verified-inventory-evidence.js";
 
 function number(value, fallback = 0) {
   const parsed = Number(value);
@@ -398,7 +399,7 @@ export async function loadInventoryReconciliation(query, filters = {}) {
   const locations = detection.kind === SCHEMA_KIND.HISTORICAL
     ? await loadHistoricalLocations(query)
     : { mainStoreConflict: false, reviewRequired: false };
-  const withEvidence = mapped.map((item) => {
+  const withHistorical = mapped.map((item) => {
     if (detection.kind !== SCHEMA_KIND.HISTORICAL) return item;
     const history = [...(historicalEvidence.byProduct.get(Number(item.productId)) || [])]
       .sort((left, right) => Number(left.snapshotId) - Number(right.snapshotId));
@@ -415,7 +416,18 @@ export async function loadInventoryReconciliation(query, filters = {}) {
       locationReviewRequired: locations.reviewRequired,
     };
   });
+  const overlaid = detection.kind === SCHEMA_KIND.HISTORICAL
+    ? await overlayVerifiedInventoryEvidence(query, withHistorical, filters)
+    : { evidence: { currentBusyStockReadable: detection.currentBusyStockReadable === true, snapshotDate: null }, items: withHistorical, pendingActions: null };
+  const withEvidence = overlaid.items;
   const filtered = withEvidence.filter((item) => matchesComputedFilters(item, filters));
+  const pendingActions = overlaid.pendingActions || {
+    pendingCountApprovals: filtered.filter((item) => item.pendingCountApproval).length,
+    pendingBusySnapshots: 0,
+    pendingBtcCases: 0,
+    pendingTransfers: 0,
+    pendingAdjustments: 0,
+  };
 
   const summary = {
     totalInventoryItems: filtered.length,
@@ -428,7 +440,11 @@ export async function loadInventoryReconciliation(query, filters = {}) {
     unmappedOrAmbiguousSku: filtered.filter((item) => item.skuStatus !== "mapped").length,
     variantLevelPending: filtered.filter((item) => item.variantPending).length,
     lowWebsiteStock: filtered.filter((item) => item.lowWebsiteStock).length,
-    pendingCountApprovals: filtered.filter((item) => item.pendingCountApproval).length,
+    pendingCountApprovals: pendingActions.pendingCountApprovals,
+    pendingBusySnapshots: pendingActions.pendingBusySnapshots,
+    pendingBtcCases: pendingActions.pendingBtcCases,
+    pendingTransfers: pendingActions.pendingTransfers,
+    pendingAdjustments: pendingActions.pendingAdjustments,
   };
 
   const exportAll = filters.exportAll === true;
@@ -441,8 +457,14 @@ export async function loadInventoryReconciliation(query, filters = {}) {
     busyImported: filtered.some((item) => item.busyBookStock !== null),
     schemaKind: detection.kind,
     missingEvidence: detection.missingEvidence || [],
-    currentBusyStockReadable: detection.currentBusyStockReadable === true,
-    conversionBlocked: detection.kind === SCHEMA_KIND.HISTORICAL,
+    currentBusyStockReadable: detection.kind === SCHEMA_KIND.HISTORICAL
+      ? overlaid.evidence.currentBusyStockReadable === true
+      : detection.currentBusyStockReadable === true,
+    verifiedSnapshotDate: overlaid.evidence.snapshotDate || null,
+    pendingActions,
+    conversionBlocked: detection.kind === SCHEMA_KIND.HISTORICAL && overlaid.evidence.currentBusyStockReadable !== true,
+    shopPhysicalFromBusyMinusWarehouse: false,
+    historicalSnapshotsTreatedAsCurrent: false,
     locationReviewRequired: locations.reviewRequired === true,
     integrityExceptions: historicalEvidence.integrityExceptions || [],
     sameCutoffConflicts: historicalEvidence.conflicts || [],

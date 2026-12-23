@@ -83,7 +83,23 @@ export async function loadAdjustment(query, adjustmentId) {
 export async function listAdjustments(query, filters = {}) {
   if (!(await schemaReady(query))) {
     const detection = await detectInventorySchema(query).catch(() => null);
-    if (detection?.kind === SCHEMA_KIND.HISTORICAL) return [];
+    if (detection?.kind === SCHEMA_KIND.HISTORICAL) {
+      const evidence = await query(
+        "SELECT id, sync_ref, status, error_json, created_at FROM inventory_sheet_sync_history WHERE worksheet_key = 'inventory_adjustment_workflow' ORDER BY id DESC LIMIT 200"
+      ).catch(() => []);
+      return evidence.map((row) => {
+        const payload = typeof row.error_json === "string" ? JSON.parse(row.error_json || "{}") : (row.error_json || {});
+        return {
+          id: row.id,
+          adjustment_ref: payload.batchRef || row.sync_ref,
+          item_code: payload.itemCode || payload.catalogIdentity || "",
+          quantity: payload.quantity ?? null,
+          status: String(row.status || "").replace(/^adj_/, ""),
+          created_at: row.created_at,
+          evidenceOnly: true,
+        };
+      });
+    }
     throw httpError("BUSY adjustment schema is not installed on this isolated database", 503);
   }
   const clauses = [];

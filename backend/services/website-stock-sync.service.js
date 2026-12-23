@@ -119,33 +119,102 @@ export async function previewWebsiteSync(query, admin, filters = {}) {
   if (detection?.kind === SCHEMA_KIND.HISTORICAL) {
     const dashboard = await loadInventoryReconciliation(query, { ...filters, exportAll: true, page: 1, limit: 50 });
     const quarantine = await loadOperationalQuarantine(query).catch(() => ({ quarantinedSkus: [] }));
-    return {
-      batch: { id: null, batch_ref: "historical-preview-only", status: "blocked" },
-      lines: dashboard.items.map((item) => ({
+    const policy = await getSellableStockPolicy(query);
+    const lines = [];
+    for (const item of dashboard.items) {
+      const quarantined = isOperationallyQuarantinedSku(item.itemCode, quarantine) || item.quarantined === true;
+      const commitments = item.productId
+        ? await outstandingCommitments(query, item.productId, item.variantId)
+        : { websiteAlreadyDeducted: 0, physicalStillOutstanding: 0, refs: [] };
+      const verifiedPhysical = item.shopVerified === true
+        && item.warehouseVerified === true
+        && item.totalPhysicalStock !== null
+        && item.totalPhysicalStock !== undefined
+        && item.countStale !== true;
+      let proposed = null;
+      let reason = "Owner policy is pending; website stock is unchanged";
+      if (quarantined) {
+        reason = "Quarantined identity cannot participate in website stock updates";
+      } else if (item.skuStatus === "ambiguous" || item.skuStatus === "unmapped") {
+        reason = item.skuStatus === "ambiguous" ? "Ambiguous SKU" : "Missing SKU mapping";
+      } else if (!item.inventoryUom || item.inventoryUom === "Not Configured") {
+        reason = "Inventory UOM is not configured";
+      } else if (item.countStale) {
+        reason = "Stale physical counts cannot overwrite website stock";
+      } else if (!dashboard.currentBusyStockReadable) {
+        reason = item.countVerification === "Not Counted"
+          ? "Missing physical count; website synchronization stays preview-only"
+          : "Current BUSY book stock is unverified; website synchronization stays preview-only";
+      } else if (!verifiedPhysical) {
+        reason = "Verified physical stock is incomplete";
+      } else if (!policy.ownerApproved || policy.policy === "pending_owner_approval") {
+        reason = "Owner policy is pending; website stock is unchanged";
+      } else if (policy.policy === "keep_website_stock") {
+        proposed = item.websiteSellableStock;
+        reason = "Keep current website sellable stock";
+      } else if (policy.policy === "physical_minus_outstanding_commitments") {
+        proposed = Number(item.totalPhysicalStock) - Number(commitments.physicalStillOutstanding || 0);
+        reason = "Verified physical stock minus outstanding commitments not yet reflected in physical stock";
+      }
+      if (proposed !== null && proposed < 0) {
+        proposed = 0;
+        reason = "Negative website quantity prevented";
+      }
+      const difference = proposed === null || item.websiteSellableStock === null
+        ? null
+        : Number(proposed) - Number(item.websiteSellableStock);
+      lines.push({
         itemCode: preserveItemCode(item.itemCode),
         item_code: preserveItemCode(item.itemCode),
-        busyBookStock: null,
-        busy_book_stock: null,
+        busyBookStock: item.busyBookStock,
+        busy_book_stock: item.busyBookStock,
         shopStock: item.shopStock,
         shop_stock: item.shopStock,
         shopEvidence: quantityKind(item.shopStock, { missing: item.shopStock === null || item.shopStock === undefined, verified: item.shopVerified }),
         warehouseStock: item.warehouseStock,
         warehouse_stock: item.warehouseStock,
         warehouseEvidence: quantityKind(item.warehouseStock, { missing: item.warehouseStock === null || item.warehouseStock === undefined, verified: item.warehouseVerified }),
+        damagedNonSellable: null,
+        damaged_non_sellable: null,
+        outstandingCommitments: commitments.physicalStillOutstanding,
+        outstanding_commitments: commitments.physicalStillOutstanding,
         currentWebsiteStock: item.websiteSellableStock,
         current_website_stock: item.websiteSellableStock,
-        proposedWebsiteStock: null,
-        proposed_website_stock: null,
-        applicationStatus: "blocked",
+        proposedWebsiteStock: proposed,
+        proposed_website_stock: proposed,
+        difference,
+        applicationStatus: proposed === null ? "blocked" : "preview",
+        application_status: proposed === null ? "blocked" : "preview",
         shopVerified: Boolean(item.shopVerified),
         warehouseVerified: Boolean(item.warehouseVerified),
-        quarantined: isOperationallyQuarantinedSku(item.itemCode, quarantine),
-        reason: isOperationallyQuarantinedSku(item.itemCode, quarantine)
-          ? "Quarantined identity cannot participate in website stock updates"
-          : (item.countVerification === "Not Counted"
-            ? "Missing physical count; website synchronization stays preview-only"
-            : "Current BUSY book stock is unverified; website synchronization stays preview-only"),
-      })),
+        quarantined,
+        reason,
+      });
+    }
+    const previewRef = `WEB-PREVIEW-${Date.now()}`.slice(0, 40);
+    await query(
+      `INSERT INTO inventory_sheet_sync_history
+        (sync_ref, spreadsheet_id, worksheet_key, row_count, accepted_count, rejected_count, conflict_count, status, preview_only, actor_id, error_json)
+       VALUES (?, 'authorized', 'website_sync_preview', ?, ?, ?, 0, 'website_preview_ready', 1, ?, ?)`,
+      [
+        previewRef,
+        lines.length,
+        lines.filter((line) => line.proposedWebsiteStock !== null).length,
+        lines.filter((line) => line.proposedWebsiteStock === null).length,
+        admin?.id || null,
+        JSON.stringify({
+          policy: policy.policy,
+          ownerApproved: policy.ownerApproved,
+          websiteStockChanged: false,
+          productionActivation: false,
+          lines: lines.slice(0, 200),
+        }),
+      ]
+    ).catch(() => {});
+    return {
+      batch: { id: null, batch_ref: previewRef, status: "blocked" },
+      lines,
+      policy,
       previewOnly: true,
       productionActivation: false,
       websiteStockChanged: false,
@@ -377,7 +446,19 @@ export async function applyWebsiteSync(batchId, admin, payload = {}, env = proce
 export async function listWebsiteSyncHistory(query) {
   if (!(await schemaReady(query))) {
     const detection = await detectInventorySchema(query).catch(() => null);
-    if (detection?.kind === SCHEMA_KIND.HISTORICAL) return [];
+    if (detection?.kind === SCHEMA_KIND.HISTORICAL) {
+      const rows = await query(
+        "SELECT id, sync_ref, status, created_at, error_json FROM inventory_sheet_sync_history WHERE worksheet_key = 'website_sync_preview' ORDER BY id DESC LIMIT 100"
+      ).catch(() => []);
+      return rows.map((row) => ({
+        id: row.id,
+        batch_ref: row.sync_ref,
+        status: row.status,
+        policy_value: "pending_owner_approval",
+        website_stock_changed: 0,
+        created_at: row.created_at,
+      }));
+    }
     throw httpError("Website synchronization schema is not installed on this isolated database", 503);
   }
   return query("SELECT * FROM inventory_website_sync_batches ORDER BY id DESC LIMIT 100");

@@ -96,6 +96,7 @@ export default function WebsiteStockSync() {
                 <th className="px-2 py-2">Commitments</th>
                 <th className="px-2 py-2">Current website</th>
                 <th className="px-2 py-2">Proposed</th>
+                <th className="px-2 py-2">Difference</th>
                 <th className="px-2 py-2">Reason</th>
               </tr>
             </thead>
@@ -110,6 +111,7 @@ export default function WebsiteStockSync() {
                   <td className="px-2 py-2">{line.outstanding_commitments ?? line.outstandingCommitments ?? "Unverified"}</td>
                   <td className="px-2 py-2">{line.current_website_stock ?? line.currentWebsiteStock ?? "Unverified"}</td>
                   <td className="px-2 py-2">{line.proposed_website_stock ?? line.proposedWebsiteStock ?? "Blocked"}</td>
+                  <td className="px-2 py-2">{line.difference ?? "—"}</td>
                   <td className="px-2 py-2">{line.reason}</td>
                 </tr>
               ))}
@@ -127,7 +129,7 @@ export default function WebsiteStockSync() {
                 <button type="button" onClick={() => downloadWebsiteSyncCorrection(preview.batch.id).catch((error) => setMessage(error.message))} className="rounded border px-3 py-2 text-xs">Correction workbook</button>
               </>
             ) : (
-              <p className="text-sm text-orange-800">Website synchronization apply is blocked. Current website stock is unchanged.</p>
+              <p className="text-sm text-orange-800">Website synchronization apply stays blocked until separate owner approval. Current website stock is unchanged. Preview requires verified physical stock, verified identity and an approved sellable-stock policy.</p>
             )}
           </div>
         </section>

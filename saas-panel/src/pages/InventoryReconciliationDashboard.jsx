@@ -52,6 +52,7 @@ export default function InventoryReconciliationDashboard() {
   const [brandId, setBrandId] = useState("");
   const [stockStatus, setStockStatus] = useState("");
   const [reconciliationStatus, setReconciliationStatus] = useState("");
+  const [month, setMonth] = useState("");
   const [page, setPage] = useState(1);
   const [data, setData] = useState({ summary: {}, items: [], pagination: {} });
   const [lookups, setLookups] = useState({ categories: [], brands: [] });
@@ -79,7 +80,7 @@ export default function InventoryReconciliationDashboard() {
 
   useEffect(() => {
     setPage(1);
-  }, [debouncedQuery, categoryId, brandId, stockStatus, reconciliationStatus]);
+  }, [debouncedQuery, categoryId, brandId, stockStatus, reconciliationStatus, month]);
 
   useEffect(() => {
     let cancelled = false;
@@ -90,6 +91,7 @@ export default function InventoryReconciliationDashboard() {
       brandId,
       stockStatus,
       reconciliationStatus,
+      month,
       page,
       limit: 50,
     })
@@ -107,7 +109,7 @@ export default function InventoryReconciliationDashboard() {
     return () => {
       cancelled = true;
     };
-  }, [debouncedQuery, categoryId, brandId, stockStatus, reconciliationStatus, page]);
+  }, [debouncedQuery, categoryId, brandId, stockStatus, reconciliationStatus, month, page]);
 
   const items = data.items || [];
   const pageCount = Math.max(1, Math.ceil(Number(data.pagination?.total || 0) / Number(data.pagination?.limit || 50)));
@@ -129,6 +131,7 @@ export default function InventoryReconciliationDashboard() {
             brandId,
             stockStatus,
             reconciliationStatus,
+            month,
           }).catch((error) => setMessage(error.message || "Unable to export inventory reconciliation"))}
           className="rounded bg-black px-4 py-2 text-sm text-white"
         >
@@ -146,10 +149,14 @@ export default function InventoryReconciliationDashboard() {
         <Metric label="Variant-level reconciliation pending" value={data.summary?.variantLevelPending} tone="text-red-700" />
         <Metric label="Low website stock" value={data.summary?.lowWebsiteStock} tone="text-yellow-700" />
         <Metric label="Pending count approvals" value={data.summary?.pendingCountApprovals} tone="text-yellow-700" />
+        <Metric label="Pending BUSY snapshot approvals" value={data.summary?.pendingBusySnapshots} tone="text-yellow-700" />
+        <Metric label="Pending BTC cases" value={data.summary?.pendingBtcCases} tone="text-yellow-700" />
+        <Metric label="Pending transfers" value={data.summary?.pendingTransfers} tone="text-yellow-700" />
+        <Metric label="Pending adjustments" value={data.summary?.pendingAdjustments} tone="text-yellow-700" />
       </div>
 
       <section className="mt-5 rounded bg-white p-4 shadow">
-        <div className="grid gap-3 lg:grid-cols-4">
+        <div className="grid gap-3 lg:grid-cols-5">
           <input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
@@ -173,6 +180,7 @@ export default function InventoryReconciliationDashboard() {
               <option key={filter.value || "all"} value={filter.value}>{filter.label}</option>
             ))}
           </select>
+          <input type="month" value={month} onChange={(event) => setMonth(event.target.value)} className="rounded border px-3 py-2 text-sm" />
         </div>
         <div className="mt-3 flex flex-wrap gap-2">
           {stockFilters.map((filter) => (
@@ -196,10 +204,15 @@ export default function InventoryReconciliationDashboard() {
           MAIN_STORE is mapped to the shop bucket. BUSY Main Store is combined shop and warehouse. This mapping is review-required and was not remapped.
         </p>
       )}
-      {data.schemaKind === "historical_production" && (
+      {data.schemaKind === "historical_production" && !data.currentBusyStockReadable && (
         <p className="mt-4 rounded border border-red-200 bg-red-50 p-3 text-sm text-red-800">
           Current BUSY book stock is unverified. Historical quantities are shown with cutoff and coverage status only. Missing physical counts stay Not Counted.
           {data.uomReview ? ` Unit mapping review: ${data.uomReview.mapped} configured, ${data.uomReview.blocked} blocked.` : ""}
+        </p>
+      )}
+      {data.currentBusyStockReadable && (
+        <p className="mt-4 rounded border border-green-200 bg-green-50 p-3 text-sm text-green-800">
+          Current verified BUSY snapshot {data.verifiedSnapshotDate || ""} is in use. Historical snapshots stay preserved and are not treated as current stock. Shop stock is never derived from BUSY minus Warehouse.
         </p>
       )}
       {(data.integrityExceptions || []).length > 0 && (

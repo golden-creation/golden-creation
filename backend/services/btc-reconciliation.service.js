@@ -125,7 +125,23 @@ export async function listBtcCases(query, filters = {}) {
     const detection = await detectInventorySchema(query).catch(() => null);
     if (detection?.kind === SCHEMA_KIND.HISTORICAL) {
       const historical = await listHistoricalBtcRecords(query);
-      return historical.records;
+      const prepared = await query(
+        "SELECT id, sync_ref, status, error_json, created_at FROM inventory_sheet_sync_history WHERE worksheet_key = 'btc' AND status LIKE 'btc_%' ORDER BY id DESC LIMIT 200"
+      ).catch(() => []);
+      const evidence = prepared.map((row) => {
+        const payload = typeof row.error_json === "string" ? JSON.parse(row.error_json || "{}") : (row.error_json || {});
+        return {
+          id: row.id,
+          case_ref: payload.caseRef || row.sync_ref,
+          item_code: payload.itemCode || payload.catalogIdentity || "",
+          status: String(row.status || "").replace(/^btc_/, ""),
+          btc_difference: payload.difference,
+          opened_at: row.created_at,
+          historical: false,
+          evidenceOnly: true,
+        };
+      });
+      return [...evidence, ...historical.records];
     }
     throw httpError("BTC reconciliation schema is not installed on this isolated database", 503);
   }

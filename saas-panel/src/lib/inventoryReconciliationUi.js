@@ -9,17 +9,19 @@ export const INVENTORY_MODULES = [
   { key: "btc", label: "BTC Reconciliation", status: "active", view: "btc" },
   { key: "purchase", label: "Purchase Register", status: "active", view: "purchase" },
   { key: "sales", label: "Sales Register", status: "active", view: "sales" },
-  { key: "busy-api", label: "BUSY API Integration", status: "active", view: "busy-api" },
-  { key: "delivery-challan", label: "Delivery Challan", status: "active", view: "delivery-challan" },
+  { key: "busy-api", label: "BUSY API Integration", status: "active", view: "busy-api", primary: false },
+  { key: "delivery-challan", label: "Delivery Challan", status: "active", view: "delivery-challan", primary: false },
   { key: "transfer", label: "Stock Transfer", status: "active", view: "transfer" },
-  { key: "lifecycle", label: "Order Inventory Lifecycle", status: "active", view: "lifecycle" },
+  { key: "lifecycle", label: "Order Inventory Lifecycle", status: "active", view: "lifecycle", primary: false },
   { key: "sheets", label: "Google Sheets", status: "active", view: "sheets" },
   { key: "adjustment", label: "Inventory Adjustments", status: "active", view: "adjustment" },
   { key: "website-sync", label: "Website Stock Synchronization", status: "active", view: "website-sync" },
-  { key: "history", label: "Stock Movement History", status: "active", view: "history" },
+  { key: "history", label: "Stock Movement History", status: "active", view: "history", primary: false },
   { key: "reports", label: "Inventory Reports", status: "active", view: "reports" },
-  { key: "operational", label: "Operational Stock", status: "active", view: "operational" },
+  { key: "operational", label: "Operational Stock", status: "active", view: "operational", primary: false },
 ];
+
+export const PRIMARY_INVENTORY_MODULES = INVENTORY_MODULES.filter((module) => module.primary !== false);
 
 export function moduleStatusLabel(status) {
   if (status === "coming_soon") return "Coming Soon";

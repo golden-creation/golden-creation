@@ -200,7 +200,7 @@ export async function listTransfers(query, filters = {}) {
   if (detection?.kind === SCHEMA_KIND.HISTORICAL) {
     const { listHistoricalTransferHeaders } = await import("./inventory-q5-compat.js");
     const historical = await listHistoricalTransferHeaders(query);
-    return historical.lines.map((line) => ({
+    const historicalRows = historical.lines.map((line) => ({
       id: line.transferId,
       transfer_ref: `historical-transfer-${line.transferId}`,
       status: "historical_unverified_header",
@@ -212,6 +212,26 @@ export async function listTransfers(query, filters = {}) {
       factor_to_base: line.factorToBase,
       historical: true,
     }));
+    const evidence = await query(
+      "SELECT id, sync_ref, status, error_json, created_at FROM inventory_sheet_sync_history WHERE worksheet_key = 'stock_transfer_workflow' ORDER BY id DESC LIMIT 200"
+    ).catch(() => []);
+    const workflowRows = evidence.map((row) => {
+      const payload = typeof row.error_json === "string" ? JSON.parse(row.error_json || "{}") : (row.error_json || {});
+      return {
+        id: row.id,
+        transfer_ref: payload.batchRef || row.sync_ref,
+        status: String(row.status || "").replace(/^xfer_/, ""),
+        source_bucket: payload.sourceBucket || "",
+        destination_bucket: payload.destinationBucket || "",
+        operational_application: "disabled",
+        item_code: payload.lines?.[0]?.itemCode || "",
+        quantity: payload.lines?.[0]?.quantity ?? null,
+        transfer_date: row.created_at,
+        historical: false,
+        evidenceOnly: true,
+      };
+    });
+    return [...workflowRows, ...historicalRows];
   }
   if (!(await schemaReady(query))) throw httpError("Stock transfer schema is not installed on this isolated database", 503);
   const clauses = [];

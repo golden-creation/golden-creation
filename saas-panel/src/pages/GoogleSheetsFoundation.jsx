@@ -118,6 +118,12 @@ export default function GoogleSheetsFoundation() {
             >
               Test Connection
             </button>
+            <p className="mt-3 w-full text-sm text-gray-600">
+              Production worksheets are already initialized and populated. Repeated initialization or initial population is not part of the staff workflow. Staff entries, protected columns, row versions and audit history stay preserved.
+            </p>
+            <details className="mt-2 w-full rounded border p-3">
+              <summary className="cursor-pointer text-sm font-semibold">Owner recovery: worksheet initialization and population preview</summary>
+              <div className="mt-3 flex flex-wrap gap-2">
             <button
               type="button"
               onClick={async () => {
@@ -170,6 +176,8 @@ export default function GoogleSheetsFoundation() {
             >
               Apply Initial Population
             </button>
+              </div>
+            </details>
             <button
               type="button"
               onClick={async () => {
