@@ -155,6 +155,22 @@ import {
   updateManualOrderStockPolicy,
 } from "../controllers/inventory-hij.controller.js";
 import {
+  approveBusyCorrectionRequest,
+  approveVerifiedBusySnapshotRequest,
+  bulkApproveBusyCorrectionRequest,
+  downloadBusyCorrectionReport,
+  downloadVerifiedBusySnapshotReport,
+  getBusyCorrectionHistory,
+  getBusyCorrectionReview,
+  getVerifiedBusySnapshot,
+  getVerifiedBusySnapshotHistory,
+  previewBusyCorrectionReviewRequest,
+  previewVerifiedBusySnapshotRequest,
+  rejectBusyCorrectionRequest,
+  stageBusyCorrectionReviewRequest,
+  stageVerifiedBusySnapshotRequest,
+} from "../controllers/busy-verified-snapshot.controller.js";
+import {
   applyWebsiteStockSync,
   approveBusyAdjustment,
   confirmBusyAdjustmentPosting,
@@ -1173,6 +1189,21 @@ router.post("/inventory/sheets/initialize", initializeSheetWorksheets);
 router.post("/inventory/sheets/populate", populateSheetInventory);
 router.get("/inventory/sheets/staff-corrections", getStaffCorrectionReview);
 router.post("/inventory/sheets/staff-corrections/preview", previewStaffCorrectionReview);
+router.get("/inventory/busy-corrections", getBusyCorrectionReview);
+router.post("/inventory/busy-corrections/preview", busyStockUploadMiddleware, previewBusyCorrectionReviewRequest);
+router.post("/inventory/busy-corrections/stage", busyStockUploadMiddleware, stageBusyCorrectionReviewRequest);
+router.post("/inventory/busy-corrections/approve", approveBusyCorrectionRequest);
+router.post("/inventory/busy-corrections/bulk-approve", bulkApproveBusyCorrectionRequest);
+router.post("/inventory/busy-corrections/reject", rejectBusyCorrectionRequest);
+router.get("/inventory/busy-corrections/history", getBusyCorrectionHistory);
+router.get("/inventory/busy-corrections/report", downloadBusyCorrectionReport);
+router.post("/inventory/busy-verified-snapshots/preview", busyStockUploadMiddleware, previewVerifiedBusySnapshotRequest);
+router.post("/inventory/busy-verified-snapshots/stage", busyStockUploadMiddleware, stageVerifiedBusySnapshotRequest);
+router.get("/inventory/busy-verified-snapshots/history", getVerifiedBusySnapshotHistory);
+router.get("/inventory/busy-verified-snapshots/report", downloadVerifiedBusySnapshotReport);
+router.get("/inventory/busy-verified-snapshots/:id", getVerifiedBusySnapshot);
+router.get("/inventory/busy-verified-snapshots/:id/report", downloadVerifiedBusySnapshotReport);
+router.post("/inventory/busy-verified-snapshots/:id/approve", approveVerifiedBusySnapshotRequest);
 router.post("/inventory/sheets/preview-sync", previewAuthorizedSheets);
 router.get("/inventory/movements", getMovementHistory);
 router.get("/inventory/movements/export", exportMovementHistory);

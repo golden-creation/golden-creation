@@ -10,6 +10,12 @@ import {
   previewBusyStockWorkbook,
   saveBusyItemMap,
   saveBusyMappingProfile,
+  previewVerifiedBusySnapshot,
+  stageVerifiedBusySnapshot,
+  getVerifiedBusySnapshotHistory,
+  getVerifiedBusySnapshot,
+  approveVerifiedBusySnapshot,
+  downloadVerifiedBusySnapshotReport,
 } from "../lib/adminApi";
 
 const PAGE_SIZE = 50;
@@ -42,6 +48,9 @@ export default function BusyStockImport() {
   const [page, setPage] = useState(1);
   const [rowFilter, setRowFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
+  const [verifiedPreview, setVerifiedPreview] = useState(null);
+  const [verifiedHistory, setVerifiedHistory] = useState([]);
+  const [verifiedDetail, setVerifiedDetail] = useState(null);
 
   const loadHistory = async () => {
     try {
@@ -53,6 +62,8 @@ export default function BusyStockImport() {
       setHistory(historyResponse.history || []);
       setProfiles(profileResponse.profiles || []);
       setMaps(mapResponse.maps || []);
+      const verifiedResponse = await getVerifiedBusySnapshotHistory().catch(() => ({ history: [] }));
+      setVerifiedHistory(verifiedResponse.history || []);
     } catch (error) {
       setMessage(error.message || "Unable to load import history");
     }
@@ -374,6 +385,93 @@ export default function BusyStockImport() {
           </button>
         ))}
         {!history.length && <p className="p-4 text-sm text-gray-500">No confirmed snapshots yet.</p>}
+      </section>
+
+      <section className="mt-6 rounded bg-white p-4 shadow">
+        <h2 className="text-lg font-semibold">Verified BUSY snapshot approval</h2>
+        <p className="mt-2 text-sm text-gray-600">
+          Fresh Stock Status uploads are validated for cutoff, item code, closing quantity and inventory UOM. Conversion uses verified historical factors and never assumes factor 1. Historical snapshots stay preserved. Approval records evidence only and does not change operational stock.
+        </p>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button
+            type="button"
+            className="rounded border px-3 py-2 text-sm"
+            disabled={!file}
+            onClick={async () => {
+              try {
+                const next = await previewVerifiedBusySnapshot(file, { worksheetName, headerRow, mapping, snapshotDate });
+                setVerifiedPreview(next);
+                setMessage("");
+              } catch (error) {
+                setMessage(error.message);
+              }
+            }}
+          >
+            Preview verified snapshot
+          </button>
+          <button
+            type="button"
+            className="rounded border px-3 py-2 text-sm"
+            disabled={!file}
+            onClick={async () => {
+              try {
+                const next = await stageVerifiedBusySnapshot(file, { worksheetName, headerRow, mapping, snapshotDate });
+                setVerifiedDetail(next);
+                setMessage("Snapshot staged. Current verified evidence still requires authorized approval.");
+                await loadHistory();
+              } catch (error) {
+                setMessage(error.message);
+              }
+            }}
+          >
+            Stage snapshot
+          </button>
+          <button
+            type="button"
+            className="rounded border px-3 py-2 text-sm"
+            onClick={() => downloadVerifiedBusySnapshotReport(verifiedDetail?.snapshot?.id).catch((error) => setMessage(error.message))}
+          >
+            Download verification report
+          </button>
+        </div>
+        {verifiedPreview && (
+          <p className="mt-3 text-sm text-gray-700">
+            Cutoff {verifiedPreview.snapshotDate} · coverage {verifiedPreview.coverage} · accepted {verifiedPreview.summary?.accepted || 0} · rejected {verifiedPreview.summary?.rejected || 0} · missing conversions {verifiedPreview.blocking?.missingConversions || 0} · approval {verifiedPreview.approvalBlocked ? "blocked" : "available after staging"}
+          </p>
+        )}
+        <ul className="mt-3 space-y-2 text-sm">
+          {verifiedHistory.map((item) => (
+            <li key={item.id} className="flex flex-wrap items-center gap-2">
+              <button type="button" className="underline" onClick={() => getVerifiedBusySnapshot(item.id).then(setVerifiedDetail).catch((error) => setMessage(error.message))}>
+                {item.snapshotRef}
+              </button>
+              <span>{item.snapshotDate} · {item.coverage} · {item.status}</span>
+              {item.status === "busy_snapshot_staged" && (
+                <button
+                  type="button"
+                  className="rounded border px-2 py-1 text-xs"
+                  onClick={async () => {
+                    try {
+                      const next = await approveVerifiedBusySnapshot(item.id);
+                      setVerifiedDetail(next);
+                      setMessage("Snapshot approved as current verified BUSY evidence. Operational stock was not changed.");
+                      await loadHistory();
+                    } catch (error) {
+                      setMessage(error.message);
+                    }
+                  }}
+                >
+                  Approve snapshot
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+        {verifiedDetail?.audit?.length > 0 && (
+          <p className="mt-3 text-xs text-gray-500">
+            Audit: {verifiedDetail.audit.map((entry) => `${entry.action} ${entry.at || ""}`).join(" · ")}
+          </p>
+        )}
       </section>
 
       {detail && (

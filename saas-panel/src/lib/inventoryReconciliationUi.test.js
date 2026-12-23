@@ -35,6 +35,7 @@ test("future inventory modules stay pending", () => {
   assert.equal(moduleStatusLabel("coming_soon"), "Coming Soon");
   assert.equal(moduleStatusLabel("pending_configuration"), "Pending Configuration");
   assert.equal(INVENTORY_MODULES.find((module) => module.key === "busy-import").status, "active");
+  assert.equal(INVENTORY_MODULES.find((module) => module.key === "busy-correction").status, "active");
   assert.equal(INVENTORY_MODULES.find((module) => module.key === "shop").status, "active");
   assert.equal(INVENTORY_MODULES.find((module) => module.key === "warehouse").status, "active");
   assert.equal(INVENTORY_MODULES.find((module) => module.key === "godown"), undefined);

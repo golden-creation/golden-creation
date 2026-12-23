@@ -4,6 +4,12 @@ import { catalogIdentityKey, loadOperationalQuarantine } from "./catalog-identit
 import { detectInventorySchema, SCHEMA_KIND } from "./inventory-schema-compat.js";
 import { loadProductInventoryUom } from "./inventory-unit-config.js";
 import { loadHistoricalBusyEvidence } from "./inventory-q5-compat.js";
+import {
+  cutoffCompatible,
+  dateOnly,
+  listPostSnapshotMovements,
+  loadApprovedVerifiedBusySnapshot,
+} from "./busy-verified-snapshot.service.js";
 import { SHEET_WORKSHEETS } from "./google-sheets-worksheets.js";
 import { SHEET_PERSISTENCE_TABLES } from "../scripts/inventory-sheet-persistence-schema.js";
 
@@ -807,7 +813,7 @@ export async function loadApprovedCountEvidence(query, bucket) {
   await requirePersistence(query);
   const normalized = normalizeBucket(bucket);
   const rows = await query(
-    `SELECT staging.item_code, staging.counted_qty, staging.inventory_uom, staging.staging_ref, history.id AS session_id
+    `SELECT staging.item_code, staging.counted_qty, staging.inventory_uom, staging.staging_ref, history.id AS session_id, history.created_at
        FROM inventory_sheet_count_staging staging
        INNER JOIN inventory_sheet_sync_history history ON history.sync_ref = staging.staging_ref
       WHERE staging.bucket = ?
@@ -816,19 +822,40 @@ export async function loadApprovedCountEvidence(query, bucket) {
       ORDER BY staging.id DESC`,
     [normalized]
   );
+  const worksheetKey = normalized === "warehouse" ? "warehouse_physical" : "shop_physical";
+  const versionRows = await query(
+    "SELECT row_identity, payload_json FROM inventory_sheet_row_versions WHERE worksheet_key = ?",
+    [worksheetKey]
+  ).catch(() => []);
+  const countDates = new Map();
+  for (const row of versionRows) {
+    const payload = parseJson(row.payload_json);
+    if (payload.countDate) countDates.set(row.row_identity, payload.countDate);
+  }
   const latest = new Map();
   for (const row of rows) {
-    if (!latest.has(row.item_code)) latest.set(row.item_code, row);
+    if (!latest.has(row.item_code)) {
+      latest.set(row.item_code, {
+        ...row,
+        countDate: countDates.get(row.item_code) || dateOnly(row.created_at),
+      });
+    }
   }
   return latest;
 }
 
 async function verifiedBusyByIdentity(query) {
+  const approved = await loadApprovedVerifiedBusySnapshot(query).catch(() => ({
+    currentBusyStockReadable: false,
+    byIdentity: new Map(),
+    byProduct: new Map(),
+  }));
   const evidence = await loadHistoricalBusyEvidence(query).catch(() => ({ currentBusyStockReadable: false, byProduct: new Map() }));
   return {
-    currentBusyStockReadable: Boolean(evidence.currentBusyStockReadable),
+    currentBusyStockReadable: Boolean(approved.currentBusyStockReadable),
     historicalSnapshotsTreatedAsCurrent: false,
     byProduct: evidence.byProduct || new Map(),
+    approved,
   };
 }
 
@@ -838,20 +865,33 @@ export async function buildCountReconciliation(query) {
   const warehouse = await loadApprovedCountEvidence(query, "warehouse");
   const identities = new Set([...shop.keys(), ...warehouse.keys()]);
   const busy = await verifiedBusyByIdentity(query);
+  const snapshotDate = busy.approved?.snapshotDate || null;
+  const movements = snapshotDate
+    ? await listPostSnapshotMovements(query, snapshotDate)
+    : { laterMovements: [], purchaseSalesAddedAgain: false, includedAlreadyInSnapshot: true };
   const index = await loadIdentityIndex(query);
   const rows = [];
   for (const identity of identities) {
     const shopRow = shop.get(identity);
     const warehouseRow = warehouse.get(identity);
     const match = index.byIdentity.get(identity);
-    const busyRows = match?.productId ? (busy.byProduct.get(match.productId) || []) : [];
+    const historicalRows = match?.productId ? (busy.byProduct.get(match.productId) || []) : [];
+    const approvedLine = busy.approved?.byIdentity?.get(identity) || null;
+    const cutoffOk = !busy.currentBusyStockReadable
+      || (
+        cutoffCompatible(shopRow?.countDate, snapshotDate)
+        && cutoffCompatible(warehouseRow?.countDate, snapshotDate)
+      );
+    const busyQty = approvedLine ? Number(approvedLine.inventoryQuantity) : null;
+    const busyVerified = Boolean(busy.currentBusyStockReadable && approvedLine && cutoffOk);
     const classified = classifyReconciliationRow({
       shopCounted: Boolean(shopRow),
       warehouseCounted: Boolean(warehouseRow),
       shopQty: shopRow ? Number(shopRow.counted_qty) : null,
       warehouseQty: warehouseRow ? Number(warehouseRow.counted_qty) : null,
-      busyVerified: busy.currentBusyStockReadable,
-      busyQty: null,
+      busyVerified,
+      busyQty: busyVerified ? busyQty : null,
+      blocking: busy.currentBusyStockReadable && !cutoffOk,
     });
     rows.push({
       catalogIdentity: identity,
@@ -862,10 +902,17 @@ export async function buildCountReconciliation(query) {
       warehouseQty: warehouseRow ? Number(warehouseRow.counted_qty) : null,
       shopCounted: Boolean(shopRow),
       warehouseCounted: Boolean(warehouseRow),
-      busyQty: null,
-      busyVerified: false,
-      busyCoverage: busyRows[0]?.coverageStatus || "current_busy_book_stock_unverified",
-      historicalBusySnapshots: busyRows.length,
+      shopCountDate: shopRow?.countDate || null,
+      warehouseCountDate: warehouseRow?.countDate || null,
+      busyQty: busyVerified ? busyQty : null,
+      busyVerified,
+      busyCoverage: approvedLine
+        ? (busy.approved?.coverage || "partial")
+        : (historicalRows[0]?.coverageStatus || "current_busy_book_stock_unverified"),
+      snapshotDate,
+      cutoffCompatible: cutoffOk,
+      historicalBusySnapshots: historicalRows.length,
+      purchaseSalesAddedAgain: false,
       ...classified,
       shopPhysicalFromBusyMinusWarehouse: false,
     });
@@ -878,14 +925,30 @@ export async function buildCountReconciliation(query) {
     balanced: rows.filter((row) => row.category === "balanced").length,
     blocking_exception: rows.filter((row) => row.category === "blocking_exception").length,
   };
+  const laterMovements = movements.laterMovements || [];
+  const fullyVerified = Boolean(
+    busy.currentBusyStockReadable
+    && busy.approved?.coverage === "full"
+    && laterMovements.length === 0
+    && rows.length > 0
+    && rows.every((row) => row.busyVerified && row.cutoffCompatible && row.shopCounted && row.warehouseCounted && row.category !== "blocking_exception")
+  );
   return {
     rows,
     summary,
-    currentBusyStockReadable: false,
+    currentBusyStockReadable: Boolean(busy.currentBusyStockReadable),
     historicalBusyTreatedAsCurrent: false,
     shopPhysicalFromBusyMinusWarehouse: false,
     operationalStockChanged: false,
     websiteStockChanged: false,
+    snapshotDate,
+    snapshotCoverage: busy.approved?.coverage || null,
+    purchaseSalesAddedAgain: false,
+    purchaseSalesAlreadyIncludedInSnapshot: true,
+    laterMovements,
+    fullyVerified,
+    btcPreparationEnabled: fullyVerified,
+    postingEnabled: false,
     colorLegend: {
       green: "Verified matching stock",
       orange: "Verified shortage or excess",
@@ -908,12 +971,14 @@ export async function prepareBtcCasesFromReconciliation(query, admin, { verified
   if (!canApproveCounts(admin)) throw httpError("BTC preparation requires Super Admin or inventory_approve", 403);
   await requirePersistence(query);
   const reconciliation = await buildCountReconciliation(query);
-  const busyReadable = Boolean(injectedBusy) || reconciliation.currentBusyStockReadable;
+  const busyReadable = Boolean(injectedBusy) || reconciliation.fullyVerified;
   if (!busyReadable) {
     return {
       prepared: 0,
       blocked: true,
-      reason: "Current BUSY book stock is unverified. Historical snapshots are not treated as current confirmed stock.",
+      reason: reconciliation.currentBusyStockReadable
+        ? "BTC preparation requires fully verified reconciliation evidence at a compatible cutoff."
+        : "Current BUSY book stock is unverified. Historical snapshots are not treated as current confirmed stock.",
       cases: await listPreparedBtcCases(query),
       postingEnabled: false,
       operationalAdjustmentEnabled: false,

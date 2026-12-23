@@ -55,7 +55,7 @@ export function classifyStaffRemark(remark, row = {}) {
     tags.push("duplicate_busy_items");
   }
   if (/item code mentioned|item code corrected|changed the item code|new item code created|correctd and mentioned/.test(text)
-    || (row.originalItemCode !== undefined && String(row.originalItemCode) !== String(row.itemCode || ""))) {
+    || (String(row.originalItemCode || "").trim() && String(row.originalItemCode) !== String(row.itemCode || ""))) {
     tags.push("corrected_busy_item_code");
   }
   if (/already exist in website|sku match with item code|busy item code and website sku are same|correction done in website/.test(text)) {
@@ -233,7 +233,7 @@ export function reviewStaffCorrections({
       classification: row.Classification,
       originalItemCode,
       reviewedItemCode: row.itemCode,
-      itemCodeChanged: originalItemCode !== row.itemCode,
+      itemCodeChanged: Boolean(originalItemCode) && originalItemCode !== row.itemCode,
       itemName: row["Item Name"] || "",
       quantity: row["Closing Qty"],
       uom: row.UOM || "",

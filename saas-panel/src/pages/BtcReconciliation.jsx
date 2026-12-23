@@ -11,6 +11,7 @@ import {
   prepareCountBtcCases,
   getPreparedBtcCases,
   allocatePreparedCountBtcCase,
+  getCountReconciliation,
 } from "../lib/adminApi";
 
 const reasons = ["damaged", "untraceable", "bill_to_cut", "excess", "other"];
@@ -31,6 +32,7 @@ export default function BtcReconciliation() {
   const [discrepancyPreview, setDiscrepancyPreview] = useState(null);
   const [prepared, setPrepared] = useState([]);
   const [prepareMessage, setPrepareMessage] = useState("");
+  const [reconciliation, setReconciliation] = useState(null);
 
   const load = async () => {
     const response = await getBtcCases({ status, q: query });
@@ -40,6 +42,7 @@ export default function BtcReconciliation() {
 
   useEffect(() => {
     load().catch((error) => setMessage(error.message));
+    getCountReconciliation().then(setReconciliation).catch(() => setReconciliation(null));
   }, [status]);
 
   const run = async (work) => {
@@ -99,6 +102,11 @@ export default function BtcReconciliation() {
       </div>
       {message && <p className="mt-3 text-sm text-red-700">{message}</p>}
       {prepareMessage && <p className="mt-3 text-sm text-amber-800">{prepareMessage}</p>}
+      {reconciliation && (
+        <p className="mt-3 text-sm text-gray-700">
+          BUSY snapshot {reconciliation.snapshotDate || "unverified"} · coverage {reconciliation.snapshotCoverage || "none"} · fully verified {reconciliation.fullyVerified ? "yes" : "no"} · BTC preparation {reconciliation.btcPreparationEnabled ? "enabled" : "blocked"} · posting disabled.
+        </p>
+      )}
       {prepared.length > 0 && (
         <div className="mt-4 rounded bg-white p-4 shadow">
           <h2 className="text-lg font-semibold">Prepared BTC cases</h2>

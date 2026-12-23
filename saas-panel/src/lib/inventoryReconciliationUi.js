@@ -3,6 +3,7 @@ import { formatQuantity } from "./formatQuantity.js";
 export const INVENTORY_MODULES = [
   { key: "overview", label: "Inventory Overview", status: "active", view: "overview" },
   { key: "busy-import", label: "BUSY Stock Import", status: "active", view: "busy-import" },
+  { key: "busy-correction", label: "BUSY Correction Review", status: "active", view: "busy-correction" },
   { key: "shop", label: "Shop Stock", status: "active", view: "shop" },
   { key: "warehouse", label: "Warehouse Stock", status: "active", view: "warehouse" },
   { key: "btc", label: "BTC Reconciliation", status: "active", view: "btc" },

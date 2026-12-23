@@ -11,6 +11,7 @@ import {
 } from "../lib/adminApi";
 import InventoryReconciliationDashboard from "./InventoryReconciliationDashboard";
 import BusyStockImport from "./BusyStockImport";
+import BusyCorrectionReview from "./BusyCorrectionReview";
 import WarehouseStockWorkspace from "./WarehouseStockWorkspace";
 import BusyRegisterPreview from "./BusyRegisterPreview";
 import BtcReconciliation from "./BtcReconciliation";
@@ -592,6 +593,8 @@ export default function InventoryManagement() {
         <InventoryReconciliationDashboard />
       ) : view === "busy-import" ? (
         <BusyStockImport />
+      ) : view === "busy-correction" ? (
+        <BusyCorrectionReview />
       ) : view === "shop" ? (
         <PhysicalCountWorkspace bucket="shop" />
       ) : view === "warehouse" || view === "godown" ? (

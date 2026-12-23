@@ -402,7 +402,7 @@ export default function PhysicalCountWorkspace({ bucket, embedded = false }) {
           <p className="mt-2 text-sm text-gray-600">
             Missing counts {reconciliation.summary?.missing_counts || 0} · unverified BUSY {reconciliation.summary?.unverified_busy || 0} · shortage {reconciliation.summary?.shortage || 0} · excess {reconciliation.summary?.excess || 0} · balanced {reconciliation.summary?.balanced || 0}
           </p>
-          <p className="mt-1 text-xs text-gray-500">Green: verified match · Orange: shortage or excess · Red: missing counts, unverified BUSY, or blocking exceptions. Historical BUSY snapshots are not current confirmed stock. Shop stock is never BUSY minus warehouse.</p>
+          <p className="mt-1 text-xs text-gray-500">Green: verified match · Orange: shortage or excess · Red: missing counts, unverified BUSY, or blocking exceptions. Historical BUSY snapshots are not current confirmed stock. Shop stock is never BUSY minus warehouse. Snapshot {reconciliation.snapshotDate || "unverified"} · coverage {reconciliation.snapshotCoverage || "none"} · fully verified {reconciliation.fullyVerified ? "yes" : "no"}.</p>
           <div className="mt-3 max-h-48 overflow-auto text-xs">
             {(reconciliation.rows || []).slice(0, 40).map((row) => (
               <p

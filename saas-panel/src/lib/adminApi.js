@@ -2117,6 +2117,69 @@ export async function previewStaffCorrectionReview(payload) {
   return apiRequest("/admin/inventory/sheets/staff-corrections/preview", { method: "POST", body: JSON.stringify(payload) });
 }
 
+export async function getBusyCorrectionReview() {
+  return apiRequest("/admin/inventory/busy-corrections");
+}
+
+export async function previewBusyCorrectionWorkbook(file) {
+  return file
+    ? inventoryUpload("/admin/inventory/busy-corrections/preview", file)
+    : apiRequest("/admin/inventory/busy-corrections/preview", { method: "POST", body: JSON.stringify({}) });
+}
+
+export async function stageBusyCorrectionWorkbook(file) {
+  return file
+    ? inventoryUpload("/admin/inventory/busy-corrections/stage", file)
+    : apiRequest("/admin/inventory/busy-corrections/stage", { method: "POST", body: JSON.stringify({}) });
+}
+
+export async function approveBusyCorrections(payload) {
+  return apiRequest("/admin/inventory/busy-corrections/approve", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function bulkApproveBusyCorrections() {
+  return apiRequest("/admin/inventory/busy-corrections/bulk-approve", { method: "POST", body: JSON.stringify({}) });
+}
+
+export async function rejectBusyCorrections(payload) {
+  return apiRequest("/admin/inventory/busy-corrections/reject", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function getBusyCorrectionHistory() {
+  return apiRequest("/admin/inventory/busy-corrections/history");
+}
+
+export async function downloadBusyCorrectionReport() {
+  return downloadRegisterFile("/admin/inventory/busy-corrections/report", "busy-correction-review.xlsx");
+}
+
+export async function previewVerifiedBusySnapshot(file, fields) {
+  return inventoryUpload("/admin/inventory/busy-verified-snapshots/preview", file, fields);
+}
+
+export async function stageVerifiedBusySnapshot(file, fields) {
+  return inventoryUpload("/admin/inventory/busy-verified-snapshots/stage", file, fields);
+}
+
+export async function getVerifiedBusySnapshotHistory() {
+  return apiRequest("/admin/inventory/busy-verified-snapshots/history");
+}
+
+export async function getVerifiedBusySnapshot(id) {
+  return apiRequest(`/admin/inventory/busy-verified-snapshots/${id}`);
+}
+
+export async function approveVerifiedBusySnapshot(id) {
+  return apiRequest(`/admin/inventory/busy-verified-snapshots/${id}/approve`, { method: "POST", body: JSON.stringify({}) });
+}
+
+export async function downloadVerifiedBusySnapshotReport(id) {
+  const path = id
+    ? `/admin/inventory/busy-verified-snapshots/${id}/report`
+    : "/admin/inventory/busy-verified-snapshots/report";
+  return downloadRegisterFile(path, "busy-verified-snapshot.xlsx");
+}
+
 export async function previewAuthorizedSheetSync(payload) {
   return apiRequest("/admin/inventory/sheets/preview-sync", { method: "POST", body: JSON.stringify(payload) });
 }
