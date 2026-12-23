@@ -1,5 +1,15 @@
 # Changelog
 
+## [Release candidate] Storefront footer violet text
+
+23 December 2026. Release candidate on `release/delhivery-packaging-admin-b46` from current branch SHA `1a7d99c66dc05c43e53e327640233d24ecd57191`. Updates shared footer text to violet `#7C3AED` on all storefront pages that use `Footer`. Newsletter gold card and green Subscribe button stay unchanged. STEP 38-G2/G3 finance work remains local/uncommitted. PR #6 is not merged. GitHub CI is required on the release commit. No deployment or PM2 restart.
+
+Shop, Company, and Policies headings, category links, company links, policy links, the brand description under the logo, copyright text, and “Powered by Golden Radhika” now use `#7C3AED`. Link hover uses darker violet `#5B21B6`. Original logo colours, social icon colours, footer background, layout, spacing, and responsive design stay the same.
+
+Files: frontend/src/components/Footer.jsx, CHANGELOG.md.
+
+Tests: frontend lint 0 errors, 1 pre-existing Profile hook warning. Frontend `test/*.test.js` 11/11 passed. Frontend `src/lib/*.test.js` 24/24 passed. Frontend production build succeeded. Browser verification covers desktop and mobile homepage footer, newsletter, and a second shared-footer page. Google Sheets population execution remains pending verification. Deployment status: not deployed.
+
 ## [Release candidate] Storefront homepage newsletter and footer colour corrections
 
 23 December 2026. Release candidate on `release/delhivery-packaging-admin-b46` from current branch SHA `cb6e8588ae5f25c019a72c3b9645d8ea86bfa134`. Changes only the homepage newsletter card colours and the shared footer column headings. Newsletter subscribe behaviour, APIs, database, inventory, Google Sheets, Delhivery, and other homepage sections are unchanged. STEP 38-G2/G3 finance work remains local/uncommitted. PR #6 is not merged. GitHub CI is required on the release commit. No deployment or PM2 restart.
