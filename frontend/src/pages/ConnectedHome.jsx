@@ -798,11 +798,11 @@ function ConnectedHome() {
       </section>
 
       <section className="flex justify-center px-4 py-12 md:px-8">
-        <div className="w-full max-w-7xl rounded-3xl bg-[#161A1D] px-4 py-12 text-center shadow-lg md:px-10">
+        <div className="w-full max-w-7xl rounded-3xl bg-[#A4724A] px-4 py-12 text-center shadow-lg md:px-10">
           <h2 className="text-xl font-bold text-white">
             Join the Golden Creation Community
           </h2>
-          <p className="mt-3 text-sm text-gray-400">
+          <p className="mt-3 text-sm text-white">
             Subscribe to get early access to new collections, productivity
             tips, and exclusive offers.
           </p>
@@ -821,8 +821,8 @@ function ConnectedHome() {
               Subscribe
             </button>
           </div>
-          {newsletterMessage && <p className="mt-3 text-xs text-[#1B332F]">{newsletterMessage}</p>}
-          <p className="mt-4 text-xs text-[#1B332F]">
+          {newsletterMessage && <p className="mt-3 text-xs text-white">{newsletterMessage}</p>}
+          <p className="mt-4 text-xs text-white">
             By subscribing, you agree to our Privacy Policy and Terms of
             Service.
           </p>

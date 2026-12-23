@@ -200,7 +200,7 @@ function FooterColumn({
 }) {
   return (
     <div>
-      <h2 className="mb-4 text-base font-bold text-[#242414]">
+      <h2 className="mb-4 text-base font-bold text-[#7C3AED]">
         {title}
       </h2>
 

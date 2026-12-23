@@ -1,5 +1,15 @@
 # Changelog
 
+## [Release candidate] Storefront homepage newsletter and footer colour corrections
+
+23 December 2026. Release candidate on `release/delhivery-packaging-admin-b46` from current branch SHA `cb6e8588ae5f25c019a72c3b9645d8ea86bfa134`. Changes only the homepage newsletter card colours and the shared footer column headings. Newsletter subscribe behaviour, APIs, database, inventory, Google Sheets, Delhivery, and other homepage sections are unchanged. STEP 38-G2/G3 finance work remains local/uncommitted. PR #6 is not merged. GitHub CI is required on the release commit. No deployment or PM2 restart.
+
+The “Join the Golden Creation Community” card uses logo-matching gold `#A4724A` instead of black. Heading, supporting text, subscribe status, Privacy Policy, and Terms of Service text are white. The Subscribe button stays deep green `#1B332F` with white text. Surrounding light green background, rounded corners, spacing, and layout stay the same. Footer Shop, Company, and Policies headings use violet `#7C3AED`. Footer background, logo, links, social icons, and copyright stay unchanged.
+
+Files: frontend/src/pages/ConnectedHome.jsx, frontend/src/components/Footer.jsx, CHANGELOG.md.
+
+Tests: frontend lint 0 errors, 1 pre-existing Profile hook warning. Frontend `test/*.test.js` 11/11 passed. Frontend `src/lib/*.test.js` 24/24 passed. Frontend production build succeeded. Browser verification on local `http://127.0.0.1:5175` covered desktop and mobile homepage newsletter and footer, plus the shared About footer. Completed local tests were not repeated for this release commit. Remaining risks: unused legacy `Home.jsx` still has the previous newsletter colours because it is not the live homepage route. Google Sheets partial population execution remains pending verification. Deployment status: not deployed.
+
 ## [Release candidate] STEP 43-R6-K / R6-J / R6-I inventory population blockers and staff correction workflow
 
 23 December 2026. Release candidate on `release/delhivery-packaging-admin-b46` from live SHA `ebaf933b0620289b56c065507aed660c4bdddccd`. Completes population identity handling, BTC case identity, owner-approved partial population, quarantine enforcement, staff correction review, history-warning classification, and historical Shop/Warehouse count save/submit staging. No production access, real Google API calls, stock changes, SKU renaming, product merging, automatic product creation, migration execution, or deployment. STEP 38-G2/G3 finance work remains local/uncommitted. Operational stock execution gates stay OFF. Google network, live synchronization, and scheduler stay OFF. PR #6 is not merged. GitHub CI is required on the release commit.
