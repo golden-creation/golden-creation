@@ -9,6 +9,7 @@ export const INVENTORY_MODULES = [
   { key: "btc", label: "BTC Reconciliation", status: "active", view: "btc" },
   { key: "purchase", label: "Purchase Register", status: "active", view: "purchase" },
   { key: "sales", label: "Sales Register", status: "active", view: "sales" },
+  { key: "busy-api", label: "BUSY API Integration", status: "active", view: "busy-api" },
   { key: "delivery-challan", label: "Delivery Challan", status: "active", view: "delivery-challan" },
   { key: "transfer", label: "Stock Transfer", status: "active", view: "transfer" },
   { key: "lifecycle", label: "Order Inventory Lifecycle", status: "active", view: "lifecycle" },

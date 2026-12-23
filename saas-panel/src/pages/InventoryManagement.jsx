@@ -14,6 +14,8 @@ import BusyStockImport from "./BusyStockImport";
 import BusyCorrectionReview from "./BusyCorrectionReview";
 import WarehouseStockWorkspace from "./WarehouseStockWorkspace";
 import BusyRegisterPreview from "./BusyRegisterPreview";
+import BusyTransactionProcessing from "./BusyTransactionProcessing";
+import BusyApiIntegration from "./BusyApiIntegration";
 import BtcReconciliation from "./BtcReconciliation";
 import PhysicalCountWorkspace from "./PhysicalCountWorkspace";
 import StockTransferWorkspace from "./StockTransferWorkspace";
@@ -599,8 +601,12 @@ export default function InventoryManagement() {
         <PhysicalCountWorkspace bucket="shop" />
       ) : view === "warehouse" || view === "godown" ? (
         <WarehouseStockWorkspace />
-      ) : view === "purchase" || view === "sales" || view === "delivery-challan" ? (
+      ) : view === "purchase" || view === "sales" ? (
+        <BusyTransactionProcessing key={view} view={view} />
+      ) : view === "delivery-challan" ? (
         <BusyRegisterPreview key={view} view={view} />
+      ) : view === "busy-api" ? (
+        <BusyApiIntegration />
       ) : view === "btc" ? (
         <BtcReconciliation />
       ) : view === "transfer" ? (

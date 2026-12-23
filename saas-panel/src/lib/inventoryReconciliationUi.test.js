@@ -43,6 +43,7 @@ test("future inventory modules stay pending", () => {
   assert.equal(INVENTORY_MODULES.find((module) => module.key === "btc").status, "active");
   assert.equal(INVENTORY_MODULES.find((module) => module.key === "purchase").status, "active");
   assert.equal(INVENTORY_MODULES.find((module) => module.key === "sales").status, "active");
+  assert.equal(INVENTORY_MODULES.find((module) => module.key === "busy-api").status, "active");
   assert.equal(INVENTORY_MODULES.find((module) => module.key === "transfer").status, "active");
   assert.equal(INVENTORY_MODULES.find((module) => module.key === "sheets").status, "active");
   assert.equal(INVENTORY_MODULES.find((module) => module.key === "history").status, "active");

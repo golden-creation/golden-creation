@@ -171,6 +171,18 @@ import {
   stageVerifiedBusySnapshotRequest,
 } from "../controllers/busy-verified-snapshot.controller.js";
 import {
+  approveBusyTransactionBatchRequest,
+  downloadBusyTransactionReport,
+  getBusyApiIntegrationStatus,
+  getBusyTransactionBatch,
+  getBusyTransactionHistory,
+  inspectBusyTransactionsRequest,
+  previewBusyTransactionsRequest,
+  reverseBusyTransactionBatchRequest,
+  simulateBusyTransactionPostingRequest,
+  stageBusyTransactionsRequest,
+} from "../controllers/inventory-transaction.controller.js";
+import {
   applyWebsiteStockSync,
   approveBusyAdjustment,
   confirmBusyAdjustmentPosting,
@@ -1146,6 +1158,19 @@ router.get("/inventory/busy-register/history", getBusyRegisterHistory);
 router.get("/inventory/busy-register/correction", downloadBusyRegisterCorrection);
 router.post("/inventory/busy-register/correction", busyStockUploadMiddleware, downloadBusyRegisterCorrection);
 router.get("/inventory/busy-register/export", exportBusyRegisterHistory);
+router.post("/inventory/busy-transactions/inspect", busyStockUploadMiddleware, inspectBusyTransactionsRequest);
+router.post("/inventory/busy-transactions/preview", busyStockUploadMiddleware, previewBusyTransactionsRequest);
+router.post("/inventory/busy-transactions/preview-api", previewBusyTransactionsRequest);
+router.post("/inventory/busy-transactions/stage", busyStockUploadMiddleware, stageBusyTransactionsRequest);
+router.post("/inventory/busy-transactions/stage-api", stageBusyTransactionsRequest);
+router.get("/inventory/busy-transactions/history", getBusyTransactionHistory);
+router.get("/inventory/busy-transactions/report", downloadBusyTransactionReport);
+router.get("/inventory/busy-api/status", getBusyApiIntegrationStatus);
+router.get("/inventory/busy-transactions/:id", getBusyTransactionBatch);
+router.get("/inventory/busy-transactions/:id/report", downloadBusyTransactionReport);
+router.post("/inventory/busy-transactions/:id/approve", approveBusyTransactionBatchRequest);
+router.post("/inventory/busy-transactions/:id/simulate", simulateBusyTransactionPostingRequest);
+router.post("/inventory/busy-transactions/:id/reverse", reverseBusyTransactionBatchRequest);
 router.post("/inventory/godown/inspect", busyStockUploadMiddleware, inspectGodownWorkbookRequest);
 router.post("/inventory/godown/preview", busyStockUploadMiddleware, previewGodownWorkbookRequest);
 router.post("/inventory/godown/review", reviewGodownWorkbookRequest);

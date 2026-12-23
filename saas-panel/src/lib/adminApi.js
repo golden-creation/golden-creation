@@ -2180,6 +2180,49 @@ export async function downloadVerifiedBusySnapshotReport(id) {
   return downloadRegisterFile(path, "busy-verified-snapshot.xlsx");
 }
 
+export async function inspectBusyTransactions(file) {
+  return inventoryUpload("/admin/inventory/busy-transactions/inspect", file);
+}
+
+export async function previewBusyTransactions(file, fields) {
+  return inventoryUpload("/admin/inventory/busy-transactions/preview", file, fields);
+}
+
+export async function stageBusyTransactions(file, fields) {
+  return inventoryUpload("/admin/inventory/busy-transactions/stage", file, fields);
+}
+
+export async function getBusyTransactionHistory(filters = {}) {
+  return apiRequest(withQuery("/admin/inventory/busy-transactions/history", filters));
+}
+
+export async function getBusyTransactionBatch(id) {
+  return apiRequest(`/admin/inventory/busy-transactions/${id}`);
+}
+
+export async function approveBusyTransactionBatch(id) {
+  return apiRequest(`/admin/inventory/busy-transactions/${id}/approve`, { method: "POST", body: JSON.stringify({}) });
+}
+
+export async function simulateBusyTransactionPosting(id) {
+  return apiRequest(`/admin/inventory/busy-transactions/${id}/simulate`, { method: "POST", body: JSON.stringify({}) });
+}
+
+export async function reverseBusyTransactionBatch(id, reason) {
+  return apiRequest(`/admin/inventory/busy-transactions/${id}/reverse`, { method: "POST", body: JSON.stringify({ reason }) });
+}
+
+export async function downloadBusyTransactionReport(id, exceptions = false) {
+  const path = id
+    ? `/admin/inventory/busy-transactions/${id}/report${exceptions ? "?exceptions=1" : ""}`
+    : `/admin/inventory/busy-transactions/report${exceptions ? "?exceptions=1" : ""}`;
+  return downloadRegisterFile(path, exceptions ? "busy-transaction-exceptions.xlsx" : "busy-transactions.xlsx");
+}
+
+export async function getBusyApiIntegrationStatus() {
+  return apiRequest("/admin/inventory/busy-api/status");
+}
+
 export async function previewAuthorizedSheetSync(payload) {
   return apiRequest("/admin/inventory/sheets/preview-sync", { method: "POST", body: JSON.stringify(payload) });
 }
