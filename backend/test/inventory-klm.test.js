@@ -24,7 +24,8 @@ test("adjustment and website sync production gates stay off", () => {
 });
 
 test("inventory reports cover the required set and omit purchase cost", () => {
-  assert.equal(INVENTORY_REPORTS.length, 18);
+  assert.equal(INVENTORY_REPORTS.length, 19);
+  assert.equal(INVENTORY_REPORTS.some((report) => report.key === "monthly_stock_reconciliation"), true);
   assert.equal(sanitizeExcelValue("=1+1"), "'=1+1");
   assert.equal(omitPurchaseCost({ item_code: "001242", cost_price: 10 }, { role: "Staff", permissions: ["inventory"] }).cost_price, undefined);
 });

@@ -305,7 +305,8 @@ test("isolated KLM adjustment, website sync, reports, and inventory workflow", {
 
     const reports = await api(base, "/api/admin/inventory/reports", { token: staff });
     assert.equal(reports.status, 200);
-    assert.equal((reports.payload.reports || []).length, 18);
+    assert.equal((reports.payload.reports || []).length, 19);
+    assert.equal((reports.payload.reports || []).some((item) => item.key === "monthly_stock_reconciliation"), true);
     const report = await api(base, `/api/admin/inventory/reports?report=busy_vs_physical&sku=${SKU}`, { token: staff });
     assert.equal(report.status, 200, report.payload.message);
     assert.equal((report.payload.rows || []).some((row) => row.item_code === SKU), true);
