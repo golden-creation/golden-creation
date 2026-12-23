@@ -1,15 +1,19 @@
 import React, { useEffect, useState } from "react";
 import {
-  approveTransfer,
-  cancelTransfer,
-  completeTransfer,
-  downloadTransferExport,
-  getTransfer,
-  getTransferCatalog,
-  getTransfers,
-  rejectTransfer,
-  saveTransfer,
-  submitTransfer,
+  approveStockTransferMovement,
+  cancelStockTransferMovement,
+  dispatchStockTransferMovement,
+  downloadStockTransferSheet,
+  getStockTransferCatalog,
+  getStockTransferMovement,
+  getStockTransferMovements,
+  previewMovementSheetSync,
+  previewStockTransferMovement,
+  receiveStockTransferMovement,
+  rejectStockTransferMovement,
+  saveStockTransferMovement,
+  simulateStockTransferMovement,
+  submitStockTransferMovement,
 } from "../lib/adminApi";
 
 function currentStaffName() {
@@ -25,6 +29,7 @@ export default function StockTransferWorkspace() {
   const [catalog, setCatalog] = useState([]);
   const [transfers, setTransfers] = useState([]);
   const [detail, setDetail] = useState(null);
+  const [preview, setPreview] = useState(null);
   const [query, setQuery] = useState("");
   const [historyQuery, setHistoryQuery] = useState("");
   const [status, setStatus] = useState("");
@@ -32,20 +37,25 @@ export default function StockTransferWorkspace() {
   const [destinationBucket, setDestinationBucket] = useState("warehouse");
   const [itemKey, setItemKey] = useState("");
   const [quantity, setQuantity] = useState("");
-  const [uom, setUom] = useState("");
+  const [uom, setUom] = useState("Pcs.");
   const [remarks, setRemarks] = useState("");
+  const [receivedQuantity, setReceivedQuantity] = useState("");
   const [transferDate, setTransferDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [message, setMessage] = useState("");
   const staffName = currentStaffName();
 
   const loadCatalog = async () => {
-    const items = await getTransferCatalog({ q: query });
+    const items = await getStockTransferCatalog({ q: query });
     setCatalog(items.items || []);
   };
 
   const loadHistory = async () => {
-    const history = await getTransfers({ status, q: historyQuery });
-    setTransfers(history.transfers || []);
+    const history = await getStockTransferMovements();
+    setTransfers((history.transfers || []).filter((item) => {
+      const matchesStatus = !status || item.status === status;
+      const matchesQuery = !historyQuery || String(item.transferRef || item.batchRef || "").includes(historyQuery);
+      return matchesStatus && matchesQuery;
+    }));
   };
 
   const load = async () => {
@@ -59,6 +69,23 @@ export default function StockTransferWorkspace() {
 
   const selected = catalog.find((item) => `${item.productId}:${item.variantId || 0}` === itemKey);
   const available = sourceBucket === "warehouse" ? selected?.warehouseQty : selected?.shopQty;
+  const draftPayload = () => {
+    if (!selected) throw new Error("Select a product or variant SKU");
+    return {
+      sourceBucket,
+      destinationBucket,
+      remarks,
+      transferDate,
+      lines: [{
+        productId: selected.productId,
+        variantId: selected.variantId,
+        itemCode: selected.itemCode,
+        catalogIdentity: selected.catalogIdentity,
+        quantity,
+        uom,
+      }],
+    };
+  };
 
   const run = async (work) => {
     try {
@@ -72,9 +99,9 @@ export default function StockTransferWorkspace() {
 
   return (
     <div>
-      <h1 className="text-2xl font-semibold">Stock Transfer</h1>
+      <h1 className="text-2xl font-semibold">Stock Transfers</h1>
       <p className="mt-2 text-sm text-gray-600">
-        Shop to warehouse and warehouse to shop transfers use physical stock only. BUSY book stock and website sellable stock stay unchanged. Operational execution stays disabled outside isolated tests.
+        Shop to Warehouse and Warehouse to Shop transfers use approved physical counts and verified inventory UOM. Internal transfers keep total company stock and BUSY Main Store combined stock unchanged. Operational posting stays OFF.
       </p>
       <section className="mt-5 rounded bg-white p-4 shadow">
         <div className="grid gap-3 md:grid-cols-3">
@@ -89,17 +116,13 @@ export default function StockTransferWorkspace() {
           <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search SKU" className="rounded border px-3 py-2 text-sm" />
           <select
             value={itemKey}
-            onChange={(event) => {
-              const next = catalog.find((item) => `${item.productId}:${item.variantId || 0}` === event.target.value);
-              setItemKey(event.target.value);
-              setUom(next?.inventoryUom || "");
-            }}
+            onChange={(event) => setItemKey(event.target.value)}
             className="rounded border px-3 py-2 text-sm"
           >
             <option value="">Select product or variant SKU</option>
             {catalog.map((item) => (
               <option key={`${item.productId}:${item.variantId || 0}`} value={`${item.productId}:${item.variantId || 0}`}>
-                {item.itemCode} · {item.productName}{item.variant ? ` · ${item.variant}` : ""}
+                {item.itemCode} · shop {item.shopQty ?? "Not Recorded"} · warehouse {item.warehouseQty ?? "Not Recorded"}
               </option>
             ))}
           </select>
@@ -109,50 +132,54 @@ export default function StockTransferWorkspace() {
           <input value={remarks} onChange={(event) => setRemarks(event.target.value)} placeholder="Remarks" className="rounded border px-3 py-2 text-sm" />
           <p className="rounded border px-3 py-2 text-sm text-gray-600">Staff: {staffName}</p>
         </div>
-        <p className="mt-2 text-sm text-gray-600">Available physical stock: {available ?? "Not Recorded"}</p>
+        <p className="mt-2 text-sm text-gray-600">Available approved physical stock: {available ?? "Not Recorded"}</p>
         <div className="mt-3 flex flex-wrap gap-2">
           <button type="button" onClick={() => loadCatalog().catch((error) => setMessage(error.message))} className="rounded border px-3 py-2 text-sm">Search catalog</button>
+          <button type="button" onClick={() => run(async () => setPreview(await previewStockTransferMovement(draftPayload())))} className="rounded border px-3 py-2 text-sm">Preview simulated impact</button>
+          <button type="button" onClick={() => run(async () => setDetail(await saveStockTransferMovement(draftPayload())))} className="rounded bg-[#A68B5B] px-4 py-2 text-sm font-semibold text-white">Save draft</button>
+          <button type="button" onClick={() => downloadStockTransferSheet().catch((error) => setMessage(error.message))} className="rounded border px-3 py-2 text-sm">Download transfer sheet</button>
           <button
             type="button"
-            onClick={() => run(async () => {
-              if (!selected) throw new Error("Select a product or variant SKU");
-              const saved = await saveTransfer({
-                sourceBucket,
-                destinationBucket,
-                remarks,
-                transferDate,
-                lines: [{
-                  productId: selected.productId,
-                  variantId: selected.variantId,
-                  itemCode: selected.itemCode,
-                  quantity: Number(quantity),
-                  inventoryUom: uom,
-                }],
-              });
-              setDetail(saved);
-            })}
-            className="rounded bg-[#A68B5B] px-4 py-2 text-sm font-semibold text-white"
+            onClick={() => previewMovementSheetSync({
+              worksheetKey: "transfers",
+              rows: transfers.map((item) => ({
+                rowIdentity: item.transferRef || item.batchRef,
+                quantity: item.lines?.[0]?.inventoryQuantity,
+                status: item.status,
+              })),
+            }).then((sheet) => setMessage(`Sheet preview accepted ${sheet.accepted?.length || 0} rows. Google synchronization stays OFF.`)).catch((error) => setMessage(error.message))}
+            className="rounded border px-3 py-2 text-sm"
           >
-            Save draft
+            Preview sheet mapping
           </button>
-          <button type="button" onClick={() => downloadTransferExport().catch((error) => setMessage(error.message))} className="rounded border px-3 py-2 text-sm">Export Excel</button>
         </div>
       </section>
-      {message && <p className="mt-3 text-sm text-red-700">{message}</p>}
+      {preview && (
+        <section className="mt-5 rounded bg-white p-4 shadow">
+          <h2 className="text-lg font-semibold">Simulated stock impact</h2>
+          <p className="text-sm">Company stock conserved: {preview.companyStockConserved ? "yes" : "no"} · BUSY Main Store unchanged: yes · posting OFF</p>
+          {(preview.lines || []).map((line) => (
+            <p key={line.catalogIdentity || line.itemCode} className="text-sm">
+              {line.itemCode} · {line.inventoryQuantity} · source {line.sourceBefore} → {line.sourceAfter} · destination {line.destinationBefore} → {line.destinationAfter}
+            </p>
+          ))}
+        </section>
+      )}
+      {message && <p className={`mt-3 text-sm ${/Sheet preview/.test(message) ? "text-amber-800" : "text-red-700"}`}>{message}</p>}
       <section className="mt-5 rounded bg-white p-4 shadow">
         <div className="flex flex-wrap gap-2">
           <input value={historyQuery} onChange={(event) => setHistoryQuery(event.target.value)} placeholder="Search transfer reference" className="rounded border px-3 py-2 text-sm" />
           <select value={status} onChange={(event) => setStatus(event.target.value)} className="rounded border px-3 py-2 text-sm">
             <option value="">All states</option>
-            {["draft", "submitted", "approved", "completed", "rejected", "cancelled"].map((item) => <option key={item} value={item}>{item}</option>)}
+            {["draft", "submitted", "approved", "in_transit", "received", "rejected", "cancelled"].map((item) => <option key={item} value={item}>{item}</option>)}
           </select>
           <button type="button" onClick={() => loadHistory().catch((error) => setMessage(error.message))} className="rounded border px-3 py-2 text-sm">Search history</button>
         </div>
         <h2 className="mt-4 text-lg font-semibold">Transfer history</h2>
         <div className="mt-3 grid gap-2">
           {transfers.map((item) => (
-            <button key={item.id} type="button" className="rounded border px-3 py-2 text-left text-sm" onClick={() => run(async () => setDetail(await getTransfer(item.id)))}>
-              {item.transfer_ref} · {item.source_bucket || "unverified"} to {item.destination_bucket || "unverified"} · {item.status} · {item.transfer_date || "date unverified"} · {item.staff_name || "—"}{item.historical ? " · execution disabled" : ""}
+            <button key={item.id} type="button" className="rounded border px-3 py-2 text-left text-sm" onClick={() => run(async () => setDetail(await getStockTransferMovement(item.id)))}>
+              {item.transferRef || item.batchRef} · {item.sourceBucket} to {item.destinationBucket} · {item.status} · {item.transferDate || "date unverified"} · {item.staffName || "—"}
             </button>
           ))}
           {!transfers.length && <p className="text-sm text-gray-500">No transfers yet.</p>}
@@ -161,18 +188,37 @@ export default function StockTransferWorkspace() {
       {detail && (
         <section className="mt-5 rounded bg-white p-4 shadow print:block">
           <h2 className="text-lg font-semibold">Stock transfer slip</h2>
-          <p className="text-sm">{detail.transfer.transfer_ref} · {detail.transfer.status} · staff {detail.transfer.staff_name || "—"}</p>
-          <p className="text-sm">{detail.transfer.source_bucket} to {detail.transfer.destination_bucket} · {detail.transfer.transfer_date}</p>
+          <p className="text-sm">{detail.transfer.transferRef || detail.transfer.batchRef} · {detail.transfer.status} · staff {detail.transfer.staffName || "—"}</p>
+          <p className="text-sm">{detail.transfer.sourceBucket} to {detail.transfer.destinationBucket} · {detail.transfer.transferDate}</p>
           {(detail.lines || []).map((line) => (
-            <p key={line.id} className="text-sm">{line.item_code} · {line.quantity} {line.inventory_uom} · source {line.source_before ?? "—"} to {line.source_after ?? "—"}</p>
+            <p key={line.catalogIdentity || line.itemCode} className="text-sm">
+              {line.itemCode} · {line.inventoryQuantity} {line.conversion?.inventoryUom || ""} · source {line.sourceBefore ?? "—"} to {line.sourceAfter ?? "—"} · received {line.receivedQuantity ?? "—"} · discrepancy {line.discrepancyQuantity ?? "—"}
+            </p>
           ))}
+          <input value={receivedQuantity} onChange={(event) => setReceivedQuantity(event.target.value)} placeholder="Received quantity for partial receipt" className="mt-3 w-full rounded border px-3 py-2 text-sm" />
           <div className="mt-3 flex flex-wrap gap-2">
-            <button type="button" onClick={() => run(async () => setDetail(await submitTransfer(detail.transfer.id)))} className="rounded border px-3 py-2 text-xs">Submit</button>
-            <button type="button" onClick={() => run(async () => setDetail(await approveTransfer(detail.transfer.id)))} className="rounded bg-black px-3 py-2 text-xs text-white">Approve</button>
-            <button type="button" onClick={() => run(async () => setDetail(await completeTransfer(detail.transfer.id)))} className="rounded border px-3 py-2 text-xs">Complete</button>
-            <button type="button" onClick={() => run(async () => setDetail(await rejectTransfer(detail.transfer.id, "Rejected from transfer workspace")))} className="rounded border px-3 py-2 text-xs">Reject</button>
-            <button type="button" onClick={() => run(async () => setDetail(await cancelTransfer(detail.transfer.id, "Cancelled from transfer workspace")))} className="rounded border px-3 py-2 text-xs">Cancel</button>
+            <button type="button" onClick={() => run(async () => setDetail(await submitStockTransferMovement(detail.transfer.id)))} className="rounded border px-3 py-2 text-xs">Submit</button>
+            <button type="button" onClick={() => run(async () => setDetail(await approveStockTransferMovement(detail.transfer.id)))} className="rounded bg-black px-3 py-2 text-xs text-white">Approve</button>
+            <button type="button" onClick={() => run(async () => setDetail(await dispatchStockTransferMovement(detail.transfer.id)))} className="rounded border px-3 py-2 text-xs">Mark in transit</button>
+            <button
+              type="button"
+              onClick={() => run(async () => setDetail(await receiveStockTransferMovement(detail.transfer.id, (detail.lines || []).map((line) => ({
+                itemCode: line.itemCode,
+                receivedQuantity: receivedQuantity || line.inventoryQuantity,
+              })))))}
+              className="rounded border px-3 py-2 text-xs"
+            >
+              Receive
+            </button>
+            <button type="button" onClick={() => run(async () => setPreview(await simulateStockTransferMovement(detail.transfer.id)))} className="rounded border px-3 py-2 text-xs">Simulate execution</button>
+            <button type="button" onClick={() => run(async () => setDetail(await rejectStockTransferMovement(detail.transfer.id, "Rejected from transfer workspace")))} className="rounded border px-3 py-2 text-xs">Reject</button>
+            <button type="button" onClick={() => run(async () => setDetail(await cancelStockTransferMovement(detail.transfer.id, "Cancelled from transfer workspace")))} className="rounded border px-3 py-2 text-xs">Cancel</button>
             <button type="button" onClick={() => window.print()} className="rounded border px-3 py-2 text-xs">Print slip</button>
+          </div>
+          <div className="mt-3 max-h-32 overflow-auto text-xs text-gray-600">
+            {(detail.audit || []).map((entry, index) => (
+              <p key={`${entry.action}-${index}`}>{entry.action} · {entry.at} · {entry.reason || ""}</p>
+            ))}
           </div>
         </section>
       )}

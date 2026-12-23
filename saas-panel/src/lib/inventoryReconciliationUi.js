@@ -14,7 +14,7 @@ export const INVENTORY_MODULES = [
   { key: "transfer", label: "Stock Transfer", status: "active", view: "transfer" },
   { key: "lifecycle", label: "Order Inventory Lifecycle", status: "active", view: "lifecycle" },
   { key: "sheets", label: "Google Sheets", status: "active", view: "sheets" },
-  { key: "adjustment", label: "BUSY Adjustment", status: "active", view: "adjustment" },
+  { key: "adjustment", label: "Inventory Adjustments", status: "active", view: "adjustment" },
   { key: "website-sync", label: "Website Stock Synchronization", status: "active", view: "website-sync" },
   { key: "history", label: "Stock Movement History", status: "active", view: "history" },
   { key: "reports", label: "Inventory Reports", status: "active", view: "reports" },

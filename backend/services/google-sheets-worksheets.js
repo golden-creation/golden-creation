@@ -44,7 +44,7 @@ export const SHEET_WORKSHEETS = [
     title: "BTC Reconciliation",
     headers: ["Case Ref", "Item Code", "Original BTC Quantity", "Remaining Quantity", "Awaiting BUSY Synchronization", "Quarantined Quantity", "Reason", "Historical Status", "Row Hash"],
     legacyHeaders: ["Item Code", "Original BTC Quantity", "Remaining Quantity", "Awaiting BUSY Synchronization", "Quarantined Quantity", "Reason", "Historical Status", "Row Hash"],
-    staffInputFields: [],
+    staffInputFields: ["staff_remarks"],
     protectedFields: ["btc_difference", "status"],
   },
   {
@@ -65,7 +65,7 @@ export const SHEET_WORKSHEETS = [
     key: "transfers",
     title: "Stock Transfers",
     headers: ["Transfer Ref", "Item Code", "From Bucket", "To Bucket", "Quantity", "Status", "Row Hash"],
-    staffInputFields: [],
+    staffInputFields: ["staff_remarks"],
     protectedFields: ["status"],
   },
   {

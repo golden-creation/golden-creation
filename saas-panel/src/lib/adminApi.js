@@ -2073,6 +2073,130 @@ export async function downloadTransferExport() {
   return downloadRegisterFile("/admin/inventory/transfers/export", "stock-transfers.xlsx");
 }
 
+export async function getStockTransferCatalog(filters = {}) {
+  return apiRequest(withQuery("/admin/inventory/stock-transfers/catalog", filters));
+}
+
+export async function previewStockTransferMovement(payload) {
+  return apiRequest("/admin/inventory/stock-transfers/preview", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function getStockTransferMovements() {
+  return apiRequest("/admin/inventory/stock-transfers");
+}
+
+export async function saveStockTransferMovement(payload) {
+  return apiRequest("/admin/inventory/stock-transfers", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function getStockTransferMovement(id) {
+  return apiRequest(`/admin/inventory/stock-transfers/${id}`);
+}
+
+export async function submitStockTransferMovement(id) {
+  return apiRequest(`/admin/inventory/stock-transfers/${id}/submit`, { method: "POST", body: JSON.stringify({}) });
+}
+
+export async function approveStockTransferMovement(id) {
+  return apiRequest(`/admin/inventory/stock-transfers/${id}/approve`, { method: "POST", body: JSON.stringify({}) });
+}
+
+export async function dispatchStockTransferMovement(id) {
+  return apiRequest(`/admin/inventory/stock-transfers/${id}/dispatch`, { method: "POST", body: JSON.stringify({}) });
+}
+
+export async function receiveStockTransferMovement(id, receipts = []) {
+  return apiRequest(`/admin/inventory/stock-transfers/${id}/receive`, { method: "POST", body: JSON.stringify({ receipts }) });
+}
+
+export async function rejectStockTransferMovement(id, reason = "") {
+  return apiRequest(`/admin/inventory/stock-transfers/${id}/reject`, { method: "POST", body: JSON.stringify({ reason }) });
+}
+
+export async function cancelStockTransferMovement(id, reason = "") {
+  return apiRequest(`/admin/inventory/stock-transfers/${id}/cancel`, { method: "POST", body: JSON.stringify({ reason }) });
+}
+
+export async function simulateStockTransferMovement(id) {
+  return apiRequest(`/admin/inventory/stock-transfers/${id}/simulate`, { method: "POST", body: JSON.stringify({}) });
+}
+
+export async function downloadStockTransferSheet() {
+  return downloadRegisterFile("/admin/inventory/stock-transfers/report", "stock-transfer-sheet.xlsx");
+}
+
+export async function previewInventoryAdjustment(payload) {
+  return apiRequest("/admin/inventory/stock-adjustments/preview", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function getInventoryAdjustments() {
+  return apiRequest("/admin/inventory/stock-adjustments");
+}
+
+export async function saveInventoryAdjustment(payload) {
+  return apiRequest("/admin/inventory/stock-adjustments", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function getInventoryAdjustment(id) {
+  return apiRequest(`/admin/inventory/stock-adjustments/${id}`);
+}
+
+export async function submitInventoryAdjustment(id) {
+  return apiRequest(`/admin/inventory/stock-adjustments/${id}/submit`, { method: "POST", body: JSON.stringify({}) });
+}
+
+export async function approveInventoryAdjustment(id) {
+  return apiRequest(`/admin/inventory/stock-adjustments/${id}/approve`, { method: "POST", body: JSON.stringify({}) });
+}
+
+export async function rejectInventoryAdjustment(id, reason = "") {
+  return apiRequest(`/admin/inventory/stock-adjustments/${id}/reject`, { method: "POST", body: JSON.stringify({ reason }) });
+}
+
+export async function reverseInventoryAdjustment(id, reason = "") {
+  return apiRequest(`/admin/inventory/stock-adjustments/${id}/reverse`, { method: "POST", body: JSON.stringify({ reason }) });
+}
+
+export async function downloadInventoryAdjustmentReport() {
+  return downloadRegisterFile("/admin/inventory/stock-adjustments/report", "inventory-adjustments.xlsx");
+}
+
+export async function getBtcResolutionCases() {
+  return apiRequest("/admin/inventory/btc/resolution");
+}
+
+export async function allocateBtcResolutionCase(id, allocations) {
+  return apiRequest(`/admin/inventory/btc/resolution/${id}/allocations`, { method: "POST", body: JSON.stringify({ allocations }) });
+}
+
+export async function matchBtcResolutionSales(id) {
+  return apiRequest(`/admin/inventory/btc/resolution/${id}/match-sales`, { method: "POST", body: JSON.stringify({}) });
+}
+
+export async function confirmBtcResolutionPosting(id, evidence) {
+  return apiRequest(`/admin/inventory/btc/resolution/${id}/confirm-posting`, { method: "POST", body: JSON.stringify(evidence || {}) });
+}
+
+export async function resolveBtcResolutionCase(id) {
+  return apiRequest(`/admin/inventory/btc/resolution/${id}/resolve`, { method: "POST", body: JSON.stringify({}) });
+}
+
+export async function rejectBtcResolutionCase(id, reason = "") {
+  return apiRequest(`/admin/inventory/btc/resolution/${id}/reject`, { method: "POST", body: JSON.stringify({ reason }) });
+}
+
+export async function downloadBtcResolutionReport() {
+  return downloadRegisterFile("/admin/inventory/btc/resolution/report", "btc-resolution.xlsx");
+}
+
+export async function previewMovementSheetSync(payload) {
+  return apiRequest("/admin/inventory/sheets/movements/preview", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function stageMovementSheetSync(payload) {
+  return apiRequest("/admin/inventory/sheets/movements/stage", { method: "POST", body: JSON.stringify(payload) });
+}
+
 export async function getOrderLifecycleMatrix() {
   return apiRequest("/admin/inventory/lifecycle");
 }

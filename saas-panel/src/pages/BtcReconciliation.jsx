@@ -12,6 +12,14 @@ import {
   getPreparedBtcCases,
   allocatePreparedCountBtcCase,
   getCountReconciliation,
+  getBtcResolutionCases,
+  allocateBtcResolutionCase,
+  matchBtcResolutionSales,
+  confirmBtcResolutionPosting,
+  resolveBtcResolutionCase,
+  rejectBtcResolutionCase,
+  downloadBtcResolutionReport,
+  previewMovementSheetSync,
 } from "../lib/adminApi";
 
 const reasons = ["damaged", "untraceable", "bill_to_cut", "excess", "other"];
@@ -33,16 +41,23 @@ export default function BtcReconciliation() {
   const [prepared, setPrepared] = useState([]);
   const [prepareMessage, setPrepareMessage] = useState("");
   const [reconciliation, setReconciliation] = useState(null);
+  const [resolution, setResolution] = useState([]);
+  const [partialQty, setPartialQty] = useState("");
+  const [partialReason, setPartialReason] = useState("bill_to_cut");
+  const [postingEvidence, setPostingEvidence] = useState("");
 
   const load = async () => {
     const response = await getBtcCases({ status, q: query });
     setCases(response.cases || []);
     setDiscrepancyPreview(response.discrepancyPreview || null);
+    const resolutionCases = await getBtcResolutionCases().catch(() => ({ cases: [] }));
+    setResolution(resolutionCases.cases || []);
   };
 
   useEffect(() => {
     load().catch((error) => setMessage(error.message));
     getCountReconciliation().then(setReconciliation).catch(() => setReconciliation(null));
+    getBtcResolutionCases().then((result) => setResolution(result.cases || [])).catch(() => setResolution([]));
   }, [status]);
 
   const run = async (work) => {
@@ -86,6 +101,23 @@ export default function BtcReconciliation() {
         <button type="button" onClick={() => downloadBtcExport().catch((error) => setMessage(error.message))} className="rounded border px-4 py-2 text-sm">
           Export Excel
         </button>
+        <button type="button" onClick={() => downloadBtcResolutionReport().catch((error) => setMessage(error.message))} className="rounded border px-4 py-2 text-sm">
+          Download reconciliation report
+        </button>
+        <button
+          type="button"
+          onClick={() => previewMovementSheetSync({
+            worksheetKey: "btc",
+            rows: (resolution.length ? resolution : prepared).map((item) => ({
+              rowIdentity: item.caseRef,
+              remainingQuantity: item.remainingQuantity ?? item.difference,
+              status: item.status,
+            })),
+          }).then((sheet) => setMessage(`BTC sheet preview accepted ${sheet.accepted?.length || 0} rows. Google synchronization stays OFF.`)).catch((error) => setMessage(error.message))}
+          className="rounded border px-4 py-2 text-sm"
+        >
+          Preview BTC sheet mapping
+        </button>
       </div>
       <div className="mt-3 grid gap-3 md:grid-cols-3">
         <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Item code" className="rounded border px-3 py-2 text-sm" />
@@ -100,34 +132,80 @@ export default function BtcReconciliation() {
           Apply history filters
         </button>
       </div>
-      {message && <p className="mt-3 text-sm text-red-700">{message}</p>}
+      {message && <p className={`mt-3 text-sm ${/sheet preview/i.test(message) ? "text-amber-800" : "text-red-700"}`}>{message}</p>}
       {prepareMessage && <p className="mt-3 text-sm text-amber-800">{prepareMessage}</p>}
       {reconciliation && (
         <p className="mt-3 text-sm text-gray-700">
           BUSY snapshot {reconciliation.snapshotDate || "unverified"} · coverage {reconciliation.snapshotCoverage || "none"} · fully verified {reconciliation.fullyVerified ? "yes" : "no"} · BTC preparation {reconciliation.btcPreparationEnabled ? "enabled" : "blocked"} · posting disabled.
         </p>
       )}
-      {prepared.length > 0 && (
+      {(resolution.length > 0 || prepared.length > 0) && (
         <div className="mt-4 rounded bg-white p-4 shadow">
-          <h2 className="text-lg font-semibold">Prepared BTC cases</h2>
-          {prepared.map((item) => (
+          <h2 className="text-lg font-semibold">BTC resolution</h2>
+          <p className="mt-1 text-sm text-gray-600">Partial and complete allocations reuse STEP45-A/B evidence. Bill to Cut matches later BUSY sales vouchers. BUSY stock is not treated as changed without verified confirmation.</p>
+          <div className="mt-3 grid gap-3 md:grid-cols-3">
+            <select value={partialReason} onChange={(event) => setPartialReason(event.target.value)} className="rounded border px-3 py-2 text-sm">
+              {reasons.map((item) => <option key={item} value={item}>{item}</option>)}
+            </select>
+            <input value={partialQty} onChange={(event) => setPartialQty(event.target.value)} placeholder="Partial allocation quantity" className="rounded border px-3 py-2 text-sm" />
+            <input value={postingEvidence} onChange={(event) => setPostingEvidence(event.target.value)} placeholder="Authoritative BUSY posting evidence" className="rounded border px-3 py-2 text-sm" />
+          </div>
+          {(resolution.length ? resolution : prepared).map((item) => (
             <div key={item.id || item.caseRef} className="mt-2 border-t pt-2 text-sm">
-              <p>{item.caseRef} · {item.itemCode} · {item.category} · difference {item.difference} · posting OFF</p>
-              <button
-                type="button"
-                className="mt-1 rounded border px-2 py-1 text-xs"
-                onClick={() => run(async () => {
-                  await allocatePreparedCountBtcCase(item.id, [{
-                    reasonCategory: item.category === "excess" ? "excess" : "bill_to_cut",
-                    quantity: Math.abs(Number(item.difference)),
-                    remarks: "Prepared allocation",
-                  }]);
-                  const next = await getPreparedBtcCases();
-                  setPrepared(next.cases || []);
-                })}
-              >
-                Allocate full difference
-              </button>
+              <p>{item.caseRef} · {item.itemCode} · {item.category} · difference {item.difference} · remaining {item.remainingQuantity ?? item.difference} · {item.status} · BUSY stock changed: no</p>
+              <p>Allocations: {(item.allocations || []).map((row) => `${row.reasonCategory || row.reason} ${row.quantity}`).join(", ") || "None"}</p>
+              <div className="mt-1 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  className="rounded border px-2 py-1 text-xs"
+                  onClick={() => run(async () => {
+                    await allocatePreparedCountBtcCase(item.id, [{
+                      reasonCategory: item.category === "excess" ? "excess" : "bill_to_cut",
+                      quantity: Math.abs(Number(item.difference)),
+                      remarks: "Prepared allocation",
+                    }]);
+                    const next = await getPreparedBtcCases();
+                    setPrepared(next.cases || []);
+                  })}
+                >
+                  Allocate full difference
+                </button>
+                <button
+                  type="button"
+                  className="rounded border px-2 py-1 text-xs"
+                  onClick={() => run(async () => {
+                    await allocateBtcResolutionCase(item.id, [{
+                      reasonCategory: partialReason,
+                      quantity: partialQty || Math.abs(Number(item.remainingQuantity ?? item.difference)),
+                      remarks: "Resolution allocation",
+                    }]);
+                    const next = await getBtcResolutionCases();
+                    setResolution(next.cases || []);
+                  })}
+                >
+                  Allocate resolution quantity
+                </button>
+                <button type="button" className="rounded border px-2 py-1 text-xs" onClick={() => run(async () => {
+                  await matchBtcResolutionSales(item.id);
+                  const next = await getBtcResolutionCases();
+                  setResolution(next.cases || []);
+                })}>Match later BUSY sales</button>
+                <button type="button" className="rounded border px-2 py-1 text-xs" onClick={() => run(async () => {
+                  await confirmBtcResolutionPosting(item.id, { reference: postingEvidence });
+                  const next = await getBtcResolutionCases();
+                  setResolution(next.cases || []);
+                })}>Confirm posting evidence</button>
+                <button type="button" className="rounded border px-2 py-1 text-xs" onClick={() => run(async () => {
+                  await resolveBtcResolutionCase(item.id);
+                  const next = await getBtcResolutionCases();
+                  setResolution(next.cases || []);
+                })}>Resolve</button>
+                <button type="button" className="rounded border px-2 py-1 text-xs" onClick={() => run(async () => {
+                  await rejectBtcResolutionCase(item.id, "Rejected from BTC workspace");
+                  const next = await getBtcResolutionCases();
+                  setResolution(next.cases || []);
+                })}>Reject</button>
+              </div>
             </div>
           ))}
         </div>

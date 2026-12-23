@@ -183,6 +183,39 @@ import {
   stageBusyTransactionsRequest,
 } from "../controllers/inventory-transaction.controller.js";
 import {
+  allocateBtcResolutionRequest,
+  approveInventoryAdjustmentRequest,
+  approveStockTransferRequest,
+  cancelStockTransferRequest,
+  confirmBtcResolutionRequest,
+  dispatchStockTransferRequest,
+  downloadBtcResolutionReport,
+  downloadInventoryAdjustmentReport,
+  downloadStockTransferReport,
+  getBtcResolutionCases,
+  getInventoryAdjustment,
+  getInventoryAdjustments,
+  getMovementCatalog,
+  getStockTransfer,
+  getStockTransfers,
+  matchBtcSalesRequest,
+  previewInventoryAdjustmentRequest,
+  previewMovementSheetRequest,
+  previewStockTransferRequest,
+  receiveStockTransferRequest,
+  rejectBtcResolutionRequest,
+  rejectInventoryAdjustmentRequest,
+  rejectStockTransferRequest,
+  resolveBtcResolutionRequest,
+  reverseInventoryAdjustmentRequest,
+  saveInventoryAdjustmentRequest,
+  saveStockTransferRequest,
+  simulateStockTransferRequest,
+  stageMovementSheetRequest,
+  submitInventoryAdjustmentRequest,
+  submitStockTransferRequest,
+} from "../controllers/inventory-movement.controller.js";
+import {
   applyWebsiteStockSync,
   approveBusyAdjustment,
   confirmBusyAdjustmentPosting,
@@ -1201,6 +1234,37 @@ router.post("/inventory/transfers/:id/approve", approveTransferRequest);
 router.post("/inventory/transfers/:id/reject", rejectTransferRequest);
 router.post("/inventory/transfers/:id/cancel", cancelTransferRequest);
 router.post("/inventory/transfers/:id/complete", completeTransferRequest);
+router.get("/inventory/stock-transfers/catalog", getMovementCatalog);
+router.post("/inventory/stock-transfers/preview", previewStockTransferRequest);
+router.get("/inventory/stock-transfers/report", downloadStockTransferReport);
+router.get("/inventory/stock-transfers", getStockTransfers);
+router.post("/inventory/stock-transfers", saveStockTransferRequest);
+router.get("/inventory/stock-transfers/:id", getStockTransfer);
+router.post("/inventory/stock-transfers/:id/submit", submitStockTransferRequest);
+router.post("/inventory/stock-transfers/:id/approve", approveStockTransferRequest);
+router.post("/inventory/stock-transfers/:id/dispatch", dispatchStockTransferRequest);
+router.post("/inventory/stock-transfers/:id/receive", receiveStockTransferRequest);
+router.post("/inventory/stock-transfers/:id/reject", rejectStockTransferRequest);
+router.post("/inventory/stock-transfers/:id/cancel", cancelStockTransferRequest);
+router.post("/inventory/stock-transfers/:id/simulate", simulateStockTransferRequest);
+router.post("/inventory/stock-adjustments/preview", previewInventoryAdjustmentRequest);
+router.get("/inventory/stock-adjustments/report", downloadInventoryAdjustmentReport);
+router.get("/inventory/stock-adjustments", getInventoryAdjustments);
+router.post("/inventory/stock-adjustments", saveInventoryAdjustmentRequest);
+router.get("/inventory/stock-adjustments/:id", getInventoryAdjustment);
+router.post("/inventory/stock-adjustments/:id/submit", submitInventoryAdjustmentRequest);
+router.post("/inventory/stock-adjustments/:id/approve", approveInventoryAdjustmentRequest);
+router.post("/inventory/stock-adjustments/:id/reject", rejectInventoryAdjustmentRequest);
+router.post("/inventory/stock-adjustments/:id/reverse", reverseInventoryAdjustmentRequest);
+router.get("/inventory/btc/resolution", getBtcResolutionCases);
+router.get("/inventory/btc/resolution/report", downloadBtcResolutionReport);
+router.post("/inventory/btc/resolution/:id/allocations", allocateBtcResolutionRequest);
+router.post("/inventory/btc/resolution/:id/match-sales", matchBtcSalesRequest);
+router.post("/inventory/btc/resolution/:id/confirm-posting", confirmBtcResolutionRequest);
+router.post("/inventory/btc/resolution/:id/resolve", resolveBtcResolutionRequest);
+router.post("/inventory/btc/resolution/:id/reject", rejectBtcResolutionRequest);
+router.post("/inventory/sheets/movements/preview", previewMovementSheetRequest);
+router.post("/inventory/sheets/movements/stage", stageMovementSheetRequest);
 router.get("/inventory/lifecycle", getOrderLifecycleMatrix);
 router.post("/inventory/lifecycle/manual-policy", updateManualOrderStockPolicy);
 router.post("/inventory/lifecycle/isolated-event", runIsolatedLifecycleEvent);

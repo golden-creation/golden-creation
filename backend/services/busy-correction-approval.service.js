@@ -76,39 +76,100 @@ async function loadCatalog(query) {
   return { products, variants };
 }
 
+const WORKFLOW_LOCK_STALE_MS = 60_000;
+const WORKFLOW_LOCK_HEARTBEAT_MS = 10_000;
+
+function workflowLockPayload(lockRef, ownerToken) {
+  const now = new Date().toISOString();
+  return JSON.stringify({
+    kind: "workflow_lock",
+    lockRef,
+    ownerToken,
+    heartbeatAt: now,
+    acquiredAt: now,
+  });
+}
+
+function workflowLockAgeMs(row, meta) {
+  if (meta?.heartbeatAt) {
+    const stamp = Date.parse(meta.heartbeatAt);
+    if (Number.isFinite(stamp)) return Date.now() - stamp;
+  }
+  const created = row?.created_at instanceof Date ? row.created_at.getTime() : Date.parse(row?.created_at);
+  return Number.isFinite(created) ? Date.now() - created : Number.POSITIVE_INFINITY;
+}
+
 export async function withInventoryWorkflowLock(query, lockRef, work) {
+  const ownerToken = crypto.randomBytes(16).toString("hex");
   const insertLock = () => query(
     `INSERT INTO inventory_sheet_sync_history
       (sync_ref, spreadsheet_id, worksheet_key, row_count, accepted_count, rejected_count, conflict_count, status, preview_only, actor_id, error_json)
-     VALUES (?, 'workflow-lock', 'workflow_lock', 0, 0, 0, 0, 'workflow_lock', 1, NULL, ?)`,
-    [lockRef, JSON.stringify({ kind: "workflow_lock", lockRef })]
+     VALUES (?, ?, 'workflow_lock', 0, 0, 0, 0, 'workflow_lock', 1, NULL, ?)`,
+    [lockRef, ownerToken, workflowLockPayload(lockRef, ownerToken)]
   );
   try {
     await insertLock();
   } catch (error) {
     if (error?.code !== "ER_DUP_ENTRY" && error?.errno !== 1062) throw error;
-    const stale = await query(
-      "DELETE FROM inventory_sheet_sync_history WHERE sync_ref = ? AND worksheet_key = 'workflow_lock' AND created_at < DATE_SUB(NOW(), INTERVAL 60 SECOND)",
+    const existingRows = await query(
+      "SELECT id, spreadsheet_id, error_json, created_at FROM inventory_sheet_sync_history WHERE sync_ref = ? AND worksheet_key = 'workflow_lock' LIMIT 1",
       [lockRef]
     );
-    if (Number(stale?.affectedRows || 0) !== 1) {
-      throw httpError("Another BUSY correction or snapshot action is already running", 409);
-    }
-    try {
-      await insertLock();
-    } catch (retryError) {
-      if (retryError?.code === "ER_DUP_ENTRY" || retryError?.errno === 1062) {
+    const existing = existingRows[0];
+    if (!existing) {
+      try {
+        await insertLock();
+      } catch (retryError) {
+        if (retryError?.code === "ER_DUP_ENTRY" || retryError?.errno === 1062) {
+          throw httpError("Another BUSY correction or snapshot action is already running", 409);
+        }
+        throw retryError;
+      }
+    } else {
+      const meta = parseJson(existing.error_json);
+      if (workflowLockAgeMs(existing, meta) < WORKFLOW_LOCK_STALE_MS) {
         throw httpError("Another BUSY correction or snapshot action is already running", 409);
       }
-      throw retryError;
+      const claimed = await query(
+        `UPDATE inventory_sheet_sync_history
+            SET spreadsheet_id = ?, error_json = ?, created_at = CURRENT_TIMESTAMP
+          WHERE id = ? AND sync_ref = ? AND worksheet_key = 'workflow_lock'
+            AND spreadsheet_id = ?
+            AND (
+              JSON_UNQUOTE(JSON_EXTRACT(error_json, '$.heartbeatAt')) = ?
+              OR (
+                JSON_EXTRACT(error_json, '$.heartbeatAt') IS NULL
+                AND created_at < DATE_SUB(NOW(), INTERVAL 60 SECOND)
+              )
+            )`,
+        [
+          ownerToken,
+          workflowLockPayload(lockRef, ownerToken),
+          existing.id,
+          lockRef,
+          existing.spreadsheet_id,
+          meta.heartbeatAt || "",
+        ]
+      );
+      if (Number(claimed?.affectedRows || 0) !== 1) {
+        throw httpError("Another BUSY correction or snapshot action is already running", 409);
+      }
     }
   }
+  const heartbeat = setInterval(() => {
+    query(
+      "UPDATE inventory_sheet_sync_history SET error_json = ? WHERE sync_ref = ? AND worksheet_key = 'workflow_lock' AND spreadsheet_id = ?",
+      [workflowLockPayload(lockRef, ownerToken), lockRef, ownerToken]
+    ).catch(() => {});
+  }, WORKFLOW_LOCK_HEARTBEAT_MS);
+  heartbeat.unref?.();
   try {
     return await work();
   } finally {
+    clearInterval(heartbeat);
     await query(
-      "DELETE FROM inventory_sheet_sync_history WHERE sync_ref = ? AND worksheet_key = 'workflow_lock'",
-      [lockRef]
+      "DELETE FROM inventory_sheet_sync_history WHERE sync_ref = ? AND worksheet_key = 'workflow_lock' AND spreadsheet_id = ?",
+      [lockRef, ownerToken]
     ).catch(() => {});
   }
 }
