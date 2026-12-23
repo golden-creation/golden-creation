@@ -3,6 +3,7 @@ import db from "../config/db.js";
 import { preserveItemCode } from "../services/inventory-reconciliation.js";
 import {
   approveCountSession,
+  reviewCountSession,
   confirmCountImport,
   inspectCountWorkbook,
   listCountCatalog,
@@ -15,6 +16,15 @@ import {
   submitCountSession,
 } from "../services/physical-count.service.js";
 import { busyStockUploadMiddleware } from "./inventory-reconciliation.controller.js";
+import {
+  allocatePreparedBtcCase,
+  buildCountReconciliation,
+  countWorkflowSummary,
+  listPreparedBtcCases,
+  prepareBtcCasesFromReconciliation,
+  previewSheetCountImport,
+  stageSheetCountImport,
+} from "../services/physical-count-workflow.service.js";
 
 function dbQuery(sql, values = []) {
   return new Promise((resolve, reject) => {
@@ -71,15 +81,24 @@ export async function approvePhysicalCountSession(req, res) {
     res.json(await approveCountSession(dbQuery, Number(req.params.id), req.admin, {
       reviewedAdjustment: Boolean(req.body?.reviewedAdjustment),
       notes: req.body?.notes || "",
+      lineIds: req.body?.lineIds || [],
     }));
   } catch (error) {
     sendError(res, error, "Failed to approve count session");
   }
 }
 
+export async function reviewPhysicalCountSession(req, res) {
+  try {
+    res.json(await reviewCountSession(dbQuery, Number(req.params.id), req.admin));
+  } catch (error) {
+    sendError(res, error, "Failed to mark count session under review");
+  }
+}
+
 export async function rejectPhysicalCountSession(req, res) {
   try {
-    res.json(await rejectCountSession(dbQuery, Number(req.params.id), req.admin, req.body?.reason || ""));
+    res.json(await rejectCountSession(dbQuery, Number(req.params.id), req.admin, req.body?.reason || "", req.body?.lineIds || []));
   } catch (error) {
     sendError(res, error, "Failed to reject count session");
   }
@@ -312,8 +331,119 @@ export async function exportPhysicalCounts(req, res) {
       })));
       return;
     }
+    if (kind === "reconciliation") {
+      const reconciliation = await buildCountReconciliation(dbQuery);
+      await writeExport(res, "count-reconciliation.xlsx", [
+        { header: "Catalog Identity", key: "catalog_identity", width: 32 },
+        { header: "Item Code", key: "item_code", width: 22 },
+        { header: "Shop Qty", key: "shop_qty", width: 12 },
+        { header: "Warehouse Qty", key: "warehouse_qty", width: 16 },
+        { header: "Physical Total", key: "physical_total", width: 16 },
+        { header: "BUSY Qty", key: "busy_qty", width: 12 },
+        { header: "Category", key: "category", width: 22 },
+        { header: "Tone", key: "tone", width: 10 },
+      ], (reconciliation.rows || []).map((row) => ({
+        catalog_identity: row.catalogIdentity,
+        item_code: row.itemCode,
+        shop_qty: row.shopCounted ? row.shopQty : "Not Counted",
+        warehouse_qty: row.warehouseCounted ? row.warehouseQty : "Not Counted",
+        physical_total: row.physicalTotal ?? "",
+        busy_qty: row.busyVerified ? row.busyQty : "Unverified",
+        category: row.category,
+        tone: row.tone,
+      })));
+      return;
+    }
     res.status(400).json({ message: "Unknown count export" });
   } catch (error) {
     sendError(res, error, "Failed to export physical counts");
+  }
+}
+
+export async function previewSheetPhysicalCounts(req, res) {
+  try {
+    res.json(await previewSheetCountImport(dbQuery, req.body || {}, req.admin));
+  } catch (error) {
+    sendError(res, error, "Failed to preview Google Sheets physical counts");
+  }
+}
+
+export async function stageSheetPhysicalCounts(req, res) {
+  try {
+    res.json(await stageSheetCountImport(dbQuery, req.body || {}, req.admin));
+  } catch (error) {
+    sendError(res, error, "Failed to stage Google Sheets physical counts");
+  }
+}
+
+export async function downloadSheetCountCorrection(req, res) {
+  try {
+    const preview = await previewSheetCountImport(dbQuery, req.body || {}, req.admin);
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet("Correction");
+    sheet.columns = [
+      { header: "Row", key: "row", width: 10 },
+      { header: "Item Code", key: "item_code", width: 22 },
+      { header: "Catalog Identity", key: "catalog_identity", width: 32 },
+      { header: "Error", key: "error", width: 48 },
+    ];
+    for (const row of preview.rejected || []) {
+      const added = sheet.addRow({
+        row: row.rowNumber,
+        item_code: preserveItemCode(row.itemCode),
+        catalog_identity: row.catalogIdentity || "",
+        error: row.error,
+      });
+      added.getCell("item_code").numFmt = "@";
+    }
+    res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    res.setHeader("Content-Disposition", 'attachment; filename="sheet-count-correction.xlsx"');
+    await workbook.xlsx.write(res);
+    res.end();
+  } catch (error) {
+    sendError(res, error, "Failed to download sheet count correction report");
+  }
+}
+
+export async function getCountReconciliation(req, res) {
+  try {
+    res.json(await buildCountReconciliation(dbQuery));
+  } catch (error) {
+    sendError(res, error, "Failed to load count reconciliation");
+  }
+}
+
+export async function getCountWorkflowSummary(req, res) {
+  try {
+    res.json(await countWorkflowSummary(dbQuery));
+  } catch (error) {
+    sendError(res, error, "Failed to load count workflow summary");
+  }
+}
+
+export async function prepareCountBtcCases(req, res) {
+  try {
+    res.json(await prepareBtcCasesFromReconciliation(dbQuery, req.admin));
+  } catch (error) {
+    sendError(res, error, "Failed to prepare BTC cases");
+  }
+}
+
+export async function getPreparedBtcCases(req, res) {
+  try {
+    res.json({ cases: await listPreparedBtcCases(dbQuery), postingEnabled: false });
+  } catch (error) {
+    sendError(res, error, "Failed to load prepared BTC cases");
+  }
+}
+
+export async function allocatePreparedCountBtcCase(req, res) {
+  try {
+    res.json(await allocatePreparedBtcCase(dbQuery, Number(req.params.id), {
+      allocations: req.body?.allocations || [],
+      admin: req.admin,
+    }));
+  } catch (error) {
+    sendError(res, error, "Failed to allocate prepared BTC case");
   }
 }

@@ -6,6 +6,10 @@ import {
   populateSheetInventory,
   previewStaffCorrectionReview,
   previewAuthorizedSheetSync,
+  previewSheetPhysicalCounts,
+  stageSheetPhysicalCounts,
+  downloadSheetCountCorrection,
+  getCountWorkflowSummary,
   previewFakeSheetSync,
   saveSheetFoundationConfig,
   seedFakeSheet,
@@ -32,6 +36,9 @@ export default function GoogleSheetsFoundation() {
   const [initialization, setInitialization] = useState(null);
   const [population, setPopulation] = useState(null);
   const [staffReview, setStaffReview] = useState(null);
+  const [countPreview, setCountPreview] = useState(null);
+  const [countRowsText, setCountRowsText] = useState('[{"Item Code":"","Catalog Identity":"","Counted Quantity":"","UOM":""}]');
+  const [workflow, setWorkflow] = useState(null);
   const [message, setMessage] = useState("");
   const isolated = showSyntheticSheetControls(foundation);
   const owner = showOwnerSheetControls(foundation);
@@ -259,6 +266,88 @@ export default function GoogleSheetsFoundation() {
         {!isolated && (
           <p className="mt-3 text-sm text-gray-600">Live synchronization stays blocked until the owner separately approves activation. Synthetic development controls stay hidden.</p>
         )}
+        <div className="mt-4 rounded border p-3">
+          <h2 className="text-sm font-semibold">Manual Shop / Warehouse count preview</h2>
+          <p className="mt-1 text-xs text-gray-600">Paste staff-entered worksheet rows. Blank stays Not Counted. Explicit zero is preserved. Google network stays OFF.</p>
+          <textarea value={countRowsText} onChange={(event) => setCountRowsText(event.target.value)} className="mt-2 h-28 w-full rounded border px-3 py-2 font-mono text-xs" />
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  const rows = JSON.parse(countRowsText);
+                  const next = await previewSheetPhysicalCounts({
+                    worksheetKey: worksheetKey === "warehouse_physical" ? "warehouse_physical" : "shop_physical",
+                    rows,
+                  });
+                  setCountPreview(next);
+                  setMessage(`Count preview accepted ${next.summary.accepted}, blank ${next.summary.blank}, rejected ${next.summary.rejected}.`);
+                } catch (error) {
+                  setMessage(error.message);
+                }
+              }}
+              className="rounded border px-3 py-2 text-sm"
+            >
+              Preview staff counts
+            </button>
+            <button
+              type="button"
+              disabled={!countPreview}
+              onClick={async () => {
+                try {
+                  const staged = await stageSheetPhysicalCounts({ preview: countPreview });
+                  setMessage(`Staged ${staged.staged} counts and preserved ${staged.blankPreserved} blank rows. Submit the draft from Shop or Warehouse Physical Stock. Operational stock changed: no.`);
+                  setWorkflow(await getCountWorkflowSummary());
+                } catch (error) {
+                  setMessage(error.message);
+                }
+              }}
+              className="rounded bg-black px-3 py-2 text-sm text-white disabled:opacity-60"
+            >
+              Stage previewed counts
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await downloadSheetCountCorrection({
+                    worksheetKey: worksheetKey === "warehouse_physical" ? "warehouse_physical" : "shop_physical",
+                    rows: JSON.parse(countRowsText),
+                  });
+                } catch (error) {
+                  setMessage(error.message);
+                }
+              }}
+              className="rounded border px-3 py-2 text-sm"
+            >
+              Download staff correction report
+            </button>
+          </div>
+          {countPreview && (
+            <p className="mt-2 text-xs text-gray-600">
+              Batch {countPreview.batchIdentity} · explicit zero {countPreview.summary.explicitZero} · positive {countPreview.summary.positive} · conflicts {countPreview.summary.conflicts}
+            </p>
+          )}
+          {countPreview && (
+            <div className="mt-2 max-h-40 overflow-auto text-xs">
+              {(countPreview.accepted || []).map((row) => (
+                <p key={`ok-${row.catalogIdentity}`}>{row.itemCode} · {row.kind === "zero" ? "explicit zero" : row.qty} · accepted</p>
+              ))}
+              {(countPreview.blank || []).map((row) => (
+                <p key={`blank-${row.catalogIdentity}`}>{row.itemCode} · Not Counted</p>
+              ))}
+              {(countPreview.rejected || []).map((row) => (
+                <p key={`rej-${row.rowNumber}-${row.itemCode}`} className="text-red-700">{row.itemCode || "blank"} · {row.error}</p>
+              ))}
+              {(countPreview.conflicts || []).map((row) => (
+                <p key={`cf-${row.catalogIdentity || row.error}`} className="text-orange-700">{row.error}</p>
+              ))}
+            </div>
+          )}
+          {workflow && (
+            <p className="mt-1 text-xs text-gray-600">Pending {workflow.pending} · approved {workflow.approved} · exceptions {workflow.exceptions}</p>
+          )}
+        </div>
         {message && <p className="mt-3 text-sm text-gray-700">{message}</p>}
         {initialization && (
           <p className="mt-2 text-sm text-gray-700">

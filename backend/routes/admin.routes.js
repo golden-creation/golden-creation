@@ -93,7 +93,16 @@ import {
   inspectPhysicalCountWorkbook,
   previewPhysicalCountWorkbook,
   rejectPhysicalCountSession,
+  reviewPhysicalCountSession,
   reviewPhysicalVariantReconciliation,
+  previewSheetPhysicalCounts,
+  stageSheetPhysicalCounts,
+  downloadSheetCountCorrection,
+  getCountReconciliation,
+  getCountWorkflowSummary,
+  prepareCountBtcCases,
+  getPreparedBtcCases,
+  allocatePreparedCountBtcCase,
   savePhysicalCountDraft,
   submitPhysicalCountSession,
 } from "../controllers/physical-count.controller.js";
@@ -1098,7 +1107,16 @@ router.get("/inventory/counts/sessions/:id", getPhysicalCountSession);
 router.post("/inventory/counts/sessions", savePhysicalCountDraft);
 router.post("/inventory/counts/sessions/:id/submit", submitPhysicalCountSession);
 router.post("/inventory/counts/sessions/:id/approve", approvePhysicalCountSession);
+router.post("/inventory/counts/sessions/:id/review", reviewPhysicalCountSession);
 router.post("/inventory/counts/sessions/:id/reject", rejectPhysicalCountSession);
+router.post("/inventory/sheets/counts/preview", previewSheetPhysicalCounts);
+router.post("/inventory/sheets/counts/stage", stageSheetPhysicalCounts);
+router.post("/inventory/sheets/counts/correction", downloadSheetCountCorrection);
+router.get("/inventory/counts/reconciliation", getCountReconciliation);
+router.get("/inventory/counts/workflow-summary", getCountWorkflowSummary);
+router.post("/inventory/counts/reconciliation/btc-prepare", prepareCountBtcCases);
+router.get("/inventory/btc/prepared", getPreparedBtcCases);
+router.post("/inventory/btc/prepared/:id/allocations", allocatePreparedCountBtcCase);
 router.post("/inventory/counts/inspect", countUploadMiddleware, inspectPhysicalCountWorkbook);
 router.post("/inventory/counts/preview", countUploadMiddleware, previewPhysicalCountWorkbook);
 router.post("/inventory/counts/confirm", countUploadMiddleware, confirmPhysicalCountWorkbook);

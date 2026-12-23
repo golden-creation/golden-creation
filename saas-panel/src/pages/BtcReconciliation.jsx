@@ -8,6 +8,9 @@ import {
   rejectBtcCase,
   resolveBtcCase,
   saveBtcAllocations,
+  prepareCountBtcCases,
+  getPreparedBtcCases,
+  allocatePreparedCountBtcCase,
 } from "../lib/adminApi";
 
 const reasons = ["damaged", "untraceable", "bill_to_cut", "excess", "other"];
@@ -26,6 +29,8 @@ export default function BtcReconciliation() {
   const [evidence, setEvidence] = useState("");
   const [message, setMessage] = useState("");
   const [discrepancyPreview, setDiscrepancyPreview] = useState(null);
+  const [prepared, setPrepared] = useState([]);
+  const [prepareMessage, setPrepareMessage] = useState("");
 
   const load = async () => {
     const response = await getBtcCases({ status, q: query });
@@ -57,6 +62,24 @@ export default function BtcReconciliation() {
         <button type="button" disabled className="rounded bg-[#A68B5B] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50" title="New BTC case creation stays blocked until operational requirements are met">
           Open cases from current snapshot · blocked
         </button>
+        <button
+          type="button"
+          onClick={() => run(async () => {
+            const result = await prepareCountBtcCases();
+            setPrepared(result.cases || []);
+            setPrepareMessage(result.blocked ? result.reason : `Prepared ${result.prepared} cases. BUSY posting stays disabled.`);
+          })}
+          className="rounded border px-4 py-2 text-sm"
+        >
+          Prepare shortage and excess cases
+        </button>
+        <button
+          type="button"
+          onClick={() => getPreparedBtcCases().then((result) => setPrepared(result.cases || [])).catch((error) => setMessage(error.message))}
+          className="rounded border px-4 py-2 text-sm"
+        >
+          Load prepared cases
+        </button>
         <button type="button" onClick={() => downloadBtcExport().catch((error) => setMessage(error.message))} className="rounded border px-4 py-2 text-sm">
           Export Excel
         </button>
@@ -75,6 +98,32 @@ export default function BtcReconciliation() {
         </button>
       </div>
       {message && <p className="mt-3 text-sm text-red-700">{message}</p>}
+      {prepareMessage && <p className="mt-3 text-sm text-amber-800">{prepareMessage}</p>}
+      {prepared.length > 0 && (
+        <div className="mt-4 rounded bg-white p-4 shadow">
+          <h2 className="text-lg font-semibold">Prepared BTC cases</h2>
+          {prepared.map((item) => (
+            <div key={item.id || item.caseRef} className="mt-2 border-t pt-2 text-sm">
+              <p>{item.caseRef} · {item.itemCode} · {item.category} · difference {item.difference} · posting OFF</p>
+              <button
+                type="button"
+                className="mt-1 rounded border px-2 py-1 text-xs"
+                onClick={() => run(async () => {
+                  await allocatePreparedCountBtcCase(item.id, [{
+                    reasonCategory: item.category === "excess" ? "excess" : "bill_to_cut",
+                    quantity: Math.abs(Number(item.difference)),
+                    remarks: "Prepared allocation",
+                  }]);
+                  const next = await getPreparedBtcCases();
+                  setPrepared(next.cases || []);
+                })}
+              >
+                Allocate full difference
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
       <div className="mt-5 overflow-x-auto rounded bg-white shadow">
         <table className="min-w-full text-left text-sm">
           <thead>

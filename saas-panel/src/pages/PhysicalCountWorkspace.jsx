@@ -11,7 +11,10 @@ import {
   inspectPhysicalCountWorkbook,
   previewPhysicalCountWorkbook,
   rejectPhysicalCountSession,
+  reviewPhysicalCountSession,
   reviewPhysicalVariantReconciliation,
+  getCountReconciliation,
+  getCountWorkflowSummary,
   savePhysicalCountDraft,
   submitPhysicalCountSession,
 } from "../lib/adminApi";
@@ -54,6 +57,10 @@ export default function PhysicalCountWorkspace({ bucket, embedded = false }) {
   const [catalogLoading, setCatalogLoading] = useState(true);
   const [catalogError, setCatalogError] = useState("");
   const [reviewedAdjustment, setReviewedAdjustment] = useState(false);
+  const [rejectReason, setRejectReason] = useState("");
+  const [selectedLineIds, setSelectedLineIds] = useState([]);
+  const [workflow, setWorkflow] = useState(null);
+  const [reconciliation, setReconciliation] = useState(null);
 
   const loadCatalog = async () => {
     setCatalogLoading(true);
@@ -97,6 +104,8 @@ export default function PhysicalCountWorkspace({ bucket, embedded = false }) {
     setPreview(null);
     loadCatalog().catch((error) => setMessage(error.message || "Unable to load count catalog"));
     loadSessions().catch(() => setSessions([]));
+    getCountWorkflowSummary().then(setWorkflow).catch(() => setWorkflow(null));
+    getCountReconciliation().then(setReconciliation).catch(() => setReconciliation(null));
   }, [bucket, query, brandId, categoryId]);
 
   const selectedSheet = inspect?.worksheets?.find((sheet) => sheet.name === worksheetName);
@@ -130,7 +139,7 @@ export default function PhysicalCountWorkspace({ bucket, embedded = false }) {
       {!embedded && <h1 className="text-2xl font-semibold">{label}</h1>}
       {embedded && <h2 className="text-lg font-semibold">{label}</h2>}
       <p className="mt-2 text-sm text-gray-600">
-        Staff count entry saves a draft session. Operational stock changes only after authorized approval. Blank quantity means not counted. Explicit zero is allowed. Missing counts stay Not Counted. Shop physical quantity is never calculated as BUSY minus warehouse.
+        Staff count entry saves a draft session. Super Admin review records approved physical-count evidence only. Website sellable stock is not changed during count approval. Blank quantity means not counted. Explicit zero is allowed. Missing counts stay Not Counted. Shop physical quantity is never calculated as BUSY minus warehouse.
       </p>
       {message && <p className="mt-3 rounded border border-[#D6BE8C] bg-[#FFF9E6] p-3 text-sm text-[#6E4D13]">{message}</p>}
 
@@ -292,6 +301,7 @@ export default function PhysicalCountWorkspace({ bucket, embedded = false }) {
         <button type="button" onClick={() => downloadPhysicalCountExport("pending").catch((error) => setMessage(error.message))} className="rounded border px-3 py-2 text-sm">Pending approvals</button>
         <button type="button" onClick={() => downloadPhysicalCountExport("verified").catch((error) => setMessage(error.message))} className="rounded border px-3 py-2 text-sm">Verified counts</button>
         <button type="button" onClick={() => downloadPhysicalCountExport("discrepancies").catch((error) => setMessage(error.message))} className="rounded border px-3 py-2 text-sm">Discrepancies</button>
+        <button type="button" onClick={() => downloadPhysicalCountExport("reconciliation").catch((error) => setMessage(error.message))} className="rounded border px-3 py-2 text-sm">Reconciliation report</button>
         <button type="button" onClick={() => downloadPhysicalCountExport("variant_pending").catch((error) => setMessage(error.message))} className="rounded border px-3 py-2 text-sm">Variant pending</button>
       </div>
 
@@ -380,6 +390,32 @@ export default function PhysicalCountWorkspace({ bucket, embedded = false }) {
         )}
       </section>
 
+      {workflow && (
+        <section className="mt-6 rounded bg-white p-4 shadow">
+          <h2 className="text-lg font-semibold">Count workflow summary</h2>
+          <p className="mt-2 text-sm text-gray-600">Pending {workflow.pending || 0} · approved {workflow.approved || 0} · exceptions {workflow.exceptions || 0}. Operational stock writes stay OFF.</p>
+        </section>
+      )}
+      {reconciliation && (
+        <section className="mt-4 rounded bg-white p-4 shadow">
+          <h2 className="text-lg font-semibold">Reconciliation summary</h2>
+          <p className="mt-2 text-sm text-gray-600">
+            Missing counts {reconciliation.summary?.missing_counts || 0} · unverified BUSY {reconciliation.summary?.unverified_busy || 0} · shortage {reconciliation.summary?.shortage || 0} · excess {reconciliation.summary?.excess || 0} · balanced {reconciliation.summary?.balanced || 0}
+          </p>
+          <p className="mt-1 text-xs text-gray-500">Green: verified match · Orange: shortage or excess · Red: missing counts, unverified BUSY, or blocking exceptions. Historical BUSY snapshots are not current confirmed stock. Shop stock is never BUSY minus warehouse.</p>
+          <div className="mt-3 max-h-48 overflow-auto text-xs">
+            {(reconciliation.rows || []).slice(0, 40).map((row) => (
+              <p
+                key={row.catalogIdentity}
+                className={row.tone === "green" ? "text-green-700" : row.tone === "orange" ? "text-orange-700" : "text-red-700"}
+              >
+                {row.itemCode} · shop {row.shopCounted ? row.shopQty : "Not Counted"} · warehouse {row.warehouseCounted ? row.warehouseQty : "Not Counted"} · {row.category}
+              </p>
+            ))}
+          </div>
+        </section>
+      )}
+
       <section className="mt-6 rounded bg-white p-4 shadow">
         <h2 className="text-lg font-semibold">Count session history</h2>
         <div className="mt-3 grid gap-2">
@@ -401,16 +437,37 @@ export default function PhysicalCountWorkspace({ bucket, embedded = false }) {
             <p className="text-xs text-gray-500">Counted by {detail.session.counted_by || "unknown"} at {detail.session.counted_at}</p>
             <div className="mt-2 max-h-48 overflow-auto text-xs">
               {(detail.lines || []).map((line) => (
-                <p key={line.id}>{line.item_code} · previous {line.previous_qty ?? "Not Recorded"} · proposed {line.counted ? line.proposed_qty : "Not counted"} · diff {line.quantity_difference ?? "—"} · {line.verification_status}</p>
+                <label key={line.id} className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={selectedLineIds.includes(line.id)}
+                    onChange={(event) => setSelectedLineIds((current) => event.target.checked ? [...current, line.id] : current.filter((id) => id !== line.id))}
+                  />
+                  <span>{line.item_code} · previous {line.previous_qty ?? "Not Recorded"} · proposed {line.counted ? line.proposed_qty : "Not counted"} · diff {line.quantity_difference ?? "—"} · {line.verification_status}</span>
+                </label>
               ))}
             </div>
             <div className="mt-2 max-h-32 overflow-auto text-xs text-gray-600">
-              {(detail.audit || []).map((entry) => (
-                <p key={entry.id}>{entry.action} · {entry.previous_qty ?? "—"} to {entry.new_qty ?? "—"} · {entry.notes || ""}</p>
+              {(detail.audit || []).map((entry, index) => (
+                <p key={entry.id || `${entry.action}-${index}`}>{entry.action} · {entry.previous_qty ?? "—"} to {entry.new_qty ?? "—"} · {entry.notes || entry.reason || entry.at || ""}</p>
               ))}
             </div>
-            {detail.session.status === "pending_verification" && (
+            {["pending_verification", "under_review"].includes(detail.session.status) && (
               <div className="mt-3 flex flex-wrap items-center gap-2">
+                {detail.session.status === "pending_verification" && (
+                  <button
+                    type="button"
+                    onClick={() => run(async () => {
+                      const reviewed = await reviewPhysicalCountSession(detail.session.id);
+                      setDetail(reviewed);
+                      setMessage(`Session ${reviewed.session.session_ref} is Under Review.`);
+                      await loadSessions();
+                    })}
+                    className="rounded border px-3 py-2 text-xs"
+                  >
+                    Mark Under Review
+                  </button>
+                )}
                 <label className="text-xs">
                   <input type="checkbox" checked={reviewedAdjustment} onChange={(event) => setReviewedAdjustment(event.target.checked)} className="mr-1" />
                   Explicitly reviewed adjustment
@@ -418,20 +475,26 @@ export default function PhysicalCountWorkspace({ bucket, embedded = false }) {
                 <button
                   type="button"
                   onClick={() => run(async () => {
-                    const approved = await approvePhysicalCountSession(detail.session.id, { reviewedAdjustment });
+                    const approved = await approvePhysicalCountSession(detail.session.id, { reviewedAdjustment, lineIds: selectedLineIds });
                     setDetail(approved);
-                    setMessage(`Session ${approved.session.session_ref} ${approved.session.status}.`);
+                    setMessage(`Session ${approved.session.session_ref} ${approved.session.status}. Website stock was not changed.`);
                     await loadCatalog();
                     await loadSessions();
                   })}
                   className="rounded bg-black px-3 py-2 text-xs text-white"
                 >
-                  Approve
+                  {selectedLineIds.length ? "Approve selected items" : "Approve all counted items"}
                 </button>
+                <input
+                  value={rejectReason}
+                  onChange={(event) => setRejectReason(event.target.value)}
+                  placeholder="Rejection or correction reason"
+                  className="rounded border px-2 py-1 text-xs"
+                />
                 <button
                   type="button"
                   onClick={() => run(async () => {
-                    const rejected = await rejectPhysicalCountSession(detail.session.id, "Rejected from count workspace");
+                    const rejected = await rejectPhysicalCountSession(detail.session.id, rejectReason, selectedLineIds);
                     setDetail(rejected);
                     setMessage(`Session ${rejected.session.session_ref} rejected.`);
                     await loadSessions();

@@ -2121,6 +2121,59 @@ export async function previewAuthorizedSheetSync(payload) {
   return apiRequest("/admin/inventory/sheets/preview-sync", { method: "POST", body: JSON.stringify(payload) });
 }
 
+export async function previewSheetPhysicalCounts(payload) {
+  return apiRequest("/admin/inventory/sheets/counts/preview", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function stageSheetPhysicalCounts(payload) {
+  return apiRequest("/admin/inventory/sheets/counts/stage", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function downloadSheetCountCorrection(payload) {
+  const response = await fetch(`${API_BASE_URL}/admin/inventory/sheets/counts/correction`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${getAdminToken()}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    throw new Error(body.message || "Unable to download sheet count correction report");
+  }
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "sheet-count-correction.xlsx";
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+export async function getCountReconciliation() {
+  return apiRequest("/admin/inventory/counts/reconciliation");
+}
+
+export async function getCountWorkflowSummary() {
+  return apiRequest("/admin/inventory/counts/workflow-summary");
+}
+
+export async function prepareCountBtcCases() {
+  return apiRequest("/admin/inventory/counts/reconciliation/btc-prepare", { method: "POST", body: JSON.stringify({}) });
+}
+
+export async function getPreparedBtcCases() {
+  return apiRequest("/admin/inventory/btc/prepared");
+}
+
+export async function allocatePreparedCountBtcCase(id, allocations) {
+  return apiRequest(`/admin/inventory/btc/prepared/${id}/allocations`, {
+    method: "POST",
+    body: JSON.stringify({ allocations }),
+  });
+}
+
 export async function getMovementHistory(filters = {}) {
   return apiRequest(withQuery("/admin/inventory/movements", filters));
 }
@@ -2335,10 +2388,14 @@ export async function approvePhysicalCountSession(id, payload = {}) {
   });
 }
 
-export async function rejectPhysicalCountSession(id, reason = "") {
+export async function reviewPhysicalCountSession(id) {
+  return apiRequest(`/admin/inventory/counts/sessions/${id}/review`, { method: "POST", body: JSON.stringify({}) });
+}
+
+export async function rejectPhysicalCountSession(id, reason = "", lineIds = []) {
   return apiRequest(`/admin/inventory/counts/sessions/${id}/reject`, {
     method: "POST",
-    body: JSON.stringify({ reason }),
+    body: JSON.stringify({ reason, lineIds }),
   });
 }
 

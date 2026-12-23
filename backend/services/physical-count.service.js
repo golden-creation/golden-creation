@@ -11,6 +11,14 @@ import { readInventoryWorkbook, worksheetMatrix } from "./inventory-spreadsheet-
 import { loadProductInventoryUom, loadUnitConfigContext, uomFromUnitConfigContext } from "./inventory-unit-config.js";
 import { detectInventorySchema, refuseHistoricalInventoryWrite, SCHEMA_KIND } from "./inventory-schema-compat.js";
 import { catalogIdentityKey, loadOperationalQuarantine } from "./catalog-identity-conflicts.js";
+import {
+  approveHistoricalCountSession,
+  historicalSchemaUsesPersistence,
+  historicalStatusToSession,
+  loadHistoricalWorkflowSession,
+  rejectHistoricalCountSession,
+  startCountReview,
+} from "./physical-count-workflow.service.js";
 
 function sha256(value) {
   return crypto.createHash("sha256").update(value).digest("hex");
@@ -89,7 +97,7 @@ function historicalSessionFromHistory(row) {
     session_ref: row.sync_ref,
     bucket: payload.bucket || (row.worksheet_key === "warehouse_physical" ? "warehouse" : "shop"),
     source: "historical_sheet_staging",
-    status: row.status === "count_submitted" ? "pending_verification" : "draft",
+    status: historicalStatusToSession(row.status),
     counted_at: row.created_at,
     counted_by: row.actor_id,
     notes: payload.notes || null,
@@ -104,7 +112,7 @@ async function loadHistoricalCountSession(query, sessionId) {
     "SELECT * FROM inventory_sheet_sync_history WHERE id = ? AND worksheet_key IN ('shop_physical', 'warehouse_physical') LIMIT 1",
     [sessionId]
   );
-  if (!rows[0] || !["count_draft", "count_submitted"].includes(rows[0].status)) return null;
+  if (!rows[0] || !["count_draft", "count_submitted", "count_under_review", "count_approved", "count_rejected", "count_claim"].includes(rows[0].status)) return null;
   const staging = await query(
     "SELECT * FROM inventory_sheet_count_staging WHERE staging_ref = ? ORDER BY id",
     [rows[0].sync_ref]
@@ -133,7 +141,7 @@ async function saveHistoricalCountDraft(query, payload, admin) {
   }
   const bucket = normalizeBucket(payload.bucket);
   const worksheetKey = bucket === "warehouse" ? "warehouse_physical" : "shop_physical";
-  const quarantine = await loadOperationalQuarantine(query).catch(() => ({ quarantinedSkus: [], genuineDuplicateSkus: [] }));
+  const quarantine = await loadOperationalQuarantine(query);
   const countedAt = payload.countedAt || new Date();
   let sessionId = payload.sessionId ? Number(payload.sessionId) : null;
   let stagingRef = sessionRef();
@@ -142,10 +150,13 @@ async function saveHistoricalCountDraft(query, payload, admin) {
     if (!existing || existing.session.status !== "draft") throw httpError("Only draft sessions can be edited", 409);
     stagingRef = existing.session.session_ref;
     await query("DELETE FROM inventory_sheet_count_staging WHERE staging_ref = ?", [stagingRef]);
-    await query(
-      "UPDATE inventory_sheet_sync_history SET actor_id = ?, error_json = ? WHERE id = ?",
+    const draftUpdate = await query(
+      "UPDATE inventory_sheet_sync_history SET actor_id = ?, error_json = ? WHERE id = ? AND status = 'count_draft'",
       [admin?.id || null, JSON.stringify({ bucket, notes: payload.notes || null, countedAt, operationalStockChanged: false }), sessionId]
     );
+    if (Number(draftUpdate?.affectedRows || 0) !== 1) {
+      throw httpError("Count session status changed during draft save", 409);
+    }
   } else {
     const insert = await query(
       `INSERT INTO inventory_sheet_sync_history
@@ -186,7 +197,7 @@ async function saveHistoricalCountDraft(query, payload, admin) {
         admin?.id || null,
       ]
     );
-    accepted += 1;
+    if (proposed.counted) accepted += 1;
   }
   await query(
     "UPDATE inventory_sheet_sync_history SET row_count = ?, accepted_count = ? WHERE id = ?",
@@ -204,13 +215,32 @@ async function submitHistoricalCountSession(query, sessionId, admin) {
   if (detail.session.status !== "draft") throw httpError("Only draft or conflict sessions can be submitted", 409);
   const counted = detail.lines.filter((line) => Number(line.counted) === 1);
   if (!counted.length) throw httpError("Submit at least one explicit count, including zero", 422);
+  const quarantine = await loadOperationalQuarantine(query);
+  for (const line of counted) {
+    const sku = String(line.item_code || "").split(":").pop();
+    if ((quarantine.quarantinedSkus || []).includes(sku) || (quarantine.genuineDuplicateSkus || []).includes(sku)) {
+      throw httpError(`Quarantined identity ${line.item_code} cannot be submitted`, 409);
+    }
+    if (!line.inventory_uom) throw httpError("Inventory UOM is required before submission", 422);
+    if (Number(line.proposed_qty) < 0) throw httpError("Negative physical counts are not allowed", 422);
+  }
+  const historyRows = await query("SELECT error_json FROM inventory_sheet_sync_history WHERE id = ? LIMIT 1", [sessionId]);
+  const historyPayload = typeof historyRows[0]?.error_json === "string"
+    ? JSON.parse(historyRows[0].error_json || "{}")
+    : (historyRows[0]?.error_json || {});
+  historyPayload.audit = [...(historyPayload.audit || []), { action: "submit", actorId: admin?.id || null, at: new Date().toISOString() }];
+  historyPayload.submittedBy = admin?.id || null;
+  historyPayload.submittedAt = new Date().toISOString();
+  const submittedUpdate = await query(
+    "UPDATE inventory_sheet_sync_history SET status = 'count_submitted', actor_id = ?, error_json = ? WHERE id = ? AND status = 'count_draft'",
+    [admin?.id || null, JSON.stringify(historyPayload), sessionId]
+  );
+  if (Number(submittedUpdate?.affectedRows || 0) !== 1) {
+    throw httpError("Count session status changed during submission", 409);
+  }
   await query(
     "UPDATE inventory_sheet_count_staging SET status = 'submitted' WHERE staging_ref = ?",
     [detail.session.session_ref]
-  );
-  await query(
-    "UPDATE inventory_sheet_sync_history SET status = 'count_submitted', actor_id = ? WHERE id = ?",
-    [admin?.id || null, sessionId]
   );
   const submitted = await loadHistoricalCountSession(query, sessionId);
   return { ...submitted, operationalStockChanged: false, websiteStockChanged: false, busyPosted: false };
@@ -746,8 +776,11 @@ async function writeReconciliationRefs(connection, session, lines) {
   }
 }
 
-export async function approveCountSession(query, sessionId, admin, { reviewedAdjustment = false, notes = "" } = {}) {
+export async function approveCountSession(query, sessionId, admin, { reviewedAdjustment = false, notes = "", lineIds = [] } = {}) {
   if (!canApproveCounts(admin)) throw httpError("Count approval permission is required", 403);
+  if (await historicalSchemaUsesPersistence(query)) {
+    return approveHistoricalCountSession(query, sessionId, admin, { lineIds, notes });
+  }
   await refuseHistoricalInventoryWrite(query, "Historical physical counts stay read-only");
   await requireSchema(query);
   const connection = await getConnection();
@@ -759,7 +792,7 @@ export async function approveCountSession(query, sessionId, admin, { reviewedAdj
     const session = sessions[0];
     if (!session) throw httpError("Count session was not found", 404);
     if (session.status === "approved" || session.status === "applied") throw httpError("This count session was already approved", 409);
-    if (session.status !== "pending_verification") throw httpError("Only submitted sessions can be approved", 409);
+    if (!["pending_verification", "under_review"].includes(session.status)) throw httpError("Only submitted or under-review sessions can be approved", 409);
     const newer = await connectionQuery(
       connection,
       `SELECT newer_session.id
@@ -824,12 +857,30 @@ export async function approveCountSession(query, sessionId, admin, { reviewedAdj
   }
 }
 
-export async function rejectCountSession(query, sessionId, admin, reason = "") {
+export async function reviewCountSession(query, sessionId, admin) {
+  if (await historicalSchemaUsesPersistence(query)) {
+    return startCountReview(query, sessionId, admin);
+  }
+  await requireSchema(query);
+  if (!canApproveCounts(admin)) throw httpError("Count review permission is required", 403);
+  const sessions = await query("SELECT * FROM inventory_count_sessions WHERE id = ? LIMIT 1", [sessionId]);
+  if (!sessions[0]) throw httpError("Count session was not found", 404);
+  if (sessions[0].status !== "pending_verification") throw httpError("Only submitted sessions can move Under Review", 409);
+  await query("UPDATE inventory_count_sessions SET status = 'under_review' WHERE id = ?", [sessionId]);
+  await writeAudit(query, { sessionId, action: "under_review", actorId: admin?.id || null });
+  return loadCountSession(query, sessionId);
+}
+
+export async function rejectCountSession(query, sessionId, admin, reason = "", lineIds = []) {
   if (!canApproveCounts(admin)) throw httpError("Count approval permission is required", 403);
+  if (!String(reason || "").trim()) throw httpError("A rejection or correction reason is required", 422);
+  if (await historicalSchemaUsesPersistence(query)) {
+    return rejectHistoricalCountSession(query, sessionId, admin, { reason, lineIds });
+  }
   await requireSchema(query);
   const sessions = await query("SELECT * FROM inventory_count_sessions WHERE id = ? LIMIT 1", [sessionId]);
   if (!sessions[0]) throw httpError("Count session was not found", 404);
-  if (sessions[0].status !== "pending_verification") throw httpError("Only submitted sessions can be rejected", 409);
+  if (!["pending_verification", "under_review"].includes(sessions[0].status)) throw httpError("Only submitted or under-review sessions can be rejected", 409);
   await query(
     "UPDATE inventory_count_sessions SET status = 'rejected', rejected_by = ?, rejected_at = NOW(), rejection_reason = ? WHERE id = ?",
     [admin?.id || null, reason || "Rejected", sessionId]
@@ -842,7 +893,7 @@ export async function rejectCountSession(query, sessionId, admin, reason = "") {
 export async function loadCountSession(query, sessionId) {
   const detection = await detectInventorySchema(query).catch(() => null);
   if (detection?.kind === SCHEMA_KIND.HISTORICAL) {
-    return loadHistoricalCountSession(query, sessionId);
+    return (await loadHistoricalWorkflowSession(query, sessionId)) || loadHistoricalCountSession(query, sessionId);
   }
   const sessions = await query("SELECT * FROM inventory_count_sessions WHERE id = ? LIMIT 1", [sessionId]);
   if (!sessions[0]) return null;
@@ -856,7 +907,7 @@ export async function listCountSessions(query, filters = {}) {
   if (detection?.kind === SCHEMA_KIND.HISTORICAL) {
     if (!(await historicalCountStagingReady(query))) return [];
     const rows = await query(
-      "SELECT * FROM inventory_sheet_sync_history WHERE status IN ('count_draft', 'count_submitted') ORDER BY id DESC LIMIT 100"
+      "SELECT * FROM inventory_sheet_sync_history WHERE status IN ('count_draft', 'count_submitted', 'count_under_review', 'count_approved', 'count_rejected', 'count_claim') ORDER BY id DESC LIMIT 100"
     ).catch(() => []);
     return rows
       .map((row) => historicalSessionFromHistory(row))
