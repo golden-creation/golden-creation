@@ -8,7 +8,9 @@ import {
   redactGoogleSheetsSecrets,
 } from "./google-sheets-client.js";
 import { initializeGoogleSheetsWorksheets, worksheetRangeTitle } from "./google-sheets-init.js";
+import { previewOrApplySheetPopulation } from "./google-sheets-populate.js";
 import { SHEET_WORKSHEETS } from "./google-sheets-worksheets.js";
+import { SHEET_PERSISTENCE_TABLES } from "../scripts/inventory-sheet-persistence-schema.js";
 
 export { SHEET_WORKSHEETS };
 
@@ -210,12 +212,71 @@ export async function initializeAuthorizedWorksheets(admin, payload = {}, option
   }
 }
 
+export async function populateAuthorizedSheets(query, admin, payload = {}, options = {}) {
+  assertGoogleSheetsOwner(admin, "Google Sheets initial population");
+  if (payload.confirm !== true && payload.confirm !== "true") {
+    throw httpError("Initial population requires explicit owner confirmation", 422);
+  }
+  const env = options.env || process.env;
+  const config = validateGoogleSheetsServerConfig(env);
+  if (!config.configured && !options.client) {
+    throw httpError(`Missing Google Sheets configuration: ${config.missing.join(", ")}`, 422);
+  }
+  if (!options.client && !config.networkEnabled) {
+    throw httpError("Initial population requires the network gate", 409);
+  }
+  if (!(await sheetPersistenceReady(query))) {
+    throw httpError("Initial population requires the four sheet persistence tables", 409);
+  }
+  const apply = payload.apply === true && (Boolean(options.client) || config.networkEnabled);
+  if (payload.apply === true && !apply) {
+    throw httpError("Google Sheets population writes require the network gate", 409);
+  }
+  const client = resolveGoogleSheetsClient({ ...options, env });
+  try {
+    const result = await previewOrApplySheetPopulation(query, client, { apply });
+    const persisted = await persistHistory(query, {
+      syncRef: `POP-${Date.now()}`,
+      spreadsheetId: env.GOOGLE_SHEETS_SPREADSHEET_ID || result.spreadsheetId || "authorized",
+      worksheetKey: "population",
+      rowCount: (result.worksheets || []).reduce((sum, sheet) => sum + Number(sheet.rowCount || 0), 0),
+      acceptedCount: result.identities || 0,
+      rejectedCount: (result.conflicts || []).length,
+      conflictCount: (result.conflicts || []).length,
+      status: apply ? "population_applied" : "population_preview",
+      previewOnly: !apply,
+      actorId: admin?.id || null,
+      errorJson: { unsupported: result.unsupported || {}, currentBusyStockReadable: result.currentBusyStockReadable, conflicts: result.conflicts || [] },
+    }).catch(() => false);
+    return {
+      ...result,
+      persisted,
+      persistenceReady: await sheetPersistenceReady(query),
+    };
+  } catch (error) {
+    throw httpError(redactGoogleSheetsSecrets(error.message, env), error.status || 502);
+  }
+}
+
 async function tableExists(query, table) {
   const rows = await query(
     `SELECT COUNT(*) AS n FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?`,
     [table]
   ).catch(() => [{ n: 0 }]);
   return Number(rows[0]?.n || 0) > 0;
+}
+
+export async function sheetPersistenceReady(query) {
+  for (const table of SHEET_PERSISTENCE_TABLES) {
+    if (!(await tableExists(query, table))) return false;
+  }
+  return true;
+}
+
+async function refuseUnlessSheetPersistenceReady(query, message) {
+  if (await sheetPersistenceReady(query)) return true;
+  await refuseHistoricalInventoryWrite(query, message);
+  return false;
 }
 
 export async function loadSheetCatalogIndex(query) {
@@ -296,7 +357,7 @@ async function persistHistory(query, payload) {
   await query(
     `INSERT INTO inventory_sheet_sync_history
       (sync_ref, spreadsheet_id, worksheet_key, row_count, accepted_count, rejected_count, conflict_count, status, preview_only, actor_id, error_json)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       payload.syncRef,
       payload.spreadsheetId,
@@ -306,6 +367,7 @@ async function persistHistory(query, payload) {
       payload.rejectedCount,
       payload.conflictCount,
       payload.status,
+      payload.previewOnly === false ? 0 : 1,
       payload.actorId,
       JSON.stringify(payload.errorJson || {}),
     ]
@@ -558,8 +620,8 @@ export async function previewAuthorizedSheetSync(query, admin, payload = {}, opt
 }
 
 export async function stageSheetCounts(query, preview, { bucket, admin }) {
-  await refuseHistoricalInventoryWrite(query, "Historical Google Sheets synchronization stays preview-only");
-  if (!isolatedOperationalApplicationEnabled()) {
+  await refuseUnlessSheetPersistenceReady(query, "Historical Google Sheets synchronization stays preview-only");
+  if (!isolatedOperationalApplicationEnabled() && !(await sheetPersistenceReady(query))) {
     throw httpError("Staff count staging stays isolated until owner activation", 409);
   }
   if (bucket === "godown") throw httpError("Warehouse and Godown are one physical location", 422);
@@ -588,7 +650,7 @@ export async function stageSheetCounts(query, preview, { bucket, admin }) {
 }
 
 export async function saveSheetConfig(query, payload, admin) {
-  await refuseHistoricalInventoryWrite(query, "Historical Google Sheets synchronization stays preview-only");
+  await refuseUnlessSheetPersistenceReady(query, "Historical Google Sheets synchronization stays preview-only");
   const worksheet = SHEET_WORKSHEETS.find((item) => item.key === payload.worksheetKey);
   if (!payload.spreadsheetId || !worksheet) throw httpError("Spreadsheet and worksheet identifiers are required", 422);
   if (/^fake-/i.test(String(payload.spreadsheetId)) && !isolatedOperationalApplicationEnabled()) {

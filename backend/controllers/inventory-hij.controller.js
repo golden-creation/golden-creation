@@ -23,6 +23,7 @@ import {
 import {
   createFakeSheetsTransport,
   initializeAuthorizedWorksheets,
+  populateAuthorizedSheets,
   isGoogleSheetsOwner,
   listSheetHistory,
   previewAuthorizedSheetSync,
@@ -260,6 +261,14 @@ export async function initializeSheetWorksheets(req, res) {
     res.json(await initializeAuthorizedWorksheets(req.admin, req.body || {}));
   } catch (error) {
     sendError(res, error, "Failed to initialize Google Sheets worksheets");
+  }
+}
+
+export async function populateSheetInventory(req, res) {
+  try {
+    res.json(await populateAuthorizedSheets(dbQuery, req.admin, req.body || {}));
+  } catch (error) {
+    sendError(res, error, "Failed to populate Google Sheets inventory");
   }
 }
 

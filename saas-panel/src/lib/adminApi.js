@@ -2105,6 +2105,10 @@ export async function initializeSheetWorksheets(payload) {
   return apiRequest("/admin/inventory/sheets/initialize", { method: "POST", body: JSON.stringify(payload) });
 }
 
+export async function populateSheetInventory(payload) {
+  return apiRequest("/admin/inventory/sheets/populate", { method: "POST", body: JSON.stringify(payload) });
+}
+
 export async function previewAuthorizedSheetSync(payload) {
   return apiRequest("/admin/inventory/sheets/preview-sync", { method: "POST", body: JSON.stringify(payload) });
 }

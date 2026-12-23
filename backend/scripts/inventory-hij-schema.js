@@ -2,6 +2,7 @@ import dotenv from "dotenv";
 import mysql from "mysql2/promise";
 import { refuseInventorySchemaTarget } from "./inventory-busy-schema.js";
 import { assertStep43DdlAllowed } from "../services/inventory-schema-compat.js";
+import { ensureInventorySheetPersistenceSchema } from "./inventory-sheet-persistence-schema.js";
 
 dotenv.config({ path: process.env.DOTENV_CONFIG_PATH });
 
@@ -121,70 +122,7 @@ export async function ensureInventoryHijSchema(connection) {
     VALUES ('manual_order_stock_policy', 'pending_owner_approval')
   `);
 
-  await connection.query(`
-    CREATE TABLE IF NOT EXISTS inventory_sheet_configs (
-      id INT AUTO_INCREMENT PRIMARY KEY,
-      spreadsheet_id VARCHAR(160) NOT NULL,
-      worksheet_key VARCHAR(80) NOT NULL,
-      worksheet_id VARCHAR(160) NOT NULL,
-      mapping_json JSON NOT NULL,
-      protected_fields_json JSON NOT NULL,
-      live_execution_enabled TINYINT(1) NOT NULL DEFAULT 0,
-      scheduler_enabled TINYINT(1) NOT NULL DEFAULT 0,
-      updated_by INT NULL,
-      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-      UNIQUE KEY uq_inventory_sheet_config (spreadsheet_id, worksheet_key)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-  `);
-
-  await connection.query(`
-    CREATE TABLE IF NOT EXISTS inventory_sheet_sync_history (
-      id INT AUTO_INCREMENT PRIMARY KEY,
-      sync_ref VARCHAR(40) NOT NULL,
-      spreadsheet_id VARCHAR(160) NOT NULL,
-      worksheet_key VARCHAR(80) NOT NULL,
-      row_count INT NOT NULL DEFAULT 0,
-      accepted_count INT NOT NULL DEFAULT 0,
-      rejected_count INT NOT NULL DEFAULT 0,
-      conflict_count INT NOT NULL DEFAULT 0,
-      status VARCHAR(40) NOT NULL,
-      preview_only TINYINT(1) NOT NULL DEFAULT 1,
-      actor_id INT NULL,
-      error_json JSON NULL,
-      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-      UNIQUE KEY uq_inventory_sheet_sync_ref (sync_ref)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-  `);
-
-  await connection.query(`
-    CREATE TABLE IF NOT EXISTS inventory_sheet_row_versions (
-      id INT AUTO_INCREMENT PRIMARY KEY,
-      spreadsheet_id VARCHAR(160) NOT NULL,
-      worksheet_key VARCHAR(80) NOT NULL,
-      row_identity VARCHAR(160) NOT NULL,
-      row_version INT NOT NULL DEFAULT 1,
-      row_hash CHAR(64) NOT NULL,
-      payload_json JSON NOT NULL,
-      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-      UNIQUE KEY uq_inventory_sheet_row (spreadsheet_id, worksheet_key, row_identity)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-  `);
-
-  await connection.query(`
-    CREATE TABLE IF NOT EXISTS inventory_sheet_count_staging (
-      id INT AUTO_INCREMENT PRIMARY KEY,
-      staging_ref VARCHAR(40) NOT NULL,
-      bucket VARCHAR(30) NOT NULL,
-      item_code VARCHAR(120) NOT NULL,
-      counted_qty DECIMAL(20,6) NULL,
-      inventory_uom VARCHAR(40) NULL,
-      row_hash CHAR(64) NOT NULL,
-      status VARCHAR(40) NOT NULL DEFAULT 'staged',
-      actor_id INT NULL,
-      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-      UNIQUE KEY uq_inventory_sheet_count_staging (staging_ref, item_code)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-  `);
+  await ensureInventorySheetPersistenceSchema(connection);
 
   return {
     transfers: await tableExists(connection, "inventory_stock_transfers"),

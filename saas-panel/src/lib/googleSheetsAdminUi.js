@@ -19,6 +19,10 @@ export function showOwnerSheetControls(foundation = {}) {
   return Boolean(foundation.ownerControls);
 }
 
+export function populationApplyEnabled(preview) {
+  return Boolean(preview?.previewOnly) && preview?.applied !== true;
+}
+
 export function lastSyncLabel(foundation = {}) {
   const row = foundation.lastSync;
   if (!row) return "No synchronization yet";

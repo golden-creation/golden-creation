@@ -130,6 +130,7 @@ import {
   getTransfers,
   getTransferSlip,
   initializeSheetWorksheets,
+  populateSheetInventory,
   previewAuthorizedSheets,
   previewFakeSheetSync,
   rejectTransferRequest,
@@ -1149,6 +1150,7 @@ router.post("/inventory/sheets/preview", previewFakeSheetSync);
 router.post("/inventory/sheets/stage-counts", stageFakeSheetCounts);
 router.post("/inventory/sheets/test-connection", testSheetConnection);
 router.post("/inventory/sheets/initialize", initializeSheetWorksheets);
+router.post("/inventory/sheets/populate", populateSheetInventory);
 router.post("/inventory/sheets/preview-sync", previewAuthorizedSheets);
 router.get("/inventory/movements", getMovementHistory);
 router.get("/inventory/movements/export", exportMovementHistory);

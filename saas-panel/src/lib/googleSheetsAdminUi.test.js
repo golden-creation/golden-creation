@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   lastSyncLabel,
+  populationApplyEnabled,
   sheetsConnectionLabel,
   sheetsLiveLabel,
   sheetsSchedulerLabel,
@@ -20,4 +21,6 @@ test("Google Sheets admin labels keep live execution and scheduler off", () => {
   assert.equal(showOwnerSheetControls({}), false);
   assert.equal(lastSyncLabel({}), "No synchronization yet");
   assert.equal(lastSyncLabel({ lastSync: { sync_ref: "SYN-1", worksheet_key: "shop_physical", status: "preview" } }), "SYN-1 · shop_physical · preview");
+  assert.equal(populationApplyEnabled({ previewOnly: true, applied: false }), true);
+  assert.equal(populationApplyEnabled({ previewOnly: false, applied: true }), false);
 });

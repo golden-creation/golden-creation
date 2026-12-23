@@ -51,17 +51,29 @@ export default function PhysicalCountWorkspace({ bucket, embedded = false }) {
   const [preview, setPreview] = useState(null);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const [catalogLoading, setCatalogLoading] = useState(true);
+  const [catalogError, setCatalogError] = useState("");
   const [reviewedAdjustment, setReviewedAdjustment] = useState(false);
 
   const loadCatalog = async () => {
-    const response = await getPhysicalCountCatalog({ bucket, q: query, brandId, categoryId });
-    setItems(response.items || []);
-    const nextUoms = {};
-    (response.items || []).forEach((item) => {
-      const key = `${item.productId}:${item.variantId || 0}`;
-      nextUoms[key] = item.inventoryUom || "";
-    });
-    setUoms((current) => ({ ...nextUoms, ...current }));
+    setCatalogLoading(true);
+    setCatalogError("");
+    try {
+      const response = await getPhysicalCountCatalog({ bucket, q: query, brandId, categoryId });
+      setItems(response.items || []);
+      const nextUoms = {};
+      (response.items || []).forEach((item) => {
+        const key = `${item.productId}:${item.variantId || 0}`;
+        nextUoms[key] = item.inventoryUom || "";
+      });
+      setUoms((current) => ({ ...nextUoms, ...current }));
+    } catch (error) {
+      setItems([]);
+      setCatalogError(error.message || "Unable to load count catalog");
+      throw error;
+    } finally {
+      setCatalogLoading(false);
+    }
   };
 
   const loadSessions = async () => {
@@ -192,7 +204,9 @@ export default function PhysicalCountWorkspace({ bucket, embedded = false }) {
             })}
           </tbody>
         </table>
-        {!items.length && <p className="p-6 text-sm text-gray-500">No countable items found.</p>}
+        {catalogLoading && <p className="p-6 text-sm text-gray-500">Loading countable items…</p>}
+        {!catalogLoading && catalogError && <p className="p-6 text-sm text-red-600">{catalogError}</p>}
+        {!catalogLoading && !catalogError && !items.length && <p className="p-6 text-sm text-gray-500">No countable items found.</p>}
       </section>
 
       <section className="mt-4 grid gap-3 lg:hidden">
@@ -236,7 +250,9 @@ export default function PhysicalCountWorkspace({ bucket, embedded = false }) {
             </article>
           );
         })}
-        {!items.length && <p className="rounded bg-white p-6 text-sm text-gray-500">No countable items found.</p>}
+        {catalogLoading && <p className="rounded bg-white p-6 text-sm text-gray-500">Loading countable items…</p>}
+        {!catalogLoading && catalogError && <p className="rounded bg-white p-6 text-sm text-red-600">{catalogError}</p>}
+        {!catalogLoading && !catalogError && !items.length && <p className="rounded bg-white p-6 text-sm text-gray-500">No countable items found.</p>}
       </section>
 
       <div className="mt-4 flex flex-wrap gap-2">

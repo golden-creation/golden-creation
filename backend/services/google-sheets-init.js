@@ -48,14 +48,16 @@ export function planWorksheetInitialization(spreadsheet, valueMap = {}) {
     const missing = !sheet;
     const emptyHeaders = headers.length === 0 || headers.every((header) => !header);
     const matchingHeaders = headersMatch(headers, worksheet.headers);
-    const headerConflict = Boolean(sheet) && !emptyHeaders && !matchingHeaders;
+    const legacyHeaders = Array.isArray(worksheet.legacyHeaders) && headersMatch(headers, worksheet.legacyHeaders);
+    const headerConflict = Boolean(sheet) && !emptyHeaders && !matchingHeaders && !legacyHeaders;
+    const upgradeLegacyHeaders = legacyHeaders && !staffData;
     return {
       key: worksheet.key,
       title: worksheet.title,
       missing,
       staffDataPreserved: true,
       staffDataPresent: staffData,
-      writeHeaders: missing || emptyHeaders,
+      writeHeaders: missing || emptyHeaders || upgradeLegacyHeaders,
       headerConflict,
       freezeHeader: true,
       addFilter: !sheet?.basicFilter,

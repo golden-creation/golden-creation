@@ -2,7 +2,8 @@ export const SHEET_WORKSHEETS = [
   {
     key: "item_master",
     title: "Item Master",
-    headers: ["Item Code", "Product Name", "BUSY Book Stock", "Website Sellable Stock", "Approved Physical", "Verification Status", "Row Hash"],
+    headers: ["Item Code", "Product Name", "Brand", "Verified UOM", "BUSY Book Stock", "Website Sellable Stock", "Approved Physical", "Verification Status", "Row Hash"],
+    legacyHeaders: ["Item Code", "Product Name", "BUSY Book Stock", "Website Sellable Stock", "Approved Physical", "Verification Status", "Row Hash"],
     staffInputFields: [],
     protectedFields: ["website_stock", "busy_stock", "approved_physical"],
   },
@@ -23,7 +24,8 @@ export const SHEET_WORKSHEETS = [
   {
     key: "warehouse_physical",
     title: "Warehouse Physical Stock",
-    headers: ["Item Code", "Counted Quantity", "UOM", "Count Date", "Staff Remarks", "Adjustment Request", "Verification Status", "Row Hash"],
+    headers: ["Item Code", "Counted Quantity", "UOM", "Count Date", "Staff Remarks", "Adjustment Request", "Verification Status", "Row Hash", "Recorded Balance"],
+    legacyHeaders: ["Item Code", "Counted Quantity", "UOM", "Count Date", "Staff Remarks", "Adjustment Request", "Verification Status", "Row Hash"],
     staffInputFields: ["counted_quantity", "uom", "count_date", "staff_remarks", "adjustment_request"],
     protectedFields: ["approved_physical"],
   },

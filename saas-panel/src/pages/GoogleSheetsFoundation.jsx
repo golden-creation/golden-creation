@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import {
   getSheetFoundation,
   initializeSheetWorksheets,
+  populateSheetInventory,
   previewAuthorizedSheetSync,
   previewFakeSheetSync,
   saveSheetFoundationConfig,
@@ -14,6 +15,7 @@ import {
   sheetsConnectionLabel,
   sheetsLiveLabel,
   sheetsSchedulerLabel,
+  populationApplyEnabled,
   showOwnerSheetControls,
   showSyntheticSheetControls,
 } from "../lib/googleSheetsAdminUi";
@@ -25,6 +27,7 @@ export default function GoogleSheetsFoundation() {
   const [preview, setPreview] = useState(null);
   const [connection, setConnection] = useState(null);
   const [initialization, setInitialization] = useState(null);
+  const [population, setPopulation] = useState(null);
   const [message, setMessage] = useState("");
   const isolated = showSyntheticSheetControls(foundation);
   const owner = showOwnerSheetControls(foundation);
@@ -123,6 +126,39 @@ export default function GoogleSheetsFoundation() {
               type="button"
               onClick={async () => {
                 try {
+                  const result = await populateSheetInventory({ confirm: true, apply: false });
+                  setPopulation(result);
+                  setMessage("Initial population preview completed. Staff-entered counts stay blank when not counted.");
+                } catch (error) {
+                  setMessage(error.message);
+                }
+              }}
+              className="rounded border px-3 py-2 text-sm"
+            >
+              Preview Initial Population
+            </button>
+            <button
+              type="button"
+              disabled={!populationApplyEnabled(population)}
+              onClick={async () => {
+                if (!window.confirm("Apply initial inventory population to the ten worksheets? Staff-entered data will be preserved. Live synchronization stays OFF.")) return;
+                try {
+                  const result = await populateSheetInventory({ confirm: true, apply: true });
+                  setPopulation(result);
+                  setMessage("Initial population applied. Operational stock was not changed.");
+                  await load();
+                } catch (error) {
+                  setMessage(error.message);
+                }
+              }}
+              className="rounded border px-3 py-2 text-sm disabled:opacity-60"
+            >
+              Apply Initial Population
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                try {
                   const next = await previewAuthorizedSheetSync({
                     spreadsheetId: spreadsheetId || undefined,
                     worksheetKey,
@@ -202,6 +238,11 @@ export default function GoogleSheetsFoundation() {
         {initialization && (
           <p className="mt-2 text-sm text-gray-700">
             Initialization preview: {(initialization.worksheets || []).length} worksheets · staff data deleted: no
+          </p>
+        )}
+        {population && (
+          <p className="mt-2 text-sm text-gray-700">
+            Population {population.applied ? "applied" : "preview"}: {population.identities || 0} identities · current BUSY confirmed: {population.currentBusyStockReadable ? "yes" : "no"} · shop from BUSY minus warehouse: no · stock changed: no
           </p>
         )}
       </section>

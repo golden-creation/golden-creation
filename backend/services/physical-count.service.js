@@ -8,7 +8,7 @@ import {
   suggestCountColumnMapping,
 } from "./inventory-spreadsheet-mapping.js";
 import { readInventoryWorkbook, worksheetMatrix } from "./inventory-spreadsheet-reader.js";
-import { loadProductInventoryUom } from "./inventory-unit-config.js";
+import { loadProductInventoryUom, loadUnitConfigContext, uomFromUnitConfigContext } from "./inventory-unit-config.js";
 import { detectInventorySchema, refuseHistoricalInventoryWrite, SCHEMA_KIND } from "./inventory-schema-compat.js";
 
 function sha256(value) {
@@ -263,20 +263,59 @@ export async function listCountCatalog(query, filters = {}) {
         WHERE ${productWhere.join(" AND ")}
         ORDER BY p.name, p.sku`;
   const rows = await query(sql, variantsAvailable[0] ? [...productValues, ...variantValues] : productValues);
+  const recordedByProduct = new Map();
+  const recordedByVariant = new Map();
+  const stockRows = await query(
+    "SELECT product_id, stock_on_hand FROM product_stock_counts WHERE bucket = ?",
+    [bucket]
+  ).catch(() => []);
+  for (const stock of stockRows) {
+    recordedByProduct.set(Number(stock.product_id), stock.stock_on_hand === null || stock.stock_on_hand === undefined || stock.stock_on_hand === ""
+      ? null
+      : Number(stock.stock_on_hand));
+  }
+  const verifiedRows = await query(
+    "SELECT product_id, counted_qty FROM inventory_verified_product_counts WHERE bucket = ?",
+    [bucket]
+  ).catch(() => []);
+  for (const verified of verifiedRows) {
+    recordedByProduct.set(Number(verified.product_id), verified.counted_qty === null || verified.counted_qty === undefined || verified.counted_qty === ""
+      ? null
+      : Number(verified.counted_qty));
+  }
+  const variantRows = await query(
+    "SELECT variant_id, stock_on_hand FROM inventory_variant_stock_counts WHERE bucket = ?",
+    [bucket]
+  ).catch(() => []);
+  for (const variant of variantRows) {
+    recordedByVariant.set(Number(variant.variant_id), variant.stock_on_hand === null || variant.stock_on_hand === undefined || variant.stock_on_hand === ""
+      ? null
+      : Number(variant.stock_on_hand));
+  }
+  const uomByKey = new Map();
+  const mapRows = await query(
+    "SELECT product_id, variant_id, inventory_uom FROM inventory_item_map"
+  ).catch(() => []);
+  for (const mapped of mapRows) {
+    const uom = String(mapped.inventory_uom || "").trim();
+    if (!uom) continue;
+    uomByKey.set(`${Number(mapped.product_id)}:${mapped.variant_id ? Number(mapped.variant_id) : 0}`, uom);
+  }
+  const unitContext = historical ? await loadUnitConfigContext(query).catch(() => null) : null;
   const items = [];
   for (const row of rows) {
-    const recorded = await currentOperationalQty(query, {
-      productId: Number(row.product_id),
-      variantId: row.variant_id ? Number(row.variant_id) : null,
-      bucket,
-    });
-    const uomRows = await query(
-      "SELECT inventory_uom FROM inventory_item_map WHERE product_id = ? AND ((variant_id IS NULL AND ? IS NULL) OR variant_id = ?) LIMIT 1",
-      [row.product_id, row.variant_id, row.variant_id]
-    ).catch(() => []);
+    const productId = Number(row.product_id);
+    const variantId = row.variant_id ? Number(row.variant_id) : null;
+    const recorded = variantId
+      ? (recordedByVariant.has(variantId) ? recordedByVariant.get(variantId) : null)
+      : (recordedByProduct.has(productId) ? recordedByProduct.get(productId) : null);
+    let inventoryUom = uomByKey.get(`${productId}:${variantId || 0}`) || "";
+    if (!inventoryUom && historical && !variantId && unitContext) {
+      inventoryUom = uomFromUnitConfigContext(unitContext, productId).uom || "";
+    }
     items.push({
-      productId: Number(row.product_id),
-      variantId: row.variant_id ? Number(row.variant_id) : null,
+      productId,
+      variantId,
       itemCode: preserveItemCode(row.item_code),
       barcode: row.barcode || "",
       productName: row.product_name,
@@ -286,7 +325,7 @@ export async function listCountCatalog(query, filters = {}) {
       variant: row.variant_title || "",
       recordedQty: recorded,
       recordedLabel: recorded === null ? (historical ? "Not Counted" : "Not Recorded") : recorded,
-      inventoryUom: uomRows[0]?.inventory_uom || (historical ? await mappedInventoryUom(query, Number(row.product_id), row.variant_id ? Number(row.variant_id) : null) : ""),
+      inventoryUom,
       hasVariants: Boolean(Number(row.has_variants)),
     });
   }
