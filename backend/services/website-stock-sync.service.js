@@ -6,6 +6,7 @@ import { preserveItemCode } from "./inventory-reconciliation.js";
 import { integerCompatibleQuantity } from "./inventory-spreadsheet-mapping.js";
 import { websiteStockWasDeducted } from "./order-cancellation.js";
 import { detectInventorySchema, refuseHistoricalInventoryWrite, SCHEMA_KIND } from "./inventory-schema-compat.js";
+import { isOperationallyQuarantinedSku, loadOperationalQuarantine } from "./catalog-identity-conflicts.js";
 import { quantityKind } from "./inventory-xlsx.js";
 
 export const SELLABLE_POLICIES = [
@@ -117,6 +118,7 @@ export async function previewWebsiteSync(query, admin, filters = {}) {
   const detection = await detectInventorySchema(query).catch(() => null);
   if (detection?.kind === SCHEMA_KIND.HISTORICAL) {
     const dashboard = await loadInventoryReconciliation(query, { ...filters, exportAll: true, page: 1, limit: 50 });
+    const quarantine = await loadOperationalQuarantine(query).catch(() => ({ quarantinedSkus: [] }));
     return {
       batch: { id: null, batch_ref: "historical-preview-only", status: "blocked" },
       lines: dashboard.items.map((item) => ({
@@ -137,9 +139,12 @@ export async function previewWebsiteSync(query, admin, filters = {}) {
         applicationStatus: "blocked",
         shopVerified: Boolean(item.shopVerified),
         warehouseVerified: Boolean(item.warehouseVerified),
-        reason: item.countVerification === "Not Counted"
-          ? "Missing physical count; website synchronization stays preview-only"
-          : "Current BUSY book stock is unverified; website synchronization stays preview-only",
+        quarantined: isOperationallyQuarantinedSku(item.itemCode, quarantine),
+        reason: isOperationallyQuarantinedSku(item.itemCode, quarantine)
+          ? "Quarantined identity cannot participate in website stock updates"
+          : (item.countVerification === "Not Counted"
+            ? "Missing physical count; website synchronization stays preview-only"
+            : "Current BUSY book stock is unverified; website synchronization stays preview-only"),
       })),
       previewOnly: true,
       productionActivation: false,
@@ -298,9 +303,13 @@ export async function applyWebsiteSync(batchId, admin, payload = {}, env = proce
       ? payload.lineIds.map((id) => Number(id))
       : null;
     const lines = await query("SELECT * FROM inventory_website_sync_lines WHERE batch_id = ? FOR UPDATE", [batchId]);
+    const quarantine = await loadOperationalQuarantine(query).catch(() => ({ quarantinedSkus: [] }));
     const evidence = [];
     for (const line of lines) {
       if (selected && !selected.includes(Number(line.id))) continue;
+      if (isOperationallyQuarantinedSku(line.item_code, quarantine)) {
+        throw httpError(`Quarantined identity ${line.item_code} cannot participate in website stock updates`, 409);
+      }
       if (line.application_status === "blocked" || line.proposed_website_stock === null) continue;
       if (line.application_status === "pending_precision") {
         throw httpError("Quantities that cannot be represented safely stay pending; silent rounding is not allowed", 409);

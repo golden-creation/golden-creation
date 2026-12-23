@@ -58,6 +58,10 @@ function stubQuery(overrides = {}) {
   };
 }
 
+function summaryIndex(client, _unused) {
+  return client.spreadsheet.values["Inventory Summary"][0].indexOf("Shop Physical Stock");
+}
+
 function seededClient(extra = {}) {
   return createMemoryGoogleSheetsClient({
     spreadsheetId: "spreadsheet",
@@ -125,7 +129,7 @@ test("R6-A population preview and apply preserve staff counts and never invent z
     values: {
       "Shop Physical Stock": [
         shopHeaders,
-        ["43R6-B", 7, "PCS", "2026-12-20", "counted", "", "verified", ""],
+        ["43R6-B", "p2:v0:43R6-B", 7, "PCS", "2026-12-20", "counted", "", "verified", ""],
       ],
     },
   });
@@ -161,22 +165,22 @@ test("R6-A population preview and apply preserve staff counts and never invent z
   assert.equal(applied.schedulerEnabled, false);
   const shop = client.spreadsheet.values["Shop Physical Stock"];
   const preserved = shop.find((row) => row[0] === "43R6-B");
-  assert.equal(preserved[1], 7);
+  assert.equal(preserved[shop[0].indexOf("Counted Quantity")], 7);
   const blank = shop.find((row) => row[0] === "43R6-V");
-  assert.equal(blank[1], "");
+  assert.equal(blank[shop[0].indexOf("Counted Quantity")], "");
   const itemMaster = client.spreadsheet.values["Item Master"];
   assert.equal(itemMaster[0].includes("Brand"), true);
   assert.equal(itemMaster[0].includes("Verified UOM"), true);
   const warehouse = client.spreadsheet.values["Warehouse Physical Stock"];
   assert.equal(warehouse[0].includes("Recorded Balance"), true);
   const warehouseRow = warehouse.find((row) => row[0] === "43R6-B");
-  assert.equal(warehouseRow[1], "");
+  assert.equal(warehouseRow[warehouse[0].indexOf("Counted Quantity")], "");
   assert.equal(warehouseRow[warehouse[0].indexOf("Recorded Balance")], 6);
   const summary = client.spreadsheet.values["Inventory Summary"].find((row) => row[0] === "43R6-B");
-  assert.equal(summary[2], "");
+  assert.equal(summary[summaryIndex(client, "Shop Physical Stock")], "");
   const second = await populateAuthorizedSheets(stubQuery({ persistence: true }), OWNER, { confirm: true, apply: true }, { env: FAKE_ENV, client });
   assert.equal(second.applied, true);
-  assert.equal(client.spreadsheet.values["Shop Physical Stock"].find((row) => row[0] === "43R6-B")[1], 7);
+  assert.equal(client.spreadsheet.values["Shop Physical Stock"].find((row) => row[0] === "43R6-B")[shop[0].indexOf("Counted Quantity")], 7);
 });
 
 test("R6-A population apply refuses duplicate sheet identities", async () => {
@@ -188,8 +192,8 @@ test("R6-A population apply refuses duplicate sheet identities", async () => {
     values: {
       "Shop Physical Stock": [
         shopHeaders,
-        ["43R6-B", 7, "PCS", "2026-12-20", "counted", "", "verified", ""],
-        ["43R6-B", 3, "PCS", "2026-12-21", "duplicate", "", "verified", ""],
+        ["43R6-B", "p2:v0:43R6-B", 7, "PCS", "2026-12-20", "counted", "", "verified", ""],
+        ["43R6-B", "p2:v0:43R6-B", 3, "PCS", "2026-12-21", "duplicate", "", "verified", ""],
       ],
     },
   });

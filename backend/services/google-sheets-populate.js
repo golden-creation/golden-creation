@@ -6,6 +6,12 @@ import { loadHistoricalBusyEvidence, listHistoricalBtcRecords } from "./inventor
 import { readHistoricalTransferLines } from "./inventory-historical-adapter.js";
 import { SHEET_WORKSHEETS } from "./google-sheets-worksheets.js";
 import { worksheetRangeTitle } from "./google-sheets-init.js";
+import {
+  btcCaseIdentity,
+  catalogIdentityKey,
+  classifyCatalogCollisions,
+  quarantineUnresolvedIdentities,
+} from "./catalog-identity-conflicts.js";
 
 function sha256(value) {
   return crypto.createHash("sha256").update(value).digest("hex");
@@ -46,6 +52,11 @@ function rowIdentity(worksheet, row) {
   if (worksheet.key === "sync_history") {
     return String(row["Sync Ref"] ?? "").trim();
   }
+  if (worksheet.key === "btc") {
+    return btcCaseIdentity(row) || preserveItemCode(row["Item Code"] ?? "").trim();
+  }
+  const catalogIdentity = String(row["Catalog Identity"] ?? "").trim();
+  if (catalogIdentity) return catalogIdentity;
   return preserveItemCode(row["Item Code"] ?? "").trim();
 }
 
@@ -132,6 +143,7 @@ async function loadCatalogRows(query) {
         verifiedUom,
         websiteStock: product.stock_quantity,
         matchKind: "product_sku",
+        catalogIdentity: catalogIdentityKey({ itemCode: sku, productId, variantId: null }),
       });
       continue;
     }
@@ -148,6 +160,7 @@ async function loadCatalogRows(query) {
         websiteStock: variant.stock === undefined ? "" : variant.stock,
         matchKind: "verified_variant_sku",
         productLevelBusy: true,
+        catalogIdentity: catalogIdentityKey({ itemCode: sku, productId, variantId: Number(variant.id) }),
       });
     }
   }
@@ -213,14 +226,26 @@ function latestBusyEvidence(evidence, productId) {
 
 function mergeStaffValues(worksheet, proposed, existingRows) {
   const existingById = new Map();
+  const existingBySku = new Map();
+  const skuCounts = new Map();
   for (const row of existingRows) {
     const identity = rowIdentity(worksheet, row);
     if (identity) existingById.set(identity, row);
+    const sku = preserveItemCode(row["Item Code"] ?? "").trim();
+    if (sku) {
+      skuCounts.set(sku, (skuCounts.get(sku) || 0) + 1);
+      existingBySku.set(sku, row);
+    }
   }
   const staff = staffHeaders(worksheet);
   const merged = proposed.map((record) => {
     const identity = rowIdentity(worksheet, record);
-    const previous = existingById.get(identity);
+    const sku = preserveItemCode(record["Item Code"] ?? "").trim();
+    const previous = existingById.get(identity)
+      || (sku && skuCounts.get(sku) === 1 && !record["Catalog Identity"] ? existingBySku.get(sku) : null)
+      || (sku && skuCounts.get(sku) === 1 && !String(existingBySku.get(sku)?.["Catalog Identity"] || "").trim()
+        ? existingBySku.get(sku)
+        : null);
     if (!previous) return record;
     const next = { ...record };
     for (const header of staff) {
@@ -231,6 +256,7 @@ function mergeStaffValues(worksheet, proposed, existingRows) {
       }
     }
     existingById.delete(identity);
+    if (sku) existingBySku.delete(sku);
     return next;
   });
   for (const leftover of existingById.values()) {
@@ -250,47 +276,62 @@ export async function buildSheetPopulationPlan(query) {
   const btc = await listHistoricalBtcRecords(query).catch(() => ({ records: [] }));
   const transfers = await readHistoricalTransferLines(query).catch(() => ({ lines: [] }));
 
-  const itemMaster = identities.map((item) => {
+  const collisions = classifyCatalogCollisions(identities);
+  const classifiedIdentities = quarantineUnresolvedIdentities(identities, collisions);
+  const populateable = classifiedIdentities.filter((item) => item.populationEligible);
+  const quarantinedExclusions = classifiedIdentities.filter((item) => item.genuineDuplicate);
+  const busyQuarantined = new Set(collisions.quarantinedSkus || []);
+
+  const itemMaster = populateable.map((item) => {
     const evidence = identityBusy(busy, item);
     const shopCount = identityCount(shop, item);
+    const busyQuarantine = busyQuarantined.has(item.itemCode);
     return {
       "Item Code": item.itemCode,
+      "Catalog Identity": item.catalogIdentity,
       "Product Name": item.productName,
       Brand: item.brand,
       "Verified UOM": item.verifiedUom,
-      "BUSY Book Stock": evidence ? quantityOrBlank(evidence.baseQuantity) : "",
+      "BUSY Book Stock": busyQuarantine ? "" : (evidence ? quantityOrBlank(evidence.baseQuantity) : ""),
       "Website Sellable Stock": quantityOrBlank(item.websiteStock),
       "Approved Physical": quantityOrBlank(shopCount),
-      "Verification Status": item.productLevelBusy
-        ? "product_level_busy_unallocated"
-        : (evidence
-          ? (busy.currentBusyStockReadable ? "current_confirmed" : evidence.coverageStatus || "historical_unverified_coverage")
-          : "missing_busy_evidence"),
+      "Verification Status": busyQuarantine
+        ? "ambiguous_busy_mapping_quarantined"
+        : (item.productLevelBusy
+          ? "product_level_busy_unallocated"
+          : (evidence
+            ? (busy.currentBusyStockReadable ? "current_confirmed" : evidence.coverageStatus || "historical_unverified_coverage")
+            : "missing_busy_evidence")),
       "Row Hash": "",
       matchKind: item.matchKind,
     };
   });
 
-  const busyRows = identities.map((item) => {
+  const busyRows = populateable.map((item) => {
     const evidence = identityBusy(busy, item);
+    const busyQuarantine = busyQuarantined.has(item.itemCode);
     return {
       "Item Code": item.itemCode,
-      "BUSY Quantity": evidence ? quantityOrBlank(evidence.baseQuantity) : "",
+      "Catalog Identity": item.catalogIdentity,
+      "BUSY Quantity": busyQuarantine ? "" : (evidence ? quantityOrBlank(evidence.baseQuantity) : ""),
       UOM: evidence?.originalUnit || item.verifiedUom || "",
       "Snapshot Date": evidence?.cutoff ? String(evidence.cutoff).slice(0, 19).replace("T", " ") : "",
-      "Verification Status": item.productLevelBusy
-        ? "product_level_busy_unallocated"
-        : (busy.currentBusyStockReadable
-          ? "current_confirmed"
-          : (evidence ? (evidence.coverageStatus || "historical_unverified_coverage") : "unverified")),
+      "Verification Status": busyQuarantine
+        ? "ambiguous_busy_mapping_quarantined"
+        : (item.productLevelBusy
+          ? "product_level_busy_unallocated"
+          : (busy.currentBusyStockReadable
+            ? "current_confirmed"
+            : (evidence ? (evidence.coverageStatus || "historical_unverified_coverage") : "unverified"))),
       "Row Hash": "",
     };
   });
 
-  const shopRows = identities.map((item) => {
+  const shopRows = populateable.map((item) => {
     const shopCount = identityCount(shop, item);
     return {
       "Item Code": item.itemCode,
+      "Catalog Identity": item.catalogIdentity,
       "Counted Quantity": quantityOrBlank(shopCount),
       UOM: item.verifiedUom,
       "Count Date": "",
@@ -301,10 +342,11 @@ export async function buildSheetPopulationPlan(query) {
     };
   });
 
-  const warehouseRows = identities.map((item) => {
+  const warehouseRows = populateable.map((item) => {
     const warehouseCount = identityCount(warehouse, item);
     return {
       "Item Code": item.itemCode,
+      "Catalog Identity": item.catalogIdentity,
       "Counted Quantity": quantityOrBlank(warehouseCount),
       UOM: item.verifiedUom,
       "Count Date": "",
@@ -316,14 +358,16 @@ export async function buildSheetPopulationPlan(query) {
     };
   });
 
-  const summaryRows = identities.map((item) => {
+  const summaryRows = populateable.map((item) => {
     const evidence = identityBusy(busy, item);
     const shopCount = identityCount(shop, item);
     const warehouseCount = identityCount(warehouse, item);
-    const missing = shopCount === "" || warehouseCount === "" || (!evidence && !item.productLevelBusy);
+    const busyQuarantine = busyQuarantined.has(item.itemCode);
+    const missing = shopCount === "" || warehouseCount === "" || ((!evidence && !item.productLevelBusy) || busyQuarantine);
     return {
       "Item Code": item.itemCode,
-      "BUSY Book Stock": evidence ? quantityOrBlank(evidence.baseQuantity) : "",
+      "Catalog Identity": item.catalogIdentity,
+      "BUSY Book Stock": busyQuarantine ? "" : (evidence ? quantityOrBlank(evidence.baseQuantity) : ""),
       "Shop Physical Stock": quantityOrBlank(shopCount),
       "Warehouse Physical Stock": quantityOrBlank(warehouseCount),
       "Website Sellable Stock": quantityOrBlank(item.websiteStock),
@@ -333,6 +377,7 @@ export async function buildSheetPopulationPlan(query) {
   });
 
   const btcRows = (btc.records || []).map((row) => ({
+    "Case Ref": btcCaseIdentity(row),
     "Item Code": row.item_code || "",
     "Original BTC Quantity": quantityOrBlank(row.original_quantity),
     "Remaining Quantity": quantityOrBlank(row.remaining_quantity),
@@ -341,7 +386,7 @@ export async function buildSheetPopulationPlan(query) {
     Reason: row.reason || "",
     "Historical Status": row.status || "",
     "Row Hash": "",
-  })).filter((row) => row["Item Code"]);
+  })).filter((row) => row["Item Code"] && row["Case Ref"]);
 
   const transferRows = (transfers.lines || []).map((row) => ({
     "Transfer Ref": row.transferId,
@@ -367,11 +412,28 @@ export async function buildSheetPopulationPlan(query) {
   };
 
   return {
-    identities: identities.length,
+    identities: populateable.length,
+    catalogIdentities: classifiedIdentities,
+    collisions,
+    duplicateCatalogIdentities: collisions.genuineDuplicates,
+    parentVariantCollisions: collisions.parentVariantCollisions,
+    quarantinedIdentities: collisions.quarantinedSkus,
+    genuineDuplicateExclusions: quarantinedExclusions.map((item) => ({
+      itemCode: item.itemCode,
+      catalogIdentity: item.catalogIdentity,
+      productId: item.productId,
+      variantId: item.variantId,
+      quarantined: true,
+      approvedMapping: false,
+      reason: "genuine_duplicate_catalog_identity",
+    })),
+    partialPopulationRequired: quarantinedExclusions.length > 0,
     currentBusyStockReadable: Boolean(busy.currentBusyStockReadable),
     shopPhysicalFromBusyMinusWarehouse: false,
     missingCountsBecomeZero: false,
     fabricatedTransactions: false,
+    skuRenames: false,
+    productsMerged: false,
     worksheets,
     unsupported: {
       purchase: "Historical purchase register lines lack verified bill identity for sheet population",
@@ -384,7 +446,7 @@ export function populateHeaders(worksheet) {
   return [...worksheet.headers];
 }
 
-export async function previewOrApplySheetPopulation(query, client, { apply = false } = {}) {
+export async function previewOrApplySheetPopulation(query, client, { apply = false, partial = false } = {}) {
   const plan = await buildSheetPopulationPlan(query);
   const spreadsheet = await client.getSpreadsheet();
   const titles = SHEET_WORKSHEETS.map((sheet) => sheet.title);
@@ -399,19 +461,41 @@ export async function previewOrApplySheetPopulation(query, client, { apply = fal
     for (const row of existing[worksheet.key].rows) {
       const identity = rowIdentity(worksheet, row);
       if (!identity) continue;
-      if (seen.has(identity)) conflicts.push({ worksheet: worksheet.key, identity, error: "Duplicate row identity" });
+      if (seen.has(identity)) {
+        conflicts.push({
+          worksheet: worksheet.key,
+          identity,
+          error: "Duplicate row identity",
+          blocking: true,
+        });
+      }
       seen.add(identity);
     }
     const proposedSeen = new Set();
     for (const row of plan.worksheets[worksheet.key] || []) {
       const identity = rowIdentity(worksheet, row);
       if (!identity) continue;
-      if (proposedSeen.has(identity)) conflicts.push({ worksheet: worksheet.key, identity, error: "Duplicate catalog identity" });
+      if (proposedSeen.has(identity)) {
+        conflicts.push({
+          worksheet: worksheet.key,
+          identity,
+          error: "Duplicate catalog identity",
+          quarantined: true,
+          approvedMapping: false,
+          blocking: true,
+        });
+      }
       proposedSeen.add(identity);
     }
   }
-  if (apply && conflicts.length) {
-    const error = new Error("Resolve duplicate sheet or catalog identities before initial population apply");
+  const blockingConflicts = conflicts.filter((row) => row.blocking !== false);
+  if (apply && blockingConflicts.length) {
+    const error = new Error("Resolve duplicate sheet identities before initial population apply");
+    error.status = 409;
+    throw error;
+  }
+  if (apply && plan.partialPopulationRequired && partial !== true) {
+    const error = new Error("Owner-approved partial population is required while genuine duplicate identities remain quarantined");
     error.status = 409;
     throw error;
   }
@@ -436,9 +520,10 @@ export async function previewOrApplySheetPopulation(query, client, { apply = fal
     };
   });
 
+  const { catalogIdentities, ...publicPlan } = plan;
   if (!apply) {
     return {
-      ...plan,
+      ...publicPlan,
       spreadsheetTitle: spreadsheet.properties?.title || "",
       previewOnly: true,
       applied: false,
@@ -450,6 +535,12 @@ export async function previewOrApplySheetPopulation(query, client, { apply = fal
       staffDataOverwritten: false,
       worksheets: preview.map(({ records, ...rest }) => rest),
       conflicts,
+      blockingConflicts,
+      duplicateCatalogIdentities: plan.duplicateCatalogIdentities || [],
+      parentVariantCollisions: plan.parentVariantCollisions || [],
+      quarantinedIdentities: plan.quarantinedIdentities || [],
+      genuineDuplicateExclusions: plan.genuineDuplicateExclusions || [],
+      partialPopulation: Boolean(plan.partialPopulationRequired),
     };
   }
 
@@ -476,13 +567,53 @@ export async function previewOrApplySheetPopulation(query, client, { apply = fal
         );
       }
     }
+    for (const exclusion of plan.genuineDuplicateExclusions || []) {
+      const identity = exclusion.catalogIdentity || exclusion.itemCode;
+      const payload = {
+        ...exclusion,
+        operationalEligible: false,
+        busyPostingBlocked: true,
+        websiteStockUpdateBlocked: true,
+        approvedMapping: false,
+      };
+      await query(
+        `INSERT INTO inventory_sheet_row_versions
+          (spreadsheet_id, worksheet_key, row_identity, row_version, row_hash, payload_json)
+         VALUES (?, ?, ?, 1, ?, ?)
+         ON DUPLICATE KEY UPDATE row_version = row_version + 1, row_hash = VALUES(row_hash), payload_json = VALUES(payload_json)`,
+        [spreadsheetId, "quarantine_exclusion", identity, sha256(JSON.stringify(payload)), JSON.stringify(payload)]
+      );
+    }
+    for (const group of plan.parentVariantCollisions || []) {
+      for (const member of group.members || []) {
+        const payload = {
+          itemCode: group.identity,
+          catalogIdentity: member.catalogIdentity,
+          productId: member.productId,
+          variantId: member.variantId,
+          originalSkuPreserved: true,
+          busyMappingQuarantined: true,
+          operationalEligible: false,
+          approvedMapping: false,
+          reason: "parent_variant_sku_collision",
+        };
+        await query(
+          `INSERT INTO inventory_sheet_row_versions
+            (spreadsheet_id, worksheet_key, row_identity, row_version, row_hash, payload_json)
+           VALUES (?, ?, ?, 1, ?, ?)
+           ON DUPLICATE KEY UPDATE row_version = row_version + 1, row_hash = VALUES(row_hash), payload_json = VALUES(payload_json)`,
+          [spreadsheetId, "quarantine_exclusion", member.catalogIdentity, sha256(JSON.stringify(payload)), JSON.stringify(payload)]
+        );
+      }
+    }
   }
 
   return {
-    ...plan,
+    ...publicPlan,
     spreadsheetTitle: spreadsheet.properties?.title || "",
     previewOnly: false,
     applied: true,
+    partialPopulation: Boolean(plan.partialPopulationRequired || partial),
     liveExecution: false,
     schedulerEnabled: false,
     credentialsExposed: false,
@@ -491,5 +622,10 @@ export async function previewOrApplySheetPopulation(query, client, { apply = fal
     staffDataOverwritten: false,
     worksheets: preview.map(({ records, ...rest }) => rest),
     conflicts,
+    blockingConflicts,
+    duplicateCatalogIdentities: plan.duplicateCatalogIdentities || [],
+    parentVariantCollisions: plan.parentVariantCollisions || [],
+    quarantinedIdentities: plan.quarantinedIdentities || [],
+    genuineDuplicateExclusions: plan.genuineDuplicateExclusions || [],
   };
 }

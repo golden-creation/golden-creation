@@ -2109,6 +2109,14 @@ export async function populateSheetInventory(payload) {
   return apiRequest("/admin/inventory/sheets/populate", { method: "POST", body: JSON.stringify(payload) });
 }
 
+export async function getStaffCorrectionReview() {
+  return apiRequest("/admin/inventory/sheets/staff-corrections");
+}
+
+export async function previewStaffCorrectionReview(payload) {
+  return apiRequest("/admin/inventory/sheets/staff-corrections/preview", { method: "POST", body: JSON.stringify(payload) });
+}
+
 export async function previewAuthorizedSheetSync(payload) {
   return apiRequest("/admin/inventory/sheets/preview-sync", { method: "POST", body: JSON.stringify(payload) });
 }

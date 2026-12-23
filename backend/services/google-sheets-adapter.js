@@ -9,6 +9,7 @@ import {
 } from "./google-sheets-client.js";
 import { initializeGoogleSheetsWorksheets, worksheetRangeTitle } from "./google-sheets-init.js";
 import { previewOrApplySheetPopulation } from "./google-sheets-populate.js";
+import { loadOperationalQuarantine } from "./catalog-identity-conflicts.js";
 import { SHEET_WORKSHEETS } from "./google-sheets-worksheets.js";
 import { SHEET_PERSISTENCE_TABLES } from "../scripts/inventory-sheet-persistence-schema.js";
 
@@ -234,19 +235,34 @@ export async function populateAuthorizedSheets(query, admin, payload = {}, optio
   }
   const client = resolveGoogleSheetsClient({ ...options, env });
   try {
-    const result = await previewOrApplySheetPopulation(query, client, { apply });
+    const result = await previewOrApplySheetPopulation(query, client, {
+      apply,
+      partial: payload.partial === true || payload.partial === "true",
+    });
+    const blockingConflicts = result.blockingConflicts || (result.conflicts || []).filter((row) => row.blocking !== false);
     const persisted = await persistHistory(query, {
       syncRef: `POP-${Date.now()}`,
       spreadsheetId: env.GOOGLE_SHEETS_SPREADSHEET_ID || result.spreadsheetId || "authorized",
       worksheetKey: "population",
       rowCount: (result.worksheets || []).reduce((sum, sheet) => sum + Number(sheet.rowCount || 0), 0),
       acceptedCount: result.identities || 0,
-      rejectedCount: (result.conflicts || []).length,
-      conflictCount: (result.conflicts || []).length,
+      rejectedCount: blockingConflicts.length,
+      conflictCount: blockingConflicts.length,
       status: apply ? "population_applied" : "population_preview",
       previewOnly: !apply,
       actorId: admin?.id || null,
-      errorJson: { unsupported: result.unsupported || {}, currentBusyStockReadable: result.currentBusyStockReadable, conflicts: result.conflicts || [] },
+      errorJson: {
+        kind: apply ? "population_applied" : "population_preview",
+        informational: {
+          unsupported: result.unsupported || {},
+          currentBusyStockReadable: result.currentBusyStockReadable,
+        },
+        blockingConflicts,
+        quarantinedItems: result.quarantinedIdentities || [],
+        genuineDuplicateExclusions: result.genuineDuplicateExclusions || [],
+        parentVariantCollisions: (result.parentVariantCollisions || []).map((group) => group.identity),
+        partialPopulation: Boolean(result.partialPopulation || result.partialPopulationRequired),
+      },
     }).catch(() => false);
     return {
       ...result,
@@ -378,6 +394,7 @@ async function persistHistory(query, payload) {
 async function previewRows(query, sheet, worksheet, payload, admin, { requireCatalogMatch = false } = {}) {
   const mapping = payload.mapping || { itemCode: "Item Code", quantity: "Counted Quantity" };
   const catalog = await loadSheetCatalogIndex(query);
+  const quarantine = await loadOperationalQuarantine(query).catch(() => ({ quarantinedSkus: [] }));
   const accepted = [];
   const rejected = [];
   const conflicts = [];
@@ -400,11 +417,23 @@ async function previewRows(query, sheet, worksheet, payload, admin, { requireCat
       rejected.push({ row: index + 2, error: "Scientific notation item codes are rejected", tone: "red" });
       continue;
     }
-    if (seen.has(itemCode)) {
+    const catalogIdentity = String(raw["Catalog Identity"] || "").trim();
+    const seenKey = catalogIdentity || itemCode;
+    if (seen.has(seenKey)) {
       rejected.push({ row: index + 2, itemCode, error: "Duplicate row identity", tone: "red" });
       continue;
     }
-    seen.add(itemCode);
+    seen.add(seenKey);
+    if ((quarantine.quarantinedSkus || []).includes(itemCode.trim())) {
+      rejected.push({
+        row: index + 2,
+        itemCode,
+        error: "Quarantined identity cannot participate in operational stock synchronization",
+        tone: "red",
+        quarantined: true,
+      });
+      continue;
+    }
     for (const field of worksheet.protectedFields) {
       if (raw[field] !== undefined) {
         rejected.push({ row: index + 2, itemCode, error: `Protected calculated field ${field} cannot overwrite backend stock`, tone: "red" });
@@ -627,8 +656,12 @@ export async function stageSheetCounts(query, preview, { bucket, admin }) {
   if (bucket === "godown") throw httpError("Warehouse and Godown are one physical location", 422);
   if (!["shop", "warehouse"].includes(bucket)) throw httpError("Count staging requires shop or warehouse", 422);
   if ((preview.conflicts || []).length) throw httpError("Resolve sheet conflicts before staging staff counts", 409);
+  const quarantine = await loadOperationalQuarantine(query).catch(() => ({ quarantinedSkus: [] }));
   const stagingRef = `STG-${preview.batchIdentity || Date.now()}`;
   for (const row of preview.accepted || []) {
+    if ((quarantine.quarantinedSkus || []).includes(String(row.itemCode || "").trim())) {
+      throw httpError(`Quarantined identity ${row.itemCode} cannot be staged for operational stock synchronization`, 409);
+    }
     if (row.quantity === null || row.quantity === undefined || row.quantity === "") {
       throw httpError("Missing counts cannot be staged as zero", 422);
     }
@@ -672,6 +705,47 @@ export async function saveSheetConfig(query, payload, admin) {
     ]
   );
   return { saved: true, liveExecutionEnabled: false, schedulerEnabled: false };
+}
+
+export async function previewStaffCorrectionWorkflow(admin) {
+  assertGoogleSheetsOwner(admin, "Staff correction review");
+  const { previewStaffCorrectionReview } = await import("./staff-correction-action-workbook.js");
+  const path = await import("node:path");
+  const { fileURLToPath } = await import("node:url");
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+  return previewStaffCorrectionReview({
+    workbookPath: path.join(repoRoot, "outputs/step43r6j-staff-correction/busy-staff-action-workbook.xlsx"),
+  });
+}
+
+export async function persistStaffCorrectionPreview(query, admin, payload = {}) {
+  assertGoogleSheetsOwner(admin, "Staff correction review");
+  if (payload.confirm !== true && payload.confirm !== "true") {
+    throw httpError("Staff correction preview requires explicit owner confirmation", 422);
+  }
+  if (payload.approve === true) {
+    throw httpError("Staff remarks cannot be approved automatically", 409);
+  }
+  const preview = await previewStaffCorrectionWorkflow(admin);
+  const persisted = await persistHistory(query, {
+    syncRef: `SCR-${Date.now()}`,
+    spreadsheetId: "staff-correction-review",
+    worksheetKey: "staff_correction",
+    rowCount: preview.counts?.correctionRows || 0,
+    acceptedCount: 0,
+    rejectedCount: 0,
+    conflictCount: 0,
+    status: "staff_correction_preview",
+    previewOnly: true,
+    actorId: admin?.id || null,
+    errorJson: {
+      kind: "staff_correction_preview",
+      informational: { pendingStaffReview: true, approvedMappings: 0 },
+      blockingConflicts: [],
+      quarantinedItems: preview.missingOriginalRows || [],
+    },
+  }).catch(() => false);
+  return { ...preview, persisted, operationalStockChanged: false };
 }
 
 export async function listSheetHistory(query) {

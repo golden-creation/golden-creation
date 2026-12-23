@@ -48,7 +48,11 @@ export function planWorksheetInitialization(spreadsheet, valueMap = {}) {
     const missing = !sheet;
     const emptyHeaders = headers.length === 0 || headers.every((header) => !header);
     const matchingHeaders = headersMatch(headers, worksheet.headers);
-    const legacyHeaders = Array.isArray(worksheet.legacyHeaders) && headersMatch(headers, worksheet.legacyHeaders);
+    const legacySets = [
+      ...(Array.isArray(worksheet.legacyHeaders) ? [worksheet.legacyHeaders] : []),
+      ...(Array.isArray(worksheet.legacyHeaderSets) ? worksheet.legacyHeaderSets : []),
+    ];
+    const legacyHeaders = legacySets.some((set) => headersMatch(headers, set));
     const headerConflict = Boolean(sheet) && !emptyHeaders && !matchingHeaders && !legacyHeaders;
     const upgradeLegacyHeaders = legacyHeaders && !staffData;
     return {

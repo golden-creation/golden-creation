@@ -26,6 +26,8 @@ import {
   populateAuthorizedSheets,
   isGoogleSheetsOwner,
   listSheetHistory,
+  previewStaffCorrectionWorkflow,
+  persistStaffCorrectionPreview,
   previewAuthorizedSheetSync,
   previewSheetSync,
   proposedSheetStructure,
@@ -269,6 +271,22 @@ export async function populateSheetInventory(req, res) {
     res.json(await populateAuthorizedSheets(dbQuery, req.admin, req.body || {}));
   } catch (error) {
     sendError(res, error, "Failed to populate Google Sheets inventory");
+  }
+}
+
+export async function getStaffCorrectionReview(req, res) {
+  try {
+    res.json(await previewStaffCorrectionWorkflow(req.admin));
+  } catch (error) {
+    sendError(res, error, "Failed to preview staff correction review");
+  }
+}
+
+export async function previewStaffCorrectionReview(req, res) {
+  try {
+    res.json(await persistStaffCorrectionPreview(dbQuery, req.admin, req.body || {}));
+  } catch (error) {
+    sendError(res, error, "Failed to record staff correction preview");
   }
 }
 

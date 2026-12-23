@@ -159,7 +159,7 @@ test("R5-E worksheet initialization is idempotent and preserves staff data", asy
   assert.ok(shop.basicFilter);
   const protectedColumns = (shop.protectedRanges || []).map((range) => range.range.startColumnIndex);
   assert.equal(protectedColumns.includes(0), true);
-  assert.equal(protectedColumns.includes(1), false);
+  assert.equal(protectedColumns.includes(2), false);
   assert.deepEqual(client.spreadsheet.values["Shop Physical Stock"][1], ["43R5-A", 7, "PCS", "2026-12-20", "counted", "", "", ""]);
   const second = await initializeGoogleSheetsWorksheets(client, { apply: true });
   assert.equal(second.created.length, 0);
@@ -178,15 +178,15 @@ test("R5-E initialization recovers after a failed write without deleting staff d
     values: {
       "Shop Physical Stock": [
         SHEET_WORKSHEETS.find((sheet) => sheet.key === "shop_physical").headers,
-        ["43R5-A", 5, "PCS", "", "", "", "", ""],
+        ["43R5-A", "p1:v0:43R5-A", 5, "PCS", "", "", "", "", ""],
       ],
     },
   });
   await assert.rejects(() => initializeGoogleSheetsWorksheets(client, { apply: true }), /write failed/);
-  assert.equal(client.spreadsheet.values["Shop Physical Stock"][1][1], 5);
+  assert.equal(client.spreadsheet.values["Shop Physical Stock"][1][2], 5);
   const recovered = await initializeGoogleSheetsWorksheets(client, { apply: true });
   assert.equal(recovered.applied, true);
-  assert.equal(client.spreadsheet.values["Shop Physical Stock"][1][1], 5);
+  assert.equal(client.spreadsheet.values["Shop Physical Stock"][1][2], 5);
 });
 
 test("R5-E authorized preview matches exact SKUs, stages nothing operational, and rejects bad rows", async () => {
@@ -197,12 +197,12 @@ test("R5-E authorized preview matches exact SKUs, stages nothing operational, an
     values: {
       "Shop Physical Stock": [
         headers,
-        ["43R5-A", 4, "PCS", "2026-12-20", "", "", "", ""],
-        ["43R5-V", 6, "PCS", "2026-12-20", "", "", "", ""],
-        ["43R5-A", 8, "PCS", "2026-12-20", "", "", "", ""],
-        ["MISSING", 1, "PCS", "", "", "", "", ""],
-        ["43R5-B", "", "PCS", "", "", "", "", ""],
-        ["43R5-D", 2, "BOX", "", "", "", "", ""],
+        ["43R5-A", "p2:v0:43R5-A", 4, "PCS", "2026-12-20", "", "", "", ""],
+        ["43R5-V", "p1:v9:43R5-V", 6, "PCS", "2026-12-20", "", "", "", ""],
+        ["43R5-A", "p2:v0:43R5-A", 8, "PCS", "2026-12-20", "", "", "", ""],
+        ["MISSING", "", 1, "PCS", "", "", "", "", ""],
+        ["43R5-B", "p3:v0:43R5-B", "", "PCS", "", "", "", "", ""],
+        ["43R5-D", "p4:v0:43R5-D", 2, "BOX", "", "", "", "", ""],
       ],
     },
   });
@@ -265,7 +265,7 @@ test("R5-E hash conflicts stay orange and do not change operational stock", asyn
     values: {
       "Warehouse Physical Stock": [
         headers,
-        ["43R5-A", 3, "PCS", "2026-12-20", "", "", "", ""],
+        ["43R5-A", "p2:v0:43R5-A", 3, "PCS", "2026-12-20", "", "", "", ""],
       ],
     },
   });

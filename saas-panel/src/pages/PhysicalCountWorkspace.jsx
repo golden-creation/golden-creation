@@ -268,7 +268,7 @@ export default function PhysicalCountWorkspace({ bucket, embedded = false }) {
               syntheticFixture: true,
             });
             setSession(saved);
-            setMessage(`Draft ${saved.session.session_ref} saved. Operational stock was not changed.`);
+            setMessage(`Draft ${saved.session.session_ref} saved. Operational stock was not changed. Missing counts remain Not Counted.`);
             await loadSessions();
           })}
           className="rounded bg-[#A68B5B] px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"

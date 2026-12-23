@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { canApproveCounts } from "./physical-count.service.js";
 import { preserveItemCode } from "./inventory-reconciliation.js";
 import { detectInventorySchema, refuseHistoricalInventoryWrite, SCHEMA_KIND } from "./inventory-schema-compat.js";
+import { assertIdentityNotQuarantinedForOperations } from "./catalog-identity-conflicts.js";
 
 export const ADJUSTMENT_STATES = [
   "draft",
@@ -219,6 +220,7 @@ export async function prepareAdjustments(query, admin, payload = {}) {
 export async function submitAdjustment(query, adjustmentId, admin) {
   await refuseHistoricalInventoryWrite(query, "Historical BUSY adjustments stay blocked until an approved current snapshot and physical counts exist");
   const detail = await loadAdjustment(query, adjustmentId);
+  await assertIdentityNotQuarantinedForOperations(query, detail.adjustment.item_code, "BUSY posting");
   if (detail.adjustment.status !== "draft") throw httpError("Only draft adjustments can be submitted", 409);
   await query("UPDATE inventory_busy_adjustments SET status = 'pending_approval' WHERE id = ?", [adjustmentId]);
   await writeAudit(query, adjustmentId, "submitted", admin);
@@ -229,6 +231,7 @@ export async function approveAdjustment(query, adjustmentId, admin) {
   if (!canApproveCounts(admin)) throw httpError("Adjustment approval requires Super Admin or inventory_approve", 403);
   await refuseHistoricalInventoryWrite(query, "Historical BUSY adjustments stay blocked until an approved current snapshot and physical counts exist");
   const detail = await loadAdjustment(query, adjustmentId);
+  await assertIdentityNotQuarantinedForOperations(query, detail.adjustment.item_code, "BUSY posting");
   if (detail.adjustment.status === "approved" || detail.adjustment.status === "awaiting_busy_posting") {
     throw httpError("Adjustment was already approved", 409);
   }
@@ -267,6 +270,7 @@ export async function confirmAdjustmentPosting(query, adjustmentId, admin, evide
   if (!canApproveCounts(admin)) throw httpError("Posting confirmation requires Super Admin or inventory_approve", 403);
   await refuseHistoricalInventoryWrite(query, "Historical BUSY adjustments stay blocked until an approved current snapshot and physical counts exist");
   const detail = await loadAdjustment(query, adjustmentId);
+  await assertIdentityNotQuarantinedForOperations(query, detail.adjustment.item_code, "BUSY posting");
   if (detail.adjustment.status === "posting_confirmation_pending" || detail.adjustment.posting_confirmed_at) {
     throw httpError("Posting confirmation was already recorded", 409);
   }
@@ -290,6 +294,7 @@ export async function verifyAdjustmentPosting(query, adjustmentId, admin, payloa
   if (!canApproveCounts(admin)) throw httpError("Posting verification requires Super Admin or inventory_approve", 403);
   await refuseHistoricalInventoryWrite(query, "Historical BUSY adjustments stay blocked until an approved current snapshot and physical counts exist");
   const detail = await loadAdjustment(query, adjustmentId);
+  await assertIdentityNotQuarantinedForOperations(query, detail.adjustment.item_code, "BUSY posting");
   if (detail.adjustment.status === "posted_and_verified") throw httpError("Adjustment was already verified", 409);
   if (detail.adjustment.status !== "posting_confirmation_pending") {
     throw httpError("Verification requires independent posting confirmation first", 409);

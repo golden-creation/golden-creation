@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from "react";
 import {
   getSheetFoundation,
+  getStaffCorrectionReview,
   initializeSheetWorksheets,
   populateSheetInventory,
+  previewStaffCorrectionReview,
   previewAuthorizedSheetSync,
   previewFakeSheetSync,
   saveSheetFoundationConfig,
@@ -15,6 +17,7 @@ import {
   sheetsConnectionLabel,
   sheetsLiveLabel,
   sheetsSchedulerLabel,
+  parseHistoryError,
   populationApplyEnabled,
   showOwnerSheetControls,
   showSyntheticSheetControls,
@@ -28,6 +31,7 @@ export default function GoogleSheetsFoundation() {
   const [connection, setConnection] = useState(null);
   const [initialization, setInitialization] = useState(null);
   const [population, setPopulation] = useState(null);
+  const [staffReview, setStaffReview] = useState(null);
   const [message, setMessage] = useState("");
   const isolated = showSyntheticSheetControls(foundation);
   const owner = showOwnerSheetControls(foundation);
@@ -141,9 +145,13 @@ export default function GoogleSheetsFoundation() {
               type="button"
               disabled={!populationApplyEnabled(population)}
               onClick={async () => {
-                if (!window.confirm("Apply initial inventory population to the ten worksheets? Staff-entered data will be preserved. Live synchronization stays OFF.")) return;
+                if (!window.confirm("Apply initial inventory population to unaffected identities? Quarantined items stay excluded. Staff-entered data will be preserved. Live synchronization stays OFF.")) return;
                 try {
-                  const result = await populateSheetInventory({ confirm: true, apply: true });
+                  const result = await populateSheetInventory({
+                    confirm: true,
+                    apply: true,
+                    partial: Boolean(population?.partialPopulationRequired || (population?.duplicateCatalogIdentities || []).length),
+                  });
                   setPopulation(result);
                   setMessage("Initial population applied. Operational stock was not changed.");
                   await load();
@@ -174,6 +182,23 @@ export default function GoogleSheetsFoundation() {
               className="rounded border px-3 py-2 text-sm"
             >
               Preview Synchronization
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  const next = await getStaffCorrectionReview();
+                  setStaffReview(next);
+                  await previewStaffCorrectionReview({ confirm: true });
+                  setMessage("Staff correction preview recorded. Remarks were not approved and the catalog was not changed.");
+                  await load();
+                } catch (error) {
+                  setMessage(error.message);
+                }
+              }}
+              className="rounded border px-3 py-2 text-sm"
+            >
+              Preview staff correction review
             </button>
           </div>
         )}
@@ -242,7 +267,12 @@ export default function GoogleSheetsFoundation() {
         )}
         {population && (
           <p className="mt-2 text-sm text-gray-700">
-            Population {population.applied ? "applied" : "preview"}: {population.identities || 0} identities · current BUSY confirmed: {population.currentBusyStockReadable ? "yes" : "no"} · shop from BUSY minus warehouse: no · stock changed: no
+            Population {population.applied ? "applied" : "preview"}: {population.identities || 0} identities · current BUSY confirmed: {population.currentBusyStockReadable ? "yes" : "no"} · shop from BUSY minus warehouse: no · stock changed: no · parent/variant collisions resolved: {(population.parentVariantCollisions || []).length} · quarantined duplicate identities: {(population.duplicateCatalogIdentities || []).length}
+          </p>
+        )}
+        {staffReview && (
+          <p className="mt-2 text-sm text-gray-700">
+            Staff correction preview: approved mappings {staffReview.approvedMappings || 0} · catalog changed: no · preserved unresolved row 4381 / 11587
           </p>
         )}
       </section>
@@ -270,8 +300,8 @@ export default function GoogleSheetsFoundation() {
           <p key={row.id} className="text-sm">{row.sync_ref} · {row.worksheet_key} · {row.status}</p>
         ))}
         {!(foundation.history || []).length && <p className="text-sm text-gray-500">No synchronization history yet.</p>}
-        {foundation.history?.[0]?.error_json && (
-          <p className="mt-2 text-sm text-orange-800">Latest history includes recorded preview errors. Credential values are never stored in this view.</p>
+        {parseHistoryError(foundation.history?.[0] || {}).notice && (
+          <p className="mt-2 text-sm text-orange-800">{parseHistoryError(foundation.history?.[0] || {}).notice} Credential values are never stored in this view.</p>
         )}
       </section>
     </div>

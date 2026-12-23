@@ -131,6 +131,8 @@ import {
   getTransferSlip,
   initializeSheetWorksheets,
   populateSheetInventory,
+  getStaffCorrectionReview,
+  previewStaffCorrectionReview,
   previewAuthorizedSheets,
   previewFakeSheetSync,
   rejectTransferRequest,
@@ -1151,6 +1153,8 @@ router.post("/inventory/sheets/stage-counts", stageFakeSheetCounts);
 router.post("/inventory/sheets/test-connection", testSheetConnection);
 router.post("/inventory/sheets/initialize", initializeSheetWorksheets);
 router.post("/inventory/sheets/populate", populateSheetInventory);
+router.get("/inventory/sheets/staff-corrections", getStaffCorrectionReview);
+router.post("/inventory/sheets/staff-corrections/preview", previewStaffCorrectionReview);
 router.post("/inventory/sheets/preview-sync", previewAuthorizedSheets);
 router.get("/inventory/movements", getMovementHistory);
 router.get("/inventory/movements/export", exportMovementHistory);
