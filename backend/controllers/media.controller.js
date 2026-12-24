@@ -13,7 +13,12 @@ import {
   backfillRemoteMedia,
   remoteMediaStats,
 } from "../services/remote-media.service.js";
-import { inspectProductImage, isProductImageFolder } from "../services/product-image-content.js";
+import {
+  inspectHomepageImage,
+  inspectProductImage,
+  isHomepageImageFolder,
+  isProductImageFolder,
+} from "../services/product-image-content.js";
 
 const ALLOWED_MIME_PREFIXES = ["image/", "application/pdf", "text/", "application/json"];
 const ALLOWED_MIME_TYPES = new Set([
@@ -95,9 +100,15 @@ export async function uploadAdminMedia(req, res) {
 
     const folder = req.body?.folder || req.query?.folder || "admin";
     let mimeType = req.file.mimetype;
+    let inspectedMeta = {};
     if (isProductImageFolder(folder)) {
       const inspected = inspectProductImage(req.file.buffer, req.file.originalname, mimeType);
       mimeType = inspected.mimeType;
+      inspectedMeta = { width: inspected.width, height: inspected.height };
+    } else if (isHomepageImageFolder(folder)) {
+      const inspected = inspectHomepageImage(req.file.buffer, req.file.originalname, mimeType);
+      mimeType = inspected.mimeType;
+      inspectedMeta = { width: inspected.width, height: inspected.height };
     }
     const media = await uploadBufferToSpaces({
       buffer: req.file.buffer,
@@ -110,6 +121,7 @@ export async function uploadAdminMedia(req, res) {
       folder,
       uploadedBy: req.admin?.id,
       ...mediaMetadataFromBody(req.body),
+      ...inspectedMeta,
     });
 
     res.status(201).json({

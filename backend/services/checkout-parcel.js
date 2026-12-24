@@ -1,0 +1,437 @@
+/**
+ * Build checkout parcels from product/variant catalog measurements + explicit packaging.
+ * Never invents missing weights, dimensions, or packaging. Fail-closed → pending_measurement.
+ */
+
+import {
+  calculateParcelWeight,
+  dimensionToCentimetres,
+  readVolumetricDivisor,
+  weightToGrams,
+} from "./shipping-weight.js";
+import { revalidateCheckoutPackaging, selectPackagingForCheckout } from "./packaging-master.js";
+
+export const PENDING_MEASUREMENT = "pending_measurement";
+export const PACKAGING_TRUST_CUSTOMER = "customer";
+export const PACKAGING_TRUST_STAFF = "staff";
+
+function clean(value) {
+  return String(value ?? "").trim();
+}
+
+function parseJson(value, fallback = null) {
+  if (value == null || value === "") return fallback;
+  if (typeof value === "object") return value;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return fallback;
+  }
+}
+
+const WIDTH_KEYS = ["width", "w", "Width", "W"];
+const BREADTH_KEYS = ["breadth", "Breadth"];
+
+function ownedAlias(source, keys) {
+  let present = false;
+  let value;
+  for (const key of keys) {
+    if (!Object.prototype.hasOwnProperty.call(source, key)) continue;
+    present = true;
+    if (value == null) value = source[key];
+  }
+  return { present, value };
+}
+
+function finiteMeasurement(value) {
+  if (value == null || String(value).trim() === "") return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
+/**
+ * Accept catalog dimension shapes: {length,width,height,unit}, {l,w,h},
+ * stored {length,breadth,height,unit}, or nested size.
+ * Breadth is the width alias used by the product importer.
+ * An explicit width is never replaced by a different breadth.
+ */
+export function parseCatalogDimensions(raw) {
+  const parsed = parseJson(raw, raw);
+  if (!parsed || typeof parsed !== "object") {
+    return { ok: false, reason: "dimensions_missing", dimensions: null };
+  }
+  const source = parsed.size && typeof parsed.size === "object" ? parsed.size : parsed;
+  const length = source.length ?? source.l ?? source.Length ?? source.L;
+  const widthAlias = ownedAlias(source, WIDTH_KEYS);
+  const breadthAlias = ownedAlias(source, BREADTH_KEYS);
+  if (widthAlias.present && breadthAlias.present) {
+    const widthNumber = finiteMeasurement(widthAlias.value);
+    const breadthNumber = finiteMeasurement(breadthAlias.value);
+    if (widthNumber == null || breadthNumber == null || widthNumber !== breadthNumber) {
+      return { ok: false, reason: "dimensions_conflict", dimensions: null };
+    }
+  }
+  const width = widthAlias.present ? widthAlias.value : breadthAlias.value;
+  const height = source.height ?? source.h ?? source.Height ?? source.H;
+  const unit = clean(source.unit || source.dimensionUnit || source.u || "cm") || "cm";
+  const lengthCm = dimensionToCentimetres(length, unit);
+  const widthCm = dimensionToCentimetres(width, unit);
+  const heightCm = dimensionToCentimetres(height, unit);
+  if (!lengthCm || !widthCm || !heightCm) {
+    return { ok: false, reason: "dimensions_invalid", dimensions: null };
+  }
+  return {
+    ok: true,
+    reason: "",
+    dimensions: {
+      length: Number(length),
+      width: Number(width),
+      height: Number(height),
+      unit,
+      lengthCm,
+      widthCm,
+      heightCm,
+    },
+  };
+}
+
+/** Null, blank, and JSON null are absent. A stored object or malformed value is present. */
+export function catalogDimensionsAreAbsent(raw) {
+  if (raw == null || raw === "") return true;
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.toLowerCase() === "null") return true;
+    try {
+      return JSON.parse(trimmed) == null;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+export function resolveLineCatalogMeasurement(line = {}) {
+  const errors = [];
+  const quantity = Number(line.quantity);
+  if (!Number.isSafeInteger(quantity) || quantity < 1) {
+    errors.push("quantity_invalid");
+  }
+
+  const hasVariantWeight =
+    line.variantWeight != null && line.variantWeight !== ""
+      ? true
+      : Object.prototype.hasOwnProperty.call(line, "variant_weight") &&
+        line.variant_weight != null &&
+        line.variant_weight !== "";
+
+  const weight = hasVariantWeight
+    ? line.variantWeight ?? line.variant_weight
+    : line.weight ?? line.productWeight ?? line.product_weight;
+  const weightUnit = hasVariantWeight
+    ? line.variantWeightUnit || line.variant_weight_unit || line.weightUnit || "g"
+    : line.weightUnit || line.weight_unit || line.productWeightUnit || "g";
+
+  const grams = weightToGrams(weight, weightUnit);
+  if (!grams) errors.push("weight_missing_or_invalid");
+
+  const hasVariantScope = Boolean(hasVariantWeight || line.variantId || line.variant_id);
+  const variantRaw = Object.prototype.hasOwnProperty.call(line, "variantDimensions")
+    ? line.variantDimensions
+    : line.variant_dimensions;
+  const variantPresent = hasVariantScope && !catalogDimensionsAreAbsent(variantRaw);
+  const productRaw = line.dimensions ?? line.productDimensions ?? line.product_dimensions;
+  const dimSource = variantPresent ? variantRaw : productRaw;
+  const dims = parseCatalogDimensions(dimSource);
+  // Present variant conflicts and invalid measurements must not inherit product dimensions.
+  // Absent variant measurements may inherit. Product-only missing dimensions stay informational.
+  if (!dims.ok) errors.push(dims.reason || "dimensions_missing");
+  const dimensionBlock = variantPresent && !dims.ok
+    ? (dims.reason || "dimensions_invalid")
+    : dims.reason === "dimensions_conflict"
+      ? "dimensions_conflict"
+      : null;
+
+  return {
+    ok: dimensionBlock ? false : errors.length === 0 || (grams && quantity >= 1),
+    weightOk: Boolean(grams) && quantity >= 1,
+    dimensionsOk: dims.ok,
+    dimensionBlock,
+    errors,
+    weightItem: {
+      productId: Number(line.productId || line.product_id) || 0,
+      variantId: Number(line.variantId || line.variant_id) || 0,
+      quantity: quantity >= 1 ? quantity : 0,
+      weight: hasVariantWeight ? undefined : weight,
+      weightUnit: hasVariantWeight ? undefined : weightUnit,
+      variantWeight: hasVariantWeight ? weight : undefined,
+      variantWeightUnit: hasVariantWeight ? weightUnit : undefined,
+      catalogDimensions: dims.ok ? dims.dimensions : null,
+    },
+  };
+}
+
+/**
+ * Customer checkout: packagingId hint only; resolve against trusted Packaging Master catalog.
+ * Never trusts client packaging objects, packedDimensions, packagingWeight, status, or measurementVersion.
+ * Staff-only: options.trustMode=staff may inject a server-loaded trustedPackaging after authorization.
+ */
+export function resolveCheckoutPackaging({
+  packagingId,
+  packagingCatalog = [],
+  trustMode = PACKAGING_TRUST_CUSTOMER,
+  trustedPackaging = null,
+} = {}) {
+  const staffTrust =
+    trustMode === PACKAGING_TRUST_STAFF && trustedPackaging && typeof trustedPackaging === "object";
+
+  const masterSelected = selectPackagingForCheckout({
+    packagingId: clean(packagingId),
+    catalog: packagingCatalog,
+    trustedPackaging: staffTrust ? trustedPackaging : null,
+    allowTrustedPackagingObject: staffTrust,
+  });
+
+  if (!masterSelected.ok) {
+    return {
+      ok: false,
+      status: PENDING_MEASUREMENT,
+      errors: masterSelected.errors || ["packaging_missing"],
+      reason: masterSelected.reason || "packaging_missing",
+      packagingId: masterSelected.packagingId,
+      measurementVersion: masterSelected.measurementVersion,
+      packagingWeight: null,
+      packagingWeightUnit: "g",
+      packedDimensions: null,
+    };
+  }
+
+  return {
+    ok: true,
+    status: "ready",
+    errors: [],
+    reason: "",
+    packagingId: masterSelected.packagingId,
+    measurementVersion: masterSelected.measurementVersion,
+    packagingWeight: masterSelected.packagingWeight,
+    packagingWeightUnit: masterSelected.packagingWeightUnit,
+    packedDimensions: masterSelected.packedDimensions,
+    innerDimensions: masterSelected.innerDimensions,
+  };
+}
+
+export function assertTrustedPackagingForPayment({
+  packagingId,
+  expectedMeasurementVersion,
+  packagingCatalog = [],
+  trustMode = PACKAGING_TRUST_CUSTOMER,
+  trustedPackaging = null,
+} = {}) {
+  const staffTrust =
+    trustMode === PACKAGING_TRUST_STAFF && trustedPackaging && typeof trustedPackaging === "object";
+  return revalidateCheckoutPackaging({
+    packagingId,
+    expectedMeasurementVersion,
+    catalog: packagingCatalog,
+    trustedPackaging: staffTrust ? trustedPackaging : null,
+    allowTrustedPackagingObject: staffTrust,
+  });
+}
+
+/**
+ * Provider quote APIs expect integer grams. Ceil so we never under-declare chargeable weight.
+ * Slab rounding remains provider-side on the charge response (not invented here).
+ */
+export function roundChargeableWeightGrams(grams) {
+  const value = Number(grams);
+  if (!Number.isFinite(value) || value <= 0) return null;
+  return Math.ceil(value);
+}
+
+/**
+ * Build order-level parcel from catalog cart lines + explicit packaging.
+ */
+export function buildCheckoutParcelFromCatalog({
+  items = [],
+  packagingId,
+  packagingCatalog = [],
+  trustMode = PACKAGING_TRUST_CUSTOMER,
+  trustedPackaging = null,
+  mode = "surface",
+  env = process.env,
+  divisor,
+} = {}) {
+  const lines = Array.isArray(items) ? items : [];
+  if (!lines.length) {
+    return {
+      ok: false,
+      status: PENDING_MEASUREMENT,
+      reason: "cart_empty",
+      errors: ["cart_empty"],
+      shippingStatus: PENDING_MEASUREMENT,
+      weightItems: [],
+      parcel: null,
+      chargeableWeightGrams: null,
+      actualWeightGrams: null,
+      volumetricWeightGrams: null,
+    };
+  }
+
+  const measured = lines.map((line) => resolveLineCatalogMeasurement(line));
+  const weightErrors = [];
+  for (const row of measured) {
+    if (!row.weightOk) weightErrors.push(...row.errors.filter((e) => e.includes("weight") || e === "quantity_invalid"));
+  }
+  if (weightErrors.length) {
+    return {
+      ok: false,
+      status: PENDING_MEASUREMENT,
+      reason: "catalog_weight_incomplete",
+      errors: [...new Set(weightErrors)],
+      shippingStatus: PENDING_MEASUREMENT,
+      weightItems: measured.map((row) => row.weightItem),
+      parcel: null,
+      chargeableWeightGrams: null,
+      actualWeightGrams: null,
+      volumetricWeightGrams: null,
+      lineMeasurements: measured,
+    };
+  }
+
+  const dimensionErrors = [...new Set(measured.map((row) => row.dimensionBlock).filter(Boolean))];
+  if (dimensionErrors.length) {
+    return {
+      ok: false,
+      status: PENDING_MEASUREMENT,
+      reason: dimensionErrors[0],
+      errors: dimensionErrors,
+      shippingStatus: PENDING_MEASUREMENT,
+      weightItems: measured.map((row) => row.weightItem),
+      parcel: null,
+      chargeableWeightGrams: null,
+      actualWeightGrams: null,
+      volumetricWeightGrams: null,
+      lineMeasurements: measured,
+    };
+  }
+
+  const pack = resolveCheckoutPackaging({
+    packagingId,
+    packagingCatalog,
+    trustMode,
+    trustedPackaging,
+  });
+  if (!pack.ok) {
+    return {
+      ok: false,
+      status: PENDING_MEASUREMENT,
+      reason: pack.reason || "packaging_incomplete",
+      errors: pack.errors,
+      shippingStatus: PENDING_MEASUREMENT,
+      weightItems: measured.map((row) => row.weightItem),
+      parcel: null,
+      chargeableWeightGrams: null,
+      actualWeightGrams: null,
+      volumetricWeightGrams: null,
+      lineMeasurements: measured,
+      packaging: pack,
+      packagingId: pack.packagingId,
+      measurementVersion: pack.measurementVersion,
+    };
+  }
+
+  let resolvedDivisor = divisor;
+  if (resolvedDivisor == null || resolvedDivisor === "") {
+    const fromEnv = readVolumetricDivisor(
+      {
+        DELHIVERY_ENV: env.DELHIVERY_ENV || "production",
+        DELHIVERY_PRODUCTION_SURFACE_VOLUMETRIC_DIVISOR:
+          env.DELHIVERY_PRODUCTION_SURFACE_VOLUMETRIC_DIVISOR || "",
+        DELHIVERY_PRODUCTION_EXPRESS_VOLUMETRIC_DIVISOR:
+          env.DELHIVERY_PRODUCTION_EXPRESS_VOLUMETRIC_DIVISOR || "",
+        DELHIVERY_STAGING_SURFACE_VOLUMETRIC_DIVISOR: env.DELHIVERY_STAGING_SURFACE_VOLUMETRIC_DIVISOR || "",
+        DELHIVERY_STAGING_EXPRESS_VOLUMETRIC_DIVISOR: env.DELHIVERY_STAGING_EXPRESS_VOLUMETRIC_DIVISOR || "",
+      },
+      mode === "express" ? "express" : "surface"
+    );
+    if (!fromEnv.ok) {
+      return {
+        ok: false,
+        status: PENDING_MEASUREMENT,
+        reason: "volumetric_divisor_invalid",
+        errors: [fromEnv.code || "VOLUMETRIC_DIVISOR_INVALID"],
+        shippingStatus: PENDING_MEASUREMENT,
+        weightItems: measured.map((row) => row.weightItem),
+        parcel: null,
+        chargeableWeightGrams: null,
+      };
+    }
+    resolvedDivisor = fromEnv.divisor;
+  }
+
+  const weightItems = measured.map((row) => row.weightItem);
+  const calculated = calculateParcelWeight({
+    items: weightItems,
+    packagingWeight: pack.packagingWeight,
+    packagingWeightUnit: pack.packagingWeightUnit,
+    packedDimensions: pack.packedDimensions,
+    divisor: resolvedDivisor,
+  });
+
+  if (!calculated.ok) {
+    return {
+      ok: false,
+      status: PENDING_MEASUREMENT,
+      reason: "parcel_weight_incomplete",
+      errors: calculated.errors || [],
+      shippingStatus: PENDING_MEASUREMENT,
+      weightItems,
+      parcel: null,
+      chargeableWeightGrams: null,
+      actualWeightGrams: null,
+      volumetricWeightGrams: null,
+      lineMeasurements: measured,
+      packaging: pack,
+    };
+  }
+
+  const chargeableWeightGrams = roundChargeableWeightGrams(calculated.chargeableWeightGrams);
+  if (!chargeableWeightGrams) {
+    return {
+      ok: false,
+      status: PENDING_MEASUREMENT,
+      reason: "chargeable_weight_invalid",
+      errors: ["chargeable_weight_invalid"],
+      shippingStatus: PENDING_MEASUREMENT,
+      weightItems,
+      parcel: null,
+    };
+  }
+
+  const builtParcel = {
+    packagingId: pack.packagingId,
+    measurementVersion: pack.measurementVersion,
+    packagingWeight: pack.packagingWeight,
+    packagingWeightUnit: pack.packagingWeightUnit,
+    packedDimensions: pack.packedDimensions,
+    items: weightItems,
+    divisor: resolvedDivisor,
+  };
+
+  return {
+    ok: true,
+    status: "measured",
+    reason: "",
+    errors: [],
+    shippingStatus: "measured",
+    weightItems,
+    parcel: builtParcel,
+    packaging: pack,
+    packagingId: pack.packagingId,
+    measurementVersion: pack.measurementVersion,
+    divisor: resolvedDivisor,
+    actualWeightGrams: calculated.actualWeightGrams,
+    volumetricWeightGrams: calculated.volumetricWeightGrams,
+    chargeableWeightGrams,
+    lineMeasurements: measured,
+  };
+}

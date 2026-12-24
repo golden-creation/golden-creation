@@ -96,7 +96,7 @@ export function prepareVariants(variants) {
       ...variant,
       price: Number(variant.price) || 0,
       comparePrice: variant.comparePrice === "" ? null : Number(variant.comparePrice) || null,
-      costPrice: variant.costPrice === "" ? null : Number(variant.costPrice) || null,
+      costPrice: variant.costPrice === "" || variant.costPrice == null ? null : Number(variant.costPrice),
       stock: Math.max(0, Number(variant.stock) || 0),
       weight: variant.weight === "" ? null : Number(variant.weight) || null,
       weightUnit: variant.weightUnit || variant.weight_unit || null,
@@ -268,13 +268,14 @@ function ProductVariantEditor({
           </div>
 
           <div className="overflow-x-auto rounded-xl border">
-            <table className="w-full min-w-[1420px] text-sm">
+            <table className="w-full min-w-[1540px] text-sm">
               <thead className="bg-gray-50 text-left text-xs uppercase tracking-wide text-gray-500">
                 <tr>
                   <th className="p-3">Variant</th>
                   <th>SKU</th>
                   <th>Price</th>
                   <th>Compare</th>
+                  <th>Purchase Cost (₹)</th>
                   <th>Stock</th>
                   <th>Weight</th>
                   <th>Unit</th>
@@ -295,6 +296,7 @@ function ProductVariantEditor({
                     <td><input value={variant.sku || ""} onChange={(event) => updateVariant(index, "sku", event.target.value)} className="w-32 rounded border p-2" /></td>
                     <td><input value={variant.price || ""} onChange={(event) => updateVariant(index, "price", event.target.value)} className="w-24 rounded border p-2" /></td>
                     <td><input value={variant.comparePrice || ""} onChange={(event) => updateVariant(index, "comparePrice", event.target.value)} className="w-24 rounded border p-2" /></td>
+                    <td><input value={variant.costPrice ?? ""} onChange={(event) => updateVariant(index, "costPrice", event.target.value)} className="w-24 rounded border p-2" /></td>
                     <td><input value={quantityFieldValue(variant.stock)} onChange={(event) => updateVariant(index, "stock", event.target.value)} className="w-20 rounded border p-2" /></td>
                     <td><input value={variant.weight || ""} onChange={(event) => updateVariant(index, "weight", event.target.value)} className="w-20 rounded border p-2" /></td>
                     <td>
@@ -358,10 +360,11 @@ export function normalizeVariantEditorState(product = {}) {
       }))
     : [emptyOption];
 
+  const realVariants = (product.variants || []).filter((variant) => (variant.options || []).length);
   return {
-    enabled: Boolean(product.hasVariants || product.has_variants || product.variants?.length),
+    enabled: realVariants.length > 0,
     options,
-    variants: normalizeVariants(product.variants || []),
+    variants: normalizeVariants(realVariants),
   };
 }
 

@@ -1,7 +1,10 @@
 import { appendUniqueBrands, compareBrandNames, hasAnotherBrandPage } from "./brandCatalog.js";
 import { resolveProductionApiBase, resolveProductionSiteBase } from "./apiOrigin.js";
 import { publicRecaptchaSiteKey } from "./publicFrontendConfig.js";
+import { asProductArray, shouldIncludeProductsMeta } from "./productListShape.js";
 import { resolveRecaptchaSiteKey } from "./recaptchaSiteKey.js";
+
+export { asProductArray, shouldIncludeProductsMeta } from "./productListShape.js";
 
 const BROWSER_ORIGIN =
   typeof window !== "undefined"
@@ -460,6 +463,10 @@ export function normaliseProduct(
   const variants = Array.isArray(product.variants)
     ? product.variants.map((variant) => ({
         ...variant,
+        cost_price: undefined,
+        costPrice: undefined,
+        purchase_price: undefined,
+        purchasePrice: undefined,
         id: Number(variant.id),
         productId: Number(variant.productId || variant.product_id || product.id),
         sku: variant.sku || "",
@@ -508,6 +515,10 @@ export function normaliseProduct(
 
   return {
     ...product,
+    cost_price: undefined,
+    costPrice: undefined,
+    purchase_price: undefined,
+    purchasePrice: undefined,
 
     id: Number(product.id),
 
@@ -529,6 +540,13 @@ export function normaliseProduct(
       product.category ||
       product.category_title ||
       "Stationery",
+
+    categories: Array.isArray(product.categories) ? product.categories : [],
+    additionalCategories: Array.isArray(product.additionalCategories)
+      ? product.additionalCategories
+      : Array.isArray(product.additional_categories)
+      ? product.additional_categories
+      : [],
 
     brandId:
       Number(product.brand_id ?? product.brandId ?? 0) || null,
@@ -614,7 +632,8 @@ export function normaliseProduct(
         })),
 
     hasVariants:
-      Boolean(product.hasVariants || product.has_variants) || variants.length > 0,
+      Boolean(product.hasVariants || product.has_variants) ||
+      variants.some((variant) => variant.status !== "Inactive" && variant.visibility !== "Hidden"),
 
     variants,
 
@@ -750,10 +769,46 @@ export async function getProducts(
       `/products${query}`
     );
 
-  return Array.isArray(payload)
-    ? payload.map(
-        normaliseProduct
-      )
+  const withMeta = shouldIncludeProductsMeta(options);
+
+  if (Array.isArray(payload)) {
+    const products = payload.map(normaliseProduct);
+    return withMeta
+      ? {
+          products,
+          pagination: {
+            total: products.length,
+            page: Number(options?.page) || 1,
+            limit: Number(options?.limit) || products.length || 1,
+            totalPages: 1,
+          },
+        }
+      : products;
+  }
+
+  if (payload && Array.isArray(payload.products)) {
+    const products = payload.products.map(normaliseProduct);
+    if (withMeta) {
+      return {
+        products,
+        pagination: payload.pagination || {
+          total: products.length,
+          page: Number(options?.page) || 1,
+          limit: Number(options?.limit) || products.length || 1,
+          totalPages: 1,
+        },
+        facets: payload.facets || { categories: [], brands: [] },
+      };
+    }
+    return products;
+  }
+
+  return withMeta
+    ? {
+        products: [],
+        pagination: { total: 0, page: 1, limit: Number(options?.limit) || 9, totalPages: 1 },
+        facets: { categories: [], brands: [] },
+      }
     : [];
 }
 
@@ -780,7 +835,9 @@ export async function getProductById(
 
     if (!payload) {
       const searchTerm = identifier.replace(/-\d+$/, "").replace(/-/g, " ");
-      const matches = searchTerm ? await getProducts({ q: searchTerm, limit: 12 }).catch(() => []) : [];
+      const matches = asProductArray(
+        searchTerm ? await getProducts({ q: searchTerm, limit: 12 }).catch(() => []) : []
+      );
       const normalizedIdentifier = slugifyPath(identifier);
       const matchedProduct = matches.find((item) => {
         const values = [
@@ -806,9 +863,18 @@ export async function getProductById(
   );
 }
 
-export async function getVariantFilters() {
-  const payload = await request("/products/variant-filters");
-  return Array.isArray(payload?.filters) ? payload.filters : [];
+export async function getVariantFilters(options = {}) {
+  const params = new URLSearchParams();
+  Object.entries(options || {}).forEach(([key, value]) => {
+    if (Array.isArray(value) && value.length) params.set(key, value.join(","));
+    else if (value !== undefined && value !== null && value !== "") params.set(key, value);
+  });
+  const query = params.toString() ? `?${params.toString()}` : "";
+  const payload = await request(`/products/variant-filters${query}`);
+  return {
+    filters: Array.isArray(payload?.filters) ? payload.filters : [],
+    ratedProductCount: Number(payload?.ratedProductCount || 0),
+  };
 }
 
 export async function getCategories() {
@@ -893,6 +959,17 @@ export async function getFeaturedBrands(limit = 8) {
   }));
 }
 
+export async function getBrandCategoryTree(slug) {
+  return request(`/brands/${encodeURIComponent(slug)}/category-tree`);
+}
+
+export async function getBrandCategoryTrees(slugs = []) {
+  const unique = [...new Set((slugs || []).map((slug) => String(slug || "").trim()).filter(Boolean))];
+  if (!unique.length) return { trees: {} };
+  const params = new URLSearchParams({ slugs: unique.join(",") });
+  return request(`/brands/category-trees?${params.toString()}`);
+}
+
 export async function getBrandBySlug(slug) {
   const payload = await request(`/brands/${encodeURIComponent(slug)}`);
   return {
@@ -960,6 +1037,60 @@ export async function getCollectionBySlug(slug, options = {}) {
 export async function getNavbarMenu() {
   const payload = await request("/menus/navbar");
   return Array.isArray(payload?.menus) ? payload.menus : [];
+}
+
+/** STEP 39-M — admin-managed homepage Our Bestsellers */
+export async function getHomepageBestsellers() {
+  const payload = await request("/homepage/bestsellers");
+  return {
+    visible: payload?.visible !== false,
+    products: Array.isArray(payload?.products)
+      ? payload.products.map(normaliseProduct).filter(Boolean)
+      : [],
+  };
+}
+
+function normaliseHomepageSection(payload = {}) {
+  return {
+    key: payload?.key || null,
+    slug: payload?.slug || null,
+    visible: payload?.visible !== false,
+    products: Array.isArray(payload?.products)
+      ? payload.products.map(normaliseProduct).filter(Boolean)
+      : [],
+  };
+}
+
+/** STEP 39-O2 — all curated homepage product sections */
+export async function getHomepageSections() {
+  const payload = await request("/homepage/sections");
+  const sections = payload?.sections || {};
+  return {
+    bestsellers: normaliseHomepageSection(sections.bestsellers),
+    writing: normaliseHomepageSection(sections.writing),
+    desk: normaliseHomepageSection(sections.desk),
+    art: normaliseHomepageSection(sections.art),
+  };
+}
+
+/** STEP 40-A — published homepage hero / curated images */
+export async function getHomepageImages() {
+  const payload = await request("/homepage/images").catch(() => ({ images: {} }));
+  const images = payload?.images || {};
+  const pick = (key) => {
+    const slot = images[key] || {};
+    const url = String(slot.imageUrl || "").trim();
+    return {
+      key,
+      imageUrl: url || null,
+      isDefault: slot.isDefault !== false && !url,
+      alt: slot.alt || "",
+    };
+  };
+  return {
+    "hero-banner": pick("hero-banner"),
+    "curated-bundles": pick("curated-bundles"),
+  };
 }
 
 export async function getGoogleReviews() {

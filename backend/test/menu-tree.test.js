@@ -55,3 +55,28 @@ test("category children merge with manual links and skip inactive duplicates", (
   assert.deepEqual(tree[0].children.map((item) => item.title), ["Pens", "Paper"]);
   assert.equal(tree[0].children[1].children[0].title, "Notebooks");
 });
+
+test("STEP 41-A merges children for title-covered custom menus without converting them", () => {
+  const tree = mergeCategoryChildren(
+    [
+      {
+        id: 9,
+        title: "Office Stationery",
+        type: "custom",
+        url: "/writing-essentials?q=Office",
+        children: [],
+      },
+    ],
+    [
+      { id: 454, parent_id: null, name: "Office Stationery", status: "Active" },
+      { id: 1009, parent_id: 454, name: "Calculator", status: "Active" },
+      { id: 550, parent_id: 454, name: "Marker", status: "Inactive" },
+    ]
+  );
+  assert.equal(tree[0].type, "custom");
+  assert.equal(tree[0].linked_category, true);
+  assert.deepEqual(
+    tree[0].children.map((item) => item.title),
+    ["Calculator"]
+  );
+});

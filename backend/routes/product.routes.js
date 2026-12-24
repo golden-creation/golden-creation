@@ -8,6 +8,7 @@ import {
   createProduct,
   updateProduct,
   deleteProduct,
+  requireProductWriteAuth,
 } from "../controllers/product.fallback.controller.js";
 import {
   createProductReview,
@@ -27,11 +28,11 @@ router.post(
   createProductReview
 );
 router.get("/:id/variants", getProductVariantDetail);
-router.put("/:id/variants", updateProductVariantDetail);
+router.put("/:id/variants", requireProductWriteAuth, updateProductVariantDetail);
 router.get("/:id", getProduct);
 
-router.post("/", createProduct);
-router.put("/:id", updateProduct);
+router.post("/", requireProductWriteAuth, createProduct);
+router.put("/:id", requireProductWriteAuth, updateProduct);
 router.delete("/:id", requireProductDeleteApproval, deleteProduct);
 
 export default router;

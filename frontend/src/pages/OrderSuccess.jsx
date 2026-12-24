@@ -20,7 +20,7 @@ function OrderSuccess() {
           <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-green-50">
             <img src={verifyIcon} alt="" className="h-8 w-8" />
           </div>
-          <p className="mt-5 text-xs font-semibold uppercase tracking-[0.24em] text-[#C2863F]">
+          <p className="mt-5 text-xs font-semibold uppercase tracking-[0.24em] text-[#1B332F]">
             Order Confirmed
           </p>
           <h1 className="mt-2 text-3xl font-bold text-[#242414]">
@@ -46,14 +46,14 @@ function OrderSuccess() {
             <button
               type="button"
               onClick={() => navigate("/orders", { state: { highlightOrderId: order?.id } })}
-              className="rounded-full bg-[#C2863F] px-6 py-3 text-sm font-semibold text-white"
+              className="rounded-full bg-[#1B332F] px-6 py-3 text-sm font-semibold text-white"
             >
               View Order
             </button>
             <button
               type="button"
               onClick={() => navigate("/all-products")}
-              className="rounded-full border border-[#C2863F] px-6 py-3 text-sm font-semibold text-[#8A541E]"
+              className="rounded-full border border-[#1B332F] px-6 py-3 text-sm font-semibold text-[#1B332F]"
             >
               Continue Shopping
             </button>

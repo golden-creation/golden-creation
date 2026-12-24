@@ -48,6 +48,9 @@ export const SENSITIVE_KEYS = [
   "JWT_SECRET",
   "CUSTOMER_JWT_SECRET",
   "GOOGLE_APPLICATION_CREDENTIALS",
+  "GOOGLE_SHEETS_CLIENT_EMAIL",
+  "GOOGLE_SHEETS_PRIVATE_KEY",
+  "GOOGLE_SHEETS_SPREADSHEET_ID",
 ];
 
 function token(value) {
@@ -92,8 +95,9 @@ export function isolatedTestFailures(env = process.env) {
   const name = String(env.DB_NAME ?? "").trim();
   const restoreProfile = user === "gc_restore" && name === "goldencreation_restore_20261122T142649Z";
   const deploymentProfile = user === "gc_ci_user" && name === "gc_ci";
-  if (String(env.PORT ?? "").trim() !== "5001") failures.push("PORT must be 5001");
-  if (!restoreProfile && !deploymentProfile) {
+  const githubCiProfile = name === "gc_ci" && (token(env.DB_HOST) === "127.0.0.1" || token(env.DB_HOST) === "localhost");
+  if (!githubCiProfile && String(env.PORT ?? "").trim() !== "5001") failures.push("PORT must be 5001");
+  if (!restoreProfile && !deploymentProfile && !githubCiProfile) {
     if (user !== "gc_restore") failures.push("DB_USER must be gc_restore");
     if (name !== "goldencreation_restore_20261122T142649Z") {
       failures.push("DB_NAME must be goldencreation_restore_20261122T142649Z");

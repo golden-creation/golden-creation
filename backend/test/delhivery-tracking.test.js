@@ -18,11 +18,14 @@ test("pickup requests use only documented fields and do not retry", async () => 
   assert.throws(() => buildPickupRequest({ ...pickup, shipments: [{ ...shipment, bookingStatus: "cancelled" }] }), /cancelled/);
   assert.throws(() => buildPickupRequest({ ...pickup, activeRequest: true }), /open pickup/);
   let calls = 0;
-  const uncertain = await createPickupRequest(pickup, { env, fetchImpl: async () => { calls += 1; throw Object.assign(new Error("aborted"), { name: "AbortError" }); } });
-  assert.equal(calls, 1);
-  assert.equal(uncertain.outcome, "reconciliation_required");
-  assert.equal(uncertain.pickedUp, false);
-  assert.equal(uncertain.changesOrder, false);
+  // Source gate closed: even with fetchImpl, create stays not_sent unless isolated fake marker is used.
+  const gated = await createPickupRequest(pickup, { env, fetchImpl: async () => { calls += 1; throw Object.assign(new Error("aborted"), { name: "AbortError" }); } });
+  assert.equal(calls, 0);
+  assert.equal(gated.outcome, "not_sent");
+  assert.equal(gated.errorCode, "PICKUP_EXECUTION_DISABLED");
+  assert.equal(gated.pickedUp, false);
+  assert.equal(gated.changesOrder, false);
+  assert.equal(gated.providerRequest, false);
   const disabled = await createPickupRequest(pickup, { env: { ...env, DELHIVERY_ENABLED: "false" }, fetchImpl: () => { throw new Error("network"); } });
   assert.equal(disabled.outcome, "not_sent");
 });
@@ -38,6 +41,7 @@ test("tracking preserves unknown statuses and ignores duplicate or older events"
   assert.equal(applied.returned, false);
   assert.equal(applied.delivered, false);
   assert.equal(shouldPoll("DL"), false);
+  assert.equal(shouldPoll("DL", "", { allowTerminalReconcile: true, lastTrackedAt: "2026-12-01T00:00:00.000Z", nowMs: Date.parse("2026-12-15T12:00:00.000Z") }), true);
   assert.equal(shouldPoll("RTO"), true);
   assert.equal(shouldPoll("RTO", "2026-12-06T10:00:00"), false);
   assert.equal(shouldPoll("UD"), true);

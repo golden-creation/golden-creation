@@ -111,6 +111,29 @@ export function porterAvailability({ enabled = false, pin = "", pins = "" } = {}
   };
 }
 
+/**
+ * COD offers require the verified Delhi-NCR COD allowlist.
+ * A Delhivery serviceability payload must never enable COD by itself.
+ */
+export function resolveCodPinEligibility({ pin = "", eligiblePins = null, providerServiceability = null } = {}) {
+  const pinEligible = pinIsEligible(pin, eligiblePinSet(eligiblePins));
+  const providerHint = providerServiceability && typeof providerServiceability === "object"
+    ? ["cod", "serviceable", "pre_paid", "prepaid"].some((key) => {
+      const value = providerServiceability[key];
+      return value === true || value === "Y" || value === "y" || value === 1 || value === "1";
+    })
+    : false;
+  return {
+    pinEligible,
+    verifiedForCod: pinEligible,
+    providerServiceabilityAccepted: false,
+    providerServiceabilityIgnored: Boolean(providerHint),
+    message: pinEligible
+      ? "This PIN code is on the verified Delhi-NCR COD allowlist."
+      : "Cash on Delivery is available only for a verified Delhi-NCR COD PIN. Full online payment remains available.",
+  };
+}
+
 export const APPROVED_ADVANCE_PERCENT = 20;
 export const APPROVED_DISTANCE_METERS = 40000;
 

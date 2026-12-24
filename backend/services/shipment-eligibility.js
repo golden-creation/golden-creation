@@ -3,7 +3,8 @@ import { normalizeIndianPin } from "./delhivery-serviceability.js";
 
 const ACTIVE_BOOKING = new Set(["booking_pending", "booked", "reconciliation_required"]);
 const CLOSED_ORDER = new Set(["cancelled", "canceled", "delivered"]);
-const SERVICEABILITY_MAX_AGE_MS = 5 * 60 * 1000;
+export const SERVICEABILITY_MAX_AGE_MS = 5 * 60 * 1000;
+const CONFIRMED_ADVANCE_STATUSES = new Set(["paid", "partially paid"]);
 
 function clean(value) {
   return String(value ?? "").trim();
@@ -33,6 +34,7 @@ export function shipmentEligibility(input = {}) {
   const service = input.serviceability || null;
   const bookings = Array.isArray(input.bookings) ? input.bookings : [];
   const attempts = Array.isArray(input.attempts) ? input.attempts : [];
+  const nowMs = Number.isFinite(Number(input.nowMs)) ? Number(input.nowMs) : Date.now();
 
   if (!order.id || !clean(order.orderNumber || order.order_number)) blocks.push(block("ORDER_MISSING", "An existing order and order number are required."));
   if (!clean(parcel.reference)) blocks.push(block("PARCEL_MISSING", "A parcel reference is required."));
@@ -59,7 +61,11 @@ export function shipmentEligibility(input = {}) {
   let paymentMode = "";
   let codAmount = null;
   if (method === "Full Online") {
-    if (paymentStatus !== "paid" || storedCod !== 0) blocks.push(block("PREPAID_UNCONFIRMED", "A fully paid online order is required for a prepaid shipment."));
+    if (paymentStatus === "authorized") {
+      blocks.push(block("AUTHORIZED_PAYMENT_UNCONFIRMED", "An authorized-only prepaid payment cannot be booked until capture is confirmed."));
+    } else if (paymentStatus !== "paid" || storedCod !== 0) {
+      blocks.push(block("PREPAID_UNCONFIRMED", "A fully paid online order is required for a prepaid shipment."));
+    }
     paymentMode = "prepaid";
     codAmount = 0;
   } else if (method === "Full COD") {
@@ -72,7 +78,10 @@ export function shipmentEligibility(input = {}) {
   } else if (method === "Partial COD") {
     const allowlist = input.allowlist || eligiblePinSet(input.eligiblePins);
     if (!pin || !pinIsEligible(pin, allowlist)) blocks.push(block("NCR_COD_REJECTED", "Partial COD remains limited to the approved NCR PIN allowlist."));
-    const advanceConfirmed = amountPaid != null && amountPaid > 0 && !["pending", "failed", ""].includes(paymentStatus);
+    if (paymentStatus === "authorized") {
+      blocks.push(block("AUTHORIZED_ADVANCE_UNCONFIRMED", "An authorized-only Partial COD advance cannot be booked until capture is confirmed."));
+    }
+    const advanceConfirmed = amountPaid != null && amountPaid > 0 && CONFIRMED_ADVANCE_STATUSES.has(paymentStatus);
     if (!advanceConfirmed) blocks.push(block("ADVANCE_MISSING", "Partial COD requires a confirmed advance payment."));
     if (storedCod == null || storedCod <= 0) blocks.push(block("COD_AMOUNT_MISSING", "The stored partial COD balance is required."));
     if (input.requestedCodAmount != null && money(input.requestedCodAmount) !== storedCod) blocks.push(block("COD_AMOUNT_MISMATCH", "The COD amount must match the stored cod_due amount."));
@@ -82,17 +91,26 @@ export function shipmentEligibility(input = {}) {
     blocks.push(block("PAYMENT_UNSUPPORTED", "This payment method cannot be booked."));
   }
 
+  if (!Number.isFinite(nowMs)) {
+    blocks.push(block("SERVICEABILITY_CLOCK_INVALID", "A valid serviceability clock is required."));
+  }
   const checkedAt = service?.checkedAt ? Date.parse(service.checkedAt) : NaN;
-  const fresh = Number.isFinite(checkedAt) && Date.now() - checkedAt <= SERVICEABILITY_MAX_AGE_MS;
-  if (!service || service.ok === false || !fresh) blocks.push(block("SERVICEABILITY_UNAVAILABLE", "A fresh Delhivery serviceability result is required."));
-  else {
+  if (!service || service.ok === false) {
+    blocks.push(block("SERVICEABILITY_UNAVAILABLE", "A fresh Delhivery serviceability result is required."));
+  } else if (!Number.isFinite(checkedAt)) {
+    blocks.push(block("SERVICEABILITY_TIMESTAMP_INVALID", "Serviceability timestamp is invalid."));
+  } else if (Number.isFinite(nowMs) && nowMs - checkedAt < 0) {
+    blocks.push(block("SERVICEABILITY_FUTURE", "Future serviceability evidence is not accepted."));
+  } else if (Number.isFinite(nowMs) && nowMs - checkedAt > SERVICEABILITY_MAX_AGE_MS) {
+    blocks.push(block("SERVICEABILITY_UNAVAILABLE", "A fresh Delhivery serviceability result is required."));
+  } else {
     if (service.embargo === true || service.temporaryRestriction === true) blocks.push(block("RESTRICTION", "A confirmed embargo or blocking restriction prevents booking."));
     const flag = paymentMode === "cod" ? service.cod : service.prepaid;
     if (flag !== true) blocks.push(block("SERVICE_UNAVAILABLE", "Delhivery serviceability does not confirm this payment mode."));
   }
 
   const parcelReference = clean(parcel.reference);
-  if (bookings.some((row) => clean(row.parcelReference || row.parcel_reference) === parcelReference && ACTIVE_BOOKING.has(clean(row.bookingStatus || row.booking_status)))) {
+  if (bookings.some((row) => clean(row.parcelReference || row.parcel_reference) === parcelReference && (ACTIVE_BOOKING.has(clean(row.bookingStatus || row.booking_status)) || Boolean(clean(row.awbNumber || row.awb_number))))) {
     blocks.push(block("DUPLICATE_BOOKING", "This parcel already has an active booking."));
   }
   if (attempts.some((row) => ["reconciliation_required", "in_flight"].includes(clean(row.attemptStatus || row.attempt_status)))) {

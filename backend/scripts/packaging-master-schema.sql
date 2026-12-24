@@ -1,0 +1,14 @@
+-- SUPERSEDED by packaging-master-migration.sql (Step 348).
+-- Kept as a pointer so older Step 344 references resolve to the canonical migration.
+-- DO NOT EXECUTE. Runtime still uses the local JSON/memory store until a later
+-- approved isolated-DB migration + repository cutover step.
+--
+-- See:
+--   backend/scripts/packaging-master-migration.sql   (forward)
+--   backend/scripts/packaging-master-rollback.sql    (rollback)
+--
+-- Tables designed there:
+--   packaging_master
+--   packaging_measurement_history
+--   packaging_sku_eligibility
+--   packaging_audit_log

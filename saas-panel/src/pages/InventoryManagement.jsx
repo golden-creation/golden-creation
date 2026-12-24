@@ -1,12 +1,31 @@
 import React, { useEffect, useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import {
   downloadAdminXlsx,
   getAdminLookup,
   getCatalogInventory,
+  getInventoryGates,
   getProductStockDetail,
   importAdminProducts,
   updateProductStock,
 } from "../lib/adminApi";
+import InventoryReconciliationDashboard from "./InventoryReconciliationDashboard";
+import BusyStockImport from "./BusyStockImport";
+import BusyCorrectionReview from "./BusyCorrectionReview";
+import WarehouseStockWorkspace from "./WarehouseStockWorkspace";
+import BusyRegisterPreview from "./BusyRegisterPreview";
+import BusyTransactionProcessing from "./BusyTransactionProcessing";
+import BusyApiIntegration from "./BusyApiIntegration";
+import BtcReconciliation from "./BtcReconciliation";
+import PhysicalCountWorkspace from "./PhysicalCountWorkspace";
+import StockTransferWorkspace from "./StockTransferWorkspace";
+import GoogleSheetsFoundation from "./GoogleSheetsFoundation";
+import StockMovementHistory from "./StockMovementHistory";
+import OrderInventoryLifecycle from "./OrderInventoryLifecycle";
+import BusyAdjustmentWorkspace from "./BusyAdjustmentWorkspace";
+import WebsiteStockSync from "./WebsiteStockSync";
+import InventoryReports from "./InventoryReports";
+import { INVENTORY_MODULES, PRIMARY_INVENTORY_MODULES, moduleStatusLabel } from "../lib/inventoryReconciliationUi";
 import {
   groupedImportBatches,
   importErrorReportCsv,
@@ -68,7 +87,7 @@ function reorderFor(product, bucket) {
   return number(value);
 }
 
-export default function InventoryManagement() {
+function OperationalInventory() {
   const [catalog, setCatalog] = useState("website");
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
@@ -251,10 +270,10 @@ export default function InventoryManagement() {
   };
 
   return (
-    <main className="min-h-screen bg-[#F8F6F2] p-4 md:p-6">
+    <div>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold">Inventory</h1>
+          <h1 className="text-2xl font-semibold">Operational Stock</h1>
           <p className="text-sm text-gray-500">
             Missing Warehouse or Shop rows are Not recorded. A zero row without audit evidence is Unverified. Balanced and Mismatch are used only when both physical counts are verified.
           </p>
@@ -505,6 +524,108 @@ export default function InventoryManagement() {
       </div>
 
       {stockModal && <StockModal state={stockModal} setState={setStockModal} onBucketChange={updateModalBucket} onSave={saveStock} />}
+    </div>
+  );
+}
+
+function PendingInventoryModule({ module }) {
+  const statusLabel = moduleStatusLabel(module.status);
+  return (
+    <section className="rounded bg-white p-6 shadow">
+      <h1 className="text-2xl font-semibold">{module.label}</h1>
+      <p className="mt-2 text-sm text-gray-600">
+        {statusLabel}. This module is not available in the current read-only inventory foundation.
+      </p>
+    </section>
+  );
+}
+
+export default function InventoryManagement() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const view = searchParams.get("view") || "overview";
+  const activeModule = INVENTORY_MODULES.find((module) => module.view === view) || INVENTORY_MODULES[0];
+  const [gates, setGates] = useState(null);
+
+  useEffect(() => {
+    getInventoryGates()
+      .then(setGates)
+      .catch(() => setGates({
+        busyApiEnabled: false,
+        googleSheetsLive: false,
+        websiteSyncProduction: false,
+        registerPostingEnabled: false,
+      }));
+  }, []);
+
+  return (
+    <main className="min-h-screen bg-[#F8F6F2] p-4 md:p-6">
+      <p className="mb-3 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+        Production execution gates stay disabled. BUSY API: {gates?.busyApiEnabled ? "enabled" : "disabled"} · Google Sheets live sync: {gates?.googleSheetsLive ? "enabled" : "disabled"} · Website stock synchronization: {gates?.websiteSyncProduction ? "enabled" : "disabled"} · Register posting: {gates?.registerPostingEnabled ? "enabled" : "disabled"} · Genuine BUSY confirm: {gates?.genuineBusyConfirmEnabled ? "enabled" : "disabled"} · Warehouse apply: {gates?.warehouseApplyEnabled || gates?.godownApplyEnabled ? "enabled" : "disabled"} · Sellable-stock policy: pending owner approval. Missing shop counts stay Not Counted. Warehouse recorded balances stay unverified until staff confirmation.
+      </p>
+      <nav className="mb-5 flex flex-wrap gap-2">
+        {PRIMARY_INVENTORY_MODULES.map((module) => {
+          const pending = module.status !== "active";
+          const selected = module.view === view || (view === "overview" && module.key === "overview");
+          const className = `rounded px-3 py-2 text-xs ${
+            selected ? "bg-[#A68B5B] text-white" : pending ? "bg-white text-gray-500" : "bg-white text-gray-800"
+          }`;
+          if (module.path) {
+            return (
+              <Link key={module.key} to={module.path} className={className}>
+                {module.label}
+              </Link>
+            );
+          }
+          return (
+            <button
+              key={module.key}
+              type="button"
+              onClick={() => setSearchParams(module.view === "overview" ? {} : { view: module.view })}
+              className={className}
+            >
+              {module.label}
+              {pending ? ` · ${moduleStatusLabel(module.status)}` : ""}
+            </button>
+          );
+        })}
+      </nav>
+      {view === "operational" ? (
+        <OperationalInventory />
+      ) : view === "overview" ? (
+        <InventoryReconciliationDashboard />
+      ) : view === "busy-import" ? (
+        <BusyStockImport />
+      ) : view === "busy-correction" ? (
+        <BusyCorrectionReview />
+      ) : view === "shop" ? (
+        <PhysicalCountWorkspace bucket="shop" />
+      ) : view === "warehouse" || view === "godown" ? (
+        <WarehouseStockWorkspace />
+      ) : view === "purchase" || view === "sales" ? (
+        <BusyTransactionProcessing key={view} view={view} />
+      ) : view === "delivery-challan" ? (
+        <BusyRegisterPreview key={view} view={view} />
+      ) : view === "busy-api" ? (
+        <BusyApiIntegration />
+      ) : view === "btc" ? (
+        <BtcReconciliation />
+      ) : view === "transfer" ? (
+        <StockTransferWorkspace />
+      ) : view === "sheets" ? (
+        <GoogleSheetsFoundation />
+      ) : view === "lifecycle" ? (
+        <OrderInventoryLifecycle />
+      ) : view === "adjustment" ? (
+        <BusyAdjustmentWorkspace />
+      ) : view === "website-sync" ? (
+        <WebsiteStockSync />
+      ) : view === "history" ? (
+        <StockMovementHistory />
+      ) : view === "reports" ? (
+        <InventoryReports />
+      ) : (
+        <PendingInventoryModule module={activeModule} />
+      )}
     </main>
   );
 }

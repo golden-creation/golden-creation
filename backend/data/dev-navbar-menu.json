@@ -50,6 +50,18 @@
       "children": []
     },
     {
+      "id": 6,
+      "title": "Branded Pen",
+      "type": "custom",
+      "url": "/branded-pens",
+      "icon": "",
+      "image": "",
+      "mega_menu": false,
+      "sort_order": 60,
+      "visibility": "Visible",
+      "children": []
+    },
+    {
       "id": 7,
       "title": "All Products",
       "type": "page",

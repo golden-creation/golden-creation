@@ -4,15 +4,22 @@ import {
   deleteMockProduct,
   updateMockProduct,
 } from "../config/mock-store.js";
-import { Product } from "../models/product.model.js";
+import { Product, listScopedVariantFilters } from "../models/product.model.js";
 import { syncProductTags } from "../services/merchandising.service.js";
-import { ensureProductSlug, slugify } from "../services/seo.service.js";
 import {
   attachVariantsToProduct,
   dbQuery,
   getProductVariants,
   replaceProductVariants,
+  stripConfidentialCostFields,
 } from "../services/variant.service.js";
+import { resolveBrandedPenCategoryMap } from "../services/branded-pens.js";
+import {
+  attachCategoriesToProduct,
+  probeProductCategoryMembership,
+} from "../services/category-membership.service.js";
+import { createProductAtomically, updateProductAtomically } from "../services/product-save.service.js";
+import { attachPurchaseCost } from "../services/purchase-cost.service.js";
 
 async function syncProductImageList(productId, primaryImage, images) {
   if (!Array.isArray(images)) return;
@@ -59,32 +66,202 @@ async function syncProductImageList(productId, primaryImage, images) {
   await dbQuery("UPDATE products SET image=? WHERE id=?", [unique[0]?.url || null, productId]);
 }
 
-async function adminRequest(req) {
+function parseAdminPermissions(value) {
+  if (Array.isArray(value)) return value.map((item) => String(item).trim()).filter(Boolean);
+  if (typeof value === "string") {
+    try {
+      const parsed = JSON.parse(value);
+      return Array.isArray(parsed) ? parsed.map((item) => String(item).trim()).filter(Boolean) : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+function adminCanManageProducts(admin) {
+  const role = String(admin?.role || "").trim().toLowerCase();
+  if (["super admin", "technical developer", "admin"].includes(role)) return true;
+  const permissions = parseAdminPermissions(admin?.permissions);
+  return permissions.includes("products");
+}
+
+async function loadAdminFromRequest(req) {
   const header = req.headers.authorization || "";
   const token = header.startsWith("Bearer ") ? header.slice(7) : "";
-  if (!token) return false;
+  if (!token) return null;
   try {
     const payload = jwt.verify(token, process.env.JWT_SECRET || "local_dev_secret_change_before_deploy");
-    if (payload.type !== "admin" || !payload.id) return false;
-    const rows = await dbQuery("SELECT id FROM admins WHERE id = ? AND status = 'Active' LIMIT 1", [payload.id]);
-    return Boolean(rows.length);
+    if (payload.type !== "admin" || !payload.id) return null;
+    const rows = await dbQuery(
+      "SELECT id, role, status, permissions FROM admins WHERE id = ? AND status = 'Active' LIMIT 1",
+      [payload.id]
+    );
+    return rows[0] || null;
   } catch {
-    return false;
+    return null;
   }
 }
 
+async function adminRequest(req) {
+  return Boolean(await loadAdminFromRequest(req));
+}
+
+export async function requireProductWriteAuth(req, res, next) {
+  const admin = await loadAdminFromRequest(req);
+  if (!admin) {
+    return res.status(401).json({ message: "Admin login required" });
+  }
+  if (!adminCanManageProducts(admin)) {
+    return res.status(403).json({ message: "Product permission required" });
+  }
+  req.admin = admin;
+  next();
+}
+
+function wantsBrandedPens(query = {}) {
+  const view = String(query.view || "").trim().toLowerCase();
+  const flag = String(query.branded_pens || query.brandedPens || "").trim().toLowerCase();
+  return view === "branded-pens" || ["1", "true", "yes", "on"].includes(flag);
+}
+
+function descendantCategoryIdSet(categories = [], rootId) {
+  const root = Number(rootId);
+  if (!root) return new Set();
+  const ids = new Set([root]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const category of categories) {
+      const id = Number(category.id);
+      const parentId = Number(category.parent_id || category.parentId || 0);
+      if (ids.has(parentId) && !ids.has(id)) {
+        ids.add(id);
+        grew = true;
+      }
+    }
+  }
+  return ids;
+}
+
 export const getProducts = async (req, res) => {
+  await probeProductCategoryMembership().catch(() => false);
   const filters = { ...req.query, adminRequest: await adminRequest(req) };
+  const brandedPens = wantsBrandedPens(req.query);
   const handler = (err, results) => {
     if (err) {
       res.status(500).json({ message: "Failed to load products" });
       return;
     }
 
-    res.json(results);
+    res.json(filters.adminRequest === true ? results : stripConfidentialCostFields(results));
   };
 
+  if (brandedPens) {
+    try {
+      const categories = await dbQuery(
+        `SELECT id, parent_id, name, status
+           FROM categories
+          WHERE COALESCE(status, 'Active') = 'Active'`
+      );
+      const { eligibleCategoryIds } = resolveBrandedPenCategoryMap(categories);
+      const eligible = new Set(eligibleCategoryIds.map(Number).filter((id) => id > 0));
+      const selectedCategory = Number(req.query.category);
+      let scopedIds = [...eligible];
+      if (selectedCategory > 0) {
+        const descendants = descendantCategoryIdSet(categories, selectedCategory);
+        scopedIds = scopedIds.filter((id) => descendants.has(id));
+        // Pen-type filter already scopes category ids; avoid double-applying exact category.
+        delete filters.category;
+      }
+      filters.brandedPens = true;
+      filters.brandedPenCategoryIds = scopedIds;
+      filters.includePagination = true;
+      // Keep page size within existing max (120); default a modest page for listings.
+      if (!filters.limit) filters.limit = 9;
+    } catch (error) {
+      return res.status(500).json({ message: "Failed to resolve branded pen categories" });
+    }
+  }
+
+  const wantsCatalogPagination =
+    !brandedPens &&
+    (req.query.page ||
+      req.query.limit ||
+      ["1", "true", "yes", "on"].includes(String(req.query.paginate || "").trim().toLowerCase()));
+
+  if (wantsCatalogPagination) {
+    filters.includePagination = true;
+    if (!filters.limit) filters.limit = 9;
+    const multiRaw = req.query.categories ?? req.query.categoryIds;
+    const categoryRaw = req.query.category;
+    const rootIds = [];
+    if (multiRaw != null && String(multiRaw).trim() !== "") {
+      for (const part of String(multiRaw).split(",")) {
+        const id = Number(String(part).trim());
+        if (Number.isInteger(id) && id > 0) rootIds.push(id);
+      }
+    } else if (categoryRaw != null && String(categoryRaw).trim() !== "") {
+      const selectedCategory = Number(categoryRaw);
+      if (!Number.isInteger(selectedCategory) || selectedCategory <= 0) {
+        // Explicit but invalid category must not fall back to the full catalog.
+        res.set("Cache-Control", "no-store");
+        return res.json({
+          products: [],
+          pagination: {
+            total: 0,
+            page: Math.max(1, Number(req.query.page) || 1),
+            limit: Math.min(120, Math.max(1, Number(filters.limit) || 9)),
+            totalPages: 1,
+          },
+          facets: { categories: [], brands: [] },
+        });
+      }
+      rootIds.push(selectedCategory);
+    }
+
+    if (rootIds.length) {
+      try {
+        const categories = await dbQuery(
+          `SELECT id, parent_id, name, status
+             FROM categories
+            WHERE COALESCE(status, 'Active') = 'Active'`
+        );
+        const activeIds = new Set(categories.map((row) => Number(row.id)));
+        const scope = new Set();
+        let anyValid = false;
+        for (const rootId of rootIds) {
+          if (!activeIds.has(rootId)) continue;
+          anyValid = true;
+          for (const id of descendantCategoryIdSet(categories, rootId)) {
+            scope.add(id);
+          }
+        }
+        if (!anyValid) {
+          res.set("Cache-Control", "no-store");
+          return res.json({
+            products: [],
+            pagination: {
+              total: 0,
+              page: Math.max(1, Number(req.query.page) || 1),
+              limit: Math.min(120, Math.max(1, Number(filters.limit) || 9)),
+              totalPages: 1,
+            },
+            facets: { categories: [], brands: [] },
+          });
+        }
+        filters.categoryIds = [...scope];
+        delete filters.category;
+        delete filters.categories;
+      } catch (error) {
+        return res.status(500).json({ message: "Failed to resolve category filter" });
+      }
+    }
+  }
+
   const hasAdvancedFilters =
+    brandedPens ||
+    wantsCatalogPagination ||
     req.query.q ||
     req.query.search ||
     req.query.brands ||
@@ -94,10 +271,34 @@ export const getProducts = async (req, res) => {
     req.query.tag ||
     req.query.sort ||
     req.query.page ||
-    req.query.limit;
+    req.query.limit ||
+    req.query.price_min ||
+    req.query.price_max ||
+    req.query.availability ||
+    req.query.categories ||
+    req.query.categoryIds ||
+    req.query.color ||
+    req.query.colour ||
+    req.query.size ||
+    req.query.material ||
+    req.query.pack ||
+    req.query.pack_size ||
+    req.query.packSize ||
+    req.query.options ||
+    req.query.variant_options ||
+    req.query.rating ||
+    req.query.rating_min ||
+    req.query.ratingMin ||
+    filters.categoryIds;
 
   if (hasAdvancedFilters && typeof Product.search === "function") {
-    Product.search(filters, handler);
+    const respond = (err, results) => {
+      if (!err && filters.includePagination) {
+        res.set("Cache-Control", "no-store");
+      }
+      handler(err, results);
+    };
+    Product.search(filters, respond);
     return;
   }
 
@@ -138,59 +339,92 @@ export const getProduct = async (req, res) => {
       .then((imageRows) => {
         product.imagesDetailed = imageRows;
         product.images = imageRows.length ? imageRows.map((image) => image.url).filter(Boolean) : fallbackImages;
-        return attachVariantsToProduct(product);
+        return attachVariantsToProduct(product, { includeCost: filters.adminRequest === true });
       })
-      .then((productWithVariants) => res.json(productWithVariants))
+      .then((productWithVariants) => attachCategoriesToProduct(productWithVariants))
+      .then((productWithCategories) => {
+        const payload =
+          filters.adminRequest === true
+            ? attachPurchaseCost(productWithCategories, productWithCategories.variants)
+            : productWithCategories;
+        res.json(filters.adminRequest === true ? payload : stripConfidentialCostFields(payload));
+      })
       .catch(() => {
         product.images = fallbackImages;
-        res.json(product);
+        res.json(filters.adminRequest === true ? product : stripConfidentialCostFields(product));
       });
   }, filters);
 };
 
-export const getVariantFilters = async (_req, res) => {
-  try {
-    const rows = await dbQuery(
-      `
-        SELECT
-          vo.id AS option_id,
-          vo.name AS option_name,
-          vov.id AS value_id,
-          vov.value,
-          COUNT(DISTINCT pv.product_id) AS product_count
-        FROM variant_options vo
-        JOIN variant_option_values vov ON vov.option_id = vo.id
-        JOIN variant_attribute_map vam ON vam.option_id = vo.id AND vam.value_id = vov.id
-        JOIN product_variants pv ON pv.id = vam.variant_id
-        JOIN products p ON p.id = pv.product_id
-        WHERE pv.status = 'Active'
-          AND p.status = 'Active'
-          AND p.deleted_at IS NULL
-          AND pv.visibility <> 'Hidden'
-        GROUP BY vo.id, vo.name, vov.id, vov.value
-        ORDER BY vo.name, vov.value
-      `
+async function scopedCatalogFilters(req) {
+  const filters = { ...req.query, adminRequest: false };
+  const brandedPens = wantsBrandedPens(req.query);
+
+  if (brandedPens) {
+    const categories = await dbQuery(
+      `SELECT id, parent_id, name, status
+         FROM categories
+        WHERE COALESCE(status, 'Active') = 'Active'`
     );
+    const { eligibleCategoryIds } = resolveBrandedPenCategoryMap(categories);
+    const eligible = new Set(eligibleCategoryIds.map(Number).filter((id) => id > 0));
+    const selectedCategory = Number(req.query.category);
+    let scopedIds = [...eligible];
+    if (selectedCategory > 0) {
+      const descendants = descendantCategoryIdSet(categories, selectedCategory);
+      scopedIds = scopedIds.filter((id) => descendants.has(id));
+      delete filters.category;
+    }
+    filters.brandedPens = true;
+    filters.brandedPenCategoryIds = scopedIds;
+    return filters;
+  }
 
-    const filters = rows.reduce((groups, row) => {
-      if (!groups[row.option_id]) {
-        groups[row.option_id] = {
-          id: Number(row.option_id),
-          name: row.option_name,
-          values: [],
-        };
-      }
+  const multiRaw = req.query.categories ?? req.query.categoryIds;
+  const categoryRaw = req.query.category;
+  const rootIds = [];
+  if (multiRaw != null && String(multiRaw).trim() !== "") {
+    for (const part of String(multiRaw).split(",")) {
+      const id = Number(String(part).trim());
+      if (Number.isInteger(id) && id > 0) rootIds.push(id);
+    }
+  } else if (categoryRaw != null && String(categoryRaw).trim() !== "") {
+    const selectedCategory = Number(categoryRaw);
+    if (!Number.isInteger(selectedCategory) || selectedCategory <= 0) {
+      filters.categoryIds = [-1];
+      delete filters.category;
+      return filters;
+    }
+    rootIds.push(selectedCategory);
+  }
 
-      groups[row.option_id].values.push({
-        id: Number(row.value_id),
-        value: row.value,
-        productCount: Number(row.product_count || 0),
-      });
+  if (!rootIds.length) return filters;
 
-      return groups;
-    }, {});
+  const categories = await dbQuery(
+    `SELECT id, parent_id, name, status
+       FROM categories
+      WHERE COALESCE(status, 'Active') = 'Active'`
+  );
+  const activeIds = new Set(categories.map((row) => Number(row.id)));
+  const scope = new Set();
+  let anyValid = false;
+  for (const rootId of rootIds) {
+    if (!activeIds.has(rootId)) continue;
+    anyValid = true;
+    for (const id of descendantCategoryIdSet(categories, rootId)) scope.add(id);
+  }
+  filters.categoryIds = anyValid ? [...scope] : [-1];
+  delete filters.category;
+  delete filters.categories;
+  return filters;
+}
 
-    res.json({ filters: Object.values(filters) });
+export const getVariantFilters = async (req, res) => {
+  try {
+    const filters = await scopedCatalogFilters(req);
+    const payload = await listScopedVariantFilters(filters);
+    res.set("Cache-Control", "no-store");
+    res.json(payload);
   } catch (error) {
     res.status(500).json({ message: "Failed to load variant filters" });
   }
@@ -204,8 +438,9 @@ export const getProductVariantDetail = async (req, res) => {
   }
 
   try {
-    const payload = await getProductVariants(id);
-    res.json(payload);
+    const isAdmin = await adminRequest(req);
+    const payload = await getProductVariants(id, { includeCost: isAdmin });
+    res.json(isAdmin ? payload : stripConfidentialCostFields(payload));
   } catch (error) {
     res.status(500).json({ message: "Failed to load product variants" });
   }
@@ -222,7 +457,8 @@ export const updateProductVariantDetail = async (req, res) => {
     const payload = await replaceProductVariants(
       id,
       req.body.variantOptions || req.body.variant_options || [],
-      req.body.variants || []
+      req.body.variants || [],
+      { allowCostWrite: true }
     );
 
     res.json({
@@ -230,7 +466,7 @@ export const updateProductVariantDetail = async (req, res) => {
       ...payload,
     });
   } catch (error) {
-    res.status(400).json({ message: error.message || "Failed to update product variants" });
+    res.status(error.statusCode || 400).json({ message: error.message || "Failed to update product variants" });
   }
 };
 
@@ -287,118 +523,75 @@ export const createProduct = async (req, res) => {
     });
   }
 
-  const canonicalSlug = await ensureProductSlug(0, name, slug);
-
-  Product.create(
-    {
-      name,
-      description,
-        price,
-        image,
-        category_id,
-        brand_id: brand_id ?? brandId,
-        sku,
-        barcode,
-        weight,
-        weight_unit: weight_unit ?? weightUnit,
-        dimensions,
-        specifications,
-        gst_inclusive: gst_inclusive ?? gstInclusive,
-        slug: canonicalSlug,
-        meta_title: meta_title || metaTitle,
-        meta_description: meta_description || metaDescription,
-        seo_description: seo_description || seoDescription,
-        focus_keyword: focus_keyword || focusKeyword,
-        search_keywords: search_keywords || searchKeywords,
-        canonical_url: canonical_url || canonicalUrl,
-        robots_directive: robots_directive || robotsDirective,
-        og_image: og_image || ogImage,
-        schema_override_json: schema_override_json || schemaOverrideJson,
-      stock_quantity: stock_quantity ?? stock,
-      reorder_level,
-      status,
-    },
-    async (err, result) => {
-    if (err) {
-      const product = createMockProduct({
-        name,
-        description,
-        price,
-        image,
-        category_id,
-        brand_id: brand_id ?? brandId,
-        images,
-        sku,
-        barcode,
-        weight,
-        weight_unit: weight_unit ?? weightUnit,
-        dimensions,
-        specifications,
-        gst_inclusive: gst_inclusive ?? gstInclusive,
-        stock_quantity: stock_quantity ?? stock,
-        reorder_level,
-        status,
-      });
-
-      return res.status(201).json({
-        message: "Product created successfully",
-        product,
-      });
-    }
-
-    const productId = result.insertId;
-
-    await dbQuery("UPDATE products SET slug=? WHERE id=?", [canonicalSlug, productId]).catch(() => {});
-    await syncProductImageList(productId, image, images || (image ? [image] : []));
-
+  try {
+    const saved = await createProductAtomically(req.body, { allowCostWrite: true });
     const tagInput = tags ?? tagIds ?? tag_ids ?? [];
-    syncProductTags(productId, tagInput).finally(() => {});
-
-    const variantOptions = req.body.variantOptions || req.body.variant_options || [];
-    const variants = req.body.variants || [];
-    let variantPayload = {
-      variants: [],
-      variantOptions: [],
-    };
-
-    if ((req.body.hasVariants || req.body.has_variants) && variants.length) {
-      try {
-        variantPayload = await replaceProductVariants(productId, variantOptions, variants);
-      } catch (variantError) {
-        return res.status(400).json({
-          message: variantError.message || "Product saved but variants could not be saved",
-        });
-      }
-    }
+    syncProductTags(saved.productId, tagInput).finally(() => {});
+    const visibleVariants = (saved.variantPayload.variants || []).filter(
+      (variant) => variant.status === "Active" && variant.visibility !== "Hidden"
+    );
 
     res.status(201).json({
       message: "Product created successfully",
-      product: {
-        id: productId,
-        slug: canonicalSlug,
-        name,
-        description,
-        price: Number(price),
-        image: image || null,
-        category_id: Number(category_id),
-        brand_id: Number(brand_id ?? brandId) || null,
-        sku: sku || null,
-        barcode: barcode || null,
-        weight: Number(weight || 0) || null,
-        weight_unit: weight_unit || weightUnit || null,
-        dimensions: dimensions || null,
-        specifications: specifications || null,
-        gst_inclusive: gst_inclusive === false || gstInclusive === false || Number(gst_inclusive ?? gstInclusive) === 0 ? 0 : 1,
-        stock_quantity: Number(stock_quantity ?? stock ?? 0) || 0,
-        reorder_level: Number(reorder_level ?? 0) || 0,
-        status: status || "Active",
-        tags: Array.isArray(tagInput) ? tagInput : [],
-        hasVariants: variantPayload.variants.length > 0,
-        variants: variantPayload.variants,
-        variantOptions: variantPayload.variantOptions,
-      },
+      product: attachPurchaseCost(
+        {
+          id: saved.productId,
+          slug: saved.slug,
+          name,
+          description,
+          price: Number(price),
+          image: image || null,
+          category_id: Number(category_id),
+          brand_id: Number(brand_id ?? brandId) || null,
+          sku: sku || null,
+          barcode: barcode || null,
+          weight: Number(weight || 0) || null,
+          weight_unit: weight_unit || weightUnit || null,
+          dimensions: dimensions || null,
+          specifications: specifications || null,
+          gst_inclusive: gst_inclusive === false || gstInclusive === false || Number(gst_inclusive ?? gstInclusive) === 0 ? 0 : 1,
+          stock_quantity: Number(stock_quantity ?? stock ?? 0) || 0,
+          reorder_level: Number(reorder_level ?? 0) || 0,
+          status: status || "Active",
+          tags: Array.isArray(tagInput) ? tagInput : [],
+          hasVariants: visibleVariants.length > 0,
+          variants: saved.variantPayload.variants,
+          variantOptions: saved.variantPayload.variantOptions,
+        },
+        saved.variantPayload.variants
+      ),
     });
-  });
+  } catch (err) {
+    if (err?.statusCode) {
+      return res.status(err.statusCode).json({
+        message: err.message || "Product could not be saved",
+      });
+    }
+    const product = createMockProduct({
+      name,
+      description,
+      price,
+      image,
+      category_id,
+      brand_id: brand_id ?? brandId,
+      images,
+      sku,
+      barcode,
+      weight,
+      weight_unit: weight_unit ?? weightUnit,
+      dimensions,
+      specifications,
+      gst_inclusive: gst_inclusive ?? gstInclusive,
+      stock_quantity: stock_quantity ?? stock,
+      reorder_level,
+      status,
+    });
+
+    return res.status(201).json({
+      message: "Product created successfully",
+      product,
+    });
+  }
 };
 
 export const updateProduct = async (req, res) => {
@@ -408,66 +601,30 @@ export const updateProduct = async (req, res) => {
     return res.status(400).json({ message: "Invalid product ID" });
   }
 
-  if (req.body?.slug || req.body?.name) {
-    req.body.slug = await ensureProductSlug(id, req.body.name, req.body.slug).catch(() => slugify(req.body.slug || req.body.name));
-  }
-
-  Product.update(id, req.body, async (err) => {
-    if (err) {
-      const product = updateMockProduct(id, req.body);
-
-      if (!product) {
-        return res.status(404).json({ message: "Product not found" });
-      }
-
-      return res.json({ message: "Product updated successfully", product });
-    }
-
+  try {
+    const saved = await updateProductAtomically(id, req.body, { allowCostWrite: true });
     const tagInput = req.body.tags ?? req.body.tagIds ?? req.body.tag_ids;
-
     if (tagInput !== undefined) {
       syncProductTags(id, tagInput).finally(() => {});
     }
-
-    if (Array.isArray(req.body.images)) {
-      await syncProductImageList(id, req.body.image, req.body.images);
-    }
-
-    if (
-      req.body.hasVariants !== undefined ||
-      req.body.has_variants !== undefined ||
-      req.body.variants !== undefined ||
-      req.body.variantOptions !== undefined ||
-      req.body.variant_options !== undefined
-    ) {
-      try {
-        if (req.body.hasVariants || req.body.has_variants) {
-          await replaceProductVariants(
-            id,
-            req.body.variantOptions || req.body.variant_options || [],
-            req.body.variants || []
-          );
-        } else {
-          await replaceProductVariants(id, [], []);
-        }
-      } catch (variantError) {
-        return res.status(400).json({
-          message: variantError.message || "Product updated but variants could not be saved",
-        });
-      }
-    }
-
-    const variantPayload = await getProductVariants(id).catch(() => ({
-      variants: [],
-      variantOptions: [],
-    }));
-
     res.json({
       message: "Product updated successfully",
-      variants: variantPayload.variants,
-      variantOptions: variantPayload.variantOptions,
+      ...attachPurchaseCost({}, saved.variantPayload.variants),
+      variants: saved.variantPayload.variants,
+      variantOptions: saved.variantPayload.variantOptions,
     });
-  });
+  } catch (err) {
+    if (err?.statusCode) {
+      return res.status(err.statusCode).json({
+        message: err.message || "Product could not be saved",
+      });
+    }
+    const product = updateMockProduct(id, req.body);
+    if (!product) {
+      return res.status(404).json({ message: "Product not found" });
+    }
+    return res.json({ message: "Product updated successfully", product });
+  }
 };
 
 export const deleteProduct = (req, res) => {

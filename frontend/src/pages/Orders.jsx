@@ -109,7 +109,7 @@ const [selectedFilter, setSelectedFilter] = useState("Last 3 Months");
                 onClick={() => setActiveTab(tab.key)}
                 className={`px-4 py-2 rounded-full text-xs md:text-sm ${
                   activeTab === tab.key
-                    ? "bg-[#C2863FFF] text-white"
+                    ? "bg-[#1B332F] text-white"
                     : "bg-gray-200 text-gray-600"
                 }`}>
                 {tab.label}
@@ -130,7 +130,7 @@ const [selectedFilter, setSelectedFilter] = useState("Last 3 Months");
             setOpenFilter(false); }}
           className={`px-3 py-2 cursor-pointer ${
             selectedFilter === "Last 3 Months"
-              ? "bg-[#C2863FFF] text-white"
+              ? "bg-[#1B332F] text-white"
               : "bg-white text-black" }`} >
           Last 3 Months
         </div>
@@ -139,7 +139,7 @@ const [selectedFilter, setSelectedFilter] = useState("Last 3 Months");
             setOpenFilter(false); }}
           className={`px-3 py-2 cursor-pointer ${
             selectedFilter === "Last 6 Months"
-              ? "bg-[#C2863FFF] text-white"
+              ? "bg-[#1B332F] text-white"
               : "bg-white text-black"
           }`} >
           Last 6 Months
@@ -197,7 +197,7 @@ const [selectedFilter, setSelectedFilter] = useState("Last 3 Months");
                   <button onClick={() => handleAction(index, "track")}
                     className={`px-3 py-1.5 rounded-md text-xs border ${
                       activeActions[index] === "track"
-                        ? "bg-[#C2863F] text-white"
+                        ? "bg-[#1B332F] text-white"
                         : "bg-white"
                     }`} >
                     Track Order
@@ -205,7 +205,7 @@ const [selectedFilter, setSelectedFilter] = useState("Last 3 Months");
                   <button onClick={() => handleAction(index, "reorder")}
                     className={`flex items-center gap-1 px-3 py-1.5 rounded-md text-xs border ${
                       activeActions[index] === "reorder"
-                        ? "bg-[#C2863F] text-white"
+                        ? "bg-[#1B332F] text-white"
                         : "bg-white" }`}>
                     <img src={undoIcon} className="w-3" />
                     Reorder
@@ -224,9 +224,9 @@ const [selectedFilter, setSelectedFilter] = useState("Last 3 Months");
             </button>
           </div>
         </div>
-        <div className="bg-[#FFF49CFF] mt-6 p-5 rounded-xl flex flex-col md:flex-row md:justify-between items-center gap-3">
+        <div className="bg-[#93C57287] mt-6 p-5 rounded-xl flex flex-col md:flex-row md:justify-between items-center gap-3">
           <div>
-            <p className="text-sm font-semibold text-[#C2863FFF]">
+            <p className="text-sm font-semibold text-[#1B332F]">
               Need help with an order?
             </p>
             <p className="text-xs text-gray-700 mt-1">

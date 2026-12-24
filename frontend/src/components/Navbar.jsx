@@ -13,6 +13,7 @@ import {
   buildImageUrl,
   formatCurrency,
   getBrands,
+  getCategories,
   getCollections,
   getNavbarMenu,
   getProducts,
@@ -20,49 +21,89 @@ import {
   pushDataLayer,
 } from "../lib/api";
 import { brandMenuChildren } from "../lib/brandCatalog";
+import {
+  isBrandDropdownMenu,
+  removeLegacyBrandPenMenuItems,
+  resolveStorefrontMenuUrl,
+} from "../lib/menuBrandDropdown";
+import { categoryScopeListingUrl } from "../lib/catalogListingContext";
+import BrandShopMegaMenu, { BrandMobileItem } from "./BrandShopMegaMenu";
 
-const staticNavItems = [
-  { id: "all", title: "All Products", url: "/writing-essentials", children: [] },
-  { id: "bundles", title: "Shop Bundles", url: "/bundles", children: [] },
-  { id: "corporate", title: "Corporate Orders", url: "/corporate-orders", children: [] },
-  { id: "brands", title: "Shop By Brand", url: "/brands", mega_menu: true, children: [] },
-];
-
-function removeBrandPenMenuItems(items) {
-  if (!Array.isArray(items)) return [];
-
-  return items
-    .filter((item) => {
-      const title = String(item?.title || "").trim().toLowerCase();
-      const url = String(item?.url || "").toLowerCase();
-      return title !== "brand pen" && !url.includes("category=440");
-    })
-    .map((item) => ({
-      ...item,
-      children: Array.isArray(item.children)
-        ? removeBrandPenMenuItems(item.children)
-        : [],
-    }));
+/**
+ * Storefront dropdowns are brand-only. Category menus navigate to listings.
+ */
+function menuSupportsDropdown(item) {
+  const display = String(item?.dropdown_display || "").trim().toLowerCase();
+  if (display === "direct") return false;
+  if (isBrandDropdownMenu(item)) return true;
+  if (display === "custom_links") return Array.isArray(item?.children) && item.children.length > 0;
+  return false;
 }
 
-function isBrandMenuItem(item) {
-  return (
-    String(item?.title || "").toLowerCase().includes("brand") ||
-    String(item?.url || "").replace(/\/$/, "") === "/brands"
-  );
+function usesMegaMenuLayout(item) {
+  return isBrandDropdownMenu(item);
+}
+
+function isCategoryListingMenu(item) {
+  if (!item || isBrandDropdownMenu(item)) return false;
+  const display = String(item.dropdown_display || "").trim().toLowerCase();
+  if (display === "categories") return true;
+  if (item.linked_category || String(item.type || "").toLowerCase() === "category") return true;
+  const url = String(item.url || "");
+  return url.includes("category=") || url.includes("categories=") || url.startsWith("/category/") || url.includes("?q=");
+}
+
+function canonicalizeCategoryMenus(items, categories) {
+  return (items || []).map((item) => {
+    const sourceIds = Array.isArray(item.source_ids) && item.source_ids.length
+      ? item.source_ids
+      : item.reference_id
+        ? [item.reference_id]
+        : [];
+    const scopedUrl = isCategoryListingMenu(item) ? categoryScopeListingUrl(categories, sourceIds) : "";
+    return {
+      ...item,
+      url: scopedUrl || item.url,
+      children: Array.isArray(item.children) ? canonicalizeCategoryMenus(item.children, categories) : [],
+    };
+  });
+}
+
+function hasHydratedBrandChildren(item) {
+  return Array.isArray(item?.children) && item.children.some((child) => child?.type === "brand" || child?.id === "no-brands");
+}
+
+function isBrandedPenMenuItem(item) {
+  const url = String(item?.url || "").replace(/\/+$/, "").toLowerCase();
+  const title = String(item?.title || "").trim().toLowerCase();
+  return url === "/branded-pens" || url.endsWith("/branded-pens") || /^branded pens?$/.test(title);
 }
 
 function hydrateBrandMenus(items, brands) {
-  const children = brandMenuChildren(brands);
-
   return items.map((item) => ({
     ...item,
-    children: isBrandMenuItem(item)
-      ? children
+    children: isBrandDropdownMenu(item)
+      ? hasHydratedBrandChildren(item)
+        ? item.children
+        : String(item.data_source || "") === "catalog" || !item.data_source
+          ? brandMenuChildren(brands, { brandedPens: isBrandedPenMenuItem(item) })
+          : item.children || []
       : Array.isArray(item.children)
       ? hydrateBrandMenus(item.children, brands)
       : [],
   }));
+}
+
+function hydrateCategoryCounts(items, counts) {
+  return items.map((item) => {
+    const categoryId = Number(item.reference_id || item.category_id || 0);
+    const count = categoryId ? counts.get(categoryId) : undefined;
+    return {
+      ...item,
+      product_count: count ?? item.product_count,
+      children: Array.isArray(item.children) ? hydrateCategoryCounts(item.children, counts) : [],
+    };
+  });
 }
 
 const Navbar = () => {
@@ -79,6 +120,7 @@ const Navbar = () => {
   const [activeHeaderPopup, setActiveHeaderPopup] = useState(null);
   const navRef = useRef(null);
   const closePopupTimerRef = useRef(null);
+  const searchRequestSeq = useRef(0);
 
   const {
     cartCount,
@@ -123,31 +165,48 @@ const Navbar = () => {
   useEffect(() => {
     let ignore = false;
 
-    Promise.all([
-      getNavbarMenu(),
-      getBrands({ sort: "name" })
-        .then((brands) => ({ ok: true, brands }))
-        .catch(() => ({ ok: false, brands: [] })),
-    ])
-      .then(([items, brandResult]) => {
+    getNavbarMenu()
+      .then(async (items) => {
         if (ignore) return;
-        const sourceItems = removeBrandPenMenuItems(items);
+        const sourceItems = removeLegacyBrandPenMenuItems(items);
+        const hydrated = sourceItems.every((item) => !isBrandDropdownMenu(item) || hasHydratedBrandChildren(item));
+        const [brandResult, categories] = await Promise.all([
+          hydrated
+            ? Promise.resolve({ ok: true, brands: [] })
+            : getBrands({ sort: "name" })
+                .then((brands) => ({ ok: true, brands }))
+                .catch(() => ({ ok: false, brands: [] })),
+          getCategories().catch(() => []),
+        ]);
+        if (ignore) return;
+        const categoryCounts = new Map(
+          (categories || []).map((category) => [Number(category.id), Number(category.product_count || category.productCount || 0)])
+        );
         const brandChildren = brandResult.ok
           ? null
           : [{ id: "brand-error", title: "Brands could not be loaded", url: "/brands", children: [] }];
         setMenuItems(
-          brandResult.ok
-            ? hydrateBrandMenus(sourceItems, brandResult.brands)
-            : sourceItems.map((item) => ({
-                ...item,
-                children: isBrandMenuItem(item) ? brandChildren : item.children || [],
-              }))
+          canonicalizeCategoryMenus(
+            hydrateCategoryCounts(
+              hydrated
+                ? sourceItems
+                : brandResult.ok
+                ? hydrateBrandMenus(sourceItems, brandResult.brands)
+                : sourceItems.map((item) => ({
+                    ...item,
+                    children: isBrandDropdownMenu(item) && !hasHydratedBrandChildren(item) ? brandChildren : item.children || [],
+                  })),
+              categoryCounts
+            ),
+            categories
+          )
         );
+        // Intentionally empty DB menus stay empty — never inject a hardcoded static order.
         setMenuState(sourceItems.length ? "ready" : "empty");
       })
       .catch(() => {
         if (!ignore) {
-          setMenuItems(staticNavItems);
+          setMenuItems([]);
           setMenuState("error");
         }
       });
@@ -167,33 +226,25 @@ const Navbar = () => {
     }
 
     let ignore = false;
+    const requestId = ++searchRequestSeq.current;
 
     setSearchLoading(true);
 
     const timeoutId = window.setTimeout(() => {
-      Promise.all([getProducts(), getBrands({ sort: "name" }), getCollections({ limit: 100 })])
+      Promise.all([
+        getProducts({ q: term, limit: 6 }),
+        getBrands({ sort: "name" }),
+        getCollections({ limit: 100 }),
+      ])
         .then(([items, brands, collections]) => {
-          if (ignore) return;
+          if (ignore || requestId !== searchRequestSeq.current) return;
 
           const brandMatches = brands
             .filter((brand) => `${brand.name} ${brand.description || ""}`.toLowerCase().includes(term))
             .slice(0, 3)
             .map((brand) => ({ ...brand, type: "brand" }));
 
-          const productMatches = items
-            .filter((product) => {
-              const searchableText = [
-                product.name,
-                product.categoryName,
-                product.brand,
-                product.brandName,
-                product.description,
-              ]
-                .join(" ")
-                .toLowerCase();
-
-              return searchableText.includes(term);
-            })
+          const productMatches = (Array.isArray(items) ? items : [])
             .slice(0, 6)
             .map((product) => ({ ...product, type: "product" }));
 
@@ -205,12 +256,12 @@ const Navbar = () => {
           setSearchResults([...brandMatches, ...collectionMatches, ...productMatches].slice(0, 7));
         })
         .catch(() => {
-          if (!ignore) {
+          if (!ignore && requestId === searchRequestSeq.current) {
             setSearchResults([]);
           }
         })
         .finally(() => {
-          if (!ignore) {
+          if (!ignore && requestId === searchRequestSeq.current) {
             setSearchLoading(false);
           }
         });
@@ -268,15 +319,16 @@ const Navbar = () => {
   const profileImageUrl = currentUser?.profileImage || currentUser?.profile_image || currentUser?.image;
 
   const navItemClass =
-    "w-full max-w-full rounded-full px-2 py-1.5 text-center text-[10px] font-semibold leading-tight tracking-wide text-white transition-all duration-200 hover:bg-white hover:text-[#A06422] border border-transparent hover:border-white/40 lg:text-[11px] xl:px-2.5";
+    "rounded-full px-2 py-1.5 text-center text-[11px] font-semibold leading-tight tracking-wide text-white transition-all duration-200 hover:bg-[#93C57287] hover:text-[#1B332F] border border-transparent hover:border-white/40 xl:px-2.5 xl:text-xs";
 
   const handleMenuNavigate = (item) => {
-    if (!item?.url) return;
+    const destination = resolveStorefrontMenuUrl(item?.url);
+    if (!destination) return;
 
-    if (/^https?:\/\//i.test(item.url)) {
-      window.open(item.url, "_blank", "noopener,noreferrer");
+    if (/^https?:\/\//i.test(destination)) {
+      window.open(destination, "_blank", "noopener,noreferrer");
     } else {
-      navigate(item.url);
+      navigate(destination);
     }
 
     setOpen(false);
@@ -347,7 +399,7 @@ const Navbar = () => {
               count={cartCount}
               onClick={() => navigate("/cart")}
               label="Cart"
-              countClass="bg-[#C2863F]"
+              countClass="bg-[#1B332F]"
               activePopup={activeHeaderPopup}
               onOpen={openHeaderPopup}
               onClose={closeHeaderPopup}
@@ -355,7 +407,7 @@ const Navbar = () => {
               <PopupTitle title="Cart" meta={`${cartCount} item${cartCount === 1 ? "" : "s"}`} />
               <MiniItemList items={cartItems} emptyText="Your cart is empty." showQuantity />
               {!!cartItems.length && (
-                <p className="mt-2 border-t pt-2 text-right text-sm font-semibold text-[#8A541E]">
+                <p className="mt-2 border-t pt-2 text-right text-sm font-semibold text-[#1B332F]">
                   {formatCurrency(cartItems.reduce((sum, item) => sum + Number(item.price || 0) * Number(item.quantity || 1), 0))}
                 </p>
               )}
@@ -373,7 +425,7 @@ const Navbar = () => {
                 <button
                   type="button"
                   onClick={() => navigate("/profile")}
-                  className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full bg-[#C2863F] text-xs font-semibold text-white shadow-sm transition hover:bg-[#A06422]"
+                  className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full bg-[#1B332F] text-xs font-semibold text-white shadow-sm transition hover:bg-[#142621]"
                   aria-label="Account"
                 >
                   {profileImageUrl ? (
@@ -413,7 +465,7 @@ const Navbar = () => {
               <button
                 type="button"
                 onClick={() => navigate("/login")}
-                className="hidden rounded-full border border-[#C2863F] px-4 py-2 text-sm font-semibold text-[#8A541E] transition hover:bg-[#FFF4E6] md:flex"
+                className="hidden rounded-full border border-[#1B332F] px-4 py-2 text-sm font-semibold text-[#1B332F] transition hover:bg-[#93C57287] md:flex"
               >
                 Sign In
               </button>
@@ -490,7 +542,7 @@ const Navbar = () => {
                   navigate(path);
                   setOpen(false);
                 }}
-                className="rounded-lg px-3 py-2 text-left text-sm font-medium hover:bg-white"
+                className="rounded-lg px-3 py-2 text-left text-sm font-medium hover:bg-[#93C57287] hover:text-[#1B332F]"
               >
                 {label}
               </button>
@@ -501,32 +553,124 @@ const Navbar = () => {
 
       {/* SECONDARY MENU */}
 
-      <div className="relative z-[3000] hidden border-t border-[#d39a4a] bg-[#1B332F] px-2 shadow-sm lg:block lg:px-4">
-        <div className="flex w-full flex-wrap items-center gap-1 overflow-visible px-1 py-2">
-          {menuState === "loading" && (
-            <p className="px-3 py-2 text-sm text-[#F6E7C1]">Loading menu…</p>
-          )}
-          {menuState === "empty" && (
-            <p className="px-3 py-2 text-sm text-[#F6E7C1]">No menu items are published.</p>
-          )}
-          {menuState === "error" && (
-            <p className="px-3 py-2 text-sm text-[#F6E7C1]">Menu could not be loaded.</p>
-          )}
-          {menuItems.map((item) => (
-            <DesktopMenuItem
-              key={item.id}
-              item={item}
-              activeMenuId={activeMenuId}
-              navItemClass={navItemClass}
-              onActivate={setActiveMenuId}
-              onNavigate={handleMenuNavigate}
-            />
-          ))}
-        </div>
+      <div className="relative z-[3000] hidden border-t border-[#1B332F] bg-[#1B332F] px-2 shadow-sm lg:block lg:px-4">
+        <DesktopMenuBar
+          menuItems={menuItems}
+          menuState={menuState}
+          activeMenuId={activeMenuId}
+          navItemClass={navItemClass}
+          onActivate={setActiveMenuId}
+          onNavigate={handleMenuNavigate}
+        />
       </div>
     </nav>
   );
 };
+
+function DesktopMenuBar({
+  menuItems,
+  menuState,
+  activeMenuId,
+  navItemClass,
+  onActivate,
+  onNavigate,
+}) {
+  const barRef = useRef(null);
+  const [visibleCount, setVisibleCount] = useState(menuItems.length);
+  const [moreOpen, setMoreOpen] = useState(false);
+
+  useEffect(() => {
+    const node = barRef.current;
+    if (!node) return undefined;
+
+    const measure = () => {
+      const width = node.clientWidth || 0;
+      if (!width || !menuItems.length) {
+        setVisibleCount(menuItems.length);
+        return;
+      }
+      const reserved = 88;
+      let used = 0;
+      let count = 0;
+      const buttons = [...node.querySelectorAll("[data-menu-measure='1']")];
+      for (const button of buttons) {
+        const next = used + button.offsetWidth + 4;
+        if (count > 0 && next > width - reserved) break;
+        used = next;
+        count += 1;
+      }
+      setVisibleCount(count || menuItems.length);
+    };
+
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [menuItems]);
+
+  const visibleItems = menuItems.slice(0, visibleCount);
+  const overflowItems = menuItems.slice(visibleCount);
+
+  return (
+    <div ref={barRef} className="relative flex w-full items-center gap-1 overflow-visible px-1 py-2">
+      <div className="pointer-events-none absolute left-0 top-0 -z-10 flex opacity-0" aria-hidden="true">
+        {menuItems.map((item) => (
+          <span key={`measure-${item.id}`} data-menu-measure="1" className={`${navItemClass} whitespace-nowrap px-3`}>
+            {item.title}
+          </span>
+        ))}
+      </div>
+      {menuState === "loading" && (
+        <p className="px-3 py-2 text-sm text-white/90">Loading menu…</p>
+      )}
+      {menuState === "empty" && (
+        <p className="px-3 py-2 text-sm text-white/90">No menu items are published.</p>
+      )}
+      {menuState === "error" && (
+        <p className="px-3 py-2 text-sm text-white/90">Menu could not be loaded.</p>
+      )}
+      {visibleItems.map((item) => (
+        <DesktopMenuItem
+          key={item.id}
+          item={item}
+          activeMenuId={activeMenuId}
+          navItemClass={navItemClass}
+          onActivate={onActivate}
+          onNavigate={onNavigate}
+        />
+      ))}
+      {overflowItems.length > 0 && (
+        <div className="relative shrink-0">
+          <button
+            type="button"
+            className={`${navItemClass} whitespace-nowrap`}
+            aria-expanded={moreOpen}
+            onClick={() => setMoreOpen((current) => !current)}
+          >
+            More
+          </button>
+          {moreOpen && (
+            <div className="absolute right-0 top-full z-[3001] mt-1 min-w-56 rounded-xl bg-white p-2 text-[#242414] shadow-2xl ring-1 ring-black/5">
+              {overflowItems.map((item) => (
+                <DesktopMenuItem
+                  key={item.id}
+                  item={item}
+                  activeMenuId={activeMenuId}
+                  navItemClass="rounded-lg px-3 py-2 text-left text-sm font-medium text-[#242414] hover:bg-[#93c57287]"
+                  onActivate={onActivate}
+                  onNavigate={(next) => {
+                    onNavigate(next);
+                    setMoreOpen(false);
+                  }}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 function DesktopMenuItem({
   item,
@@ -535,21 +679,38 @@ function DesktopMenuItem({
   onActivate,
   onNavigate,
 }) {
-  const hasChildren = Array.isArray(item.children) && item.children.length > 0;
+  const supportsDropdown = menuSupportsDropdown(item);
+  const hasChildren = supportsDropdown && Array.isArray(item.children) && item.children.length > 0;
   const isOpen = activeMenuId === item.id;
-  const scrollableMenu = item.mega_menu || isBrandMenuItem(item) || item.children?.length > 12;
+  const megaLayout = usesMegaMenuLayout(item);
+  const scrollableMenu = megaLayout || item.children?.length > 12;
   const menuPanelRef = useRef(null);
+  const closeMenuTimerRef = useRef(null);
 
   useEffect(() => {
     if (!isOpen) return;
     menuPanelRef.current?.querySelector("[role='menuitem']")?.focus();
   }, [isOpen]);
 
+  useEffect(() => () => window.clearTimeout(closeMenuTimerRef.current), []);
+
+  const openMenu = () => {
+    if (!hasChildren) return;
+    window.clearTimeout(closeMenuTimerRef.current);
+    onActivate(item.id);
+  };
+
+  const scheduleCloseMenu = () => {
+    if (!hasChildren) return;
+    window.clearTimeout(closeMenuTimerRef.current);
+    closeMenuTimerRef.current = window.setTimeout(() => onActivate(null), 180);
+  };
+
   return (
     <div
-      className="relative max-w-[11rem] shrink-0"
-      onMouseEnter={() => hasChildren && onActivate(item.id)}
-      onMouseLeave={() => hasChildren && onActivate(null)}
+      className="relative shrink-0"
+      onMouseEnter={openMenu}
+      onMouseLeave={scheduleCloseMenu}
       onKeyDown={(event) => {
         if (event.key === "Escape") onActivate(null);
         if (event.key === "ArrowDown" && hasChildren) {
@@ -562,36 +723,28 @@ function DesktopMenuItem({
       <button
         type="button"
         onClick={() => (hasChildren ? onActivate(isOpen ? null : item.id) : onNavigate(item))}
-        className={`${navItemClass} flex items-center justify-center gap-1`}
+        className={`${navItemClass} flex items-center justify-center gap-1 whitespace-nowrap`}
         title={item.title}
         aria-expanded={hasChildren ? isOpen : undefined}
       >
         {item.icon && <img src={item.icon} alt="" className="h-4 w-4 object-contain" />}
-        <span className="min-w-0 truncate">{item.title}</span>
+        <span>{item.title}</span>
         {hasChildren && <img src={caretDown} className="h-3 w-3 object-contain brightness-0 invert" />}
       </button>
 
-      {hasChildren && isOpen && (
-        <div ref={menuPanelRef} className={`z-[3001] rounded-xl bg-white p-4 text-[#242414] shadow-2xl ring-1 ring-black/5 ${item.mega_menu ? "fixed inset-x-4 top-28 grid max-h-[72vh] grid-cols-2 gap-4 overflow-y-auto overscroll-contain md:grid-cols-[1fr_210px] lg:inset-x-8" : scrollableMenu ? "absolute left-0 top-full max-h-[72vh] min-w-64 overflow-y-auto overscroll-contain" : "absolute left-0 top-full w-64"}`}>
-          <div className={item.mega_menu ? "grid grid-cols-2 gap-2 lg:grid-cols-3 xl:grid-cols-4" : "space-y-1"} role="menu">
+      {hasChildren && isOpen && isBrandDropdownMenu(item) && (
+        <div ref={menuPanelRef}>
+          <BrandShopMegaMenu item={item} onNavigate={onNavigate} />
+        </div>
+      )}
+
+      {hasChildren && isOpen && !isBrandDropdownMenu(item) && (
+        <div ref={menuPanelRef} className={`z-[3001] rounded-xl bg-white p-4 text-[#242414] shadow-2xl ring-1 ring-black/5 ${scrollableMenu ? "absolute left-0 top-full max-h-[72vh] min-w-64 overflow-y-auto overscroll-contain" : "absolute left-0 top-full w-64"}`}>
+          <div className="space-y-1" role="menu">
             {item.children.map((child) => (
               <MenuBranch key={child.id} item={child} onNavigate={onNavigate} />
             ))}
           </div>
-          {item.mega_menu && (
-            <div className="rounded-lg bg-[#93c57287] p-3">
-              {item.image ? (
-                <img src={item.image} alt="" className="h-24 w-full rounded-md object-cover" />
-              ) : (
-                <div className="flex h-24 items-center justify-center rounded-md bg-[#FFF4CC] text-sm font-semibold text-[#8A541E]">
-                  {item.title}
-                </div>
-              )}
-              <button type="button" onClick={() => onNavigate(item)} className="mt-3 text-sm font-semibold text-[#8A541E]">
-                View all
-              </button>
-            </div>
-          )}
         </div>
       )}
     </div>
@@ -610,6 +763,9 @@ function MenuBranch({ item, onNavigate }) {
       >
         {item.icon && <img src={item.icon} alt="" className="h-5 w-5 rounded object-contain" />}
         <span className="min-w-0 truncate">{item.title}</span>
+        {Number(item.product_count) > 0 ? (
+          <span className="ml-auto shrink-0 text-xs text-[#1B332F]/70">{item.product_count}</span>
+        ) : null}
       </button>
       {nested && (
         <div className="ml-3 border-l border-[#E7DDC8] pl-2">
@@ -624,21 +780,26 @@ function MenuBranch({ item, onNavigate }) {
 
 function MobileMenuItem({ item, onNavigate, depth = 0 }) {
   const [expanded, setExpanded] = useState(false);
-  const hasChildren = Array.isArray(item.children) && item.children.length > 0;
+  const supportsDropdown = menuSupportsDropdown(item);
+  const hasChildren = supportsDropdown && Array.isArray(item.children) && item.children.length > 0;
+
+  if (item?.type === "brand") {
+    return <BrandMobileItem item={item} onNavigate={onNavigate} depth={depth} />;
+  }
 
   return (
     <div>
       <button
         type="button"
         onClick={() => (hasChildren ? setExpanded((current) => !current) : onNavigate(item))}
-        className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm font-medium hover:bg-white"
+        className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm font-medium hover:bg-[#93C57287] hover:text-[#1B332F]"
         style={{ paddingLeft: `${12 + depth * 16}px` }}
       >
         <span>{item.title}</span>
         {hasChildren && <span>{expanded ? "-" : "+"}</span>}
       </button>
       {expanded && hasChildren && (
-        <div className={`mt-1 space-y-1 ${isBrandMenuItem(item) || item.children.length > 12 ? "max-h-[50vh] overflow-y-auto overscroll-contain" : ""}`}>
+        <div className={`mt-1 space-y-1 ${isBrandDropdownMenu(item) || item.children.length > 12 ? "max-h-[50vh] overflow-y-auto overscroll-contain" : ""}`}>
           {item.children.map((child) => (
             <MobileMenuItem key={child.id} item={child} onNavigate={onNavigate} depth={depth + 1} />
           ))}
@@ -646,7 +807,7 @@ function MobileMenuItem({ item, onNavigate, depth = 0 }) {
             <button
               type="button"
               onClick={() => onNavigate(item)}
-              className="w-full rounded-lg px-3 py-2 text-left text-xs font-semibold text-[#8A541E] hover:bg-white"
+              className="w-full rounded-lg px-3 py-2 text-left text-xs font-semibold text-[#1B332F] hover:bg-[#93C57287]"
               style={{ paddingLeft: `${28 + depth * 16}px` }}
             >
               View all {item.title}
@@ -667,7 +828,7 @@ function SearchBox({
   onBlur,
 }) {
   return (
-    <div className="flex items-center gap-2 rounded-full border border-gray-200 bg-[#F7F5EF] px-4 py-2.5 focus-within:border-[#C2863F] focus-within:bg-white">
+    <div className="flex items-center gap-2 rounded-full border border-gray-200 bg-[#F7F5EF] px-4 py-2.5 focus-within:border-[#1B332F] focus-within:bg-white">
       <button
         type="button"
         onClick={onSubmit}
@@ -789,7 +950,7 @@ function SearchResults({
               </div>
 
               {product.type === "brand" ? (
-                <span className="shrink-0 rounded-full bg-[#FFF4CC] px-2 py-1 text-xs font-semibold text-[#8A541E]">
+                <span className="shrink-0 rounded-full bg-[#93C57287] px-2 py-1 text-xs font-semibold text-[#1B332F]">
                   Brand
                 </span>
               ) : product.type === "collection" ? (
@@ -797,7 +958,7 @@ function SearchResults({
                   Collection
                 </span>
               ) : (
-                <span className="shrink-0 text-xs font-semibold text-[#C2863F]">
+                <span className="shrink-0 text-xs font-semibold text-[color:var(--gc-price,#1B332F)]">
                   {formatCurrency(product.price)}
                 </span>
               )}
@@ -811,7 +972,7 @@ function SearchResults({
           event.preventDefault()
         }
         onClick={onViewAll}
-        className="flex w-full items-center justify-between border-t border-gray-100 px-4 py-3 text-sm font-semibold text-[#8A5A22] transition hover:bg-[#FFF9C9]"
+        className="flex w-full items-center justify-between border-t border-gray-100 px-4 py-3 text-sm font-semibold text-[#1B332F] transition hover:bg-[#93C57287]"
       >
         View all results for "{term}"
 
@@ -832,7 +993,7 @@ function IconButton({
     <button
       type="button"
       onClick={onClick}
-      className="relative flex h-9 w-9 items-center justify-center rounded-full border border-gray-200 bg-white transition hover:border-[#C2863F] hover:bg-[#FFF9C9]"
+      className="relative flex h-9 w-9 items-center justify-center rounded-full border border-gray-200 bg-white transition hover:border-[#1B332F] hover:bg-[#93C57287]"
       aria-label={label}
     >
       <img src={icon} className="h-5 w-5" />
@@ -907,8 +1068,8 @@ function MiniItemList({ items = [], emptyText, showQuantity = false }) {
           </div>
           <div className="min-w-0 flex-1">
             <p className="truncate text-xs font-semibold text-[#242414]">{item.name}</p>
-            <p className="text-[11px] text-gray-500">
-              {showQuantity ? `Qty ${item.quantity || 1} - ` : ""}
+            <p className="text-[11px] text-[color:var(--gc-price,#1B332F)]">
+              {showQuantity ? <span className="text-gray-500">Qty {item.quantity || 1} - </span> : null}
               {formatCurrency(item.price)}
             </p>
           </div>
@@ -921,7 +1082,7 @@ function MiniItemList({ items = [], emptyText, showQuantity = false }) {
 
 function PopupButton({ children, onClick }) {
   return (
-    <button onClick={onClick} className="mt-3 w-full rounded-lg bg-[#C2863F] px-3 py-2 text-sm font-semibold text-white hover:bg-[#A06422]">
+    <button onClick={onClick} className="mt-3 w-full rounded-lg bg-[#1B332F] px-3 py-2 text-sm font-semibold text-white hover:bg-[#142621]">
       {children}
     </button>
   );

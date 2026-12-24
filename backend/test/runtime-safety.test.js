@@ -72,6 +72,15 @@ test("deployment database gc_ci is an accepted isolated profile", () => {
   assert.deepEqual(isolatedTestFailures(env), []);
 });
 
+test("GitHub CI gc_ci accepts the workflow database user and a free local port", () => {
+  const env = safeIsolatedTestEnv({
+    PORT: "18123",
+    DB_USER: "root",
+    DB_NAME: "gc_ci",
+  });
+  assert.deepEqual(isolatedTestFailures(env), []);
+});
+
 test("isolated test refuses production database, payments, mail, sms, and storage", () => {
   const cases = [
     [{ PORT: "5000" }, "PORT must be 5001"],

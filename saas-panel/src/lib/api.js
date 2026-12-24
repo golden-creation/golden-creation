@@ -94,7 +94,11 @@ export async function apiRequest(path, options = {}) {
       window.location.href = `${import.meta.env.BASE_URL}login`;
     }
 
-    throw new Error(data?.message || "Request failed");
+    const error = new Error(data?.message || "Request failed");
+    error.status = response.status;
+    error.code = data?.code || null;
+    if (Array.isArray(data?.problems)) error.problems = data.problems;
+    throw error;
   }
 
   return data;
