@@ -1,21 +1,26 @@
 #!/usr/bin/env node
 /**
- * STEP47-A2 production read-only Delhivery audit.
+ * STEP47-A2/A3 production read-only Delhivery audit.
  *
  * Safety:
  * - Read-only transaction only. Never writes, migrates, or calls Delhivery.
  * - Schema-aware: information_schema first; missing optional tables/columns skip.
+ * - Every SQL statement is terminated before ROLLBACK so queries cannot concatenate.
+ * - Schema-read failures abort the audit. They are not reported as empty results.
  * - Never prints credentials, .env, raw PM2 logs, or customer PII.
  * - Never repeats F78/F79 migrations.
  * - Order 106 stays blocked. Order 108 claims are observed only.
  *
  * CommonJS so the file can run from /tmp on the VPS without a nearby package.json.
+ * Keep the .js copy in /tmp. Do not execute this file from a folder whose
+ * package.json sets "type": "module".
  *
  * Owner VPS use (Hostinger browser terminal, no SSH/SCP):
  *   1. Open Hostinger hPanel → VPS → Browser terminal.
  *   2. Paste this file to /tmp/step47a2-production-readonly-audit.js
  *   3. cd /opt/goldencreation/current
  *   4. node /tmp/step47a2-production-readonly-audit.js
+ *   The committed script already terminates SQL. Do not hand-edit a temporary copy.
  */
 
 "use strict";
@@ -58,18 +63,75 @@ function findClient() {
   throw new Error("Neither mariadb nor mysql client is available.");
 }
 
-const CLIENT = findClient();
+let clientName = null;
+let sqlExecutor = null;
 
-function runSql(sql) {
-  const wrapped = [
-    "SET SESSION TRANSACTION READ ONLY;",
-    "START TRANSACTION READ ONLY;",
-    sql,
-    "ROLLBACK;",
-  ].join("\n");
+function getClient() {
+  if (!clientName) clientName = findClient();
+  return clientName;
+}
+
+function terminateSql(sql) {
+  const text = String(sql || "").trim().replace(/;+\s*$/g, "");
+  if (!text) {
+    throw new Error("Audit SQL is empty.");
+  }
+  return `${text};`;
+}
+
+function wrapReadOnlySql(sql, options = {}) {
+  const statements = [];
+  if (options.sessionReadOnly !== false) {
+    statements.push("SET SESSION TRANSACTION READ ONLY;");
+  }
+  statements.push("START TRANSACTION READ ONLY;");
+  statements.push(terminateSql(sql));
+  statements.push("ROLLBACK;");
+  const batch = `${statements.join("\n")}\n`;
+  assertTerminatedReadOnlyBatch(batch);
+  return batch;
+}
+
+function splitSqlStatements(batch) {
+  return String(batch || "")
+    .split(";")
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
+
+function assertTerminatedReadOnlyBatch(batch) {
+  const text = String(batch || "");
+  if (!/;\s*$/.test(text.trim())) {
+    throw new Error("Audit SQL wrapper left the batch unterminated.");
+  }
+  const statements = splitSqlStatements(text);
+  if (statements.length < 3) {
+    throw new Error("Audit SQL wrapper produced an incomplete read-only batch.");
+  }
+  const rollback = statements[statements.length - 1];
+  const query = statements[statements.length - 2];
+  const start = statements[statements.length - 3];
+  if (!/^ROLLBACK$/i.test(rollback)) {
+    throw new Error("Audit SQL wrapper did not end with a separate ROLLBACK statement.");
+  }
+  if (!/^START TRANSACTION READ ONLY$/i.test(start)) {
+    throw new Error("Audit SQL wrapper did not start a separate read-only transaction.");
+  }
+  if (/ROLLBACK/i.test(query) || /^START TRANSACTION/i.test(query) || /^SET SESSION/i.test(query)) {
+    throw new Error("Audit SQL query was concatenated with a wrapper statement.");
+  }
+  if (statements[0] === "SET SESSION TRANSACTION READ ONLY" && statements.length < 4) {
+    throw new Error("Audit SQL wrapper omitted the query statement.");
+  }
+  return statements;
+}
+
+function defaultRunSql(sql) {
+  const client = getClient();
+  const wrapped = wrapReadOnlySql(sql);
   try {
     return execFileSync(
-      CLIENT,
+      client,
       ["--protocol=socket", "--batch", "--raw", "--skip-column-names", DB_NAME],
       { input: wrapped, encoding: "utf8", maxBuffer: 8 * 1024 * 1024 }
     );
@@ -77,10 +139,10 @@ function runSql(sql) {
     const message = String(error?.stderr || error?.message || error);
     if (/READ ONLY|read only/i.test(message)) {
       return execFileSync(
-        CLIENT,
+        client,
         ["--protocol=socket", "--batch", "--raw", "--skip-column-names", DB_NAME],
         {
-          input: ["START TRANSACTION READ ONLY;", sql, "ROLLBACK;"].join("\n"),
+          input: wrapReadOnlySql(sql, { sessionReadOnly: false }),
           encoding: "utf8",
           maxBuffer: 8 * 1024 * 1024,
         }
@@ -90,8 +152,16 @@ function runSql(sql) {
   }
 }
 
+function runSql(sql) {
+  if (typeof sqlExecutor === "function") {
+    wrapReadOnlySql(sql);
+    return sqlExecutor(sql);
+  }
+  return defaultRunSql(sql);
+}
+
 function rows(sql) {
-  const output = runSql(sql).trim();
+  const output = String(runSql(sql) || "").trim();
   if (!output) return [];
   return output.split(/\r?\n/).filter(Boolean).map((line) => line.split("\t"));
 }
@@ -101,6 +171,10 @@ function scalar(sql) {
   return result[0]?.[0] ?? null;
 }
 
+function setSqlExecutorForTests(fn) {
+  sqlExecutor = typeof fn === "function" ? fn : null;
+}
+
 function safeIdent(name) {
   return String(name || "").replace(/[^A-Za-z0-9_]/g, "");
 }
@@ -108,9 +182,17 @@ function safeIdent(name) {
 function tableExists(name) {
   const table = safeIdent(name);
   if (!table) return false;
-  return Number(scalar(
+  const count = scalar(
     `SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '${table}'`
-  )) > 0;
+  );
+  if (count === null || count === "") {
+    throw new Error(`information_schema table check returned no result for ${table}.`);
+  }
+  const total = Number(count);
+  if (!Number.isFinite(total)) {
+    throw new Error(`information_schema table check returned a non-numeric result for ${table}.`);
+  }
+  return total > 0;
 }
 
 function columns(table) {
@@ -133,12 +215,29 @@ function selectExisting(cols, names) {
   return names.filter((name) => has(cols, name));
 }
 
+const failedSections = [];
+
 function safeSection(label, fallback, fn) {
   try {
     return fn();
   } catch (error) {
-    skip(`${label} skipped: ${error.message}`);
+    failedSections.push({ label, message: String(error.message || error) });
+    skip(`${label} failed: ${error.message}`);
     return fallback;
+  }
+}
+
+function readRequiredSchema() {
+  try {
+    const schema = schemaReport();
+    if (!schema || !schema.tables || typeof schema.tables !== "object") {
+      throw new Error("Audit schema report is incomplete.");
+    }
+    schema.readable = true;
+    schema.failed = false;
+    return schema;
+  } catch (error) {
+    throw new Error(`Audit schema could not be read: ${error.message}`);
   }
 }
 
@@ -540,46 +639,58 @@ function eligibilityCandidates(schema) {
 }
 
 function main() {
+  failedSections.length = 0;
   const database = scalar("SELECT DATABASE()");
   if (database !== DB_NAME) {
     throw new Error(`Connected database is not ${DB_NAME}.`);
   }
-  const schema = safeSection("schema", {
-    tables: {},
-    orderColumns: [],
-    shipmentColumns: [],
-    trackingColumns: [],
-    bookingAttemptColumns: [],
-    f78Present: {},
-    f79Present: {},
-    migrationsRepeated: false,
-  }, schemaReport);
+  const schema = readRequiredSchema();
   const report = {
-    step: "STEP47-A2",
+    step: "STEP47-A3",
     readOnly: true,
     providerCalls: false,
     migrationsExecuted: false,
     piiPrinted: false,
     credentialsPrinted: false,
     pm2LogsPrinted: false,
+    sqlTerminated: true,
+    schemaReadable: true,
     database,
-    deploy: safeSection("deploy identity", { matchesExpectedSha: false }, readDeployIdentity),
+    deploy: safeSection("deploy identity", { matchesExpectedSha: false, authoritative: false }, readDeployIdentity),
     schema,
-    order106: safeSection("order 106", { readable: false, blockedIndependently: true }, () => order106Report(schema)),
-    order108: safeSection("order 108", { observedOnly: true, claimsMutated: false }, () => order108Report(schema)),
+    order106: safeSection("order 106", { readable: false, blockedIndependently: true, authoritative: false }, () => order106Report(schema)),
+    order108: safeSection("order 108", { observedOnly: true, claimsMutated: false, authoritative: false }, () => order108Report(schema)),
     activeParcelKeys: safeSection("active parcel keys", [], () => activeParcelKeys(schema)),
-    unresolved: safeSection("unresolved attempts", { bookingAttempts: [], pickupRequests: [] }, () => unresolvedAttempts(schema)),
+    unresolved: safeSection("unresolved attempts", { bookingAttempts: [], pickupRequests: [], authoritative: false }, () => unresolvedAttempts(schema)),
     deliveredThenException: safeSection("tracking conflicts", [], () => trackingConflicts(schema)),
     eligibilityCandidates: safeSection("eligibility", [], () => eligibilityCandidates(schema)),
     notes,
     skipped,
+    failedSections,
+    auditComplete: failedSections.length === 0,
+    resultsAuthoritative: failedSections.length === 0,
   };
   process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+  if (failedSections.length) {
+    throw new Error(`Audit section failed: ${failedSections.map((item) => item.label).join(", ")}`);
+  }
 }
 
-try {
-  main();
-} catch (error) {
-  process.stderr.write(`STEP47-A2 audit failed closed: ${error.message}\n`);
-  process.exit(1);
+module.exports = {
+  terminateSql,
+  wrapReadOnlySql,
+  splitSqlStatements,
+  assertTerminatedReadOnlyBatch,
+  schemaReport,
+  readRequiredSchema,
+  setSqlExecutorForTests,
+};
+
+if (require.main === module) {
+  try {
+    main();
+  } catch (error) {
+    process.stderr.write(`STEP47-A3 audit failed closed: ${error.message}\n`);
+    process.exit(1);
+  }
 }
