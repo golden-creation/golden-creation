@@ -297,11 +297,13 @@ import {
   createAdminMenu,
   deleteAdminMenu,
   duplicateAdminMenu,
+  getAdminMenuBrands,
   getAdminMenus,
   getMenuReferences,
   reorderAdminMenus,
   restoreAdminMenu,
   updateAdminMenu,
+  updateAdminMenuBrands,
 } from "../controllers/menu.controller.js";
 import {
   getAdminHomepageBestsellers,
@@ -1512,6 +1514,16 @@ router.get(
 router.get(
   "/menus/references",
   getMenuReferences
+);
+
+router.get(
+  "/menus/:id/brands",
+  getAdminMenuBrands
+);
+
+router.put(
+  "/menus/:id/brands",
+  updateAdminMenuBrands
 );
 
 router.post(

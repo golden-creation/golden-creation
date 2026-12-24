@@ -4,13 +4,23 @@ import {
   createAdminMenu,
   deleteAdminMenu,
   duplicateAdminMenu,
+  getAdminMenuBrands,
   getAdminMenuReferences,
   getAdminMenus,
   reorderAdminMenus,
   restoreAdminMenu,
   updateAdminMenu,
+  updateAdminMenuBrands,
   uploadAdminMedia,
 } from "../lib/adminApi";
+import {
+  addBrandMembership,
+  filterBrandChoices,
+  moveBrandMembership,
+  removeBrandMembership,
+  sortMembershipsForDisplay,
+  updateBrandMembership,
+} from "../lib/menuBrandManagement";
 import useEditorScroll from "../hooks/useEditorScroll";
 
 const emptyForm = {
@@ -91,6 +101,12 @@ function MenuManagement() {
   const [dragId, setDragId] = useState(null);
   const [toast, setToast] = useState("");
   const [loading, setLoading] = useState(true);
+  const [brandQuery, setBrandQuery] = useState("");
+  const [brandSortMode, setBrandSortMode] = useState("alphabetical");
+  const [brandMemberships, setBrandMemberships] = useState([]);
+  const [availableBrands, setAvailableBrands] = useState([]);
+  const [brandCurated, setBrandCurated] = useState(false);
+  const [brandSaving, setBrandSaving] = useState(false);
   const { editorRef, scrollToEditor } = useEditorScroll();
 
   const showToast = (message) => {
@@ -100,6 +116,7 @@ function MenuManagement() {
 
   const loadMenus = async ({ preserveScroll = false } = {}) => {
     const scrollY = preserveScroll ? window.scrollY || 0 : null;
+    let menuData;
     setLoading(true);
     try {
       const [menuData, referenceData] = await Promise.all([
@@ -124,6 +141,7 @@ function MenuManagement() {
         window.requestAnimationFrame(() => window.scrollTo(0, scrollY));
       }
     }
+    return menuData;
   };
 
   useEffect(() => {
@@ -193,10 +211,32 @@ function MenuManagement() {
 
   const menuRecord = (menu) => menus.find((row) => Number(row.id) === Number(menu.id)) || menu;
 
-  const editMenu = (menu) => {
-    const record = menuRecord(menu);
+  const loadMenuBrands = async (menuId) => {
+    if (!menuId) {
+      setBrandMemberships([]);
+      setAvailableBrands([]);
+      setBrandCurated(false);
+      setBrandSortMode("alphabetical");
+      return;
+    }
+    try {
+      const payload = await getAdminMenuBrands(menuId);
+      setBrandMemberships(payload.memberships || []);
+      setAvailableBrands(payload.availableBrands || []);
+      setBrandCurated(Boolean(payload.curated));
+      setBrandSortMode(payload.brandSortMode || "alphabetical");
+      setBrandQuery("");
+    } catch (error) {
+      setBrandMemberships([]);
+      setAvailableBrands([]);
+      showToast(error.message || "Unable to load dropdown brands");
+    }
+  };
+
+  const editMenu = (menu, records = menus, referenceMap = references) => {
+    const record = records.find((row) => Number(row.id) === Number(menu.id)) || menuRecord(menu);
     const key = record.type === "category" ? "categories" : `${record.type}s`;
-    const reference = (references[key] || []).find((item) => Number(item.id) === Number(record.reference_id));
+    const reference = (referenceMap[key] || []).find((item) => Number(item.id) === Number(record.reference_id));
     setLinkedItem(reference ? { ...reference, label: reference.title || reference.name } : null);
     setForm({
       id: record.id,
@@ -215,6 +255,12 @@ function MenuManagement() {
       sourceIds: Array.isArray(record.source_ids) ? record.source_ids.map(Number) : [],
       brandLanding: record.brand_landing || "complete",
     });
+    if (isBrandDropdownPreview({ ...record, dropdown_display: record.dropdown_display })) {
+      loadMenuBrands(record.id);
+    } else {
+      setBrandMemberships([]);
+      setAvailableBrands([]);
+    }
     scrollToEditor();
   };
 
@@ -254,9 +300,11 @@ function MenuManagement() {
         showToast("Menu item created");
       }
 
-      await loadMenus({ preserveScroll: true });
+      const menuData = await loadMenus({ preserveScroll: true });
       if (savedId) {
-        setForm((current) => ({ ...current, id: savedId }));
+        const saved = (menuData?.menus || []).find((row) => Number(row.id) === Number(savedId));
+        if (saved) editMenu(saved, menuData.menus || [], references);
+        else setForm((current) => ({ ...current, id: savedId }));
       }
     } catch (error) {
       setForm(draftForm);
@@ -454,6 +502,126 @@ function MenuManagement() {
                 options={[["complete", "Complete brand catalog"], ["scoped", "Brand catalog restricted to the configured menu category scope"]]}
               />
             )}
+            {form.id && (form.dropdownDisplay === "brands" || form.dropdownDisplay === "brands_and_categories" || isBrandDropdownPreview(form)) && (
+              <div className="rounded-lg border p-3">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <p className="text-sm font-semibold">Dropdown brands</p>
+                  <span className="text-xs text-gray-500">{brandCurated ? "Saved membership" : "Current live brands"}</span>
+                </div>
+                <p className="mb-2 text-xs text-gray-500">
+                  Changes apply only to this dropdown. Removing a brand does not delete Brand Master, products, or the other brand dropdown.
+                </p>
+                <Select
+                  label="Brand order"
+                  value={brandSortMode}
+                  onChange={setBrandSortMode}
+                  options={[["alphabetical", "Alphabetical"], ["manual", "Manual order"]]}
+                />
+                <Field label="Search Brand Master" value={brandQuery} onChange={setBrandQuery} />
+                <div className="mt-2 max-h-28 space-y-1 overflow-y-auto">
+                  {filterBrandChoices(availableBrands, brandQuery, brandMemberships).slice(0, 12).map((brand) => (
+                    <button
+                      key={brand.id}
+                      type="button"
+                      onClick={() => setBrandMemberships((current) => addBrandMembership(current, brand).memberships)}
+                      className="flex w-full items-center justify-between rounded border px-2 py-1 text-left text-xs"
+                    >
+                      <span>{brand.name}</span>
+                      <span>Add</span>
+                    </button>
+                  ))}
+                </div>
+                <div className="mt-3 max-h-72 space-y-2 overflow-y-auto">
+                  {sortMembershipsForDisplay(brandMemberships, brandSortMode).map((row) => (
+                    <div key={row.brandId} className="rounded-lg border p-2">
+                      <div className="flex items-center gap-2">
+                        {(row.logoOverride || row.logo) && <img src={row.logoOverride || row.logo} alt="" className="h-6 w-6 rounded object-contain" />}
+                        <p className="min-w-0 flex-1 truncate text-sm font-medium">{row.displayName || row.name || `Brand ${row.brandId}`}</p>
+                        <label className="flex items-center gap-1 text-xs">
+                          <input
+                            type="checkbox"
+                            checked={row.visible !== false}
+                            onChange={(event) => setBrandMemberships((current) => updateBrandMembership(current, row.brandId, { visible: event.target.checked }))}
+                          />
+                          Show
+                        </label>
+                      </div>
+                      <input
+                        value={row.displayName || ""}
+                        placeholder={row.name || "Display name"}
+                        onChange={(event) => setBrandMemberships((current) => updateBrandMembership(current, row.brandId, { displayName: event.target.value }))}
+                        className="mt-2 w-full rounded border px-2 py-1 text-xs"
+                      />
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        <label className="cursor-pointer rounded border px-2 py-1 text-xs">
+                          Logo override
+                          <input
+                            type="file"
+                            hidden
+                            accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+                            onChange={async (event) => {
+                              const file = event.target.files?.[0];
+                              event.target.value = "";
+                              if (!file) return;
+                              try {
+                                const media = await uploadAdminMedia(file, "menus/brand-logo");
+                                setBrandMemberships((current) => updateBrandMembership(current, row.brandId, { logoOverride: media.url }));
+                              } catch (error) {
+                                showToast(error.message || "Unable to upload logo override");
+                              }
+                            }}
+                          />
+                        </label>
+                        {row.logoOverride ? (
+                          <button type="button" className="rounded border px-2 py-1 text-xs" onClick={() => setBrandMemberships((current) => updateBrandMembership(current, row.brandId, { logoOverride: "" }))}>
+                            Clear logo
+                          </button>
+                        ) : null}
+                        {brandSortMode === "manual" && (
+                          <>
+                            <button type="button" className="rounded border px-2 py-1 text-xs" onClick={() => setBrandMemberships((current) => moveBrandMembership(current, row.brandId, "up"))}>Move up</button>
+                            <button type="button" className="rounded border px-2 py-1 text-xs" onClick={() => setBrandMemberships((current) => moveBrandMembership(current, row.brandId, "down"))}>Move down</button>
+                          </>
+                        )}
+                        <button type="button" className="rounded border border-red-200 px-2 py-1 text-xs text-red-600" onClick={() => setBrandMemberships((current) => removeBrandMembership(current, row.brandId))}>
+                          Remove from this menu
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  disabled={brandSaving}
+                  onClick={async () => {
+                    setBrandSaving(true);
+                    try {
+                      const saved = await updateAdminMenuBrands(form.id, {
+                        brandSortMode,
+                        brandMemberships: brandMemberships.map((row, index) => ({
+                          brandId: row.brandId,
+                          displayName: row.displayName || "",
+                          logoOverride: row.logoOverride || "",
+                          sortOrder: row.sortOrder || (index + 1) * 10,
+                          visible: row.visible !== false,
+                        })),
+                      });
+                      setBrandMemberships(saved.memberships || []);
+                      setBrandCurated(true);
+                      await loadMenus({ preserveScroll: true });
+                      showToast("Dropdown brands saved");
+                    } catch (error) {
+                      showToast(error.message || "Unable to save dropdown brands");
+                    } finally {
+                      setBrandSaving(false);
+                    }
+                  }}
+                  className="mt-3 rounded-lg bg-[#1B332F] px-3 py-2 text-xs text-white"
+                >
+                  Save dropdown brands
+                </button>
+              </div>
+            )}
             <p className="text-xs text-gray-500">
               Preview: {DROPDOWN_OPTIONS.find(([value]) => value === form.dropdownDisplay)?.[1] || "Direct Link"} · {form.sourceIds.length} selected source item(s). Landing URL stays independent.
             </p>
@@ -545,7 +713,7 @@ function MenuManagement() {
                     {isBrandDropdownPreview(item) && (
                       <div className="mt-2 hidden min-w-44 rounded-lg bg-white p-3 text-sm shadow group-hover:block">
                         <p className="text-xs text-gray-500">
-                          {(item.children || []).filter((child) => child.type === "brand").length} brands load dynamically A–Z.
+                          {(item.children || []).filter((child) => child.type === "brand").length} brands in this dropdown.
                         </p>
                       </div>
                     )}

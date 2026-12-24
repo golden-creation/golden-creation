@@ -5,6 +5,7 @@ import {
   appendUniqueBrands,
   brandCategoryListingUrl,
   brandMenuChildren,
+  brandedPensBrandListingUrl,
   brandsForMenu,
   hasAnotherBrandPage,
 } from "./brandCatalog.js";
@@ -84,6 +85,17 @@ test("more than 200 brands stay in the menu and numeric names sort before letter
 test("a brand without a slug still links to its collection filter", () => {
   const [item] = brandMenuChildren([{ id: 4, name: "Camlin", status: "Active" }]);
   assert.equal(item.url, "/writing-essentials?brands=Camlin");
+});
+
+test("STEP46 Branded Pens menu children open branded-pen listings for that brand", () => {
+  const [parker] = brandMenuChildren(
+    [{ id: 2, name: "Parker", slug: "parker", status: "Active", logo: "/parker.png" }],
+    { brandedPens: true }
+  );
+  assert.equal(parker.url, "/branded-pens?brands=parker");
+  assert.equal(brandedPensBrandListingUrl({ slug: "parker" }), "/branded-pens?brands=parker");
+  const [allBrands] = brandMenuChildren([{ id: 2, name: "Parker", slug: "parker", status: "Active" }]);
+  assert.equal(allBrands.url, "/brand/parker");
 });
 
 test("STEP 41-B8E brand menus stay A-Z without expansion arrows", () => {

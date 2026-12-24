@@ -23,10 +23,14 @@ import {
   copyMenuNavigationEntry,
   deleteMenuNavigationEntries,
   hydrateMenuNavigation,
+  loadMenuBrandManagement,
   readMenuNavigationConfig,
+  saveMenuBrandMemberships,
   saveMenuNavigationEntry,
+  validateBrandMembershipPayload,
   validateNavigationConfig,
 } from "../services/menu-navigation.service.js";
+import { isBrandDropdownMenu } from "../services/menu-brand-dropdown.js";
 import {
   beginTransaction,
   commit,
@@ -481,5 +485,63 @@ export async function duplicateAdminMenu(req, res) {
     res.status(201).json({ message: "Menu item duplicated", id: result.insertId });
   } catch (error) {
     moduleError(res, error, "Failed to duplicate menu item");
+  }
+}
+
+async function loadActiveMenuRow(id) {
+  const rows = await dbQuery("SELECT * FROM menus WHERE id = ? AND deleted_at IS NULL LIMIT 1", [id]);
+  return rows[0] || null;
+}
+
+export async function getAdminMenuBrands(req, res) {
+  const id = Number(req.params.id);
+  if (!id) return res.status(400).json({ message: "Invalid menu id" });
+  try {
+    const menu = await loadActiveMenuRow(id);
+    if (!menu) return res.status(404).json({ message: "Menu item not found" });
+    const stored = await readMenuNavigationConfig();
+    const categories = await dbQuery(`SELECT id, parent_id, name, slug, status FROM categories`);
+    const hydrated = attachAdminNavigation([normalizeMenu(menu)], categories, stored)[0];
+    if (!isBrandDropdownMenu(hydrated) && !isBrandDropdownMenu(menu)) {
+      return res.status(400).json({ message: "Brand management is available only for brand dropdown menus" });
+    }
+    const payload = await loadMenuBrandManagement(hydrated, categories);
+    res.json(payload);
+  } catch (error) {
+    moduleError(res, error, "Failed to load menu brands");
+  }
+}
+
+export async function updateAdminMenuBrands(req, res) {
+  const id = Number(req.params.id);
+  if (!id) return res.status(400).json({ message: "Invalid menu id" });
+  try {
+    const menu = await loadActiveMenuRow(id);
+    if (!menu) return res.status(404).json({ message: "Menu item not found" });
+    const stored = await readMenuNavigationConfig();
+    const categories = await dbQuery(`SELECT id, parent_id, name, slug, status FROM categories`);
+    const hydrated = attachAdminNavigation([normalizeMenu(menu)], categories, stored)[0];
+    if (!isBrandDropdownMenu(hydrated) && !isBrandDropdownMenu(menu)) {
+      return res.status(400).json({ message: "Brand management is available only for brand dropdown menus" });
+    }
+    const catalog = await dbQuery(
+      `SELECT id FROM brands WHERE deleted_at IS NULL AND COALESCE(status, 'Active') = 'Active'`
+    );
+    const validation = validateBrandMembershipPayload(req.body || {}, catalog.map((row) => Number(row.id)));
+    if (validation) return res.status(400).json({ message: validation });
+    await saveMenuBrandMemberships(id, {
+      dropdownDisplay: hydrated.dropdown_display,
+      dataSource: hydrated.data_source,
+      sourceIds: hydrated.source_ids,
+      brandLanding: hydrated.brand_landing,
+      brandSortMode: req.body?.brandSortMode ?? req.body?.brand_sort_mode,
+      brandMemberships: req.body?.brandMemberships ?? req.body?.brand_memberships,
+    });
+    clearMenuCache();
+    await logMenuActivity(req, "Updated menu brands", `${menu.title} (#${id})`);
+    const payload = await loadMenuBrandManagement(hydrated, categories);
+    res.json({ message: "Menu brands updated", ...payload });
+  } catch (error) {
+    moduleError(res, error, "Failed to update menu brands");
   }
 }

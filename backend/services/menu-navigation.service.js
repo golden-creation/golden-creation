@@ -32,6 +32,7 @@ export const DATA_SOURCES = Object.freeze([
 ]);
 
 export const BRAND_LANDINGS = Object.freeze(["complete", "scoped"]);
+export const BRAND_SORT_MODES = Object.freeze(["alphabetical", "manual"]);
 
 function parseJson(value) {
   if (!value) return {};
@@ -54,6 +55,44 @@ export function normalizeIdList(value) {
   return [...new Set(raw.map(Number).filter((id) => Number.isInteger(id) && id > 0))];
 }
 
+export function normalizeBrandSortMode(value) {
+  const mode = String(value || "").trim().toLowerCase();
+  return BRAND_SORT_MODES.includes(mode) ? mode : "alphabetical";
+}
+
+export function normalizeBrandMemberships(value) {
+  const rows = Array.isArray(value) ? value : [];
+  const seen = new Set();
+  const next = [];
+  for (const row of rows) {
+    const brandId = Number(row?.brandId ?? row?.brand_id ?? row?.id);
+    if (!Number.isInteger(brandId) || brandId <= 0 || seen.has(brandId)) continue;
+    seen.add(brandId);
+    const sortOrder = Number(row?.sortOrder ?? row?.sort_order);
+    next.push({
+      brandId,
+      displayName: cleanString(row?.displayName ?? row?.display_name).slice(0, 120),
+      logoOverride: cleanString(row?.logoOverride ?? row?.logo_override).slice(0, 500),
+      sortOrder: Number.isFinite(sortOrder) ? sortOrder : (next.length + 1) * 10,
+      visible: !(row?.visible === false || row?.visible === 0 || String(row?.visibility || "").toLowerCase() === "hidden"),
+    });
+  }
+  return next;
+}
+
+export function findDuplicateBrandMembershipIds(value) {
+  const rows = Array.isArray(value) ? value : [];
+  const seen = new Set();
+  const duplicates = [];
+  for (const row of rows) {
+    const brandId = Number(row?.brandId ?? row?.brand_id ?? row?.id);
+    if (!Number.isInteger(brandId) || brandId <= 0) continue;
+    if (seen.has(brandId)) duplicates.push(brandId);
+    else seen.add(brandId);
+  }
+  return [...new Set(duplicates)];
+}
+
 export function normalizeNavigationConfig(input = {}) {
   const dropdownDisplay = DROPDOWN_DISPLAYS.includes(String(input.dropdownDisplay || input.dropdown_display || "").trim())
     ? String(input.dropdownDisplay || input.dropdown_display).trim()
@@ -69,6 +108,14 @@ export function normalizeNavigationConfig(input = {}) {
     dataSource,
     sourceIds: normalizeIdList(input.sourceIds ?? input.source_ids),
     brandLanding,
+    brandSortMode: normalizeBrandSortMode(input.brandSortMode ?? input.brand_sort_mode),
+    brandMemberships: normalizeBrandMemberships(input.brandMemberships ?? input.brand_memberships),
+    brandMembershipsCurated: Boolean(
+      input.brandMembershipsCurated ??
+        input.brand_memberships_curated ??
+        (Array.isArray(input.brandMemberships ?? input.brand_memberships) &&
+          (input.brandMemberships ?? input.brand_memberships).length)
+    ),
   };
 }
 
@@ -152,6 +199,9 @@ export function inferMenuNavigation(item = {}, categories = [], stored = {}) {
     dataSource,
     sourceIds,
     brandLanding,
+    brandSortMode: saved.brandSortMode,
+    brandMemberships: saved.brandMemberships,
+    brandMembershipsCurated: saved.brandMembershipsCurated,
     inferred: !saved.dropdownDisplay,
   };
 }
@@ -177,7 +227,15 @@ export function validateNavigationConfig(item = {}, config = {}) {
   return "";
 }
 
-export function brandLandingUrl(brand = {}, { brandLanding = "complete", scopeCategoryIds = [] } = {}) {
+export function brandedPensBrandListingUrl(brand = {}) {
+  const slug = String(brand.slug || "").trim();
+  const name = String(brand.name || brand.title || brand.displayName || "").trim();
+  const token = slug || name;
+  return token ? `/branded-pens?brands=${encodeURIComponent(token)}` : "/branded-pens";
+}
+
+export function brandLandingUrl(brand = {}, { brandLanding = "complete", scopeCategoryIds = [], brandedPens = false } = {}) {
+  if (brandedPens) return brandedPensBrandListingUrl(brand);
   const slug = String(brand.slug || "").trim();
   const name = String(brand.name || brand.title || "").trim();
   const complete = slug ? `/brand/${slug}` : `/writing-essentials?brands=${encodeURIComponent(name)}`;
@@ -192,18 +250,51 @@ export function brandLandingUrl(brand = {}, { brandLanding = "complete", scopeCa
   return `/brand/${slug}?categories=${ids.join(",")}`;
 }
 
+export function applyBrandMemberships(brands = [], memberships = [], sortMode = "alphabetical") {
+  const byId = new Map((Array.isArray(brands) ? brands : []).map((brand) => [Number(brand.id), brand]));
+  const applied = [];
+  for (const membership of normalizeBrandMemberships(memberships)) {
+    if (!membership.visible) continue;
+    const brand = byId.get(membership.brandId);
+    if (!brand) continue;
+    const status = String(brand.status || "Active").trim().toLowerCase();
+    if (status === "inactive" || brand.deleted_at) continue;
+    applied.push({
+      ...brand,
+      name: membership.displayName || brand.name,
+      logo: membership.logoOverride || brand.logo || "",
+      sort_order: membership.sortOrder,
+      display_name: membership.displayName,
+      logo_override: membership.logoOverride,
+    });
+  }
+  if (normalizeBrandSortMode(sortMode) === "manual") {
+    return applied.sort((left, right) => {
+      const order = Number(left.sort_order || 0) - Number(right.sort_order || 0);
+      if (order) return order;
+      return String(left.name || "").localeCompare(String(right.name || ""), "en", { sensitivity: "base", numeric: true });
+    });
+  }
+  return applied.sort((left, right) =>
+    String(left.name || "").localeCompare(String(right.name || ""), "en", { sensitivity: "base", numeric: true })
+  );
+}
+
 export function brandMenuChildrenFromRows(brands = [], landingOptions = {}) {
+  const curated = landingOptions.preserveOrder === true;
   const visible = (Array.isArray(brands) ? brands : [])
     .filter((brand) => {
       const status = String(brand.status || "Active").trim().toLowerCase();
       return status !== "inactive" && !brand.deleted_at;
-    })
-    .sort((left, right) =>
+    });
+  if (!curated) {
+    visible.sort((left, right) =>
       String(left.name || "").localeCompare(String(right.name || ""), "en", { sensitivity: "base", numeric: true })
     );
+  }
 
   if (!visible.length) {
-    return [{ id: "no-brands", title: "No brands available", url: "/brands", children: [] }];
+    return [{ id: "no-brands", title: "No brands available", url: landingOptions.brandedPens ? "/branded-pens" : "/brands", children: [] }];
   }
 
   return visible.map((brand) => ({
@@ -250,7 +341,7 @@ export async function writeMenuNavigationConfig(allConfig = {}) {
     const menuId = Number(id);
     if (!menuId) continue;
     const normalized = normalizeNavigationConfig(value);
-    if (!normalized.dropdownDisplay) continue;
+    if (!normalized.dropdownDisplay && !normalized.brandMemberships.length && !normalized.brandMembershipsCurated) continue;
     menus[menuId] = normalized;
   }
   const payload = JSON.stringify({ menus });
@@ -271,7 +362,20 @@ export async function saveMenuNavigationEntry(menuId, config = {}) {
   const id = Number(menuId);
   if (!id) return null;
   const current = await readMenuNavigationConfig();
-  const normalized = normalizeNavigationConfig(config);
+  const previous = current[id] || {};
+  const incomingHasMemberships = Array.isArray(config.brandMemberships) || Array.isArray(config.brand_memberships);
+  const incomingHasSortMode = config.brandSortMode != null || config.brand_sort_mode != null;
+  const normalized = normalizeNavigationConfig({
+    ...previous,
+    ...config,
+    brandMemberships: incomingHasMemberships
+      ? (config.brandMemberships ?? config.brand_memberships)
+      : previous.brandMemberships,
+    brandSortMode: incomingHasSortMode
+      ? (config.brandSortMode ?? config.brand_sort_mode)
+      : previous.brandSortMode,
+    brandMembershipsCurated: incomingHasMemberships ? true : previous.brandMembershipsCurated,
+  });
   if (!normalized.dropdownDisplay) {
     delete current[id];
   } else {
@@ -279,6 +383,26 @@ export async function saveMenuNavigationEntry(menuId, config = {}) {
   }
   await writeMenuNavigationConfig(current);
   return current[id] || null;
+}
+
+export async function saveMenuBrandMemberships(menuId, config = {}) {
+  const id = Number(menuId);
+  if (!id) return null;
+  const current = await readMenuNavigationConfig();
+  const previous = current[id] || normalizeNavigationConfig({});
+  current[id] = normalizeNavigationConfig({
+    ...previous,
+    ...config,
+    dropdownDisplay: config.dropdownDisplay || previous.dropdownDisplay || "brands",
+    dataSource: config.dataSource || previous.dataSource,
+    sourceIds: config.sourceIds || previous.sourceIds,
+    brandLanding: config.brandLanding || previous.brandLanding,
+    brandSortMode: config.brandSortMode ?? config.brand_sort_mode ?? previous.brandSortMode,
+    brandMemberships: config.brandMemberships ?? config.brand_memberships ?? previous.brandMemberships,
+    brandMembershipsCurated: true,
+  });
+  await writeMenuNavigationConfig(current);
+  return current[id];
 }
 
 export async function deleteMenuNavigationEntries(menuIds = []) {
@@ -348,7 +472,7 @@ async function loadBrandsForCategoryScope(categoryIds = []) {
   );
 }
 
-async function loadBrandsByIds(brandIds = []) {
+async function loadBrandsByIds(brandIds = [], { includeInactive = false } = {}) {
   const ids = normalizeIdList(brandIds);
   if (!ids.length) return [];
   return dbQuery(
@@ -358,7 +482,7 @@ async function loadBrandsByIds(brandIds = []) {
         FROM brands b
         LEFT JOIN products p ON p.brand_id = b.id
        WHERE b.deleted_at IS NULL
-         AND COALESCE(b.status, 'Active') = 'Active'
+         ${includeInactive ? "" : "AND COALESCE(b.status, 'Active') = 'Active'"}
          AND b.id IN (${ids.map(() => "?").join(",")})
        GROUP BY b.id, b.name, b.slug, b.logo, b.status
        ORDER BY b.name, b.id
@@ -511,10 +635,23 @@ export async function hydrateMenuNavigation(tree = [], { categories = null, stor
             : hydratedChildren;
         categoryChildren = children;
       } else if (nav.dropdownDisplay === "brands" || nav.dropdownDisplay === "brands_and_categories") {
-        const brands = await resolveDropdownBrands(nav, activeCategories, cache);
+        const memberships = Array.isArray(nav.brandMemberships) ? nav.brandMemberships : [];
+        const brandedPens = isBrandedPenMenu(item);
+        const curated = Boolean(nav.brandMembershipsCurated) || memberships.length > 0;
+        let brands;
+        if (curated) {
+          const ids = memberships.map((row) => row.brandId);
+          const key = `membership:${ids.join(",")}`;
+          if (!cache.has(key)) cache.set(key, await loadBrandsByIds(ids));
+          brands = applyBrandMemberships(cache.get(key), memberships, nav.brandSortMode);
+        } else {
+          brands = await resolveDropdownBrands(nav, activeCategories, cache);
+        }
         const brandChildren = brandMenuChildrenFromRows(brands, {
           brandLanding: "complete",
           scopeCategoryIds: [],
+          brandedPens,
+          preserveOrder: curated && nav.brandSortMode === "manual",
         });
         categoryChildren =
           nav.dropdownDisplay === "brands_and_categories"
@@ -569,7 +706,78 @@ export function attachAdminNavigation(menus = [], categories = [], stored = {}) 
       data_source: nav.dataSource,
       source_ids: nav.sourceIds,
       brand_landing: nav.brandLanding,
+      brand_sort_mode: nav.brandSortMode,
+      brand_memberships: nav.brandMemberships,
+      brand_memberships_curated: nav.brandMembershipsCurated,
       navigation_inferred: nav.inferred,
     };
   });
+}
+
+export async function loadMenuBrandManagement(menu, categories = []) {
+  const stored = await readMenuNavigationConfig();
+  const nav = inferMenuNavigation(menu, categories, stored[Number(menu.id)] || {});
+  const curated = Boolean(nav.brandMembershipsCurated) || nav.brandMemberships.length > 0;
+  const resolved = curated
+    ? await loadBrandsByIds(nav.brandMemberships.map((row) => row.brandId), { includeInactive: true })
+    : await resolveDropdownBrands(nav, categories);
+  const byId = new Map(resolved.map((brand) => [Number(brand.id), brand]));
+  const memberships = curated
+    ? nav.brandMemberships.map((row) => {
+        const brand = byId.get(row.brandId) || {};
+        return {
+          ...row,
+          name: brand.name || "",
+          slug: brand.slug || "",
+          logo: brand.logo || "",
+          status: brand.status || "",
+          missing: !brand.id,
+        };
+      })
+    : resolved.map((brand, index) => ({
+        brandId: Number(brand.id),
+        displayName: "",
+        logoOverride: "",
+        sortOrder: (index + 1) * 10,
+        visible: true,
+        name: brand.name || "",
+        slug: brand.slug || "",
+        logo: brand.logo || "",
+        status: brand.status || "Active",
+        missing: false,
+      }));
+  const catalog = await loadCatalogBrands();
+  return {
+    menuId: Number(menu.id),
+    title: menu.title,
+    url: menu.url,
+    brandedPens: isBrandedPenMenu(menu),
+    curated,
+    brandSortMode: nav.brandSortMode,
+    memberships,
+    availableBrands: catalog.map((brand) => ({
+      id: Number(brand.id),
+      name: brand.name,
+      slug: brand.slug,
+      logo: brand.logo || "",
+    })),
+  };
+}
+
+export function validateBrandMembershipPayload(payload = {}, catalogIds = []) {
+  const duplicates = findDuplicateBrandMembershipIds(payload.brandMemberships ?? payload.brand_memberships);
+  if (duplicates.length) return "Each brand can appear only once in this dropdown";
+  const memberships = normalizeBrandMemberships(payload.brandMemberships ?? payload.brand_memberships);
+  const allowed = new Set((catalogIds || []).map(Number));
+  for (const row of memberships) {
+    if (allowed.size && !allowed.has(row.brandId)) {
+      return `Brand ${row.brandId} is not an active Brand Master record`;
+    }
+    if (row.logoOverride && !/^(https?:\/\/|\/)/i.test(row.logoOverride)) {
+      return "Logo override must be an uploaded image URL";
+    }
+  }
+  const sortMode = String(payload.brandSortMode ?? payload.brand_sort_mode ?? "alphabetical").trim().toLowerCase();
+  if (sortMode && !BRAND_SORT_MODES.includes(sortMode)) return "Brand sort mode must be alphabetical or manual";
+  return "";
 }

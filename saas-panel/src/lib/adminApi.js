@@ -897,6 +897,17 @@ export async function restoreAdminMenu(id) {
   });
 }
 
+export async function getAdminMenuBrands(id) {
+  return apiRequest(`/admin/menus/${id}/brands`);
+}
+
+export async function updateAdminMenuBrands(id, payload) {
+  return apiRequest(`/admin/menus/${id}/brands`, {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
+}
+
 export async function getAdminCorporateEnquiries(filters = {}) {
   const params = new URLSearchParams();
 

@@ -43,7 +43,14 @@ export function brandsForMenu(brands = []) {
   return visible.sort((left, right) => compareBrandNames(left.name, right.name));
 }
 
-export function brandMenuChildren(brands) {
+export function brandedPensBrandListingUrl(brand = {}) {
+  const slug = String(brand.slug || "").trim();
+  const name = String(brand.name || brand.title || "").trim();
+  const token = slug || name;
+  return token ? `/branded-pens?brands=${encodeURIComponent(token)}` : "/branded-pens";
+}
+
+export function brandMenuChildren(brands, { brandedPens = false } = {}) {
   const visible = brandsForMenu(brands);
 
   if (!visible.length) {
@@ -51,7 +58,7 @@ export function brandMenuChildren(brands) {
       {
         id: "no-brands",
         title: "No brands available",
-        url: "/brands",
+        url: brandedPens ? "/branded-pens" : "/brands",
         children: [],
       },
     ];
@@ -63,7 +70,11 @@ export function brandMenuChildren(brands) {
     type: "brand",
     reference_id: brand.id,
     slug: brand.slug || "",
-    url: brand.slug ? `/brand/${brand.slug}` : `/writing-essentials?brands=${encodeURIComponent(brand.name)}`,
+    url: brandedPens
+      ? brandedPensBrandListingUrl(brand)
+      : brand.slug
+        ? `/brand/${brand.slug}`
+        : `/writing-essentials?brands=${encodeURIComponent(brand.name)}`,
     icon: brand.logo || "",
     product_count: Number(brand.product_count || brand.productCount || 0) || 0,
     expandable: false,

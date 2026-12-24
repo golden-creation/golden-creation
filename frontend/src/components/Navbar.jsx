@@ -73,16 +73,20 @@ function hasHydratedBrandChildren(item) {
   return Array.isArray(item?.children) && item.children.some((child) => child?.type === "brand" || child?.id === "no-brands");
 }
 
-function hydrateBrandMenus(items, brands) {
-  const fallbackChildren = brandMenuChildren(brands);
+function isBrandedPenMenuItem(item) {
+  const url = String(item?.url || "").replace(/\/+$/, "").toLowerCase();
+  const title = String(item?.title || "").trim().toLowerCase();
+  return url === "/branded-pens" || url.endsWith("/branded-pens") || /^branded pens?$/.test(title);
+}
 
+function hydrateBrandMenus(items, brands) {
   return items.map((item) => ({
     ...item,
     children: isBrandDropdownMenu(item)
       ? hasHydratedBrandChildren(item)
         ? item.children
         : String(item.data_source || "") === "catalog" || !item.data_source
-          ? fallbackChildren
+          ? brandMenuChildren(brands, { brandedPens: isBrandedPenMenuItem(item) })
           : item.children || []
       : Array.isArray(item.children)
       ? hydrateBrandMenus(item.children, brands)

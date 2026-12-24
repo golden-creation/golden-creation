@@ -14,6 +14,12 @@ import {
   variantFiltersToQuery,
 } from "./catalogListingContext.js";
 
+test("STEP46 Branded Pens brand query stays on the branded-pens listing", () => {
+  const landing = resolveCatalogLanding("/branded-pens", new URLSearchParams("brands=parker"), []);
+  assert.equal(landing.kind, "branded-pens");
+  assert.equal(clearAllPreservesLanding(landing, true), "/branded-pens");
+});
+
 test("STEP 41-B brand landing clears back to /brand/:slug", () => {
   const landing = resolveCatalogLanding("/brand/sheaffer", new URLSearchParams("category=183"), []);
   assert.equal(landing.kind, "brand");

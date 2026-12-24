@@ -22,6 +22,11 @@ test("frontend brand dropdown config mirrors backend rules", () => {
   assert.equal(cleaned[0].title, "Branded Pens");
 });
 
+test("STEP46 Branded Pens brand links keep the branded-pens listing query", () => {
+  assert.equal(resolveStorefrontMenuUrl("/branded-pens?brands=parker"), "/branded-pens?brands=parker");
+  assert.equal(resolveStorefrontMenuUrl("/brand/parker"), "/brand/parker");
+});
+
 test("STEP 39-A Shop Bundles and Corporate Order menu URLs resolve to working pages", () => {
   assert.equal(resolveStorefrontMenuUrl("/bundles"), "/bundles");
   assert.equal(resolveStorefrontMenuUrl("/BundleKits"), "/bundles");
