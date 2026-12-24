@@ -35,6 +35,23 @@ function createFakeDb(seed = {}) {
   const query = async (sql, params = []) => {
     calls.push({ sql, params });
     const text = String(sql).replace(/\s+/g, " ");
+    if (text.includes("FROM delhivery_shipments s") && text.includes("s.order_id = ?") && text.includes("booking_status = 'booked'")) {
+      return shipments
+        .filter((row) => Number(row.order_id) === Number(params[0]) && row.booking_status === "booked" && row.awb_number)
+        .map((row) => {
+          const latest = events
+            .filter((event) => event.awb === row.awb_number || event.awb_number === row.awb_number)
+            .sort((left, right) => String(left.scannedAt || left.scanned_at).localeCompare(String(right.scannedAt || right.scanned_at)))
+            .at(-1);
+          return {
+            awb_number: row.awb_number,
+            provider_status: row.provider_status,
+            shipment_type: row.shipment_type || "forward",
+            latest_raw_status: latest?.rawStatus || latest?.raw_status || "",
+            latest_status_type: latest?.statusType || latest?.status_type || "",
+          };
+        });
+    }
     if (text.includes("FROM delhivery_shipments s") && text.includes("booking_status = 'booked'")) {
       return shipments.filter((row) => row.booking_status === "booked");
     }
@@ -134,6 +151,8 @@ test("kill-switch and unarmed runtime never connect to database or provider", ()
 
 test("repository selects due shipments and persists events idempotently with fake DB", async () => {
   assert.equal(inferStatusTypeFromProviderStatus("Delivered"), "DL");
+  assert.equal(inferStatusTypeFromProviderStatus("Undelivered"), "UD");
+  assert.equal(inferStatusTypeFromProviderStatus("Not Delivered"), "UD");
   assert.equal(inferStatusTypeFromProviderStatus("In Transit"), "UD");
   assert.match(TRACKING_REPOSITORY_SQL.dueShipments, /delhivery_shipments/);
   assert.match(TRACKING_REPOSITORY_SQL.insertEvent, /delhivery_tracking_events/);
@@ -188,7 +207,8 @@ test("repository selects due shipments and persists events idempotently with fak
 
   const repo = createTrackingShipmentRepository(fake.query);
   const due = await repo.loadDueRows({ nowMs: Date.parse("2026-12-15T12:00:00.000Z") });
-  assert.equal(due.length, 1);
+  assert.equal(due.some((row) => row.awb === "14908010020011"), true);
+  assert.equal(due.some((row) => row.awb === "MOCK-1"), false);
   assert.equal(due[0].awb, "14908010020011");
 
   await repo.persistEvents({

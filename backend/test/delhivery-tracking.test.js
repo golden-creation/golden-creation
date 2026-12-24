@@ -41,6 +41,7 @@ test("tracking preserves unknown statuses and ignores duplicate or older events"
   assert.equal(applied.returned, false);
   assert.equal(applied.delivered, false);
   assert.equal(shouldPoll("DL"), false);
+  assert.equal(shouldPoll("DL", "", { allowTerminalReconcile: true, lastTrackedAt: "2026-12-01T00:00:00.000Z", nowMs: Date.parse("2026-12-15T12:00:00.000Z") }), true);
   assert.equal(shouldPoll("RTO"), true);
   assert.equal(shouldPoll("RTO", "2026-12-06T10:00:00"), false);
   assert.equal(shouldPoll("UD"), true);

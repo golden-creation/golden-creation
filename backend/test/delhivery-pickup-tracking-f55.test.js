@@ -290,6 +290,22 @@ test("F55 live tracking maps events, persists with duplicate protection, and kee
     if (text.includes("UPDATE delhivery_shipments") && text.includes("provider_status")) {
       return { affectedRows: 1 };
     }
+    if (text.includes("JOIN orders o") && text.includes("awb_number = ?")) {
+      return [{
+        id: 108,
+        orderNumber: "108",
+        orderStatus: "Dispatched",
+        deliveryMethod: "Standard",
+        codDue: 0,
+      }];
+    }
+    if (text.includes("FROM delhivery_shipments s") && text.includes("s.order_id = ?")) {
+      return [{
+        awb_number: "48351010003194",
+        provider_status: "UD",
+        shipment_type: "forward",
+      }];
+    }
     throw new Error(`Unexpected F55 tracking SQL: ${text}`);
   };
 

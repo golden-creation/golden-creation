@@ -6,9 +6,12 @@
 
 import {
   applyTrackingEvents,
+  compareTrackingTimestamps,
+  laterTrackingTimestamp,
   MAX_WAYBILLS_PER_REQUEST,
   selectDueTrackingShipments,
 } from "./delhivery-tracking.js";
+import { classifyProviderTrackingStatus } from "./delhivery-tracking-classification.js";
 
 const DUE_SHIPMENT_SQL = `
   SELECT
@@ -23,13 +26,27 @@ const DUE_SHIPMENT_SQL = `
       SELECT MAX(e.scanned_at)
         FROM delhivery_tracking_events e
        WHERE e.awb_number = s.awb_number
-    ) AS last_tracked_at
+    ) AS last_tracked_at,
+    (
+      SELECT e.raw_status
+        FROM delhivery_tracking_events e
+       WHERE e.awb_number = s.awb_number
+       ORDER BY e.scanned_at DESC, e.id DESC
+       LIMIT 1
+    ) AS latest_raw_status,
+    (
+      SELECT e.status_type
+        FROM delhivery_tracking_events e
+       WHERE e.awb_number = s.awb_number
+       ORDER BY e.scanned_at DESC, e.id DESC
+       LIMIT 1
+    ) AS latest_status_type
   FROM delhivery_shipments s
   WHERE s.booking_status = 'booked'
     AND s.awb_number IS NOT NULL
     AND TRIM(s.awb_number) <> ''
     AND UPPER(s.awb_number) NOT LIKE 'MOCK-%'
-  ORDER BY s.id ASC
+  ORDER BY s.updated_at ASC, s.id ASC
   LIMIT ?
 `;
 
@@ -71,6 +88,18 @@ const ORDER_BY_AWB_SQL = `
   LIMIT 1
 `;
 
+const ORDER_PARCELS_SQL = `
+  SELECT
+    s.awb_number,
+    s.provider_status,
+    s.shipment_type
+  FROM delhivery_shipments s
+  WHERE s.order_id = ?
+    AND s.booking_status = 'booked'
+    AND s.awb_number IS NOT NULL
+    AND TRIM(s.awb_number) <> ''
+`;
+
 const UPDATE_ORDER_STATUS_SQL = `
   UPDATE orders
      SET order_status = ?
@@ -88,10 +117,14 @@ function clean(value) {
 export function inferStatusTypeFromProviderStatus(providerStatus = "") {
   const raw = clean(providerStatus).toUpperCase();
   if (!raw) return "UD";
-  if (raw === "DL" || raw.includes("DELIVERED")) return "DL";
-  if (raw === "RT" || raw === "RTO" || raw.includes("RTO") || raw.includes("RETURN")) return "RTO";
-  if (raw === "PP" || raw.includes("MANIFEST") || raw.includes("PENDING")) return "PP";
-  if (raw === "UD" || raw.includes("TRANSIT") || raw.includes("DISPATCH") || raw.includes("OUT FOR")) return "UD";
+  if (raw === "DL" || raw === "DELIVERED") return "DL";
+  const classified = classifyProviderTrackingStatus("", providerStatus);
+  if (classified.customerDelivered) return "DL";
+  if (classified.classification === "rto") return "RTO";
+  if (raw === "RT" || raw === "RTO") return raw;
+  if (raw === "PP" || classified.classification === "booked" || classified.classification === "picked_up") return "PP";
+  if (raw === "UD" || classified.classification === "in_transit" || classified.classification === "out_for_delivery") return "UD";
+  if (classified.classification === "ndr" || classified.exception) return "UD";
   return "UD";
 }
 
@@ -114,7 +147,7 @@ export function createTrackingShipmentRepository(query) {
     async loadDueRows(options = {}) {
       const limit = Math.max(
         1,
-        Math.min(Number(options.limit) || MAX_WAYBILLS_PER_REQUEST, MAX_WAYBILLS_PER_REQUEST)
+        Math.min(Number(options.limit) || (MAX_WAYBILLS_PER_REQUEST * 4), MAX_WAYBILLS_PER_REQUEST * 4)
       );
       let rows;
       try {
@@ -130,9 +163,12 @@ export function createTrackingShipmentRepository(query) {
         id: row.id,
         awb_number: row.awb_number,
         booking_status: row.booking_status,
-        statusType: inferStatusTypeFromProviderStatus(row.provider_status),
+        statusType: clean(row.latest_status_type) || inferStatusTypeFromProviderStatus(row.provider_status),
+        rawStatus: clean(row.latest_raw_status) || "",
+        latest_raw_status: clean(row.latest_raw_status) || "",
+        latest_status_type: clean(row.latest_status_type) || "",
         provider_status: row.provider_status,
-        last_tracked_at: row.last_tracked_at || row.updated_at || null,
+        last_tracked_at: laterTrackingTimestamp(row.last_tracked_at, row.updated_at) || null,
         order_id: row.order_id,
         order_number: row.order_number,
       }));
@@ -193,13 +229,49 @@ export function createTrackingShipmentRepository(query) {
       const rows = await query(ORDER_BY_AWB_SQL, [clean(awb)]);
       const order = Array.isArray(rows) ? rows[0] : null;
       if (!order) return null;
+      let parcels = [];
+      let parcelsUnknown = false;
+      try {
+        const siblings = await query(ORDER_PARCELS_SQL, [order.id]);
+        parcels = [];
+        for (const row of Array.isArray(siblings) ? siblings : []) {
+          const awbNumber = clean(row.awb_number);
+          let latest = {};
+          try {
+            const events = await this.loadExistingEvents(awbNumber);
+            latest = (Array.isArray(events) ? events : []).reduce((current, event) => {
+              if (!current?.scannedAt && !current?.scanned_at) return event;
+              return compareTrackingTimestamps(
+                event.scannedAt || event.scanned_at,
+                current.scannedAt || current.scanned_at
+              ) >= 0 ? event : current;
+            }, {});
+          } catch {
+            latest = {};
+          }
+          const statusType = clean(latest.statusType || latest.status_type)
+            || inferStatusTypeFromProviderStatus(row.provider_status);
+          const rawStatus = clean(latest.rawStatus || latest.raw_status || latest.status) || "";
+          const classified = classifyProviderTrackingStatus(statusType, rawStatus, {
+            shipmentType: row.shipment_type,
+          });
+          parcels.push({
+            awb: awbNumber,
+            status: classified.customerDelivered === true ? "delivered" : "in_transit",
+          });
+        }
+      } catch {
+        parcels = [];
+        parcelsUnknown = true;
+      }
       return {
         id: order.id,
         orderNumber: order.orderNumber,
         orderStatus: order.orderStatus,
         deliveryMethod: order.deliveryMethod,
         codDue: order.codDue,
-        parcels: [],
+        parcels,
+        parcelsUnknown,
       };
     },
 
@@ -229,5 +301,6 @@ export const TRACKING_REPOSITORY_SQL = Object.freeze({
   insertEvent: INSERT_EVENT_SQL,
   updateProviderStatus: UPDATE_PROVIDER_STATUS_SQL,
   orderByAwb: ORDER_BY_AWB_SQL,
+  orderParcels: ORDER_PARCELS_SQL,
   updateOrderStatus: UPDATE_ORDER_STATUS_SQL,
 });

@@ -242,10 +242,10 @@ test("admin tracking returns stored shipment status without a provider call whil
   });
   const response = { statusCode: 200, body: null, status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; return this; } };
   await handlers.tracking({ params: { id: "5" }, query: {} }, response);
-  assert.equal(response.statusCode, 409);
-  assert.equal(response.body.code, "TRACKING_EXECUTION_DISABLED");
+  assert.equal(response.statusCode, 200);
   assert.equal(response.body.storedTracking, true);
   assert.equal(response.body.providerRefresh, false);
+  assert.equal(response.body.providerRequest, false);
   assert.equal(response.body.awb, "LIVEAWB1");
   assert.equal(response.body.timeline[0].status, "Manifested");
   assert.equal(calls, 0);

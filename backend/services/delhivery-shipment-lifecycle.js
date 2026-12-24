@@ -1,5 +1,5 @@
 import db from "../config/db.js";
-import { applyTrackingEvents, parseTrackingResponse, TRACKING_PATH } from "./delhivery-tracking.js";
+import { applyTrackingEvents, compareTrackingTimestamps, parseTrackingResponse, TRACKING_PATH } from "./delhivery-tracking.js";
 import { delhiveryRequest, fetchProviderStoragePdf, DELHIVERY_PRODUCTION_ORIGIN, DELHIVERY_STAGING_ORIGIN } from "./delhivery-client.js";
 import {
   PACKING_SLIP_PATH,
@@ -22,7 +22,10 @@ import {
   isProductionBookingOrderBlocked,
 } from "./delhivery-live-booking-adapter.js";
 import { createServerOwnedProductionFetch, runMysqlStyleTransaction } from "./delhivery-admin-booking-flow.js";
-
+import {
+  classifyProviderTrackingStatus,
+  detectDeliveredTrackingConflict,
+} from "./delhivery-tracking-classification.js";
 export const DELHIVERY_LABEL_EXECUTION_ENABLED = true;
 export const DELHIVERY_TRACKING_EXECUTION_ENABLED = true;
 export const DELHIVERY_CANCELLATION_CONTRACT_VERIFIED = false;
@@ -147,7 +150,6 @@ export function describeAdminShipmentWorkflow(context = {}) {
   };
 }
 export const CANCELLATION_PATH = "/api/p/edit";
-const TERMINAL_PROVIDER_TYPES = new Set(["DL", "RT", "RTO", "CN"]);
 const DOCUMENTED_TRACKING_TYPES = new Set(["UD", "DL", "RT", "RTO", "PP", "CN"]);
 const UNSUPPORTED_CANCEL_TYPES = new Set(["PP", "UD", "RT", "RTO", "CN"]);
 const ACTIVE_CANCELLATION_STATUSES = new Set(["reserved", "confirmed", "reconciliation_required"]);
@@ -213,17 +215,24 @@ export function mapMockTrackingStatus(status) {
 export function nextTrackingState(existing, incoming) {
   const applied = applyTrackingEvents(existing, incoming);
   const previous = applyTrackingEvents(existing, []).current;
-  const next = incoming[incoming.length - 1] || applied.current;
+  const next = applyTrackingEvents([], incoming).current;
   const previousRank = RAW_RANK[previous.rawStatus] || 0;
   const nextRank = RAW_RANK[next.rawStatus] || 0;
-  if (previous.statusType === "DL" && next.statusType !== "DL") {
+  if (compareTrackingTimestamps(next.scannedAt, previous.scannedAt) < 0) {
     return { ok: false, code: "TRACKING_REGRESSION" };
   }
-  if (next.scannedAt < previous.scannedAt) return { ok: false, code: "TRACKING_REGRESSION" };
-  if (previousRank && nextRank && nextRank < previousRank && next.statusType !== "RT" && next.statusType !== "RTO") {
+  const laterCorrection = previous.statusType === "DL" && next.statusType !== "DL";
+  if (!laterCorrection && previousRank && nextRank && nextRank < previousRank && next.statusType !== "RT" && next.statusType !== "RTO") {
     return { ok: false, code: "TRACKING_REGRESSION" };
   }
-  return { ok: true, applied };
+  return {
+    ok: true,
+    applied,
+    reconciliationRequired: laterCorrection === true,
+    reversesOrder: false,
+    reversesPayment: false,
+    reversesInventory: false,
+  };
 }
 
 export async function cancelShipment(shipmentId, mock, adminId) {
@@ -541,24 +550,35 @@ export function preserveDocumentedStatusType(value) {
 export function describeDocumentedTrackingStatus(rawStatus, statusType) {
   const raw = cleanText(rawStatus);
   const type = preserveDocumentedStatusType(statusType);
+  const classified = classifyProviderTrackingStatus(type === "unknown" ? statusType : type, raw);
+  if (classified.customerDelivered) {
+    return { displayStatus: "Delivered", cancellationConfirmed: false, returnCompleted: false, returnInProgress: false, reconciliationRequired: false };
+  }
+  if (classified.classification === "ndr") {
+    return { displayStatus: classified.reason === "undelivered_or_not_delivered" ? "Undelivered / Not Delivered" : "NDR", cancellationConfirmed: false, returnCompleted: false, returnInProgress: false, reconciliationRequired: true };
+  }
+  if (classified.classification === "lost" || classified.classification === "damaged" || classified.classification === "missing") {
+    return { displayStatus: `${classified.classification[0].toUpperCase()}${classified.classification.slice(1)} — admin reconciliation required`, cancellationConfirmed: false, returnCompleted: false, returnInProgress: false, reconciliationRequired: true };
+  }
+  if (classified.classification === "cancelled") {
+    return { displayStatus: "Cancellation status reported by provider", cancellationConfirmed: false, returnCompleted: false, returnInProgress: false, reconciliationRequired: true };
+  }
+  if (classified.classification === "rto") {
+    return { displayStatus: classified.lifecycleEvent === "rto_completed" ? "Return to Origin completed" : "Return to Origin in progress", cancellationConfirmed: false, returnCompleted: classified.lifecycleEvent === "rto_completed", returnInProgress: classified.lifecycleEvent !== "rto_completed", reconciliationRequired: true };
+  }
+  if (classified.reviewRequired) {
+    return { displayStatus: "Tracking status requires review", cancellationConfirmed: false, returnCompleted: false, returnInProgress: false, reconciliationRequired: true };
+  }
   const rawKey = raw.toLowerCase();
-  if (rawKey === "delivered" && type === "DL") {
-    return { displayStatus: "Delivered", cancellationConfirmed: false, returnCompleted: false, returnInProgress: false };
-  }
   if (rawKey === "manifested" && type === "UD") {
-    return { displayStatus: "Manifested / Undelivered", cancellationConfirmed: false, returnCompleted: false, returnInProgress: false };
-  }
-  if ((rawKey === "in transit" || rawKey === "pending") && type === "RT") {
-    return { displayStatus: "Return to Origin in progress", cancellationConfirmed: false, returnCompleted: false, returnInProgress: true };
-  }
-  if ((rawKey === "canceled" || rawKey === "cancelled") && type === "CN") {
-    return { displayStatus: "Cancellation status reported by provider", cancellationConfirmed: false, returnCompleted: false, returnInProgress: false };
+    return { displayStatus: "Manifested / Undelivered", cancellationConfirmed: false, returnCompleted: false, returnInProgress: false, reconciliationRequired: false };
   }
   return {
     displayStatus: raw || type || "unknown",
     cancellationConfirmed: false,
     returnCompleted: false,
     returnInProgress: type === "RT" || type === "RTO",
+    reconciliationRequired: false,
   };
 }
 
@@ -603,7 +623,22 @@ export function interpretProviderTracking(body, awb, previous = null) {
   const incomingAt = cleanText(latest.scannedAt || match.statusDateTime);
   const previousAt = cleanText(previous?.scannedAt || previous?.lastUpdate);
   const previousType = cleanText(previous?.statusType || previous?.currentStatus).toUpperCase();
-  if (previousAt && incomingAt && incomingAt < previousAt) {
+  if (previousAt && incomingAt && compareTrackingTimestamps(incomingAt, previousAt) < 0) {
+    const previousEvents = Array.isArray(previous?.events) ? previous.events : [];
+    const previousApplied = applyTrackingEvents(previousEvents, []);
+    const previousCurrent = previousApplied.current || {};
+    const staleConflict = detectDeliveredTrackingConflict({
+      previousStatusType: previousCurrent.statusType || previousType,
+      previousRawStatus: previousCurrent.rawStatus || previous?.rawStatus || previous?.currentStatus || "",
+      currentStatusType: previousCurrent.statusType || previousType,
+      currentRawStatus: previousCurrent.rawStatus || previous?.rawStatus || previous?.currentStatus || "",
+    });
+    const sawDeliveredThenException = previousEvents.some((event) => (
+      classifyProviderTrackingStatus(event.statusType, event.rawStatus).customerDelivered
+    )) && classifyProviderTrackingStatus(
+      previousCurrent.statusType || previousType,
+      previousCurrent.rawStatus || previous?.rawStatus || ""
+    ).customerDelivered !== true;
     return {
       ok: true,
       code: "TRACKING_STALE",
@@ -612,34 +647,27 @@ export function interpretProviderTracking(body, awb, previous = null) {
       rawStatus: previous?.rawStatus || previous?.currentStatus || "",
       statusType: previousType || "unknown",
       scannedAt: previousAt,
-      events: previous?.events || [],
+      events: previousEvents,
       preserved: true,
       displayStatus: previous?.displayStatus || previous?.rawStatus || previousType,
       cancellationConfirmed: false,
       returnCompleted: false,
       returnInProgress: previousType === "RT" || previousType === "RTO",
+      reconciliationRequired: staleConflict.reconciliationRequired === true || sawDeliveredThenException === true,
+      reversesOrder: false,
+      reversesPayment: false,
+      reversesInventory: false,
     };
   }
-  if (TERMINAL_PROVIDER_TYPES.has(previousType) && match.statusType !== previousType) {
-    return {
-      ok: true,
-      code: "TRACKING_TERMINAL_PRESERVED",
-      stale: true,
-      awb: match.awb,
-      statusType: previousType,
-      rawStatus: previous?.rawStatus || previous?.currentStatus || "",
-      scannedAt: previousAt,
-      events: previous?.events || match.events,
-      preserved: true,
-      displayStatus: previous?.displayStatus || previous?.rawStatus || previousType,
-      cancellationConfirmed: false,
-      returnCompleted: false,
-      returnInProgress: previousType === "RT" || previousType === "RTO",
-    };
-  }
+  const conflict = detectDeliveredTrackingConflict({
+    previousStatusType: previousType,
+    previousRawStatus: previous?.rawStatus || previous?.currentStatus || "",
+    currentStatusType: match.statusType,
+    currentRawStatus: match.rawStatus,
+  });
   return {
     ok: true,
-    code: "",
+    code: conflict.reconciliationRequired && previousType === "DL" ? "TRACKING_TERMINAL_CORRECTION" : "",
     stale: false,
     preserved: false,
     awb: match.awb,
@@ -654,6 +682,11 @@ export function interpretProviderTracking(body, awb, previous = null) {
     scannedAt: incomingAt,
     timezoneResolved: match.timezoneResolved === true,
     expectedDeliveryDate: match.expectedDeliveryDate,
+    reconciliationRequired: conflict.reconciliationRequired === true || described.reconciliationRequired === true,
+    reviewRequired: described.reconciliationRequired === true,
+    reversesOrder: false,
+    reversesPayment: false,
+    reversesInventory: false,
     events: mergedEvents.map((event) => ({
       awb: event.awb,
       rawStatus: event.rawStatus,

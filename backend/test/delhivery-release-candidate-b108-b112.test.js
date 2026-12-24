@@ -117,7 +117,7 @@ test("B109 tracking selection, delivered preview, and sync gates are active with
   const due = selectDueTrackingShipments([
     { id: 1, awb_number: "MOCK-9", booking_status: "booked", statusType: "UD" },
     { id: 2, awb_number: "14908010020002", booking_status: "booked", statusType: "UD", last_tracked_at: "2020-01-01T00:00:00.000Z" },
-    { id: 3, awb_number: "14908010020003", booking_status: "booked", statusType: "DL" },
+    { id: 3, awb_number: "14908010020003", booking_status: "booked", statusType: "DL", rawStatus: "Delivered", last_tracked_at: "2026-12-15T11:00:00.000Z" },
     { id: 4, awb_number: "14908010020004", booking_status: "packing_saved", statusType: "UD" },
   ], { nowMs: Date.parse("2026-12-15T12:00:00.000Z") });
   assert.equal(due.length, 1);

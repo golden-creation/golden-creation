@@ -91,8 +91,11 @@ test("express customer charge is standard plus positive surface/express differen
   assert.equal(cheaper.customerShipping, "0.00");
 });
 
-test("a delivered shipment cannot move to RTO", () => {
+test("a delivered shipment records a later RTO correction without reversing the order", () => {
   const existing = [{ awb: "MOCK-1", rawStatus: "Delivered", statusType: "DL", scannedAt: "2026-12-07T10:00:00", location: "Delhi" }];
   const rto = nextTrackingState(existing, [{ awb: "MOCK-1", rawStatus: "RTO", statusType: "RTO", scannedAt: "2026-12-07T11:00:00", location: "Delhi" }]);
-  assert.equal(rto.ok, false);
+  assert.equal(rto.ok, true);
+  assert.equal(rto.reconciliationRequired, true);
+  assert.equal(rto.reversesOrder, false);
+  assert.equal(rto.applied.current.rawStatus, "RTO");
 });

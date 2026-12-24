@@ -28,6 +28,7 @@ import {
 } from "../services/delhivery-returns-operations-f80.js";
 import {
   buildProductionManualTrackingDeps,
+  buildStoredTrackingResponse,
   runManualLiveTracking,
 } from "../services/delhivery-admin-tracking-flow.js";
 import { applyTrackingEvents, normalizeStatusType, runTrackingCycle, selectDueTrackingShipments } from "../services/delhivery-tracking.js";
@@ -1819,40 +1820,14 @@ export async function getMockTracking(req, res) {
     } catch (error) {
       if (error?.code !== "ER_NO_SUCH_TABLE") throw error;
     }
-    const described = describeDocumentedTrackingStatus(shipment.rawStatus || "", shipment.providerStatus);
-    const authorizedExecution = shippingAdministrator(req.admin) && DELHIVERY_TRACKING_EXECUTION_ENABLED === true;
-    const tracked = await requestProviderTracking(shipment, { authorizedExecution });
-    if (tracked.ok) {
-      return res.json({
-        orderNumber: shipment.orderNumber,
-        awb,
-        currentStatus: tracked.rawStatus || shipment.providerStatus || "",
-        statusType: tracked.statusType || shipment.providerStatus || "",
-        displayStatus: describeDocumentedTrackingStatus(tracked.rawStatus || shipment.rawStatus || "", tracked.statusType || shipment.providerStatus).displayStatus,
-        lastUpdate: tracked.scannedAt || shipment.lastUpdate || "",
-        timeline: Array.isArray(tracked.events) && tracked.events.length ? tracked.events : events,
-        storedTracking: true,
-        providerRefresh: tracked.providerRequest === true,
-        providerRequest: tracked.providerRequest === true,
-        mock: false,
-      });
+    let orderStatus = "";
+    try {
+      const orderRows = await defaultQuery("SELECT order_status AS orderStatus FROM orders WHERE id = ? LIMIT 1", [shipment.orderId]);
+      orderStatus = orderRows[0]?.orderStatus || "";
+    } catch {
+      orderStatus = "";
     }
-    const disabled = tracked;
-    const unavailable = disabled.code !== "TRACKING_EXECUTION_DISABLED";
-    return res.status(unavailable ? 422 : 409).json({
-      message: unavailable ? "Provider tracking is unavailable." : "Provider tracking execution is disabled.",
-      ...disabled,
-      orderNumber: shipment.orderNumber,
-      awb,
-      currentStatus: shipment.providerStatus || "",
-      statusType: shipment.providerStatus || "",
-      displayStatus: described.displayStatus,
-      lastUpdate: shipment.lastUpdate || "",
-      timeline: events,
-      storedTracking: true,
-      providerRefresh: false,
-      preserved: true,
-    });
+    return res.json(buildStoredTrackingResponse({ shipment, events, orderStatus }));
   } catch (error) {
     if (error?.code === "ER_NO_SUCH_TABLE") return res.status(503).json({ message: "Tracking storage is not installed.", providerRequest: false });
     res.status(500).json({ message: "Unable to load tracking", providerRequest: false });
@@ -2810,6 +2785,19 @@ export function createDelhiveryAdminHandlers({
       if (String(shipment.awbNumber || "").startsWith("MOCK-")) {
         return res.json({ orderNumber: shipment.orderNumber, awb: shipment.awbNumber, currentStatus: shipment.providerStatus, lastUpdate: shipment.lastUpdate, timeline: [], mock: true, testOnly: true, providerRequest: false });
       }
+      const liveFetchRequested = String(req.query?.live || "").trim() === "1"
+        || String(req.query?.mode || "").trim().toLowerCase() === "live";
+      let timeline = [];
+      if (typeof query === "function") {
+        try {
+          timeline = await query("SELECT raw_status AS status, status_type AS statusType, scanned_at AS scannedAt, location FROM delhivery_tracking_events WHERE awb_number = ? ORDER BY scanned_at", [shipment.awbNumber]);
+        } catch {
+          timeline = [];
+        }
+      }
+      if (!liveFetchRequested) {
+        return res.json(buildStoredTrackingResponse({ shipment, events: timeline }));
+      }
       const result = await requestProviderTracking(shipment, {
         injectedTestExecution: false,
         authorizedExecution: shippingAdministrator(req.admin) && DELHIVERY_TRACKING_EXECUTION_ENABLED === true,
@@ -2818,28 +2806,26 @@ export function createDelhiveryAdminHandlers({
         previous: { statusType: shipment.providerStatus, scannedAt: shipment.lastUpdate, currentStatus: shipment.providerStatus },
       });
       const status = result.ok ? 200 : result.code === "TRACKING_EXECUTION_DISABLED" ? 409 : 422;
-      const described = describeDocumentedTrackingStatus(result.rawStatus || shipment.rawStatus || "", result.statusType || shipment.providerStatus);
-      let timeline = Array.isArray(result.events) ? result.events : [];
-      if (!result.ok && typeof query === "function") {
-        try {
-          timeline = await query("SELECT raw_status AS status, status_type AS statusType, scanned_at AS scannedAt, location FROM delhivery_tracking_events WHERE awb_number = ? ORDER BY scanned_at", [shipment.awbNumber]);
-        } catch {
-          timeline = [];
-        }
-      }
+      const stored = buildStoredTrackingResponse({ shipment, events: Array.isArray(result.events) && result.events.length ? result.events : timeline });
       return res.status(status).json({
+        ...stored,
         ...result,
         orderNumber: shipment.orderNumber,
         awb: shipment.awbNumber,
-        currentStatus: result.rawStatus || shipment.providerStatus || "",
-        statusType: result.statusType || shipment.providerStatus || "",
-        displayStatus: result.displayStatus || described.displayStatus,
+        currentStatus: result.rawStatus || stored.currentStatus || "",
+        statusType: result.statusType || stored.statusType || "",
+        displayStatus: result.displayStatus || stored.displayStatus,
         cancellationConfirmed: false,
         returnCompleted: false,
-        lastUpdate: result.scannedAt || shipment.lastUpdate || "",
-        timeline,
+        lastUpdate: result.scannedAt || stored.lastUpdate || shipment.lastUpdate || "",
+        timeline: Array.isArray(result.events) && result.events.length ? result.events : stored.timeline,
         storedTracking: result.ok !== true,
         providerRefresh: result.ok === true,
+        reconciliationRequired: stored.reconciliationRequired === true || result.reconciliationRequired === true,
+        reviewRequired: stored.reviewRequired === true,
+        reversesOrder: false,
+        reversesPayment: false,
+        reversesInventory: false,
       });
     },
     async cancel(req, res) {

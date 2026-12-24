@@ -12,20 +12,10 @@ import {
   notificationPreview,
   trackingUrl,
 } from "./delhivery-lifecycle.js";
+import { mapClassifiedStatusToLifecycleEvent } from "./delhivery-tracking-classification.js";
 
-/** Local copy of provider→lifecycle mapping to avoid circular imports with the scheduler. */
 function mapProviderStatusToLifecycleEvent(statusType = "", rawStatus = "") {
-  const type = String(statusType || "").trim().toUpperCase();
-  const raw = String(rawStatus || "").trim().toLowerCase();
-  if (type === "DL" || raw.includes("delivered")) return "delivered";
-  if (type === "RT" || type === "RTO" || raw.includes("rto") || raw.includes("return to origin")) return "rto_initiated";
-  if (raw.includes("ndr") || raw.includes("failed delivery") || raw.includes("undelivered")) return "failed_delivery";
-  if (raw.includes("cancel")) return "";
-  if (raw.includes("out for delivery") || raw.includes("out_for_delivery")) return "out_for_delivery";
-  if (raw.includes("manifest") || (type === "PP" && raw.includes("pending"))) return "shipment_booked";
-  if (raw.includes("picked") || raw.includes("dispatched") || type === "PP") return "pickup_confirmed";
-  if (type === "UD" || raw.includes("transit") || raw.includes("in transit")) return "in_transit";
-  return "";
+  return mapClassifiedStatusToLifecycleEvent(statusType, rawStatus);
 }
 
 /** Source gates — all remain false in this package. */

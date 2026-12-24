@@ -35,6 +35,19 @@ function ActionToolbar({ children }) {
   return <div className="overflow-x-auto"><div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:flex-wrap">{children}</div></div>;
 }
 
+function trackingNeedsReconciliation(tracking = {}) {
+  if (tracking.reconciliationRequired === true || tracking.reviewRequired === true) return true;
+  const events = [...(Array.isArray(tracking.timeline) ? tracking.timeline : []), ...(Array.isArray(tracking.events) ? tracking.events : [])];
+  let sawDelivered = false;
+  for (const event of events) {
+    const raw = String(event.rawStatus || event.status || "").trim().toLowerCase();
+    const type = String(event.statusType || "").trim().toUpperCase();
+    if (type === "DL" && (raw === "delivered" || raw === "shipment delivered" || raw === "delivered to consignee")) sawDelivered = true;
+    if (sawDelivered && /(lost|damag|missing|undeliver|not delivered|ndr|rto|cancel)/.test(raw)) return true;
+  }
+  return false;
+}
+
 export default function DelhiveryManagement() {
   const [status, setStatus] = useState(null);
   const [message, setMessage] = useState("");
@@ -556,7 +569,7 @@ export default function DelhiveryManagement() {
         </ActionToolbar>
         {documents?.message ? <p className="text-sm text-amber-700">{documents.message}</p> : null}
         {documents?.labels ? <p className="text-sm">TEST ONLY. {documents.labels.length} label preview(s). Provider request: no.</p> : null}
-        {tracking ? <div className="rounded-lg border border-slate-300 bg-slate-50 p-3 text-sm"><p className="font-medium">{tracking.liveFetch ? "Live provider tracking" : tracking.mock ? "TEST ONLY mock tracking" : "Stored shipment tracking"}</p><p>Order {tracking.orderNumber}. AWB {tracking.awb}. Status {tracking.displayStatus || tracking.currentStatus || "Unavailable"}. Type {tracking.statusType || "Unavailable"}. Updated {formatIstTimestamp(tracking.lastUpdate) || tracking.lastUpdate || "Unavailable"}. {tracking.providerRefresh === true ? "Provider refresh performed." : "No provider refresh."} {tracking.returnInProgress ? "Return to Origin in progress." : ""} {tracking.cancellationConfirmed ? "" : "Cancellation is not confirmed."} NDR {tracking.ndr ? "Yes" : "No"}. RTO {tracking.rto ? "Yes" : "No"}.</p>{tracking.timeline?.map((event) => <p key={`${event.scannedAt}-${event.status}`}>{formatIstTimestamp(event.scannedAt) || event.scannedAt} {event.status} {event.statusType || ""} {event.location}</p>)}{tracking.events?.map((event) => <p key={`${event.scannedAt}-${event.rawStatus}`}>{formatIstTimestamp(event.scannedAt) || event.scannedAt} {event.rawStatus} {event.statusType || ""} {event.location}</p>)}</div> : null}
+        {tracking ? <div className="rounded-lg border border-slate-300 bg-slate-50 p-3 text-sm"><p className="font-medium">{tracking.liveFetch ? "Live provider tracking" : tracking.mock ? "TEST ONLY mock tracking" : "Stored shipment tracking"}</p>{tracking.reconciliationRequired === true || tracking.reviewRequired === true || trackingNeedsReconciliation(tracking) ? <p className="font-semibold text-red-700">Admin reconciliation required. A previously delivered or conflicting provider status needs review. Order status, payment, and inventory were not reversed.</p> : null}<p>Order {tracking.orderNumber}. AWB {tracking.awb}. Status {tracking.displayStatus || tracking.currentStatus || "Unavailable"}. Type {tracking.statusType || "Unavailable"}. Updated {formatIstTimestamp(tracking.lastUpdate) || tracking.lastUpdate || "Unavailable"}. {tracking.providerRefresh === true ? "Provider refresh performed." : "No provider refresh."} {tracking.returnInProgress ? "Return to Origin in progress." : ""} {tracking.cancellationConfirmed ? "" : "Cancellation is not confirmed."} NDR {tracking.ndr ? "Yes" : "No"}. RTO {tracking.rto ? "Yes" : "No"}.</p>{tracking.timeline?.map((event) => <p key={`${event.scannedAt}-${event.status}`}>{formatIstTimestamp(event.scannedAt) || event.scannedAt} {event.status} {event.statusType || ""} {event.location}</p>)}{tracking.events?.map((event) => <p key={`${event.scannedAt}-${event.rawStatus}`}>{formatIstTimestamp(event.scannedAt) || event.scannedAt} {event.rawStatus} {event.statusType || ""} {event.location}</p>)}</div> : null}
         {documents?.manifestReference ? <p className="text-sm">Manifest {documents.manifestReference}. Orders {documents.totalOrders}, parcels {documents.totalParcels}, weight {documents.totalPackedWeightGrams} g, COD {documents.totalCodAmount}. Internal dispatch document. Not dispatched.</p> : null}
         {manifests.map((item) => <p className="text-sm" key={item.id}>{item.manifestReference}{item.createdAt ? ` · ${formatIstTimestamp(item.createdAt)}` : ""} <a className="underline" href={`${API_BASE_URL}/admin/delhivery/manifests/${item.id}/pdf`} onClick={(event) => { event.preventDefault(); run(() => downloadManifest(item.id, false)); }}>Download</a> <button className="underline" type="button" onClick={() => run(() => downloadManifest(item.id, true))}>Reprint</button></p>)}
       </section>
@@ -802,6 +815,7 @@ export default function DelhiveryManagement() {
           <button className="rounded-lg border px-4 py-2" type="button" onClick={() => run(async () => { const listed = await listDelhiveryWalletTransactions({ matchStatus: "unmatched" }); setWalletRows(listed.rows || []); setWalletPreview(await previewDelhiveryWalletImport({ rows: [{ walletReference: "W-DEMO-1", transactionType: "deduction", amount: "-10.00" }] })); })}>Wallet unmatched</button>
           <button className="rounded-lg border px-4 py-2" type="button" onClick={() => run(async () => setInvoicePreview(await previewDelhiveryInvoiceImport({ rows: [{ invoiceReference: "INV-DEMO", chargeType: "forward", amount: "120.00", gst: "18.00", awbNumber: "TESTAWB1", mode: "surface", paymentMode: "cod", expenseDate: new Date().toISOString().slice(0, 10), state: "Delhi" }] })))}>Invoice import preview</button>
         </ActionToolbar>
+
         {accountsPreview?.cod ? <p className="text-sm">Mock COD due {accountsPreview.cod.storedCodDue}. Collection {accountsPreview.lifecycle?.collectionStatus}. Settlement {accountsPreview.lifecycle?.settlementStatus}. Bank verified {accountsPreview.cod.verifiedBankReceipt}. Paid: no. Posting {accountsPreview.gates?.accountsPostingEnabled ? "ON" : "OFF"}.</p> : null}
         {accountsPreview?.message ? <p className="text-sm text-amber-700">{accountsPreview.message}</p> : null}
         <div className="overflow-x-auto">

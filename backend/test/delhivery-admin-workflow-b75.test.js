@@ -259,10 +259,13 @@ test("B76 tracking dedupe, stale status, and terminal transitions stay safe", ()
     "LIVEAWB1",
     { scannedAt: "2026-12-13T12:00:00", statusType: "DL", rawStatus: "Delivered", events: [{ awb: "LIVEAWB1", rawStatus: "Delivered", statusType: "DL", scannedAt: "2026-12-13T12:00:00", timezoneResolved: false }] },
   );
-  assert.equal(terminal.code, "TRACKING_TERMINAL_PRESERVED");
-  assert.equal(terminal.statusType, "DL");
-  assert.equal(terminal.events.length, 1);
-  assert.equal(terminal.events[0].rawStatus, "Delivered");
+  assert.equal(terminal.code, "TRACKING_TERMINAL_CORRECTION");
+  assert.equal(terminal.statusType, "UD");
+  assert.equal(terminal.preserved, false);
+  assert.equal(terminal.reconciliationRequired, true);
+  assert.equal(terminal.reversesOrder, false);
+  assert.equal(terminal.events.some((event) => event.rawStatus === "Delivered"), true);
+  assert.equal(terminal.events.some((event) => event.rawStatus === "In Transit"), true);
   const offset = interpretProviderTracking(
     trackingBody("In Transit", "UD", [scan("In Transit", "UD", "2026-12-13T08:00:00Z")], "2026-12-13T08:00:00Z"),
     "LIVEAWB1",

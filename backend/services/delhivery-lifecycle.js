@@ -92,6 +92,11 @@ const EVENT_STATUS = {
   rto_in_transit: null,
   rto_completed: null,
   reverse_pickup: null,
+  lost: null,
+  damaged: null,
+  missing: null,
+  cancelled: null,
+  review_required: null,
 };
 
 const APPROVED_TRACKING_HOSTS = new Set(["track.delhivery.com", "www.delhivery.com"]);

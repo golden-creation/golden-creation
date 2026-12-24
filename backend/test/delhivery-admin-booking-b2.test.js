@@ -5217,9 +5217,14 @@ test("B2-B34DA admin label tracking and cancellation stay protected", async () =
   assert.equal(calls, 0);
   const tracking = response();
   await handlers.tracking({ params: { id: "5" }, query: {} }, tracking);
-  assert.equal(tracking.statusCode, 409);
-  assert.equal(tracking.body.code, "TRACKING_EXECUTION_DISABLED");
-  assert.equal(tracking.body.currentStatus, shipment.providerStatus);
+  assert.equal(tracking.statusCode, 200);
+  assert.equal(tracking.body.storedTracking, true);
+  assert.equal(tracking.body.providerRequest, false);
+  const liveTracking = response();
+  await handlers.tracking({ params: { id: "5" }, query: { live: "1" } }, liveTracking);
+  assert.equal(liveTracking.statusCode, 409);
+  assert.equal(liveTracking.body.code, "TRACKING_EXECUTION_DISABLED");
+  assert.equal(calls, 0);
   const unclassified = response();
   await handlers.cancel({ params: { id: "5" }, body: { confirm: true } }, unclassified);
   // Temporarily omit shipmentType to prove fail-closed unclassified path (no reservation / provider).
