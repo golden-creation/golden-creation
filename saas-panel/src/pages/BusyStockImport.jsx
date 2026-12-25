@@ -17,6 +17,7 @@ import {
   approveVerifiedBusySnapshot,
   downloadVerifiedBusySnapshotReport,
 } from "../lib/adminApi";
+import InventoryManualEntryGrid from "../components/InventoryManualEntryGrid";
 
 const PAGE_SIZE = 50;
 
@@ -88,8 +89,9 @@ export default function BusyStockImport() {
     <div>
       <h1 className="text-2xl font-semibold">BUSY Stock Import</h1>
       <p className="mt-2 text-sm text-gray-600">
-        Configurable column mapping only. Genuine BUSY Stock Status uses Cl. Qty as combined Main Store book stock. Synthetic fixtures are development files. Genuine workbooks stay preview-only. Confirming a synthetic snapshot writes BUSY book stock only.
+        Configurable column mapping only. Genuine BUSY Stock Status uses Cl. Qty as combined Main Store book stock. Synthetic fixtures are development files. Genuine workbooks stay preview-only. Confirming a synthetic snapshot writes BUSY book stock only. Manual book-stock entry is stored separately and does not overwrite an authoritative BUSY snapshot.
       </p>
+      <InventoryManualEntryGrid section="busy-import" />
       {inspect?.syntheticFixture && (
         <p className="mt-3 rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">Synthetic/test workbook. Do not treat this as a genuine BUSY export.</p>
       )}

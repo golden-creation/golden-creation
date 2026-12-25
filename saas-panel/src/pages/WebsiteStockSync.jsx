@@ -24,6 +24,8 @@ export default function WebsiteStockSync() {
   const [preview, setPreview] = useState(null);
   const [message, setMessage] = useState("");
   const [page, setPage] = useState(1);
+  const [selected, setSelected] = useState([]);
+  const [skuFilter, setSkuFilter] = useState("");
   const isolated = Boolean(foundation.gates?.isolatedApplicationEnabled);
 
   const load = async () => setFoundation(await getWebsiteSyncFoundation());
@@ -32,9 +34,13 @@ export default function WebsiteStockSync() {
     load().catch((error) => setMessage(error.message));
   }, []);
 
-  const lines = preview?.lines || [];
+  const lines = (preview?.lines || []).filter((line) => {
+    const sku = String(line.item_code || line.itemCode || "").toLowerCase();
+    return !skuFilter || sku.includes(skuFilter.toLowerCase());
+  });
   const pageCount = Math.max(1, Math.ceil(lines.length / PAGE_SIZE));
   const visible = lines.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  const toggle = (sku) => setSelected((current) => (current.includes(sku) ? current.filter((item) => item !== sku) : [...current, sku]));
 
   return (
     <div>
@@ -62,6 +68,37 @@ export default function WebsiteStockSync() {
         >
           Preview synchronization
         </button>
+        <input value={skuFilter} onChange={(event) => setSkuFilter(event.target.value)} placeholder="Filter SKU" className="rounded border px-3 py-2 text-sm" />
+        <button
+          type="button"
+          onClick={() => setSelected(lines.map((line) => line.item_code || line.itemCode).filter(Boolean))}
+          className="rounded border px-3 py-2 text-sm"
+        >
+          Select filtered
+        </button>
+        <button
+          type="button"
+          onClick={async () => {
+            try {
+              const next = await previewWebsiteStockSync({});
+              const wanted = new Set(selected);
+              const filtered = (next.lines || []).filter((line) => {
+                const sku = line.item_code || line.itemCode;
+                if (wanted.size) return wanted.has(sku);
+                if (!skuFilter) return true;
+                return String(sku || "").toLowerCase().includes(skuFilter.toLowerCase());
+              });
+              setPreview({ ...next, lines: filtered });
+              setPage(1);
+              setMessage(`Previewed ${filtered.length} selected or filtered products. Website stock was not changed.`);
+            } catch (error) {
+              setMessage(error.message);
+            }
+          }}
+          className="rounded border px-3 py-2 text-sm"
+        >
+          Preview selected
+        </button>
         <button
           type="button"
           onClick={async () => {
@@ -88,6 +125,7 @@ export default function WebsiteStockSync() {
           <table className="mt-3 min-w-full text-left text-sm">
             <thead>
               <tr className="border-b">
+                <th className="px-2 py-2">Select</th>
                 <th className="px-2 py-2">SKU</th>
                 <th className="px-2 py-2">BUSY</th>
                 <th className="px-2 py-2">Shop</th>
@@ -103,6 +141,13 @@ export default function WebsiteStockSync() {
             <tbody>
               {visible.map((line) => (
                 <tr key={line.id || line.item_code || line.itemCode} className="border-b">
+                  <td className="px-2 py-2">
+                    <input
+                      type="checkbox"
+                      checked={selected.includes(line.item_code || line.itemCode)}
+                      onChange={() => toggle(line.item_code || line.itemCode)}
+                    />
+                  </td>
                   <td className="px-2 py-2">{line.item_code || line.itemCode}</td>
                   <td className="px-2 py-2">{line.busy_book_stock ?? line.busyBookStock ?? "Unverified"}</td>
                   <td className="px-2 py-2">{evidenceLabel(line.shopEvidence, line.shop_stock ?? line.shopStock, line.shopVerified)}</td>

@@ -18,6 +18,7 @@ import {
   savePhysicalCountDraft,
   submitPhysicalCountSession,
 } from "../lib/adminApi";
+import InventoryManualEntryGrid from "../components/InventoryManualEntryGrid";
 
 const mappingFields = [
   ["itemCode", "Item code"],
@@ -141,6 +142,7 @@ export default function PhysicalCountWorkspace({ bucket, embedded = false }) {
       <p className="mt-2 text-sm text-gray-600">
         Staff count entry saves a draft session. Super Admin review records approved physical-count evidence only. Website sellable stock is not changed during count approval. Blank quantity means not counted. Explicit zero is allowed. Missing counts stay Not Counted. Shop physical quantity is never calculated as BUSY minus warehouse.
       </p>
+      <InventoryManualEntryGrid section={bucket} onSaved={() => loadSessions().catch(() => {})} />
       {message && <p className="mt-3 rounded border border-[#D6BE8C] bg-[#FFF9E6] p-3 text-sm text-[#6E4D13]">{message}</p>}
 
       <section className="mt-5 rounded bg-white p-4 shadow">

@@ -9,6 +9,7 @@ import {
   simulateBusyTransactionPosting,
   stageBusyTransactions,
 } from "../lib/adminApi";
+import InventoryManualEntryGrid from "../components/InventoryManualEntryGrid";
 
 const mappingFields = [
   ["date", "Date"],
@@ -73,6 +74,7 @@ export default function BusyTransactionProcessing({ view }) {
       <p className="mt-2 text-sm text-gray-600">
         Excel is the active source. Future BUSY API records use the same transaction engine. Operational posting, scheduler, Google synchronization and website stock writes stay off. Website sales are matched only by authoritative order references and verified line identity.
       </p>
+      <InventoryManualEntryGrid section={importType} onSaved={() => loadHistory().catch(() => {})} />
 
       <section className="mt-5 rounded bg-white p-4 shadow">
         <input

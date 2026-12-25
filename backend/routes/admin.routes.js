@@ -235,6 +235,34 @@ import {
   verifyBusyAdjustmentPosting,
 } from "../controllers/inventory-klm.controller.js";
 import {
+  getManualEntryCatalog,
+  getManualEntryDraft,
+  getManualEntryGates,
+  previewManualEntryRequest,
+  saveManualEntryDraftRequest,
+  submitManualEntryRequest,
+} from "../controllers/inventory-manual-entry.controller.js";
+import {
+  approvePostingWorkflowRequest,
+  getInventoryLedger,
+  getInventoryPostingGates,
+  getPostedStock,
+  getSellableStockPolicyRequest,
+  getPostingWorkflowGates,
+  getPostingWorkflowRecordRequest,
+  listPostingHistoryRequest,
+  postAdjustmentRequest,
+  postBtcRequest,
+  postCountsRequest,
+  postTransactionsRequest,
+  postTransferRequest,
+  previewPostingWorkflowRequest,
+  rejectPostingWorkflowRequest,
+  reversePostingRequest,
+  reversePostingWorkflowRequest,
+  submitPostingWorkflowRequest,
+} from "../controllers/inventory-posting.controller.js";
+import {
   confirmGodownWorkbookRequest,
   downloadWarehouseCorrection,
   inspectGodownWorkbookRequest,
@@ -1315,6 +1343,30 @@ router.post("/inventory/website-sync/:id/apply", applyWebsiteStockSync);
 router.get("/inventory/website-sync/:id/export", exportWebsiteStockSync);
 router.get("/inventory/reports", getInventoryReports);
 router.get("/inventory/reports/export", exportInventoryReports);
+router.get("/inventory/manual-entry/gates", getManualEntryGates);
+router.get("/inventory/manual-entry/catalog", getManualEntryCatalog);
+router.get("/inventory/manual-entry/draft", getManualEntryDraft);
+router.post("/inventory/manual-entry/draft", saveManualEntryDraftRequest);
+router.post("/inventory/manual-entry/preview", previewManualEntryRequest);
+router.post("/inventory/manual-entry/submit", submitManualEntryRequest);
+router.get("/inventory/posting/gates", getInventoryPostingGates);
+router.get("/inventory/posting/stock", getPostedStock);
+router.get("/inventory/posting/ledger", getInventoryLedger);
+router.get("/inventory/posting/sellable-policy", getSellableStockPolicyRequest);
+router.post("/inventory/posting/counts", postCountsRequest);
+router.post("/inventory/posting/transactions", postTransactionsRequest);
+router.post("/inventory/posting/transfers", postTransferRequest);
+router.post("/inventory/posting/adjustments", postAdjustmentRequest);
+router.post("/inventory/posting/btc", postBtcRequest);
+router.post("/inventory/posting/reverse", reversePostingRequest);
+router.get("/inventory/posting/workflow/gates", getPostingWorkflowGates);
+router.get("/inventory/posting/workflow/history", listPostingHistoryRequest);
+router.get("/inventory/posting/workflow/:ref", getPostingWorkflowRecordRequest);
+router.post("/inventory/posting/workflow/preview", previewPostingWorkflowRequest);
+router.post("/inventory/posting/workflow/submit", submitPostingWorkflowRequest);
+router.post("/inventory/posting/workflow/approve", approvePostingWorkflowRequest);
+router.post("/inventory/posting/workflow/reject", rejectPostingWorkflowRequest);
+router.post("/inventory/posting/workflow/reverse", reversePostingWorkflowRequest);
 
 router.use(handleMediaUploadError);
 

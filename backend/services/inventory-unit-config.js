@@ -12,6 +12,7 @@ const VERIFIED_FACTOR_SOURCES = new Set([
   "busy_stock_snapshot_lines.factor_to_base",
   "product_unit_conversions.factor_to_base",
   "inventory_transfer_lines.factor_to_base",
+  "inventory_verified_uom_conversions.factor_to_base",
 ]);
 
 function decimalText(value) {

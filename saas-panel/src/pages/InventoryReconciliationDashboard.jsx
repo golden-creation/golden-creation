@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { downloadInventoryReconciliationExport, getAdminLookup, getInventoryReconciliation } from "../lib/adminApi";
 import {
   displayBusyStock,
@@ -137,6 +138,22 @@ export default function InventoryReconciliationDashboard() {
         >
           Export reconciliation XLSX
         </button>
+      </div>
+      <div className="mt-4 flex flex-wrap gap-2">
+        {[
+          ["shop", "Shop count"],
+          ["warehouse", "Warehouse count"],
+          ["busy-import", "BUSY book stock"],
+          ["purchase", "Purchase entry"],
+          ["sales", "Sales entry"],
+          ["transfer", "Transfer"],
+          ["adjustment", "Adjustment"],
+          ["reports", "Reports"],
+        ].map(([view, label]) => (
+          <Link key={view} to={`/inventory?view=${view}`} className="rounded border px-3 py-2 text-sm">
+            {label}
+          </Link>
+        ))}
       </div>
 
       <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">

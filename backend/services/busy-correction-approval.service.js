@@ -717,6 +717,90 @@ export async function loadApprovedBusyCodeMappings(query) {
   return mappings;
 }
 
+export async function stageManualBusyCorrectionItems(query, rows = [], admin = null) {
+  await requirePersistence(query);
+  return withInventoryWorkflowLock(query, "SCR-MUTATE-LOCK", async () => {
+    const quarantine = await loadOperationalQuarantine(query);
+    const catalog = await loadCatalog(query);
+    const incoming = (rows || []).map((row, index) => {
+      const rematched = rematchRow({
+        sourceRow: `manual-${index + 1}`,
+        originalItemCode: preserveItemCode(row.originalItemCode || row.itemCode || "").trim(),
+        reviewedItemCode: preserveItemCode(row.reviewedItemCode || row.sku || row.itemCode || "").trim(),
+        itemCode: preserveItemCode(row.reviewedItemCode || row.sku || row.itemCode || "").trim(),
+        itemName: row.productName || "",
+        staffRemarks: String(row.remarks || "").trim(),
+        primaryClass: "unresolved_corrections",
+        tags: ["unresolved_corrections"],
+        itemCodeChanged: preserveItemCode(row.originalItemCode || "").trim() !== preserveItemCode(row.reviewedItemCode || row.sku || "").trim(),
+      }, catalog);
+      const eligibility = classifyCorrectionEligibility(rematched, quarantine);
+      return {
+        ...rematched,
+        ...eligibility,
+        status: eligibility.quarantined ? "quarantined" : "unresolved",
+        approvedMapping: false,
+        productsCreated: false,
+        skuChanged: false,
+        sourceKind: "manual_entry",
+        bulkEligible: false,
+      };
+    });
+    const open = await loadOpenReview(query);
+    if (open) {
+      const current = await loadCorrectionReview(query, open.id, admin);
+      const merged = [...(current.items || []), ...incoming];
+      await persistReviewItems(query, open, merged);
+      const payload = parseJson(open.error_json);
+      payload.summary = summarize(merged);
+      payload.audit = [...(payload.audit || []), { action: "manual_entry_append", actorId: admin?.id || null, at: new Date().toISOString() }];
+      const updated = await query(
+        "UPDATE inventory_sheet_sync_history SET row_count = ?, accepted_count = ?, rejected_count = ?, actor_id = ?, error_json = ? WHERE id = ? AND status = 'staff_correction_review'",
+        [merged.length, payload.summary.approved, payload.summary.rejected, admin?.id || open.actor_id, JSON.stringify(payload), open.id]
+      );
+      if (Number(updated?.affectedRows || 0) !== 1) throw httpError("Staff correction review changed during this action", 409);
+      return {
+        ...(await loadCorrectionReview(query, open.id, admin)),
+        sourceKind: "manual_entry",
+        autoApproved: false,
+        posted: false,
+        evidenceOnly: true,
+      };
+    }
+    const sourceHash = sha256(JSON.stringify(incoming.map((item) => [item.sourceRow, item.itemCode, item.staffRemarks])));
+    const syncRef = `SCR-MAN-${sourceHash.slice(0, 32)}`;
+    const insert = await query(
+      `INSERT INTO inventory_sheet_sync_history
+        (sync_ref, spreadsheet_id, worksheet_key, row_count, accepted_count, rejected_count, conflict_count, status, preview_only, actor_id, error_json)
+       VALUES (?, 'staff-correction-review', 'staff_correction', ?, 0, 0, ?, 'staff_correction_review', 1, ?, ?)`,
+      [
+        syncRef,
+        incoming.length,
+        incoming.length,
+        admin?.id || null,
+        JSON.stringify({
+          kind: "staff_correction_review",
+          sourceHash,
+          sourceKind: "manual_entry",
+          summary: summarize(incoming),
+          autoApproved: false,
+          productsCreated: false,
+          skuChanged: false,
+          audit: [{ action: "manual_stage", actorId: admin?.id || null, at: new Date().toISOString() }],
+        }),
+      ]
+    );
+    await persistReviewItems(query, { sync_ref: syncRef }, incoming);
+    return {
+      ...(await loadCorrectionReview(query, insert.insertId, admin)),
+      sourceKind: "manual_entry",
+      autoApproved: false,
+      posted: false,
+      evidenceOnly: true,
+    };
+  });
+}
+
 export function correctionReportRows(review) {
   return (review.items || []).map((item) => ({
     source_row: item.sourceRow,

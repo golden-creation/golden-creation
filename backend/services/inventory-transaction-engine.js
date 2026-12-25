@@ -94,7 +94,7 @@ export function normalizeInventoryTransaction(raw = {}, { source = "excel" } = {
     ? `${transactionType}|${voucherIdentity}|${voucherLineId}|${originalItemCode.trim()}`
     : "";
   return {
-    source: source === "busy_api" || source === "busy_api_fake" ? source : "excel",
+    source: source === "busy_api" || source === "busy_api_fake" || source === "manual" ? source : "excel",
     transactionType,
     originalItemCode,
     voucherIdentity,

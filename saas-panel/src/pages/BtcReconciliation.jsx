@@ -21,6 +21,7 @@ import {
   downloadBtcResolutionReport,
   previewMovementSheetSync,
 } from "../lib/adminApi";
+import InventoryManualEntryGrid from "../components/InventoryManualEntryGrid";
 
 const reasons = ["damaged", "untraceable", "bill_to_cut", "excess", "other"];
 
@@ -76,6 +77,7 @@ export default function BtcReconciliation() {
       <p className="mt-2 text-sm text-gray-600">
         Historical bill-to-cut quantities are not current BUSY book stock or physical stock. New case creation, approval, resolution, and posting stay blocked until operational requirements are met.
       </p>
+      <InventoryManualEntryGrid section="btc" onSaved={() => load().catch(() => {})} />
       <div className="mt-4 flex flex-wrap gap-2">
         <button type="button" disabled className="rounded bg-[#A68B5B] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50" title="New BTC case creation stays blocked until operational requirements are met">
           Open cases from current snapshot · blocked

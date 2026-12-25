@@ -9,6 +9,7 @@ import {
   rejectBusyCorrections,
   stageBusyCorrectionWorkbook,
 } from "../lib/adminApi";
+import InventoryManualEntryGrid from "../components/InventoryManualEntryGrid";
 
 const STATUS_FILTERS = ["all", "accepted", "rejected", "unresolved", "quarantined", "approved"];
 
@@ -64,6 +65,7 @@ export default function BusyCorrectionReview() {
       <p className="mt-2 text-sm text-gray-600">
         Staff remarks stay pending until an authorized review. Ambiguous mappings are never approved automatically. Products are not created and SKUs are not changed. Quarantine exclusions stay in place until individually resolved.
       </p>
+      <InventoryManualEntryGrid section="busy-correction" onSaved={() => load().catch(() => {})} />
       <section className="mt-5 rounded bg-white p-4 shadow">
         <input
           type="file"

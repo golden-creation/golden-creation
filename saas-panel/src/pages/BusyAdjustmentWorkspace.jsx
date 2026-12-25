@@ -11,6 +11,7 @@ import {
   saveInventoryAdjustment,
   submitInventoryAdjustment,
 } from "../lib/adminApi";
+import InventoryManualEntryGrid from "../components/InventoryManualEntryGrid";
 
 const reasons = [
   ["damaged", "Damaged stock"],
@@ -80,6 +81,7 @@ export default function BusyAdjustmentWorkspace() {
       <p className="mt-2 text-sm text-gray-600">
         Damaged, missing, excess, counting corrections, supplier returns and approved write-offs require a reason, quantity, supporting evidence and authorized approval. Sellable and non-sellable quantities stay separate. Operational adjustments stay OFF. Approved history is reversed rather than deleted.
       </p>
+      <InventoryManualEntryGrid section="adjustment" onSaved={() => load().catch(() => {})} />
       <p className="mt-2 text-sm text-amber-800">Operational execution: disabled · BUSY posting: disabled · Website stock writes: disabled</p>
       <section className="mt-5 rounded bg-white p-4 shadow">
         <div className="grid gap-3 md:grid-cols-3">

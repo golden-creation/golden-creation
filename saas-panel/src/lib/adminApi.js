@@ -3101,3 +3101,55 @@ export async function bulkAssignPackagingEligibility(payload) {
     body: JSON.stringify(payload || {}),
   });
 }
+
+export async function getManualEntryCatalog(filters = {}) {
+  return apiRequest(withQuery("/admin/inventory/manual-entry/catalog", filters));
+}
+
+export async function getManualEntryDraft(section) {
+  return apiRequest(withQuery("/admin/inventory/manual-entry/draft", { section }));
+}
+
+export async function saveManualEntryDraft(payload) {
+  return apiRequest("/admin/inventory/manual-entry/draft", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function previewManualEntry(payload) {
+  return apiRequest("/admin/inventory/manual-entry/preview", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function submitManualEntry(payload) {
+  return apiRequest("/admin/inventory/manual-entry/submit", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function getPostingWorkflowGates() {
+  return apiRequest("/admin/inventory/posting/workflow/gates");
+}
+
+export async function previewPostingWorkflow(payload) {
+  return apiRequest("/admin/inventory/posting/workflow/preview", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function submitPostingWorkflow(payload) {
+  return apiRequest("/admin/inventory/posting/workflow/submit", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function approvePostingWorkflow(payload) {
+  return apiRequest("/admin/inventory/posting/workflow/approve", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function rejectPostingWorkflow(payload) {
+  return apiRequest("/admin/inventory/posting/workflow/reject", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function reversePostingWorkflow(payload) {
+  return apiRequest("/admin/inventory/posting/workflow/reverse", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function getPostingHistory(filters = {}) {
+  return apiRequest(withQuery("/admin/inventory/posting/workflow/history", filters));
+}
+
+export async function getPostedWorkflow(ref) {
+  return apiRequest(`/admin/inventory/posting/workflow/${encodeURIComponent(ref)}`);
+}

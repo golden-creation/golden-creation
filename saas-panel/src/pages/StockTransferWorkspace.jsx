@@ -15,6 +15,7 @@ import {
   simulateStockTransferMovement,
   submitStockTransferMovement,
 } from "../lib/adminApi";
+import InventoryManualEntryGrid from "../components/InventoryManualEntryGrid";
 
 function currentStaffName() {
   try {
@@ -103,6 +104,7 @@ export default function StockTransferWorkspace() {
       <p className="mt-2 text-sm text-gray-600">
         Shop to Warehouse and Warehouse to Shop transfers use approved physical counts and verified inventory UOM. Internal transfers keep total company stock and BUSY Main Store combined stock unchanged. Operational posting stays OFF.
       </p>
+      <InventoryManualEntryGrid section="transfer" onSaved={() => load().catch(() => {})} />
       <section className="mt-5 rounded bg-white p-4 shadow">
         <div className="grid gap-3 md:grid-cols-3">
           <select value={sourceBucket} onChange={(event) => setSourceBucket(event.target.value)} className="rounded border px-3 py-2 text-sm">

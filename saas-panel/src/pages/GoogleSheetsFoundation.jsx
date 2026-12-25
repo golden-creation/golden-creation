@@ -55,7 +55,7 @@ export default function GoogleSheetsFoundation() {
     <div>
       <h1 className="text-2xl font-semibold">Google Sheets</h1>
       <p className="mt-2 text-sm text-gray-600">
-        Backend remains authoritative. Staff counts enter controlled staging and verification. Live Google execution and scheduling stay disabled. Credentials are never shown.
+        Backend remains authoritative. Staff counts enter controlled staging and verification. Live Google execution and scheduling stay disabled. Automatic synchronization remains disabled. Credentials are never shown.
       </p>
       <p className="mt-2 text-sm text-amber-800">
         Connection status: {sheetsConnectionLabel(foundation)} · Live execution: {sheetsLiveLabel()} · Scheduler: {sheetsSchedulerLabel()} · Credentials exposed: no

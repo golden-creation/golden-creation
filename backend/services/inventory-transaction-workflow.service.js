@@ -248,10 +248,25 @@ export async function inspectBusyTransactions(buffer, fileName) {
 export async function previewBusyTransactions(query, payload = {}, admin = null) {
   await requirePersistence(query);
   const importType = payload.importType === "sales" ? "sales" : "purchase";
-  const source = payload.source === "busy_api_fake" ? "busy_api_fake" : "excel";
+  const source = payload.source === "busy_api_fake" ? "busy_api_fake" : payload.source === "manual" ? "manual" : "excel";
   let adapterResult;
   let fileSha256 = payload.fileSha256 || "";
-  if (source === "excel") {
+  if (source === "manual") {
+    if (!Array.isArray(payload.transactions) || !payload.transactions.length) {
+      throw httpError("Manual purchase or sales rows are required", 400);
+    }
+    adapterResult = {
+      fileName: payload.fileName || "manual-entry",
+      importType,
+      transactions: payload.transactions.map((row, index) => ({
+        ...row,
+        source: "manual",
+        importType,
+        sourceRow: row.sourceRow || index + 1,
+      })),
+    };
+    fileSha256 = sha256(JSON.stringify({ source: "manual", importType, transactions: adapterResult.transactions }));
+  } else if (source === "excel") {
     if (!payload.buffer) throw httpError("Workbook file is required", 400);
     fileSha256 = sha256(payload.buffer);
     adapterResult = await transactionsFromExcelRegister({

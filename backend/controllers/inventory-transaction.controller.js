@@ -89,6 +89,13 @@ export async function previewBusyTransactionsRequest(req, res) {
         checkpoint: req.body.checkpoint,
       }, req.admin));
     }
+    if (req.body?.source === "manual") {
+      return res.json(await previewBusyTransactions(dbQuery, {
+        source: "manual",
+        importType: req.body.importType,
+        transactions: req.body.transactions || [],
+      }, req.admin));
+    }
     if (!req.file?.buffer) return res.status(400).json({ message: "Workbook file is required" });
     res.setHeader("Cache-Control", "private, no-store");
     res.json(await previewBusyTransactions(dbQuery, excelPayload(req), req.admin));
@@ -105,6 +112,13 @@ export async function stageBusyTransactionsRequest(req, res) {
         source: "busy_api_fake",
         importType: req.body.importType,
         fakePages: req.body.fakePages || {},
+      }, req.admin));
+    }
+    if (req.body?.source === "manual") {
+      return res.json(await stageBusyTransactions(dbQuery, {
+        source: "manual",
+        importType: req.body.importType,
+        transactions: req.body.transactions || [],
       }, req.admin));
     }
     if (!req.file?.buffer) return res.status(400).json({ message: "Workbook file is required" });
