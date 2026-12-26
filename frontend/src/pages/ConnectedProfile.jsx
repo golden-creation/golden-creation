@@ -17,7 +17,7 @@ function ConnectedProfile() {
           <div className="rounded-2xl bg-white p-6 shadow-sm">
             <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
               <div>
-                <p className="text-sm uppercase tracking-wide text-[#C2863F]">Account</p>
+                <p className="text-sm uppercase tracking-wide text-[#1B332F]">Account</p>
                 <h1 className="text-2xl font-semibold">
                   {currentUser?.name || currentUser?.email || "Guest User"}
                 </h1>
@@ -28,7 +28,7 @@ function ConnectedProfile() {
               <div className="flex gap-3">
                 <button
                   onClick={() => navigate("/orders")}
-                  className="rounded-lg border border-[#C2863F] px-4 py-2 text-[#C2863F]"
+                  className="rounded-lg border border-[#1B332F] px-4 py-2 text-[#1B332F]"
                 >
                   View Orders
                 </button>
@@ -37,7 +37,7 @@ function ConnectedProfile() {
                     logout();
                     navigate("/login");
                   }}
-                  className="rounded-lg bg-[#C2863F] px-4 py-2 text-white"
+                  className="rounded-lg bg-[#1B332F] px-4 py-2 text-white"
                 >
                   Log Out
                 </button>
@@ -107,7 +107,7 @@ function ProfileCard({ title, value, subtitle, action, onClick }) {
       className="rounded-2xl bg-white p-5 text-left shadow-sm transition hover:-translate-y-1 hover:shadow-md"
     >
       <p className="text-xs uppercase tracking-wide text-gray-400">{title}</p>
-      <p className="mt-2 text-3xl font-bold text-[#C2863F]">{value}</p>
+      <p className="mt-2 text-3xl font-bold text-[#1B332F]">{value}</p>
       <p className="mt-2 text-sm text-gray-500">{subtitle}</p>
       <p className="mt-4 text-sm font-medium text-black">{action}</p>
     </button>

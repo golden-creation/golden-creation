@@ -26,6 +26,10 @@ import affiliateRoutes from "./routes/affiliate.routes.js";
 import { razorpayWebhook } from "./controllers/checkout.controller.js";
 import { rateLimit } from "./middleware/rate-limit.js";
 import {
+  catalogWriteFreezeGuard,
+  getCatalogWriteFreezeStatus,
+} from "./services/catalog-write-freeze.service.js";
+import {
   getBlogSitemap,
   getBrandSitemap,
   getBundleSitemap,
@@ -171,6 +175,8 @@ app.use("/admin", express.static(adminDir));
 app.get("/api/health", (_req, res) => {
   res.json({ status: "ok" });
 });
+app.get("/api/catalog-write-freeze", getCatalogWriteFreezeStatus);
+app.use(catalogWriteFreezeGuard);
 
 app.get("/sitemap.xml", getSitemap);
 app.get("/sitemap-static.xml", getStaticSitemap);
@@ -265,9 +271,12 @@ app.get("/{*splat}", (req, res, next) => {
 
   renderSeoHtml(req, publicIndex)
     .then((html) => {
+      // STEP 39-I: SPA shell must revalidate on each navigation/refresh so new
+      // sessions receive current SEO HTML. Open customer tabs are unaffected;
+      // catalog APIs already send Cache-Control: no-store.
       res.set({
         "Content-Type": "text/html; charset=utf-8",
-        "Cache-Control": "public, max-age=300",
+        "Cache-Control": "no-cache",
       });
       res.send(html);
     })

@@ -24,7 +24,7 @@ const created = {
   collectionIds: [],
 };
 
-const db = await mysql.createConnection({
+const db = await mysql.createConnection({ allowPublicKeyRetrieval: true,
   host: process.env.DB_HOST || "localhost",
   port: Number(process.env.DB_PORT) || 3306,
   user: process.env.DB_USER || "root",

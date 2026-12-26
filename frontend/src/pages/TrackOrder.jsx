@@ -75,7 +75,7 @@ const TrackOrder = () => {
               display:flex;
               justify-content:space-between;
               align-items:center;
-              border-bottom:2px solid #C2863F;
+              border-bottom:2px solid #1B332F;
               padding-bottom:20px;
               margin-bottom:30px;
             }
@@ -104,7 +104,7 @@ const TrackOrder = () => {
             }
 
             th{
-              background:#FFF4C7;
+              background:#93C57287;
             }
 
             .total{
@@ -243,7 +243,7 @@ const TrackOrder = () => {
               backgroundColor:
                 activeBtn === "track"
                   ? "#404C31"
-                  : "#C2863F",
+                  : "#1B332F",
             }}
           >
             Track Status
@@ -258,7 +258,7 @@ const TrackOrder = () => {
           className="flex justify-between items-center p-4"
           style={{
             background:
-              "linear-gradient(180deg, #FFFFFFFF 0%, #FFF49CFF 100%)",
+              "linear-gradient(180deg, #FFFFFFFF 0%, #93C57287 100%)",
           }}
         >
           <div className="flex items-center gap-3">
@@ -290,7 +290,7 @@ const TrackOrder = () => {
               backgroundColor:
                 activeBtn === "status"
                   ? "#404C31"
-                  : "#C2863F",
+                  : "#1B332F",
 
               color: "#fff",
             }}
@@ -299,7 +299,7 @@ const TrackOrder = () => {
           </span>
         </div>
 
-        <div className="px-3 py-5 bg-[#FFF8C7]">
+        <div className="px-3 py-5 bg-[#93C57287]">
           <div className="flex justify-between items-center relative">
             <div className="absolute top-4 left-0 right-0 h-[2px] bg-gray-300"></div>
 
@@ -390,7 +390,7 @@ const TrackOrder = () => {
             {isDelivered ? (
               <button
                 onClick={downloadInvoice}
-                className="text-xs text-[#C2863F] font-medium hover:underline"
+                className="text-xs text-[#1B332F] font-medium hover:underline"
               >
                 Download Invoice
               </button>
@@ -451,7 +451,7 @@ const TrackOrder = () => {
 
       {/* SUPPORT */}
 
-      <div className="bg-[#C2863F] text-white p-4 rounded-xl flex flex-col md:flex-row justify-between items-center gap-3">
+      <div className="bg-[#1B332F] text-white p-4 rounded-xl flex flex-col md:flex-row justify-between items-center gap-3">
         <div>
           <p className="font-medium flex items-center gap-2">
             <img

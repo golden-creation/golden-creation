@@ -4,6 +4,7 @@ import PDFDocument from "pdfkit";
 import path from "path";
 import { fileURLToPath } from "url";
 import db from "../config/db.js";
+import { describeOrderShippingMetadata } from "../services/order-shipping-columns.js";
 import { uploadBufferToSpaces } from "../services/media-storage.service.js";
 import { copyRemoteImageToSpaces } from "../services/remote-media.service.js";
 import { replaceProductVariants } from "../services/variant.service.js";
@@ -18,6 +19,14 @@ import {
 import { allocateCustomerOrderNumber, withOrderTransaction } from "../services/order-number.service.js";
 import { isApprovedLocalMediaPath } from "../services/remote-image-policy.js";
 import { ensureProductSlug } from "../services/seo.service.js";
+import {
+  probeProductCategoryMembership,
+} from "../services/category-membership.service.js";
+import {
+  resolveImportedAdditionalCategoryIds,
+  syncImportedProductMembership,
+  validateImportedCategoryAssignment,
+} from "../services/product-import-catalog.service.js";
 import {
   releaseEligibleCommissions,
   reverseOrderCommissions,
@@ -37,6 +46,7 @@ import {
 import { expectedPreviewRow, lockProductImportState, signImportPreview, writeGuardedImportRow } from "../services/import-preview-guard.js";
 import { additionalTaxTotal, splitInvoiceTax } from "../services/invoice-tax-display.js";
 import { confirmedOrderPredicate } from "../services/payment-policy.js";
+import { assertCanAssignPackagingVerifyPermission } from "../services/packaging-master-permissions.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const INVOICE_LOGO_PATH = path.join(__dirname, "..", "assets", "golden-creation-official-logo.png");
@@ -88,6 +98,7 @@ const permissionCatalog = [
   { key: "contact_enquiries", label: "Enquiry Management", group: "Website Management" },
   { key: "newsletter", label: "Newsletter Subscribers", group: "Website Management" },
   { key: "shipping", label: "Shipping", group: "Website Management" },
+  { key: "packaging_verify", label: "Packaging verification", group: "Website Management" },
   { key: "payments", label: "Payment Management", group: "Website Management" },
   { key: "discounts", label: "Discount Management", group: "Website Management" },
   { key: "referral_affiliate", label: "Referral & Affiliate", group: "Website Management" },
@@ -142,6 +153,15 @@ function normalizePermissions(permissions) {
   }
 
   return permissionKeys.filter((key) => expanded.has(key));
+}
+
+/** Exported for source-only RBAC tests. */
+export function normalizeAdminPermissions(permissions) {
+  return normalizePermissions(permissions);
+}
+
+export function getAdminPermissionCatalog() {
+  return permissionCatalog.slice();
 }
 
 async function ensureDefaultRoleSeeds() {
@@ -750,6 +770,15 @@ export async function createAdminRole(req, res) {
   }
 
   try {
+    assertCanAssignPackagingVerifyPermission(req.admin || {}, [], permissions);
+  } catch (error) {
+    return res.status(403).json({
+      message: error.message || "Not allowed to assign packaging_verify",
+      code: error.code || "PACKAGING_VERIFY_ASSIGN_DENIED",
+    });
+  }
+
+  try {
     const result = await dbQuery(
       `
         INSERT INTO roles (name, description, permissions, status)
@@ -842,6 +871,15 @@ export async function createAdminStaff(req, res) {
   }
 
   try {
+    assertCanAssignPackagingVerifyPermission(req.admin || {}, [], permissions);
+  } catch (error) {
+    return res.status(403).json({
+      message: error.message || "Not allowed to assign packaging_verify",
+      code: error.code || "PACKAGING_VERIFY_ASSIGN_DENIED",
+    });
+  }
+
+  try {
     const passwordHash = await bcrypt.hash(password, 10);
     const result = await dbQuery(
       `
@@ -899,6 +937,19 @@ export async function updateAdminStaff(req, res) {
     try {
       await new Promise((resolve, reject) => connection.beginTransaction((error) => (error ? reject(error) : resolve())));
       const beforeRows = await queryOn("SELECT id, name, role, status, permissions FROM admins WHERE id = ? FOR UPDATE", [id]);
+      if (permissions) {
+        const previousPermissions = normalizePermissions(parseJson(beforeRows?.[0]?.permissions));
+        try {
+          assertCanAssignPackagingVerifyPermission(req.admin || {}, previousPermissions, permissions);
+        } catch (error) {
+          await new Promise((resolve) => connection.rollback(() => resolve()));
+          connection.release();
+          return res.status(403).json({
+            message: error.message || "Not allowed to assign packaging_verify",
+            code: error.code || "PACKAGING_VERIFY_ASSIGN_DENIED",
+          });
+        }
+      }
       await queryOn(
         `
         UPDATE admins
@@ -1149,6 +1200,14 @@ export async function createAdminCategory(req, res) {
       ]
     );
 
+    let categorySync = null;
+    try {
+      const { syncMenusAfterCategoryChange } = await import("../services/category-menu-sync.service.js");
+      categorySync = await syncMenusAfterCategoryChange({ categoryId: result.insertId });
+    } catch (syncError) {
+      console.log("Category menu sync skipped after create:", syncError.message);
+    }
+
     await logActivity(req, "Created category", "Products", name);
     res.status(201).json({
       category: {
@@ -1160,6 +1219,7 @@ export async function createAdminCategory(req, res) {
         status: status === "Inactive" ? "Inactive" : "Active",
         product_count: 0,
       },
+      categorySync,
     });
   } catch (error) {
     if (error?.code === "ER_DUP_ENTRY") {
@@ -1187,6 +1247,9 @@ export async function updateAdminCategory(req, res) {
   try {
     await assertValidCategoryParent(id, parentId);
 
+    const beforeRows = await dbQuery("SELECT id, name FROM categories WHERE id = ? LIMIT 1", [id]);
+    const previousName = beforeRows[0]?.name || null;
+
     await dbQuery(
       `
         UPDATE categories
@@ -1210,8 +1273,19 @@ export async function updateAdminCategory(req, res) {
       ]
     );
 
+    let categorySync = null;
+    try {
+      const { syncMenusAfterCategoryChange } = await import("../services/category-menu-sync.service.js");
+      categorySync = await syncMenusAfterCategoryChange({
+        categoryId: id,
+        previousName,
+      });
+    } catch (syncError) {
+      console.log("Category menu sync skipped after update:", syncError.message);
+    }
+
     await logActivity(req, "Updated category", "Products", `Category ${id}`);
-    res.json({ message: "Category updated" });
+    res.json({ message: "Category updated", categorySync });
   } catch (error) {
     moduleResponse(res, error, "Failed to update category");
   }
@@ -1234,8 +1308,18 @@ export async function deleteAdminCategory(req, res) {
 
     const childRows = await dbQuery("SELECT COUNT(*) AS total FROM categories WHERE parent_id = ?", [id]);
     const productRows = await dbQuery("SELECT COUNT(*) AS total FROM products WHERE category_id = ?", [id]);
+    let membershipCount = 0;
+    try {
+      const membershipRows = await dbQuery(
+        "SELECT COUNT(*) AS total FROM product_categories WHERE category_id = ?",
+        [id]
+      );
+      membershipCount = Number(membershipRows[0]?.total || 0);
+    } catch {
+      membershipCount = 0;
+    }
     const childCount = Number(childRows[0]?.total || 0);
-    const productCount = Number(productRows[0]?.total || 0);
+    const productCount = Number(productRows[0]?.total || 0) + membershipCount;
     if (childCount || productCount) {
       return res.status(409).json({
         message: "This category cannot be deleted while subcategories or products still use it",
@@ -1274,6 +1358,8 @@ export async function importAdminProducts(req, res) {
     previewToken: "",
   };
   const previewBaselines = [];
+
+  await probeProductCategoryMembership().catch(() => false);
 
   try {
     const productGroups = new Map();
@@ -1342,6 +1428,28 @@ export async function importAdminProducts(req, res) {
       for (const { row } of group.rows) problems.push(...planShippingUpdate(row, existingProduct).problems);
       if (categoryResult.error) problems.push(categoryResult.error);
       if (brandResult.error) problems.push(brandResult.error);
+      const category = categoryResult.blank ? null : categoryResult;
+      const categorySource = Boolean(category);
+      const categoryId = category?.id || existingProduct?.category_id || null;
+      const additionalSource = importValue(firstRow, ["Additional Category IDs", "additional_category_ids"]);
+      const importedAdditional = await resolveImportedAdditionalCategoryIds(
+        existingProduct?.id || null,
+        additionalSource
+      );
+      try {
+        const validationConnection = await getConnection();
+        try {
+          await validateImportedCategoryAssignment({
+            primaryCategoryId: categorySource ? categoryId : existingProduct?.category_id || categoryId || null,
+            additionalCategoryIds: importedAdditional.additionalCategoryIds,
+            connection: validationConnection,
+          });
+        } finally {
+          validationConnection.release();
+        }
+      } catch (error) {
+        problems.push(error.message);
+      }
       if (!existingProduct && !productResult.error) {
         if (!resolvedName || !hasPriceData || !resolvedPrice) {
           problems.push("title/name and a variant price above 0 are required");
@@ -1360,10 +1468,6 @@ export async function importAdminProducts(req, res) {
         if (key) seenSkus.add(key);
       });
       if (serialKey) seenSerials.add(serialKey);
-
-      const category = categoryResult.blank ? null : categoryResult;
-      const categorySource = Boolean(category);
-      const categoryId = category?.id || existingProduct?.category_id || null;
       const description = stripHtml(importValue(firstRow, ["Body (HTML)", "description", "Description"]));
       const brandName = brandResult.blank ? "" : brandResult.name;
       const brandId = brandResult.id || existingProduct?.brand_id || null;
@@ -1476,6 +1580,7 @@ export async function importAdminProducts(req, res) {
             expected: decision.expected,
             actualQuery: (connection) => lockProductImportState(connection, { productId: baseline.productId, sku: baseline.sku, create: baseline.create }),
             write: async (connection) => {
+              const primaryCategoryId = categorySource ? categoryId : existingProduct?.category_id || categoryId || null;
               if (!baseline.create) {
                 if (hasPriceData) await connectionQuery(connection, "UPDATE products SET price = ? WHERE id = ?", [resolvedPrice, existingProduct.id]);
                 if (hasStockData) await connectionQuery(connection, "UPDATE products SET stock_quantity = ? WHERE id = ?", [nextStock, existingProduct.id]);
@@ -1488,8 +1593,15 @@ export async function importAdminProducts(req, res) {
                     [existingProduct.id, nextShopStock]
                   );
                 }
+                if (categorySource) {
+                  await connectionQuery(connection, "UPDATE products SET category_id = ? WHERE id = ?", [categoryId, existingProduct.id]);
+                }
                 await connectionQuery(connection, "UPDATE products SET updated_at = DATE_ADD(GREATEST(COALESCE(updated_at, CURRENT_TIMESTAMP), CURRENT_TIMESTAMP), INTERVAL 1 SECOND) WHERE id = ?", [existingProduct.id]);
-                return {};
+                await syncImportedProductMembership(connection, existingProduct.id, {
+                  primaryCategoryId,
+                  additionalCategoryIds: importedAdditional.additionalCategoryIds,
+                });
+                return { productId: existingProduct.id };
               }
               const inserted = await connectionQuery(
                 connection,
@@ -1497,6 +1609,10 @@ export async function importAdminProducts(req, res) {
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
                 [firstSku || handle || null, resolvedName, description || null, resolvedPrice, categoryId, brandId, hasStockData ? nextStock : 0, normalizeProductStatus(importValue(firstRow, ["Status", "Published"], "Active"))]
               );
+              await syncImportedProductMembership(connection, inserted.insertId, {
+                primaryCategoryId,
+                additionalCategoryIds: importedAdditional.additionalCategoryIds,
+              });
               return { productId: inserted.insertId };
             },
           });
@@ -1510,7 +1626,7 @@ export async function importAdminProducts(req, res) {
           guardedShop = hasShopStockData && !baseline.create;
           guardedProductId = guarded.result?.productId || null;
         } catch (error) {
-          if (error.statusCode === 409) {
+          if (error.statusCode === 409 || error.statusCode === 400) {
             results.skipped += 1;
             results.errors.push({ row: firstRowNumber, message: error.message });
             continue;
@@ -1609,7 +1725,11 @@ export async function importAdminProducts(req, res) {
           barcode: importValue(row, ["Variant Barcode", "barcode"]),
           price: variantPrice,
           comparePrice: importNumber(row, ["Variant Compare At Price", "compare_price"], 0) || null,
-          costPrice: importNumber(row, ["Cost per item", "cost_price"], 0) || null,
+          costPrice: (() => {
+            if (!hasImportValue(row, ["Cost per item", "cost_price"])) return undefined;
+            const importedCost = importNumber(row, ["Cost per item", "cost_price"], 0);
+            return importedCost;
+          })(),
           stock: importNumber(row, ["Busy Stock", "busy_stock", "busyStock", "Website Stock", "website_stock", "websiteStock", "Variant Inventory Qty", "variant_stock", "stock_quantity", "stock", "Stock"], 0),
           weight: variantWeight,
           weightUnit: variantWeightUnit || null,
@@ -1664,32 +1784,47 @@ export async function importAdminProducts(req, res) {
         productId = guardedProductId;
         results.created += 1;
       } else {
-        const insertResult = await dbQuery(
-          `
+        const insertConnection = await getConnection();
+        try {
+          await beginTransaction(insertConnection);
+          const insertResult = await connectionQuery(
+            insertConnection,
+            `
             INSERT INTO products
               (sku, name, description, price, image, category_id, brand_id, stock_quantity,
                reorder_level, status, barcode, weight, weight_unit, dimensions, specifications)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           `,
-          [
-            firstSku || handle || null,
-            resolvedName,
-            description || null,
-            resolvedPrice,
-            image || null,
-            categoryId,
-            brandId,
-            stockQuantity,
-            reorderLevel,
-            status,
-            productBarcode || null,
-            productWeight,
-            productWeightUnit || null,
-            productDimensions ? JSON.stringify(productDimensions) : null,
-            productSpecifications ? JSON.stringify(productSpecifications) : null,
-          ]
-        );
-        productId = insertResult.insertId;
+            [
+              firstSku || handle || null,
+              resolvedName,
+              description || null,
+              resolvedPrice,
+              image || null,
+              categoryId,
+              brandId,
+              stockQuantity,
+              reorderLevel,
+              status,
+              productBarcode || null,
+              productWeight,
+              productWeightUnit || null,
+              productDimensions ? JSON.stringify(productDimensions) : null,
+              productSpecifications ? JSON.stringify(productSpecifications) : null,
+            ]
+          );
+          productId = insertResult.insertId;
+          await syncImportedProductMembership(insertConnection, productId, {
+            primaryCategoryId: categorySource ? categoryId : existing[0]?.category_id || categoryId || null,
+            additionalCategoryIds: importedAdditional.additionalCategoryIds,
+          });
+          await commit(insertConnection);
+        } catch (error) {
+          await rollback(insertConnection);
+          throw error;
+        } finally {
+          insertConnection.release();
+        }
         await dbQuery("UPDATE products SET slug = ? WHERE id = ?", [
           await ensureProductSlug(productId, resolvedName, handle),
           productId,
@@ -2917,6 +3052,11 @@ export async function updateAdminStoreSetting(req, res) {
 
   if (!key) {
     return res.status(400).json({ message: "Setting key is required" });
+  }
+  if (key === "catalog_write_freeze") {
+    return res.status(403).json({
+      message: "Catalog write freeze can only be changed with the owner freeze command",
+    });
   }
 
   try {
@@ -4687,7 +4827,17 @@ export async function getAdminOrderDetail(req, res) {
       [id]
     );
 
-    res.json({ order, items });
+    const shipping = describeOrderShippingMetadata(order);
+    res.json({
+      order: { ...order, ...shipping.fields },
+      items,
+      shippingMetadata: {
+        shippingRecorded: shipping.shippingRecorded,
+        authorizesBooking: false,
+        routeVerified: false,
+        authorizesShipment: false,
+      },
+    });
   } catch (error) {
     moduleResponse(res, error, "Failed to load order detail");
   }

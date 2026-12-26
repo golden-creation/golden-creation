@@ -1,0 +1,85 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  actionLabel,
+  combinedPhysical,
+  locationLabel,
+  mapStockAction,
+  normalizeLocation,
+  pasteStockRows,
+  filterToneKey,
+  physicalLabel,
+  productMatchesQuery,
+  stockStatusKey,
+  proposedBalance,
+  requireReason,
+  validateStockImportRow,
+} from "./inventoryDashboardUi.js";
+
+test("Godown is treated as Warehouse", () => {
+  assert.equal(normalizeLocation("Godown"), "warehouse");
+  assert.equal(locationLabel("godown"), "Warehouse");
+});
+
+test("add edit and remove map to increase set and decrease", () => {
+  assert.equal(mapStockAction("Add Stock"), "increase");
+  assert.equal(mapStockAction("Edit"), "set");
+  assert.equal(mapStockAction("Remove Stock"), "decrease");
+  assert.equal(actionLabel("remove"), "Remove Stock");
+});
+
+test("uncounted stock stays distinct from zero stock", () => {
+  assert.equal(physicalLabel(null), "Not Counted");
+  assert.equal(physicalLabel(0, false), "Unverified zero");
+  assert.equal(physicalLabel(0, true), "Verified zero");
+  assert.equal(combinedPhysical(null, 2), null);
+  assert.equal(combinedPhysical(2, 3), 5);
+});
+
+test("stock status colors follow recorded quantity without changing labels", () => {
+  assert.equal(stockStatusKey(null), "not_recorded");
+  assert.equal(stockStatusKey(4, { verified: false, reorderLevel: 2 }), "unverified");
+  assert.equal(stockStatusKey(1, { verified: false, reorderLevel: 2 }), "low_stock");
+  assert.equal(stockStatusKey(0, { verified: true, reorderLevel: 2 }), "out_of_stock");
+  assert.equal(stockStatusKey(2, { verified: true, reorderLevel: 2 }), "low_stock");
+  assert.equal(stockStatusKey(5, { verified: true, reorderLevel: 2 }), "in_stock");
+  assert.equal(physicalLabel(5, true), "5");
+  assert.equal(filterToneKey("shop_low_stock"), "low_stock");
+  assert.equal(filterToneKey("warehouse_out_of_stock"), "out_of_stock");
+  assert.equal(filterToneKey("shop_uncounted"), "not_recorded");
+  assert.equal(filterToneKey(""), "listed");
+});
+
+test("proposed balances reject negative remove and missing reason", () => {
+  assert.equal(proposedBalance({ action: "add", current: 4, quantity: 2 }).proposed, 6);
+  assert.equal(proposedBalance({ action: "edit", current: 4, quantity: 1 }).proposed, 1);
+  assert.equal(proposedBalance({ action: "remove", current: 4, quantity: 1 }).proposed, 3);
+  assert.equal(proposedBalance({ action: "remove", current: 1, quantity: 2 }).ok, false);
+  assert.equal(requireReason("ok").ok, false);
+  assert.equal(requireReason("Cycle count").ok, true);
+});
+
+test("search matches name SKU barcode brand and category", () => {
+  const product = { name: "Parker Pen", sku: "PEN-1", barcode: "8901", brand_name: "Parker", category_name: "Pens" };
+  assert.equal(productMatchesQuery(product, "parker"), true);
+  assert.equal(productMatchesQuery(product, "pen-1"), true);
+  assert.equal(productMatchesQuery(product, "8901"), true);
+  assert.equal(productMatchesQuery(product, "pens"), true);
+  assert.equal(productMatchesQuery(product, "notebook"), false);
+});
+
+test("clipboard paste and Excel validation keep bulk rows", () => {
+  const rows = pasteStockRows("PEN-1\tWarehouse\tAdd\t3\tOpening", 0, []);
+  assert.equal(rows[0].sku, "PEN-1");
+  assert.equal(rows[0].location, "warehouse");
+  assert.equal(rows[0].action, "increase");
+  assert.equal(rows[0].reason, "Opening");
+  const withUom = pasteStockRows("PEN-1\tShop\tAdd\t2\tBox\tReceipt", 0, []);
+  assert.equal(withUom[0].uom, "Box");
+  assert.equal(withUom[0].reason, "Receipt");
+  const valid = validateStockImportRow({ SKU: "PEN-1", Location: "Shop", Action: "Remove", Quantity: 1, UOM: "Pcs.", Reason: "Damaged" }, 0);
+  assert.equal(valid.ok, true);
+  assert.equal(valid.uom, "Pcs.");
+  const invalid = validateStockImportRow({ SKU: "", Location: "Shop", Action: "Add", Quantity: 1, Reason: "Damaged" }, 0);
+  assert.equal(invalid.ok, false);
+});

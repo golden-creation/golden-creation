@@ -59,7 +59,7 @@ function ConnectedWishlist() {
               )}
               <button
                 onClick={() => navigate("/writing-essentials")}
-                className="rounded-lg bg-[#C2863F] px-4 py-2 text-white"
+                className="rounded-lg bg-[#1B332F] px-4 py-2 text-white"
               >
                 Continue Shopping
               </button>
@@ -81,7 +81,7 @@ function ConnectedWishlist() {
                     {product.categoryName}
                   </p>
                   <h3 className="text-sm font-semibold">{product.name}</h3>
-                  <p className="mt-1 font-semibold text-[#C2863F]">
+                  <p className="mt-1 font-semibold text-[color:var(--gc-price,#1B332F)]">
                     {formatCurrency(product.price)}
                   </p>
                   <div className="mt-3 flex gap-2">
@@ -90,7 +90,7 @@ function ConnectedWishlist() {
                         addToCart(product, 1);
                         navigate("/cart");
                       }}
-                      className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-[#C2863F] py-2 text-xs text-white"
+                      className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-[#1B332F] py-2 text-xs text-white"
                     >
                       <img src={cartIcon} className="w-4" />
                       Move to Cart
@@ -130,12 +130,12 @@ function ConnectedWishlist() {
                         {product.categoryName}
                       </p>
                       <h3 className="text-sm font-semibold">{product.name}</h3>
-                      <p className="mt-1 font-semibold text-[#C2863F]">
+                      <p className="mt-1 font-semibold text-[color:var(--gc-price,#1B332F)]">
                         {formatCurrency(product.price)}
                       </p>
                       <button
                         onClick={() => navigate(productPath(product))}
-                        className="mt-3 w-full rounded-lg border border-[#C2863F] py-2 text-xs text-[#C2863F]"
+                        className="mt-3 w-full rounded-lg border border-[#1B332F] py-2 text-xs text-[#1B332F]"
                       >
                         View Product
                       </button>

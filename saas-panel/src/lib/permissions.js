@@ -15,6 +15,7 @@ export const DEFAULT_PERMISSION_CATALOG = [
   { key: "contact_enquiries", label: "Enquiry Management", group: "Website Management" },
   { key: "newsletter", label: "Newsletter Subscribers", group: "Website Management" },
   { key: "shipping", label: "Shipping", group: "Website Management" },
+  { key: "packaging_verify", label: "Packaging verification", group: "Website Management" },
   { key: "payments", label: "Payment Management", group: "Website Management" },
   { key: "discounts", label: "Discount Management", group: "Website Management" },
   { key: "referral_affiliate", label: "Referral & Affiliate", group: "Website Management" },

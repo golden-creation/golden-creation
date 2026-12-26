@@ -5,13 +5,37 @@ import { expirePendingPayments } from "./controllers/checkout.controller.js";
 import { releaseEligibleCommissions } from "./services/referral-affiliate.service.js";
 import { listenHost, startupJobsEnabled } from "./config/runtime-safety.js";
 import { startAuditOutboxWorker } from "./services/admin-audit-worker.js";
+import { createCheckoutDelhiveryFetch } from "./services/checkout-delhivery-fetch.js";
+import { prepareProductionCheckoutStartup } from "./services/checkout-production-startup.js";
+import {
+  startProductionDelhiveryTrackingScheduler,
+  stopDelhiveryTrackingScheduler,
+} from "./services/delhivery-tracking-scheduler-startup.js";
+import { isTrackingSchedulerEnabled } from "./services/delhivery-lifecycle.js";
+import { probeProductCategoryMembership } from "./services/category-membership.service.js";
+import { readCatalogWriteFreezeState } from "./services/catalog-write-freeze.service.js";
+
+// Checkout courier registration stays withheld unless source activation/execution
+// gates are opened and the owner later sets DELHIVERY_CHECKOUT_ACTIVATE with both
+// courier flags. Default is off. Emergency: DELHIVERY_CHECKOUT_SHIPPING_GATE_CLOSED=true.
+const checkoutActivate = ["1", "true", "yes", "on"].includes(String(process.env.DELHIVERY_CHECKOUT_ACTIVATE || "").trim().toLowerCase());
+prepareProductionCheckoutStartup({
+  env: process.env,
+  activate: checkoutActivate,
+  fetchImpl: createCheckoutDelhiveryFetch(),
+});
 
 const PORT = Number(process.env.PORT) || 5000;
 
 if (startupJobsEnabled(process.env)) {
-  await recoverInterruptedCatalogGenerations().catch((error) => {
-    console.log("Catalog generation recovery skipped:", error.message);
-  });
+  const freezeState = await readCatalogWriteFreezeState().catch(() => ({ frozen: false }));
+  if (freezeState.frozen) {
+    console.log("Catalog generation recovery skipped: catalog writes are frozen");
+  } else {
+    await recoverInterruptedCatalogGenerations().catch((error) => {
+      console.log("Catalog generation recovery skipped:", error.message);
+    });
+  }
   await expirePendingPayments().catch((error) => {
     console.log("Payment hold cleanup skipped:", error.message);
   });
@@ -32,7 +56,33 @@ if (startupJobsEnabled(process.env)) {
   }, 10 * 60 * 1000).unref();
 
   startAuditOutboxWorker();
+
+  // B109/F72 — Tracking scheduler mount. Requires source gate + DELHIVERY_TRACKING_ENABLED
+  // and a clear automation kill-switch. Disabled path never imports the DB pool or calls Delhivery.
+  let trackingQuery;
+  if (isTrackingSchedulerEnabled(process.env)) {
+    const commerce = await import("./services/commerce.service.js");
+    trackingQuery = commerce.dbQuery;
+  }
+  const trackingScheduler = startProductionDelhiveryTrackingScheduler({
+    env: process.env,
+    query: trackingQuery,
+    onError: (error) => {
+      console.error("Delhivery tracking scheduler tick failed:", error?.message || error);
+    },
+  });
+  if (trackingScheduler.started !== true) {
+    // Expected when DELHIVERY_TRACKING_ENABLED is unset/false or kill-switch is closed.
+  }
+
+  const shutdownTracking = () => {
+    stopDelhiveryTrackingScheduler();
+  };
+  process.once("SIGINT", shutdownTracking);
+  process.once("SIGTERM", shutdownTracking);
 }
+
+await probeProductCategoryMembership().catch(() => false);
 
 const host = listenHost(process.env);
 const onListen = () => {

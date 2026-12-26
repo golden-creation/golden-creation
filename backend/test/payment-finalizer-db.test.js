@@ -82,7 +82,7 @@ async function withTransaction(pool, fn) {
 }
 
 test("synthetic orders 33 and 42 record payment without reopening fulfilment or changing stock", { skip: enabled ? false : "isolated payment database is required" }, async () => {
-  const pool = mysql.createPool({
+  const pool = mysql.createPool({ allowPublicKeyRetrieval: true,
     host: process.env.DB_HOST,
     port: Number(process.env.DB_PORT),
     user: process.env.DB_USER,

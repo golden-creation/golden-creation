@@ -22,6 +22,11 @@ function Sidebar({ admin }) {
   const canUseSalesWorkspace = isPrivilegedAdmin || isSalesman;
   const permissions = expandPermissionKeys(admin?.permissions);
   const can = (permission) => isPrivilegedAdmin || !permission || permissions.includes(permission);
+  const canAny = (keys) => {
+    if (!Array.isArray(keys) || !keys.length) return true;
+    if (isPrivilegedAdmin) return true;
+    return keys.some((key) => permissions.includes(key));
+  };
   const freePenEnabled = import.meta.env.VITE_FREE_PEN_CAMPAIGN_ENABLED === "true";
   const fullMenuGroups = [
     {
@@ -38,6 +43,7 @@ function Sidebar({ admin }) {
         { name: "Brand Management", icon: productIcon, path: "/brands", permission: "brands" },
         { name: "Tag Management", icon: productIcon, path: "/tags", permission: "tags" },
         { name: "Collection Management", icon: productIcon, path: "/collections", permission: "collections" },
+        { name: "Homepage Management", icon: dashboardIcon, path: "/homepage", permission: "collections" },
         { name: "Menu Management", icon: dashboardIcon, path: "/menus", permission: "menus" },
         { name: "Bundle Management", icon: productIcon, path: "/bundles", permission: "bundles" },
         { name: "Corporate Enquiries", icon: reportIcon, path: "/corporate-enquiries", permission: "corporate_enquiries" },
@@ -50,6 +56,12 @@ function Sidebar({ admin }) {
           : []),
         { name: "Shipping", icon: supplierIcon, path: "/shipping", permission: "shipping" },
         { name: "Delhivery", icon: supplierIcon, path: "/delhivery", permission: "shipping" },
+        {
+          name: "Packaging Master",
+          icon: productIcon,
+          path: "/packaging-master",
+          permissionAny: ["shipping", "packaging_verify"],
+        },
         { name: "Payment Management", icon: reportIcon, path: "/payments", permission: "payments" },
         { name: "Discount Management", icon: reportIcon, path: "/discounts", permission: "discounts" },
         { name: "Referral & Affiliate", icon: usersIcon, path: "/referrals", permission: "referral_affiliate" },
@@ -123,7 +135,11 @@ function Sidebar({ admin }) {
     : fullMenuGroups
         .map((group) => ({
           ...group,
-          items: group.items.filter((item) => (item.superOnly ? isPrivilegedAdmin : can(item.permission))),
+          items: group.items.filter((item) => {
+            if (item.superOnly) return isPrivilegedAdmin;
+            if (Array.isArray(item.permissionAny)) return canAny(item.permissionAny);
+            return can(item.permission);
+          }),
         }))
         .filter((group) => group.items.length);
 

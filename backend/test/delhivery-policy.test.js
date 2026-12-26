@@ -19,11 +19,12 @@ test("surface stays at the existing charge and express is not automatic", () => 
 test("express surcharge uses the approved examples and cannot be negative", () => {
   const low = customerShippingOffer({ subtotal: "800.00", mode: "express", surfaceCost: "59.14", expressCost: "78.64", codHandlingSeparated: true, paymentMode: "prepaid", serviceable: true }, on);
   assert.equal(low.expressSurcharge, "19.50");
-  assert.equal(low.customerCharge, "78.64");
+  assert.equal(low.customerCharge, "118.50"); // ₹99 standard + ₹19.50
   const free = customerShippingOffer({ subtotal: "1500.00", mode: "express", surfaceCost: "59.14", expressCost: "78.64", codHandlingSeparated: true, paymentMode: "prepaid", serviceable: true }, on);
-  assert.equal(free.customerCharge, "0.00");
+  assert.equal(free.customerCharge, "19.50"); // free standard + ₹19.50
   const cheaper = customerShippingOffer({ subtotal: "1500.00", mode: "express", surfaceCost: "80.00", expressCost: "70.00", codHandlingSeparated: true, paymentMode: "prepaid", serviceable: true }, on);
   assert.equal(cheaper.expressSurcharge, "0.00");
+  assert.equal(cheaper.customerCharge, "0.00");
 });
 
 test("missing quotes, embargo and unseparated COD charges keep express unavailable", () => {

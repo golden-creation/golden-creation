@@ -31,6 +31,7 @@ const baseConfig = {
   port: Number(process.env.DB_PORT) || 3306,
   connectTimeout: Number(process.env.DB_CONNECT_TIMEOUT_MS) || 10000,
   multipleStatements: true,
+  allowPublicKeyRetrieval: true,
 };
 
 try {
@@ -48,7 +49,7 @@ try {
   root = undefined;
 }
 
-db = await mysql.createConnection({
+db = await mysql.createConnection({ allowPublicKeyRetrieval: true,
   ...baseConfig,
   database: dbName,
 });

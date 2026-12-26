@@ -43,6 +43,64 @@ export async function getAdminOrderDetail(
   );
 }
 
+export async function getAdminOrderPrint(id, documentType = "order-sheet") {
+  const params = new URLSearchParams({ doc: documentType });
+  return apiRequest(`/admin/orders/${id}/print?${params.toString()}`);
+}
+
+export async function getAdminBulkOrderPrint(ids, documentType = "order-sheet") {
+  const params = new URLSearchParams({
+    ids: (Array.isArray(ids) ? ids : []).join(","),
+    doc: documentType,
+  });
+  return apiRequest(`/admin/orders/print?${params.toString()}`);
+}
+
+async function downloadAdminPrintPdf(path, filename) {
+  const token = getAdminToken();
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!response.ok) {
+    let message = "Unable to download the print PDF";
+    try {
+      const payload = await response.json();
+      message = payload?.message || message;
+    } catch {
+      // Keep the generic message for non-JSON PDF errors.
+    }
+    throw new Error(message);
+  }
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export async function downloadAdminOrderPrintPdf(id, documentType = "order-sheet") {
+  const params = new URLSearchParams({ doc: documentType });
+  return downloadAdminPrintPdf(
+    `/admin/orders/${id}/print.pdf?${params.toString()}`,
+    `order-${id}-${documentType}.pdf`
+  );
+}
+
+export async function downloadAdminBulkOrderPrintPdf(ids, documentType = "order-sheet") {
+  const params = new URLSearchParams({
+    ids: (Array.isArray(ids) ? ids : []).join(","),
+    doc: documentType,
+  });
+  return downloadAdminPrintPdf(
+    `/admin/orders/print.pdf?${params.toString()}`,
+    `orders-${documentType}.pdf`
+  );
+}
+
 export async function getOrderPacking(id) {
   return apiRequest(`/admin/orders/${id}/packing`);
 }
@@ -698,10 +756,85 @@ export async function previewAdminCollection(collection) {
   );
 }
 
-export async function getAdminMenus() {
-  return apiRequest(
-    "/admin/menus"
+/** STEP 39-M / 39-O2 — Homepage product sections */
+export async function getAdminHomepageBestsellers() {
+  return apiRequest("/admin/homepage/bestsellers");
+}
+
+export async function saveAdminHomepageBestsellers(payload) {
+  return apiRequest("/admin/homepage/bestsellers", {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function getAdminHomepageSections() {
+  return apiRequest("/admin/homepage/sections");
+}
+
+export async function getAdminHomepageSection(sectionKey) {
+  return apiRequest(`/admin/homepage/sections/${encodeURIComponent(sectionKey)}`);
+}
+
+/** STEP 40-A — Homepage hero / curated image slots */
+export async function getAdminHomepageImages() {
+  return apiRequest("/admin/homepage/images");
+}
+
+export async function getAdminHomepageImage(slotKey) {
+  return apiRequest(`/admin/homepage/images/${encodeURIComponent(slotKey)}`);
+}
+
+export async function saveAdminHomepageImage(slotKey, payload) {
+  return apiRequest(`/admin/homepage/images/${encodeURIComponent(slotKey)}`, {
+    method: "PUT",
+    body: JSON.stringify(payload || {}),
+  });
+}
+
+export async function uploadAdminHomepageImage(slotKey, file) {
+  if (!file) throw new Error("File is required");
+  const token = getAdminToken();
+  const formData = new FormData();
+  formData.append("file", file);
+  const response = await fetch(
+    `${API_BASE_URL}/admin/homepage/images/${encodeURIComponent(slotKey)}/upload`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+      body: formData,
+    }
   );
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(payload?.message || "Unable to upload homepage image");
+  }
+  return payload.media;
+}
+
+export async function getAdminHomepageImageLibrary(params = {}) {
+  const query = new URLSearchParams();
+  if (params.slot) query.set("slot", params.slot);
+  if (params.q) query.set("q", params.q);
+  if (params.limit) query.set("limit", String(params.limit));
+  const suffix = query.toString() ? `?${query}` : "";
+  return apiRequest(`/admin/homepage/images/library${suffix}`);
+}
+
+export async function saveAdminHomepageSection(sectionKey, payload) {
+  return apiRequest(`/admin/homepage/sections/${encodeURIComponent(sectionKey)}`, {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function getAdminMenus(options = {}) {
+  const params = new URLSearchParams();
+  if (options.includeDeleted) params.set("includeDeleted", "1");
+  const query = params.toString() ? `?${params.toString()}` : "";
+  return apiRequest(`/admin/menus${query}`);
 }
 
 export async function getAdminMenuReferences() {
@@ -756,6 +889,23 @@ export async function deleteAdminMenu(id) {
       method: "DELETE",
     }
   );
+}
+
+export async function restoreAdminMenu(id) {
+  return apiRequest(`/admin/menus/${id}/restore`, {
+    method: "POST",
+  });
+}
+
+export async function getAdminMenuBrands(id) {
+  return apiRequest(`/admin/menus/${id}/brands`);
+}
+
+export async function updateAdminMenuBrands(id, payload) {
+  return apiRequest(`/admin/menus/${id}/brands`, {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
 }
 
 export async function getAdminCorporateEnquiries(filters = {}) {
@@ -1104,16 +1254,140 @@ export async function getAdminShipping() {
   );
 }
 
-export async function getDelhiveryTracking(id) {
-  return apiRequest(`/admin/delhivery/shipments/${id}/tracking`);
+const delhiveryMutations = new Set();
+
+async function withDelhiveryMutation(key, action) {
+  if (delhiveryMutations.has(key)) {
+    const error = new Error("This Delhivery action is already in progress.");
+    error.code = "DELHIVERY_MUTATION_PENDING";
+    throw error;
+  }
+  delhiveryMutations.add(key);
+  try {
+    return await action();
+  } finally {
+    delhiveryMutations.delete(key);
+  }
+}
+
+export async function getDelhiveryTracking(id, options = {}) {
+  const live = options.live === true ? "?live=1" : "";
+  return apiRequest(`/admin/delhivery/shipments/${id}/tracking${live}`);
 }
 
 export async function bookDelhiveryShipment(orderNumber, mode) {
-  return apiRequest("/admin/delhivery/bookings", { method: "POST", body: JSON.stringify({ orderNumber, mode, serviceability: { source: "local-mock", ok: true, prepaid: true, cod: true, embargo: false, temporaryRestriction: false, checkedAt: new Date().toISOString() }, mock: { local: true } }) });
+  return withDelhiveryMutation(`book:${orderNumber}`, () => apiRequest("/admin/delhivery/bookings", {
+    method: "POST",
+    body: JSON.stringify({ orderNumber, mode, bookingMode: "live" }),
+  }));
 }
 
-export async function cancelDelhiveryShipment(id) {
-  return apiRequest(`/admin/delhivery/shipments/${id}/cancel`, { method: "POST", body: JSON.stringify({ mock: { success: true } }) });
+export async function bookMockDelhiveryShipment(orderNumber, mode) {
+  return withDelhiveryMutation(`book-mock:${orderNumber}`, () => apiRequest("/admin/delhivery/bookings", {
+    method: "POST",
+    body: JSON.stringify({ orderNumber, mode, bookingMode: "mock", mock: { local: true } }),
+  }));
+}
+
+export async function cancelDelhiveryShipment(id, { confirm = false } = {}) {
+  return withDelhiveryMutation(`cancel:${id}`, async () => {
+    const result = await apiRequest(`/admin/delhivery/shipments/${id}/cancel`, {
+      method: "POST",
+      body: JSON.stringify({ confirm: confirm === true }),
+    });
+    if (result?.cancelled === true && result?.cancellationResponseContractVerified !== true) {
+      const error = new Error("Cancellation was not confirmed.");
+      error.code = result.code || "CANCELLATION_OUTCOME_UNCONFIRMED";
+      throw error;
+    }
+    return result;
+  });
+}
+
+export async function cancelMockDelhiveryShipment(id) {
+  return withDelhiveryMutation(`cancel-mock:${id}`, () => apiRequest(`/admin/delhivery/shipments/${id}/cancel`, {
+    method: "POST",
+    body: JSON.stringify({ confirm: true, mock: { success: true } }),
+  }));
+}
+
+const OFFICIAL_LABEL_SIZES = new Set(["A4", "4R", "4x6"]);
+const OFFICIAL_LABEL_ACTIONS = new Set(["download", "preview", "print", "reprint"]);
+const labelRequests = new Map();
+
+export async function downloadDelhiveryLabel(id, options = {}) {
+  const official = Boolean(options.size || options.action);
+  const size = String(options.size || "").trim();
+  const action = String(options.action || "download").trim().toLowerCase();
+  if (official && (!OFFICIAL_LABEL_SIZES.has(size) || !OFFICIAL_LABEL_ACTIONS.has(action))) {
+    const error = new Error("Label size or action is not supported.");
+    error.code = "LABEL_SIZE_INVALID";
+    throw error;
+  }
+  const key = `label:${id}`;
+  if (labelRequests.has(key)) {
+    const error = new Error("A label request is already in progress for this shipment.");
+    error.code = "LABEL_DOWNLOAD_IN_PROGRESS";
+    throw error;
+  }
+  labelRequests.set(key, size || "mock");
+  try {
+    const token = getAdminToken();
+    const params = official ? `?${new URLSearchParams({ size, action }).toString()}` : "";
+    const response = await fetch(`${API_BASE_URL}/admin/delhivery/shipments/${id}/label${params}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    const contentType = String(response.headers.get("content-type") || "");
+    if (contentType.includes("application/pdf")) {
+      if (!response.ok) {
+        const error = new Error("The shipping label could not be downloaded.");
+        error.status = response.status;
+        throw error;
+      }
+      return {
+        kind: "pdf",
+        mock: response.headers.get("X-Delhivery-Label") === "MOCK-TEST-ONLY",
+        official: response.headers.get("X-Delhivery-Label") === "OFFICIAL-PROVIDER-PDF",
+        blob: await response.blob(),
+      };
+    }
+    const data = await response.json().catch(() => ({ message: "Label response was not valid." }));
+    if (!response.ok) {
+      const error = new Error(data?.message || "Label is unavailable.");
+      error.status = response.status;
+      error.code = data?.code || null;
+      throw error;
+    }
+    return { kind: "json", ...data };
+  } finally {
+    labelRequests.delete(key);
+  }
+}
+
+export function openOfficialLabelBlob(result, { id, size, action }) {
+  if (result?.kind !== "pdf" || result.official !== true || result.mock === true) {
+    const error = new Error(result?.code || "The shipping label was not an official Delhivery PDF.");
+    error.code = result?.code || "LABEL_UNAVAILABLE";
+    throw error;
+  }
+  const url = URL.createObjectURL(result.blob);
+  const filename = size === "4R" || size === "4x6" ? `delhivery-label-${id}-4R.pdf` : `delhivery-label-${id}-A4.pdf`;
+  if (action === "download") {
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    link.click();
+  } else {
+    const preview = window.open(url, "_blank", "noopener");
+    if (!preview) {
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = filename;
+      link.click();
+    }
+  }
+  window.setTimeout(() => URL.revokeObjectURL(url), 60000);
+  return filename;
 }
 
 export async function listDelhiveryReconciliation() {
@@ -1146,6 +1420,29 @@ export async function previewDelhiveryPickup(payload) {
   return apiRequest("/admin/delhivery/pickups/preview", { method: "POST", body: JSON.stringify(payload) });
 }
 
+export async function submitDelhiveryPickup(payload) {
+  return apiRequest("/admin/delhivery/pickups", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function listDelhiveryPickupRequests(filter = {}) {
+  const query = new URLSearchParams(filter);
+  return apiRequest(`/admin/delhivery/pickups?${query}`);
+}
+
+export async function previewDelhiveryPickupReconciliation(payload) {
+  return apiRequest("/admin/delhivery/pickups/reconciliation/preview", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function reconcileDelhiveryPickup(id, payload) {
+  return apiRequest(`/admin/delhivery/pickups/${id}/reconcile`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
 export async function previewDelhiveryPolicy(payload) {
   return apiRequest("/admin/delhivery/policy/preview", { method: "POST", body: JSON.stringify(payload) });
 }
@@ -1167,8 +1464,63 @@ export async function previewDelhiveryLifecycle(payload) {
   return apiRequest("/admin/delhivery/lifecycle/preview", { method: "POST", body: JSON.stringify(payload) });
 }
 
+export async function listDelhiveryNotifications(filters = {}) {
+  const params = new URLSearchParams();
+  if (filters.channel) params.set("channel", filters.channel);
+  if (filters.status) params.set("status", filters.status);
+  if (filters.q) params.set("q", filters.q);
+  if (filters.limit) params.set("limit", String(filters.limit));
+  const query = params.toString();
+  return apiRequest(`/admin/delhivery/notifications${query ? `?${query}` : ""}`);
+}
+
+export async function retryDelhiveryNotification(id, payload = {}) {
+  return apiRequest(`/admin/delhivery/notifications/${id}/retry`, {
+    method: "POST",
+    body: JSON.stringify(payload || {}),
+  });
+}
+
 export async function previewDelhiveryAccounts(payload) {
   return apiRequest("/admin/delhivery/accounts/preview", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function previewDelhiveryWalletImport(payload) {
+  return apiRequest("/admin/delhivery/finance/wallet/preview", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function importDelhiveryWallet(payload) {
+  return apiRequest("/admin/delhivery/finance/wallet/import", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function listDelhiveryWalletTransactions(filter = {}) {
+  const query = new URLSearchParams(filter);
+  return apiRequest(`/admin/delhivery/finance/wallet?${query}`);
+}
+
+export async function previewDelhiverySettlementImport(payload) {
+  return apiRequest("/admin/delhivery/finance/settlements/preview", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function importDelhiverySettlements(payload) {
+  return apiRequest("/admin/delhivery/finance/settlements/import", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function listDelhiveryCodReceivables(filter = {}) {
+  const query = new URLSearchParams(filter);
+  return apiRequest(`/admin/delhivery/finance/cod-receivables?${query}`);
+}
+
+export async function listDelhiverySettlementDiscrepancies() {
+  return apiRequest("/admin/delhivery/finance/discrepancies");
+}
+
+export async function previewDelhiveryInvoiceImport(payload) {
+  return apiRequest("/admin/delhivery/finance/invoices/preview", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function importDelhiveryInvoices(payload) {
+  return apiRequest("/admin/delhivery/finance/invoices/import", { method: "POST", body: JSON.stringify(payload) });
 }
 
 export async function previewDelhiveryReturns(payload) {
@@ -1255,6 +1607,16 @@ export async function getAdminPayments() {
   return apiRequest(
     "/admin/payments"
   );
+}
+
+export async function getUncertainPaymentHolds() {
+  return apiRequest("/admin/payments/uncertain-holds");
+}
+
+export async function recheckUncertainPaymentHold(orderNumber) {
+  return apiRequest(`/admin/payments/uncertain-holds/${encodeURIComponent(orderNumber)}/recheck`, {
+    method: "POST",
+  });
 }
 
 export async function getPaymentSettings() {
@@ -1560,6 +1922,784 @@ export async function getAdminLookup(type, filters = {}) {
 
 export async function getCatalogInventory(filters = {}) {
   return apiRequest(withQuery("/admin/inventory/catalog", filters));
+}
+
+export async function getInventoryReconciliation(filters = {}) {
+  return apiRequest(withQuery("/admin/inventory/reconciliation", filters));
+}
+
+async function inventoryUpload(path, file, fields = {}) {
+  const token = getAdminToken();
+  const formData = new FormData();
+  formData.append("file", file);
+  Object.entries(fields).forEach(([key, value]) => {
+    if (value !== undefined && value !== null) formData.append(key, typeof value === "object" ? JSON.stringify(value) : String(value));
+  });
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    method: "POST",
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    body: formData,
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(payload.message || "Inventory workbook request failed");
+  return payload;
+}
+
+export async function inspectBusyRegisterWorkbook(file) {
+  return inventoryUpload("/admin/inventory/busy-register/inspect", file);
+}
+
+export async function previewBusyRegisterWorkbook(file, fields) {
+  return inventoryUpload("/admin/inventory/busy-register/preview", file, fields);
+}
+
+export async function confirmBusyRegisterWorkbook(file, payload) {
+  return inventoryUpload("/admin/inventory/busy-register/confirm", file, payload);
+}
+
+export async function getBusyRegisterHistory(filters = {}) {
+  return apiRequest(withQuery("/admin/inventory/busy-register/history", filters));
+}
+
+async function downloadRegisterFile(path, fileName) {
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    headers: { Authorization: `Bearer ${getAdminToken()}` },
+  });
+  if (!response.ok) {
+    const payload = await response.json().catch(() => ({}));
+    throw new Error(payload.message || "Unable to download register workbook");
+  }
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export async function downloadBusyRegisterCorrection(previewToken, file, fields = {}) {
+  const fileName = fields.importType === "sales"
+    ? "sales-register-correction.xlsx"
+    : fields.importType === "delivery_challan"
+      ? "delivery-challan-correction.xlsx"
+      : "purchase-register-correction.xlsx";
+  if (file) {
+    return downloadInventoryWorkbook("/admin/inventory/busy-register/correction", fileName, {
+      method: "POST",
+      file,
+      fields: { ...fields, previewToken },
+    });
+  }
+  return downloadRegisterFile(`/admin/inventory/busy-register/correction?previewToken=${encodeURIComponent(previewToken || "")}`, fileName);
+}
+
+export async function downloadWarehouseCorrection(file, fields = {}) {
+  return downloadInventoryWorkbook("/admin/inventory/warehouse/correction", "warehouse-correction.xlsx", {
+    method: "POST",
+    file,
+    fields,
+  });
+}
+
+export async function downloadBusyRegisterExport(importType) {
+  return downloadRegisterFile(`/admin/inventory/busy-register/export?importType=${encodeURIComponent(importType || "")}`, "busy-register-history.xlsx");
+}
+
+export async function openBtcCases() {
+  return apiRequest("/admin/inventory/btc/open", { method: "POST", body: JSON.stringify({}) });
+}
+
+export async function getBtcCases(filters = {}) {
+  return apiRequest(withQuery("/admin/inventory/btc/cases", filters));
+}
+
+export async function getBtcCase(id) {
+  return apiRequest(`/admin/inventory/btc/cases/${id}`);
+}
+
+export async function saveBtcAllocations(id, payload) {
+  return apiRequest(`/admin/inventory/btc/cases/${id}/allocations`, { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function approveBtcCase(id) {
+  return apiRequest(`/admin/inventory/btc/cases/${id}/approve`, { method: "POST", body: JSON.stringify({}) });
+}
+
+export async function rejectBtcCase(id, reason = "") {
+  return apiRequest(`/admin/inventory/btc/cases/${id}/reject`, { method: "POST", body: JSON.stringify({ reason }) });
+}
+
+export async function confirmBtcPosting(id, notes = "") {
+  return apiRequest(`/admin/inventory/btc/cases/${id}/confirm-posting`, { method: "POST", body: JSON.stringify({ notes }) });
+}
+
+export async function resolveBtcCase(id) {
+  return apiRequest(`/admin/inventory/btc/cases/${id}/resolve`, { method: "POST", body: JSON.stringify({}) });
+}
+
+export async function downloadBtcExport() {
+  return downloadRegisterFile("/admin/inventory/btc/export", "btc-reconciliation.xlsx");
+}
+
+export async function getTransferCatalog(filters = {}) {
+  return apiRequest(withQuery("/admin/inventory/transfers/catalog", filters));
+}
+
+export async function getTransfers(filters = {}) {
+  return apiRequest(withQuery("/admin/inventory/transfers", filters));
+}
+
+export async function getTransfer(id) {
+  return apiRequest(`/admin/inventory/transfers/${id}`);
+}
+
+export async function saveTransfer(payload) {
+  return apiRequest("/admin/inventory/transfers", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function submitTransfer(id) {
+  return apiRequest(`/admin/inventory/transfers/${id}/submit`, { method: "POST", body: JSON.stringify({}) });
+}
+
+export async function approveTransfer(id) {
+  return apiRequest(`/admin/inventory/transfers/${id}/approve`, { method: "POST", body: JSON.stringify({}) });
+}
+
+export async function rejectTransfer(id, reason = "") {
+  return apiRequest(`/admin/inventory/transfers/${id}/reject`, { method: "POST", body: JSON.stringify({ reason }) });
+}
+
+export async function cancelTransfer(id, reason = "") {
+  return apiRequest(`/admin/inventory/transfers/${id}/cancel`, { method: "POST", body: JSON.stringify({ reason }) });
+}
+
+export async function completeTransfer(id) {
+  return apiRequest(`/admin/inventory/transfers/${id}/complete`, { method: "POST", body: JSON.stringify({}) });
+}
+
+export async function downloadTransferExport() {
+  return downloadRegisterFile("/admin/inventory/transfers/export", "stock-transfers.xlsx");
+}
+
+export async function getStockTransferCatalog(filters = {}) {
+  return apiRequest(withQuery("/admin/inventory/stock-transfers/catalog", filters));
+}
+
+export async function previewStockTransferMovement(payload) {
+  return apiRequest("/admin/inventory/stock-transfers/preview", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function getStockTransferMovements() {
+  return apiRequest("/admin/inventory/stock-transfers");
+}
+
+export async function saveStockTransferMovement(payload) {
+  return apiRequest("/admin/inventory/stock-transfers", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function getStockTransferMovement(id) {
+  return apiRequest(`/admin/inventory/stock-transfers/${id}`);
+}
+
+export async function submitStockTransferMovement(id) {
+  return apiRequest(`/admin/inventory/stock-transfers/${id}/submit`, { method: "POST", body: JSON.stringify({}) });
+}
+
+export async function approveStockTransferMovement(id) {
+  return apiRequest(`/admin/inventory/stock-transfers/${id}/approve`, { method: "POST", body: JSON.stringify({}) });
+}
+
+export async function dispatchStockTransferMovement(id) {
+  return apiRequest(`/admin/inventory/stock-transfers/${id}/dispatch`, { method: "POST", body: JSON.stringify({}) });
+}
+
+export async function receiveStockTransferMovement(id, receipts = []) {
+  return apiRequest(`/admin/inventory/stock-transfers/${id}/receive`, { method: "POST", body: JSON.stringify({ receipts }) });
+}
+
+export async function rejectStockTransferMovement(id, reason = "") {
+  return apiRequest(`/admin/inventory/stock-transfers/${id}/reject`, { method: "POST", body: JSON.stringify({ reason }) });
+}
+
+export async function cancelStockTransferMovement(id, reason = "") {
+  return apiRequest(`/admin/inventory/stock-transfers/${id}/cancel`, { method: "POST", body: JSON.stringify({ reason }) });
+}
+
+export async function simulateStockTransferMovement(id) {
+  return apiRequest(`/admin/inventory/stock-transfers/${id}/simulate`, { method: "POST", body: JSON.stringify({}) });
+}
+
+export async function downloadStockTransferSheet() {
+  return downloadRegisterFile("/admin/inventory/stock-transfers/report", "stock-transfer-sheet.xlsx");
+}
+
+export async function previewInventoryAdjustment(payload) {
+  return apiRequest("/admin/inventory/stock-adjustments/preview", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function getInventoryAdjustments() {
+  return apiRequest("/admin/inventory/stock-adjustments");
+}
+
+export async function saveInventoryAdjustment(payload) {
+  return apiRequest("/admin/inventory/stock-adjustments", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function getInventoryAdjustment(id) {
+  return apiRequest(`/admin/inventory/stock-adjustments/${id}`);
+}
+
+export async function submitInventoryAdjustment(id) {
+  return apiRequest(`/admin/inventory/stock-adjustments/${id}/submit`, { method: "POST", body: JSON.stringify({}) });
+}
+
+export async function approveInventoryAdjustment(id) {
+  return apiRequest(`/admin/inventory/stock-adjustments/${id}/approve`, { method: "POST", body: JSON.stringify({}) });
+}
+
+export async function rejectInventoryAdjustment(id, reason = "") {
+  return apiRequest(`/admin/inventory/stock-adjustments/${id}/reject`, { method: "POST", body: JSON.stringify({ reason }) });
+}
+
+export async function reverseInventoryAdjustment(id, reason = "") {
+  return apiRequest(`/admin/inventory/stock-adjustments/${id}/reverse`, { method: "POST", body: JSON.stringify({ reason }) });
+}
+
+export async function downloadInventoryAdjustmentReport() {
+  return downloadRegisterFile("/admin/inventory/stock-adjustments/report", "inventory-adjustments.xlsx");
+}
+
+export async function getBtcResolutionCases() {
+  return apiRequest("/admin/inventory/btc/resolution");
+}
+
+export async function allocateBtcResolutionCase(id, allocations) {
+  return apiRequest(`/admin/inventory/btc/resolution/${id}/allocations`, { method: "POST", body: JSON.stringify({ allocations }) });
+}
+
+export async function matchBtcResolutionSales(id) {
+  return apiRequest(`/admin/inventory/btc/resolution/${id}/match-sales`, { method: "POST", body: JSON.stringify({}) });
+}
+
+export async function confirmBtcResolutionPosting(id, evidence) {
+  return apiRequest(`/admin/inventory/btc/resolution/${id}/confirm-posting`, { method: "POST", body: JSON.stringify(evidence || {}) });
+}
+
+export async function resolveBtcResolutionCase(id) {
+  return apiRequest(`/admin/inventory/btc/resolution/${id}/resolve`, { method: "POST", body: JSON.stringify({}) });
+}
+
+export async function rejectBtcResolutionCase(id, reason = "") {
+  return apiRequest(`/admin/inventory/btc/resolution/${id}/reject`, { method: "POST", body: JSON.stringify({ reason }) });
+}
+
+export async function downloadBtcResolutionReport() {
+  return downloadRegisterFile("/admin/inventory/btc/resolution/report", "btc-resolution.xlsx");
+}
+
+export async function previewMovementSheetSync(payload) {
+  return apiRequest("/admin/inventory/sheets/movements/preview", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function stageMovementSheetSync(payload) {
+  return apiRequest("/admin/inventory/sheets/movements/stage", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function getOrderLifecycleMatrix() {
+  return apiRequest("/admin/inventory/lifecycle");
+}
+
+export async function getSheetFoundation() {
+  return apiRequest("/admin/inventory/sheets");
+}
+
+export async function saveSheetFoundationConfig(payload) {
+  return apiRequest("/admin/inventory/sheets/config", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function seedFakeSheet(payload) {
+  return apiRequest("/admin/inventory/sheets/fake-seed", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function previewFakeSheetSync(payload) {
+  return apiRequest("/admin/inventory/sheets/preview", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function stageFakeSheetCounts(payload) {
+  return apiRequest("/admin/inventory/sheets/stage-counts", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function testSheetConnection() {
+  return apiRequest("/admin/inventory/sheets/test-connection", { method: "POST", body: JSON.stringify({}) });
+}
+
+export async function initializeSheetWorksheets(payload) {
+  return apiRequest("/admin/inventory/sheets/initialize", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function populateSheetInventory(payload) {
+  return apiRequest("/admin/inventory/sheets/populate", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function getStaffCorrectionReview() {
+  return apiRequest("/admin/inventory/sheets/staff-corrections");
+}
+
+export async function previewStaffCorrectionReview(payload) {
+  return apiRequest("/admin/inventory/sheets/staff-corrections/preview", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function getBusyCorrectionReview() {
+  return apiRequest("/admin/inventory/busy-corrections");
+}
+
+export async function previewBusyCorrectionWorkbook(file) {
+  return file
+    ? inventoryUpload("/admin/inventory/busy-corrections/preview", file)
+    : apiRequest("/admin/inventory/busy-corrections/preview", { method: "POST", body: JSON.stringify({}) });
+}
+
+export async function stageBusyCorrectionWorkbook(file) {
+  return file
+    ? inventoryUpload("/admin/inventory/busy-corrections/stage", file)
+    : apiRequest("/admin/inventory/busy-corrections/stage", { method: "POST", body: JSON.stringify({}) });
+}
+
+export async function approveBusyCorrections(payload) {
+  return apiRequest("/admin/inventory/busy-corrections/approve", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function bulkApproveBusyCorrections() {
+  return apiRequest("/admin/inventory/busy-corrections/bulk-approve", { method: "POST", body: JSON.stringify({}) });
+}
+
+export async function rejectBusyCorrections(payload) {
+  return apiRequest("/admin/inventory/busy-corrections/reject", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function getBusyCorrectionHistory() {
+  return apiRequest("/admin/inventory/busy-corrections/history");
+}
+
+export async function downloadBusyCorrectionReport() {
+  return downloadRegisterFile("/admin/inventory/busy-corrections/report", "busy-correction-review.xlsx");
+}
+
+export async function previewVerifiedBusySnapshot(file, fields) {
+  return inventoryUpload("/admin/inventory/busy-verified-snapshots/preview", file, fields);
+}
+
+export async function stageVerifiedBusySnapshot(file, fields) {
+  return inventoryUpload("/admin/inventory/busy-verified-snapshots/stage", file, fields);
+}
+
+export async function getVerifiedBusySnapshotHistory() {
+  return apiRequest("/admin/inventory/busy-verified-snapshots/history");
+}
+
+export async function getVerifiedBusySnapshot(id) {
+  return apiRequest(`/admin/inventory/busy-verified-snapshots/${id}`);
+}
+
+export async function approveVerifiedBusySnapshot(id) {
+  return apiRequest(`/admin/inventory/busy-verified-snapshots/${id}/approve`, { method: "POST", body: JSON.stringify({}) });
+}
+
+export async function downloadVerifiedBusySnapshotReport(id) {
+  const path = id
+    ? `/admin/inventory/busy-verified-snapshots/${id}/report`
+    : "/admin/inventory/busy-verified-snapshots/report";
+  return downloadRegisterFile(path, "busy-verified-snapshot.xlsx");
+}
+
+export async function inspectBusyTransactions(file) {
+  return inventoryUpload("/admin/inventory/busy-transactions/inspect", file);
+}
+
+export async function previewBusyTransactions(file, fields) {
+  return inventoryUpload("/admin/inventory/busy-transactions/preview", file, fields);
+}
+
+export async function stageBusyTransactions(file, fields) {
+  return inventoryUpload("/admin/inventory/busy-transactions/stage", file, fields);
+}
+
+export async function getBusyTransactionHistory(filters = {}) {
+  return apiRequest(withQuery("/admin/inventory/busy-transactions/history", filters));
+}
+
+export async function getBusyTransactionBatch(id) {
+  return apiRequest(`/admin/inventory/busy-transactions/${id}`);
+}
+
+export async function approveBusyTransactionBatch(id) {
+  return apiRequest(`/admin/inventory/busy-transactions/${id}/approve`, { method: "POST", body: JSON.stringify({}) });
+}
+
+export async function simulateBusyTransactionPosting(id) {
+  return apiRequest(`/admin/inventory/busy-transactions/${id}/simulate`, { method: "POST", body: JSON.stringify({}) });
+}
+
+export async function reverseBusyTransactionBatch(id, reason) {
+  return apiRequest(`/admin/inventory/busy-transactions/${id}/reverse`, { method: "POST", body: JSON.stringify({ reason }) });
+}
+
+export async function downloadBusyTransactionReport(id, exceptions = false) {
+  const path = id
+    ? `/admin/inventory/busy-transactions/${id}/report${exceptions ? "?exceptions=1" : ""}`
+    : `/admin/inventory/busy-transactions/report${exceptions ? "?exceptions=1" : ""}`;
+  return downloadRegisterFile(path, exceptions ? "busy-transaction-exceptions.xlsx" : "busy-transactions.xlsx");
+}
+
+export async function getBusyApiIntegrationStatus() {
+  return apiRequest("/admin/inventory/busy-api/status");
+}
+
+export async function previewAuthorizedSheetSync(payload) {
+  return apiRequest("/admin/inventory/sheets/preview-sync", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function previewSheetPhysicalCounts(payload) {
+  return apiRequest("/admin/inventory/sheets/counts/preview", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function stageSheetPhysicalCounts(payload) {
+  return apiRequest("/admin/inventory/sheets/counts/stage", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function downloadSheetCountCorrection(payload) {
+  const response = await fetch(`${API_BASE_URL}/admin/inventory/sheets/counts/correction`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${getAdminToken()}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    throw new Error(body.message || "Unable to download sheet count correction report");
+  }
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "sheet-count-correction.xlsx";
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+export async function getCountReconciliation() {
+  return apiRequest("/admin/inventory/counts/reconciliation");
+}
+
+export async function getCountWorkflowSummary() {
+  return apiRequest("/admin/inventory/counts/workflow-summary");
+}
+
+export async function prepareCountBtcCases() {
+  return apiRequest("/admin/inventory/counts/reconciliation/btc-prepare", { method: "POST", body: JSON.stringify({}) });
+}
+
+export async function getPreparedBtcCases() {
+  return apiRequest("/admin/inventory/btc/prepared");
+}
+
+export async function allocatePreparedCountBtcCase(id, allocations) {
+  return apiRequest(`/admin/inventory/btc/prepared/${id}/allocations`, {
+    method: "POST",
+    body: JSON.stringify({ allocations }),
+  });
+}
+
+export async function getMovementHistory(filters = {}) {
+  return apiRequest(withQuery("/admin/inventory/movements", filters));
+}
+
+export async function downloadMovementHistory(filters = {}) {
+  return downloadRegisterFile(withQuery("/admin/inventory/movements/export", filters), "inventory-movement-history.xlsx");
+}
+
+export async function getInventoryGates() {
+  return apiRequest("/admin/inventory/gates");
+}
+
+export async function prepareBusyAdjustments() {
+  return apiRequest("/admin/inventory/adjustments/prepare", { method: "POST", body: JSON.stringify({}) });
+}
+
+export async function getBusyAdjustments(filters = {}) {
+  return apiRequest(withQuery("/admin/inventory/adjustments", filters));
+}
+
+export async function getBusyAdjustment(id) {
+  return apiRequest(`/admin/inventory/adjustments/${id}`);
+}
+
+export async function submitBusyAdjustment(id) {
+  return apiRequest(`/admin/inventory/adjustments/${id}/submit`, { method: "POST", body: JSON.stringify({}) });
+}
+
+export async function approveBusyAdjustment(id) {
+  return apiRequest(`/admin/inventory/adjustments/${id}/approve`, { method: "POST", body: JSON.stringify({}) });
+}
+
+export async function rejectBusyAdjustment(id, reason = "") {
+  return apiRequest(`/admin/inventory/adjustments/${id}/reject`, { method: "POST", body: JSON.stringify({ reason }) });
+}
+
+export async function confirmBusyAdjustmentPosting(id, evidence) {
+  return apiRequest(`/admin/inventory/adjustments/${id}/confirm-posting`, { method: "POST", body: JSON.stringify(evidence) });
+}
+
+export async function verifyBusyAdjustmentPosting(id, payload) {
+  return apiRequest(`/admin/inventory/adjustments/${id}/verify`, { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function downloadBusyAdjustmentProposal() {
+  return downloadRegisterFile("/admin/inventory/adjustments/export", "busy-adjustment-proposal.xlsx");
+}
+
+export async function getWebsiteSyncFoundation() {
+  return apiRequest("/admin/inventory/website-sync");
+}
+
+export async function updateWebsiteSyncPolicy(payload) {
+  return apiRequest("/admin/inventory/website-sync/policy", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function previewWebsiteStockSync(payload = {}) {
+  return apiRequest("/admin/inventory/website-sync/preview", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function applyWebsiteStockSync(id, payload = {}) {
+  return apiRequest(`/admin/inventory/website-sync/${id}/apply`, { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function downloadWebsiteSyncCorrection(id) {
+  return downloadRegisterFile(`/admin/inventory/website-sync/${id}/export`, "website-sync-correction.xlsx");
+}
+
+export async function getInventoryReports(filters = {}) {
+  return apiRequest(withQuery("/admin/inventory/reports", filters));
+}
+
+export async function downloadInventoryReport(filters = {}) {
+  return downloadRegisterFile(withQuery("/admin/inventory/reports/export", filters), `${filters.report || "inventory-report"}.xlsx`);
+}
+
+export async function inspectBusyStockWorkbook(file) {
+  return inventoryUpload("/admin/inventory/busy-stock/inspect", file);
+}
+
+export async function previewBusyStockWorkbook(file, fields) {
+  return inventoryUpload("/admin/inventory/busy-stock/preview", file, fields);
+}
+
+export async function confirmBusyStockWorkbook(file, payload) {
+  return inventoryUpload("/admin/inventory/busy-stock/confirm", file, payload);
+}
+
+export async function inspectGodownWorkbook(file) {
+  return inventoryUpload("/admin/inventory/godown/inspect", file);
+}
+
+export async function previewGodownWorkbook(file, fields) {
+  return inventoryUpload("/admin/inventory/godown/preview", file, fields);
+}
+
+export async function reviewGodownWorkbook(payload) {
+  return apiRequest("/admin/inventory/godown/review", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function confirmGodownWorkbook() {
+  return apiRequest("/admin/inventory/godown/confirm", {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+}
+
+export async function getBusyMappingProfiles() {
+  return apiRequest("/admin/inventory/busy-stock/mapping-profiles");
+}
+
+export async function saveBusyMappingProfile(payload) {
+  return apiRequest("/admin/inventory/busy-stock/mapping-profiles", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function getBusyItemMaps() {
+  return apiRequest("/admin/inventory/busy-stock/item-maps");
+}
+
+export async function saveBusyItemMap(payload) {
+  return apiRequest("/admin/inventory/busy-stock/item-maps", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function getBusyStockImportHistory() {
+  return apiRequest("/admin/inventory/busy-stock/history");
+}
+
+export async function getBusyStockImportDetail(id) {
+  return apiRequest(`/admin/inventory/busy-stock/history/${id}`);
+}
+
+async function downloadInventoryWorkbook(path, fileName, { method = "GET", file, fields } = {}) {
+  const token = getAdminToken();
+  const options = {
+    method,
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  };
+  if (file) {
+    const formData = new FormData();
+    formData.append("file", file);
+    Object.entries(fields || {}).forEach(([key, value]) => {
+      if (value !== undefined && value !== null) formData.append(key, typeof value === "object" ? JSON.stringify(value) : String(value));
+    });
+    options.body = formData;
+  }
+  const response = await fetch(`${API_BASE_URL}${path}`, options);
+  if (!response.ok) {
+    const payload = await response.json().catch(() => ({}));
+    throw new Error(payload.message || "Unable to download correction workbook");
+  }
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export async function downloadBusyStockCorrection(file, fields = {}) {
+  if (file) {
+    return downloadInventoryWorkbook("/admin/inventory/busy-stock/correction", "busy-stock-correction.xlsx", {
+      method: "POST",
+      file,
+      fields,
+    });
+  }
+  return downloadInventoryWorkbook(
+    `/admin/inventory/busy-stock/correction?previewToken=${encodeURIComponent(fields.previewToken || "")}`,
+    "busy-stock-correction.xlsx"
+  );
+}
+
+export async function getPhysicalCountCatalog(filters = {}) {
+  return apiRequest(withQuery("/admin/inventory/counts/catalog", filters));
+}
+
+export async function getPhysicalCountSessions(filters = {}) {
+  return apiRequest(withQuery("/admin/inventory/counts/sessions", filters));
+}
+
+export async function getPhysicalCountSession(id) {
+  return apiRequest(`/admin/inventory/counts/sessions/${id}`);
+}
+
+export async function savePhysicalCountDraft(payload) {
+  return apiRequest("/admin/inventory/counts/sessions", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function submitPhysicalCountSession(id) {
+  return apiRequest(`/admin/inventory/counts/sessions/${id}/submit`, { method: "POST", body: JSON.stringify({}) });
+}
+
+export async function approvePhysicalCountSession(id, payload = {}) {
+  return apiRequest(`/admin/inventory/counts/sessions/${id}/approve`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function reviewPhysicalCountSession(id) {
+  return apiRequest(`/admin/inventory/counts/sessions/${id}/review`, { method: "POST", body: JSON.stringify({}) });
+}
+
+export async function rejectPhysicalCountSession(id, reason = "", lineIds = []) {
+  return apiRequest(`/admin/inventory/counts/sessions/${id}/reject`, {
+    method: "POST",
+    body: JSON.stringify({ reason, lineIds }),
+  });
+}
+
+export async function inspectPhysicalCountWorkbook(file) {
+  return inventoryUpload("/admin/inventory/counts/inspect", file);
+}
+
+export async function previewPhysicalCountWorkbook(file, fields) {
+  return inventoryUpload("/admin/inventory/counts/preview", file, fields);
+}
+
+export async function confirmPhysicalCountWorkbook(file, payload) {
+  return inventoryUpload("/admin/inventory/counts/confirm", file, payload);
+}
+
+export async function reviewPhysicalVariantReconciliation(payload) {
+  return apiRequest("/admin/inventory/counts/variant-reconciliation", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+async function downloadCountFile(path, fileName) {
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    headers: { Authorization: `Bearer ${getAdminToken()}` },
+  });
+  if (!response.ok) {
+    const payload = await response.json().catch(() => ({}));
+    throw new Error(payload.message || "Unable to download count workbook");
+  }
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export async function downloadPhysicalCountCorrection(previewToken) {
+  return downloadCountFile(`/admin/inventory/counts/correction?previewToken=${encodeURIComponent(previewToken)}`, "physical-count-correction.xlsx");
+}
+
+export async function downloadPhysicalCountExport(kind) {
+  return downloadCountFile(`/admin/inventory/counts/export?kind=${encodeURIComponent(kind)}`, `${kind}.xlsx`);
+}
+
+export async function downloadInventoryReconciliationExport(filters = {}) {
+  const response = await fetch(`${API_BASE_URL}${withQuery("/admin/inventory/reconciliation/export", filters)}`, {
+    headers: { Authorization: `Bearer ${getAdminToken()}` },
+  });
+  if (!response.ok) throw new Error("Unable to export inventory reconciliation");
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "inventory-reconciliation.xlsx";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export async function getProductStockDetail(id) {
@@ -1873,4 +3013,143 @@ export async function getSeoAudit() {
 
 export async function getSeoFeedStatus() {
   return apiRequest("/admin/seo/feed-status");
+}
+
+export async function listPackagingMaster() {
+  return apiRequest("/admin/packaging");
+}
+
+export async function getPackagingMaster(id) {
+  return apiRequest(`/admin/packaging/${encodeURIComponent(id)}`);
+}
+
+export async function savePackagingMaster(payload) {
+  return apiRequest("/admin/packaging", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function removePackagingMaster(id) {
+  return apiRequest(`/admin/packaging/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+export async function submitPackagingMeasurements(id, payload) {
+  return apiRequest(`/admin/packaging/${encodeURIComponent(id)}/measurements`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function verifyPackagingMeasurements(id, payload) {
+  return apiRequest(`/admin/packaging/${encodeURIComponent(id)}/verify`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function unverifyPackagingMeasurements(id, payload) {
+  return apiRequest(`/admin/packaging/${encodeURIComponent(id)}/unverify`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function activatePackagingMaster(id, payload) {
+  return apiRequest(`/admin/packaging/${encodeURIComponent(id)}/activate`, {
+    method: "POST",
+    body: JSON.stringify(payload || {}),
+  });
+}
+
+export async function deactivatePackagingMaster(id, payload) {
+  return apiRequest(`/admin/packaging/${encodeURIComponent(id)}/deactivate`, {
+    method: "POST",
+    body: JSON.stringify(payload || {}),
+  });
+}
+
+export async function listPackagingEligibility(id) {
+  return apiRequest(`/admin/packaging/${encodeURIComponent(id)}/eligibility`);
+}
+
+export async function upsertPackagingEligibility(id, payload) {
+  return apiRequest(`/admin/packaging/${encodeURIComponent(id)}/eligibility`, {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deactivatePackagingEligibility(eligibilityId) {
+  return apiRequest(`/admin/packaging/eligibility/${encodeURIComponent(eligibilityId)}`, {
+    method: "DELETE",
+  });
+}
+
+export async function listPackagingMeasurementHistory(id) {
+  return apiRequest(`/admin/packaging/${encodeURIComponent(id)}/history`);
+}
+
+export async function listPackagingAuditLog(id) {
+  return apiRequest(`/admin/packaging/${encodeURIComponent(id)}/audit`);
+}
+
+export async function getPackagingReadinessReport() {
+  return apiRequest("/admin/packaging/reports/readiness");
+}
+
+export async function bulkAssignPackagingEligibility(payload) {
+  return apiRequest("/admin/packaging/eligibility/bulk", {
+    method: "POST",
+    body: JSON.stringify(payload || {}),
+  });
+}
+
+export async function getManualEntryCatalog(filters = {}) {
+  return apiRequest(withQuery("/admin/inventory/manual-entry/catalog", filters));
+}
+
+export async function getManualEntryDraft(section) {
+  return apiRequest(withQuery("/admin/inventory/manual-entry/draft", { section }));
+}
+
+export async function saveManualEntryDraft(payload) {
+  return apiRequest("/admin/inventory/manual-entry/draft", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function previewManualEntry(payload) {
+  return apiRequest("/admin/inventory/manual-entry/preview", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function submitManualEntry(payload) {
+  return apiRequest("/admin/inventory/manual-entry/submit", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function getPostingWorkflowGates() {
+  return apiRequest("/admin/inventory/posting/workflow/gates");
+}
+
+export async function previewPostingWorkflow(payload) {
+  return apiRequest("/admin/inventory/posting/workflow/preview", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function submitPostingWorkflow(payload) {
+  return apiRequest("/admin/inventory/posting/workflow/submit", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function approvePostingWorkflow(payload) {
+  return apiRequest("/admin/inventory/posting/workflow/approve", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function rejectPostingWorkflow(payload) {
+  return apiRequest("/admin/inventory/posting/workflow/reject", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function reversePostingWorkflow(payload) {
+  return apiRequest("/admin/inventory/posting/workflow/reverse", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function getPostingHistory(filters = {}) {
+  return apiRequest(withQuery("/admin/inventory/posting/workflow/history", filters));
+}
+
+export async function getPostedWorkflow(ref) {
+  return apiRequest(`/admin/inventory/posting/workflow/${encodeURIComponent(ref)}`);
 }

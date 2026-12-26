@@ -48,6 +48,9 @@ export const SENSITIVE_KEYS = [
   "JWT_SECRET",
   "CUSTOMER_JWT_SECRET",
   "GOOGLE_APPLICATION_CREDENTIALS",
+  "GOOGLE_SHEETS_CLIENT_EMAIL",
+  "GOOGLE_SHEETS_PRIVATE_KEY",
+  "GOOGLE_SHEETS_SPREADSHEET_ID",
 ];
 
 function token(value) {
@@ -86,14 +89,43 @@ export function productionDatabaseFailures(env = process.env) {
   return failures;
 }
 
+export function isolatedLibraryFailures(env = process.env) {
+  const failures = [];
+  const name = String(env.DB_NAME ?? "").trim();
+  const host = token(env.DB_HOST);
+  const allowed = name === "gc_ci"
+    || name.endsWith("_itest")
+    || name === "gc_pay_359"
+    || name === "gc_import_359"
+    || name === "gc_359_seq"
+    || name === "gc_ci_seq";
+  if (!name || name === "goldencreation_db" || name === "goldencreation_local" || name === "lekhanmart") {
+    failures.push("DB_NAME must be an isolated test database");
+  } else if (!allowed) {
+    failures.push("DB_NAME must be an isolated test database");
+  }
+  if (host !== "127.0.0.1" && host !== "localhost") failures.push("DB_HOST must be local");
+  if (startupJobsEnabled(env)) failures.push("RUN_STARTUP_JOBS must be false");
+  for (const key of RAZORPAY_KEYS) {
+    if (String(env[key] ?? "").trim()) failures.push(`${key} must be empty`);
+  }
+  if (token(env.MAILER_CLOUD_ENABLED) !== "false") failures.push("MAILER_CLOUD_ENABLED must be false");
+  if (token(env.NIMBUS_SMS_ENABLED) !== "false") failures.push("NIMBUS_SMS_ENABLED must be false");
+  for (const key of STORAGE_KEYS) {
+    if (String(env[key] ?? "").trim()) failures.push(`${key} must be empty`);
+  }
+  return failures;
+}
+
 export function isolatedTestFailures(env = process.env) {
   const failures = [];
   const user = String(env.DB_USER ?? "").trim();
   const name = String(env.DB_NAME ?? "").trim();
   const restoreProfile = user === "gc_restore" && name === "goldencreation_restore_20261122T142649Z";
   const deploymentProfile = user === "gc_ci_user" && name === "gc_ci";
-  if (String(env.PORT ?? "").trim() !== "5001") failures.push("PORT must be 5001");
-  if (!restoreProfile && !deploymentProfile) {
+  const githubCiProfile = name === "gc_ci" && (token(env.DB_HOST) === "127.0.0.1" || token(env.DB_HOST) === "localhost");
+  if (!githubCiProfile && String(env.PORT ?? "").trim() !== "5001") failures.push("PORT must be 5001");
+  if (!restoreProfile && !deploymentProfile && !githubCiProfile) {
     if (user !== "gc_restore") failures.push("DB_USER must be gc_restore");
     if (name !== "goldencreation_restore_20261122T142649Z") {
       failures.push("DB_NAME must be goldencreation_restore_20261122T142649Z");

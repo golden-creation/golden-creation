@@ -70,7 +70,7 @@ function BundleDetail() {
         <main className="mx-auto max-w-7xl px-4 py-12 text-sm text-gray-500">Loading bundle...</main>
       ) : error || !bundle ? (
         <main className="mx-auto max-w-7xl px-4 py-12">
-          <div className="rounded-xl border border-[#C2863F] bg-[#FFF4CC] p-5 text-sm text-[#7A4D18]">{error || "Bundle not found"}</div>
+          <div className="rounded-xl border border-[#1B332F] bg-[#93C57287] p-5 text-sm text-[#1B332F]">{error || "Bundle not found"}</div>
         </main>
       ) : (
         <main className="mx-auto grid max-w-7xl gap-8 px-4 py-8 md:grid-cols-[1fr_420px] md:px-8">
@@ -83,12 +83,12 @@ function BundleDetail() {
           </section>
 
           <aside className="h-fit rounded-xl border bg-white p-5 shadow-sm">
-            <p className="text-xs font-semibold uppercase tracking-wide text-[#8A541E]">Bundle product</p>
+            <p className="text-xs font-semibold uppercase tracking-wide text-[#1B332F]">Bundle product</p>
             <div className="mt-3">
               {bundle.comparePrice > bundle.price && <p className="text-sm text-gray-400 line-through">{formatCurrency(bundle.comparePrice)}</p>}
-              <p className="text-3xl font-bold text-[#C2863F]">{formatCurrency(bundle.price)}</p>
+              <p className="text-3xl font-bold text-[color:var(--gc-price,#1B332F)]">{formatCurrency(bundle.price)}</p>
             </div>
-            <button onClick={addBundle} className="mt-5 w-full rounded-lg bg-[#C2863F] px-5 py-3 text-sm font-semibold text-white">Add Bundle to Cart</button>
+            <button onClick={addBundle} className="mt-5 w-full rounded-lg bg-[#1B332F] px-5 py-3 text-sm font-semibold text-white">Add Bundle to Cart</button>
 
             <div className="mt-6">
               <h2 className="font-semibold">Included products</h2>

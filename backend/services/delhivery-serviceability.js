@@ -24,6 +24,74 @@ function textOrUnknown(value) {
   return normalized || "unknown";
 }
 
+export function classifyOptionalProviderField(postalCode, key) {
+  if (!postalCode || typeof postalCode !== "object" || !Object.prototype.hasOwnProperty.call(postalCode, key)) {
+    return { state: "missing", value: null, provenance: "omitted" };
+  }
+  const value = postalCode[key];
+  if (value === null) return { state: "null", value: null, provenance: "null" };
+  if (typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean") {
+    return { state: "malformed", value: null, provenance: "malformed" };
+  }
+  if (String(value).trim() === "") return { state: "blank", value, provenance: "blank" };
+  const normalized = String(value).trim().toUpperCase();
+  if (normalized === "Y" || normalized === "TRUE" || value === true) {
+    return { state: "explicit", value, provenance: "explicit", polarity: "positive" };
+  }
+  if (normalized === "N" || normalized === "FALSE" || normalized === "NO" || value === false) {
+    return { state: "explicit", value, provenance: "explicit", polarity: "negative" };
+  }
+  return { state: "unknown", value, provenance: "explicit", polarity: "unknown" };
+}
+
+export function classifyServiceabilityRemarks(postalCode) {
+  if (!postalCode || typeof postalCode !== "object" || !Object.prototype.hasOwnProperty.call(postalCode, "remarks")) {
+    return {
+      remarks: null,
+      remarksState: "missing",
+      remarksProvenance: "omitted",
+      remarksIndicateEmbargo: false,
+      remarksIndicateServiceable: false,
+    };
+  }
+  const value = postalCode.remarks;
+  if (value === null) {
+    return {
+      remarks: null,
+      remarksState: "null",
+      remarksProvenance: "null",
+      remarksIndicateEmbargo: false,
+      remarksIndicateServiceable: false,
+    };
+  }
+  if (typeof value !== "string") {
+    return {
+      remarks: null,
+      remarksState: "malformed",
+      remarksProvenance: "malformed",
+      remarksIndicateEmbargo: false,
+      remarksIndicateServiceable: false,
+    };
+  }
+  if (value.trim() === "") {
+    return {
+      remarks: value,
+      remarksState: "blank",
+      remarksProvenance: "blank",
+      remarksIndicateEmbargo: false,
+      remarksIndicateServiceable: true,
+    };
+  }
+  const embargo = value.toUpperCase().includes("EMBARGO");
+  return {
+    remarks: value,
+    remarksState: "nonblank",
+    remarksProvenance: "nonblank",
+    remarksIndicateEmbargo: embargo,
+    remarksIndicateServiceable: false,
+  };
+}
+
 export function normalizeIndianPin(value) {
   const pin = clean(value);
   if (!/^[1-9]\d{5}$/.test(pin)) {
@@ -74,15 +142,23 @@ function writeCache(environment, pin, result, now, maxSize) {
 }
 
 function mapPostalCode(postalCode, pin, environment, checkedAt) {
-  const embargo = Object.prototype.hasOwnProperty.call(postalCode, "embargo") ? flag(postalCode.embargo) : "unknown";
-  const temporaryRestriction = postalCode.covid_zone === undefined || postalCode.covid_zone === null
+  const embargoField = classifyOptionalProviderField(postalCode, "embargo");
+  const covidField = classifyOptionalProviderField(postalCode, "covid_zone");
+  const embargo = embargoField.state === "missing" || embargoField.state === "null" || embargoField.state === "blank" || embargoField.state === "malformed"
     ? "unknown"
-    : textOrUnknown(postalCode.covid_zone);
+    : flag(postalCode.embargo);
+  const temporaryRestriction = covidField.state === "missing" || covidField.state === "null"
+    ? "unknown"
+    : covidField.state === "malformed"
+      ? "unknown"
+      : textOrUnknown(postalCode.covid_zone);
   const prepaid = flag(postalCode.pre_paid);
   const cod = flag(postalCode.cod);
   const pickup = flag(postalCode.pickup);
   const presentFlags = [prepaid, cod, pickup].filter((value) => value !== "unknown");
   const serviceable = presentFlags.length > 0 ? presentFlags.some(Boolean) : "unknown";
+  const remarks = classifyServiceabilityRemarks(postalCode);
+  const pinDecision = documentedPinDecision(remarks, embargo);
   return {
     pin,
     found: true,
@@ -93,7 +169,24 @@ function mapPostalCode(postalCode, pin, environment, checkedAt) {
     pickup,
     reversePickup: "unknown",
     embargo,
+    embargoState: embargoField.state,
+    embargoProvenance: embargoField.provenance,
     temporaryRestriction,
+    covidZone: covidField.state === "missing" ? null : postalCode.covid_zone,
+    covidZoneState: covidField.state,
+    covidZoneProvenance: covidField.provenance,
+    remarks: remarks.remarks,
+    remarksState: remarks.remarksState,
+    remarksProvenance: remarks.remarksProvenance,
+    remarksIndicateEmbargo: remarks.remarksIndicateEmbargo,
+    remarksIndicateServiceable: remarks.remarksIndicateServiceable,
+    documentedPinServiceable: pinDecision.documentedPinServiceable,
+    documentedPinDecision: pinDecision.documentedPinDecision,
+    pinServiceabilityCode: pinDecision.pinServiceabilityCode,
+    restrictionMetadataUnresolved: covidField.state !== "missing" && covidField.state !== "null",
+    covidZoneDocumented: false,
+    inc: Object.prototype.hasOwnProperty.call(postalCode, "inc") ? postalCode.inc : null,
+    incPresent: Object.prototype.hasOwnProperty.call(postalCode, "inc"),
     oda: flag(postalCode.is_oda),
     city: textOrUnknown(postalCode.city),
     district: textOrUnknown(postalCode.district),
@@ -104,6 +197,56 @@ function mapPostalCode(postalCode, pin, environment, checkedAt) {
     authorizesShipment: false,
     errorCode: "",
   };
+}
+
+export const REGISTERED_DELHIVERY_PICKUP_FACILITY = "G-38, BAANI THE ADDRESS SHOPING ARCADE,";
+
+export function registeredPickupFacilityMatches(value) {
+  return String(value ?? "").trim() === REGISTERED_DELHIVERY_PICKUP_FACILITY;
+}
+
+function explicitTemporaryRestriction(row) {
+  if (row?.temporaryRestriction === true) return true;
+  const value = String(row?.temporaryRestriction ?? row?.covidZone ?? "").trim().toUpperCase();
+  return value === "Y" || value === "YES" || value === "RED" || value === "CONTAINMENT";
+}
+
+export function checkoutDestinationState(row) {
+  if (!row || row.found !== true) {
+    return { state: "unserviceable", reason: "PIN_NOT_FOUND", covidZoneUnrestricted: false };
+  }
+  if (row.embargo === true || row.remarksIndicateEmbargo === true) {
+    return { state: "unserviceable", reason: "SERVICEABILITY_EMBARGO", covidZoneUnrestricted: false };
+  }
+  if (explicitTemporaryRestriction(row)) {
+    return { state: "unserviceable", reason: "SERVICEABILITY_RESTRICTION", covidZoneUnrestricted: false };
+  }
+  // covid_zone G is observed and preserved. It is not documented as unrestricted
+  // and does not itself make a PIN serviceable. Documented blank remarks do.
+  if (row.documentedPinDecision !== "serviceable") {
+    return {
+      state: "unresolved",
+      reason: "SERVICEABILITY_REMARKS_UNRESOLVED",
+      covidZoneUnrestricted: false,
+    };
+  }
+  if (row.prepaid !== true && row.cod !== true) {
+    return { state: "unserviceable", reason: "PIN_NOT_SERVICEABLE", covidZoneUnrestricted: false };
+  }
+  return { state: "serviceable", reason: "", covidZoneUnrestricted: false };
+}
+
+export function documentedPinDecision(remarks, embargo) {
+  if (remarks?.remarksIndicateEmbargo === true || embargo === true) {
+    return { documentedPinServiceable: false, documentedPinDecision: "non-serviceable", pinServiceabilityCode: "SERVICEABILITY_EMBARGO" };
+  }
+  if (remarks?.remarksState === "blank" && remarks?.remarksIndicateServiceable === true) {
+    return { documentedPinServiceable: true, documentedPinDecision: "serviceable", pinServiceabilityCode: "" };
+  }
+  if (!remarks || remarks.remarksState === "missing" || remarks.remarksState === "null" || remarks.remarksState === "malformed" || remarks.remarksState === "nonblank") {
+    return { documentedPinServiceable: false, documentedPinDecision: "unresolved", pinServiceabilityCode: "SERVICEABILITY_REMARKS_UNRESOLVED" };
+  }
+  return { documentedPinServiceable: false, documentedPinDecision: "unresolved", pinServiceabilityCode: "SERVICEABILITY_REMARKS_UNRESOLVED" };
 }
 
 function missingPin(pin, environment, checkedAt) {
@@ -117,7 +260,24 @@ function missingPin(pin, environment, checkedAt) {
     pickup: "unknown",
     reversePickup: "unknown",
     embargo: "unknown",
+    embargoState: "missing",
+    embargoProvenance: "omitted",
     temporaryRestriction: "unknown",
+    covidZone: null,
+    covidZoneState: "missing",
+    covidZoneProvenance: "omitted",
+    remarks: null,
+    remarksState: "missing",
+    remarksProvenance: "omitted",
+    remarksIndicateEmbargo: false,
+    remarksIndicateServiceable: false,
+    documentedPinServiceable: false,
+    documentedPinDecision: "non-serviceable",
+    pinServiceabilityCode: "SERVICEABILITY_NSZ",
+    restrictionMetadataUnresolved: false,
+    covidZoneDocumented: false,
+    inc: null,
+    incPresent: false,
     oda: "unknown",
     city: "unknown",
     district: "unknown",
@@ -135,6 +295,9 @@ function failedPin(pin, environment, checkedAt, errorCode) {
     ...missingPin(pin, environment, checkedAt),
     ok: false,
     serviceable: "unknown",
+    documentedPinServiceable: false,
+    documentedPinDecision: "unresolved",
+    pinServiceabilityCode: errorCode,
     errorCode,
   };
 }

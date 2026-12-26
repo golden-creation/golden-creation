@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useState } from "react";
 import Footer from "../components/Footer";
 import Navbar from "../components/Navbar";
 import { formatCurrency, getProducts, pushDataLayer, submitCorporateEnquiry } from "../lib/api";
+import { asProductArray } from "../lib/productListShape";
+import { validateCorporateEnquiryForm } from "../lib/corporateEnquiry";
 
 const emptyForm = {
   companyName: "",
@@ -24,7 +26,9 @@ function CorporateOrders() {
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
-    getProducts({ limit: 100 }).then(setProducts).catch(() => setProducts([]));
+    getProducts({ limit: 100 })
+      .then((rows) => setProducts(asProductArray(rows)))
+      .catch(() => setProducts([]));
   }, []);
 
   const matches = useMemo(() => {
@@ -55,12 +59,17 @@ function CorporateOrders() {
 
   const submit = async (event) => {
     event.preventDefault();
-    setSubmitting(true);
     setStatus("");
+    const validation = validateCorporateEnquiryForm(form);
+    if (!validation.ok) {
+      setStatus(validation.message);
+      return;
+    }
 
+    setSubmitting(true);
     try {
       await submitCorporateEnquiry({
-        ...form,
+        ...validation.normalized,
         products: selectedProducts.map((product) => ({
           id: product.id,
           name: product.name,
@@ -88,10 +97,10 @@ function CorporateOrders() {
     <div className="min-h-screen bg-[#93c57287]">
       <Navbar />
       <main>
-        <section className="border-b bg-[#FFF49C] px-4 py-8 md:px-8 md:py-12">
+        <section className="border-b bg-[#93C57287] px-4 py-8 md:px-8 md:py-12">
           <div className="mx-auto grid max-w-7xl min-w-0 gap-8 md:grid-cols-[minmax(0,1fr)_minmax(320px,420px)] md:items-center">
             <div className="min-w-0">
-              <p className="text-xs font-semibold uppercase tracking-wide text-[#8A541E]">Corporate orders</p>
+              <p className="text-xs font-semibold uppercase tracking-wide text-[#1B332F]">Corporate orders</p>
               <h1 className="mt-3 max-w-3xl text-3xl font-bold leading-tight text-[#242414] md:text-5xl">
                 Stationery, gifting, and custom kits for teams and events
               </h1>
@@ -135,8 +144,8 @@ function CorporateOrders() {
                 <textarea value={form.message} onChange={(event) => updateForm("message", event.target.value)} rows={5} className="mt-1 w-full rounded-lg border px-3 py-2 text-sm" placeholder="Mention quantities, branding, packaging, delivery city, or any special product request." />
               </label>
             </div>
-            {status && <p className="mt-4 rounded-lg bg-[#93c57287] px-4 py-3 text-sm text-[#7A4D18]">{status}</p>}
-            <button disabled={submitting} className="mobile-touch-target mt-5 w-full rounded-lg bg-[#C2863F] px-5 py-3 text-sm font-semibold text-white disabled:opacity-60 sm:w-auto">
+            {status && <p className="mt-4 rounded-lg bg-[#93c57287] px-4 py-3 text-sm text-[#1B332F]">{status}</p>}
+            <button disabled={submitting} className="mobile-touch-target mt-5 w-full rounded-lg bg-[#1B332F] px-5 py-3 text-sm font-semibold text-white disabled:opacity-60 sm:w-auto">
               {submitting ? "Submitting..." : "Submit Enquiry"}
             </button>
           </form>
@@ -148,7 +157,7 @@ function CorporateOrders() {
               {matches.map((product) => {
                 const selected = selectedProducts.some((item) => item.id === product.id);
                 return (
-                  <button key={product.id} type="button" onClick={() => toggleProduct(product)} className={`mobile-touch-target flex w-full items-center gap-3 rounded-lg border p-2 text-left ${selected ? "border-[#C2863F] bg-[#FFF9C9]" : "bg-white"}`}>
+                  <button key={product.id} type="button" onClick={() => toggleProduct(product)} className={`mobile-touch-target flex w-full items-center gap-3 rounded-lg border p-2 text-left ${selected ? "border-[#1B332F] bg-[#93C57287]" : "bg-white"}`}>
                     <div className="flex h-12 w-12 items-center justify-center rounded bg-[#93c57287]">
                       {product.imageUrl && <img src={product.imageUrl} alt="" className="h-full w-full object-contain" />}
                     </div>

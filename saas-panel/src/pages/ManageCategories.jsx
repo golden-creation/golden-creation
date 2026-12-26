@@ -157,6 +157,9 @@ function ManageCategories() {
   const saveCategoryNow = async () => {
     setConfirmAction(null);
     setMessage("");
+    const scrollY = window.scrollY || 0;
+    const keepSearch = search;
+    const keepCollapsed = new Set(collapsedIds);
 
     try {
       const payload = {
@@ -166,17 +169,21 @@ function ManageCategories() {
 
       if (editing) {
         await updateAdminCategory(editing.id, payload);
-        setMessage("Category updated");
+        setMessage("Category updated — linked Menu Management entries synced where safe.");
       } else {
         await createAdminCategory(payload);
-        setMessage("Category created");
+        setMessage("Category created — available in Menu Management automatically when not already covered.");
       }
 
       setEditing(null);
       setForm({ name: "", parent_id: "", image: "", description: "", status: "Active" });
       await loadCategories();
+      setSearch(keepSearch);
+      setCollapsedIds(keepCollapsed);
+      window.requestAnimationFrame(() => window.scrollTo(0, scrollY));
     } catch (error) {
       setMessage(error.message || "Unable to save category");
+      window.requestAnimationFrame(() => window.scrollTo(0, scrollY));
     }
   };
 

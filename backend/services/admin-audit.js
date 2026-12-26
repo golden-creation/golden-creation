@@ -30,6 +30,7 @@ const MODULE_RULES = [
   ["/shipping", "Shipping"],
   ["/blog", "Website content"],
   ["/seo", "Website content"],
+  ["/homepage", "Website content"],
   ["/media", "Media"],
   ["/drive", "Media"],
   ["/staff", "Permissions"],

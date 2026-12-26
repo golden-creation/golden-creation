@@ -61,6 +61,7 @@ jobs:
             port: 3306,
             user: "root",
             password: process.env.CI_ROOT_PASSWORD,
+            allowPublicKeyRetrieval: true,
           });
           await connection.query("CREATE DATABASE IF NOT EXISTS gc_ci_seq CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
           await connection.query("CREATE USER IF NOT EXISTS 'gc_ci_seq'@'%' IDENTIFIED BY 'ci-seq-password'");

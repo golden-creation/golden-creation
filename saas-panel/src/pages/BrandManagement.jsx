@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import {
   deleteAdminBrand,
   getAdminBrands,
@@ -10,16 +10,26 @@ import {
   runBulkAction,
 } from "../lib/adminApi";
 import ConfirmDialog from "../components/ConfirmDialog";
+import { captureBrandListState, readBrandListState } from "../lib/brandListState";
 
 function BrandManagement() {
   const navigate = useNavigate();
+  const location = useLocation();
+  const restoredListState = readBrandListState(location.state);
   const [brands, setBrands] = useState([]);
-  const [pagination, setPagination] = useState({ page: 1, limit: 12, total: 0 });
-  const [filters, setFilters] = useState({ q: "", status: "", deleted: "", sort: "name", page: 1 });
+  const [pagination, setPagination] = useState({ page: restoredListState?.page || 1, limit: 12, total: 0 });
+  const [filters, setFilters] = useState({
+    q: restoredListState?.q || "",
+    status: restoredListState?.status || "",
+    deleted: restoredListState?.deleted || "",
+    sort: restoredListState?.sort || "name",
+    page: restoredListState?.page || 1,
+  });
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState("");
   const [selectedIds, setSelectedIds] = useState([]);
   const [confirmAction, setConfirmAction] = useState(null);
+  const scrollRestoredRef = useRef(false);
 
   const showToast = (message) => {
     setToast(message);
@@ -40,8 +50,30 @@ function BrandManagement() {
   };
 
   useEffect(() => {
-    loadBrands();
+    loadBrands(filters);
   }, []);
+
+  useEffect(() => {
+    if (scrollRestoredRef.current) return;
+    const scrollY = restoredListState?.scrollY;
+    if (scrollY == null) return;
+    scrollRestoredRef.current = true;
+    const frame = window.requestAnimationFrame(() => {
+      window.scrollTo(0, scrollY);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [restoredListState, loading, brands]);
+
+  const currentListState = () =>
+    captureBrandListState({
+      ...filters,
+      page: filters.page || pagination.page || 1,
+      scrollY: typeof window !== "undefined" ? window.scrollY : 0,
+    });
+
+  const openBrand = (brandId) => {
+    navigate(`/brands/${brandId}`, { state: { listState: currentListState() } });
+  };
 
   const metrics = useMemo(() => {
     return {
@@ -112,7 +144,7 @@ function BrandManagement() {
           <h1 className="text-2xl font-semibold">Brand Management</h1>
           <p className="text-sm text-gray-500">Manage storefront brands, logos, banners, SEO details, and product relationships.</p>
         </div>
-        <div className="flex flex-wrap gap-2"><button onClick={() => downloadAdminXlsx("brands", selectedIds.length ? { ids: selectedIds.join(",") } : {})} className="rounded-lg bg-black px-4 py-2 text-sm text-white">Export XLSX</button><button onClick={() => bulk("archive")} className="rounded-lg border bg-white px-4 py-2 text-sm">Archive selected</button><button onClick={() => bulk("delete")} className="rounded-lg bg-red-700 px-4 py-2 text-sm text-white">Delete selected</button><button onClick={() => navigate("/brands/new")} className="rounded-lg bg-[#A68B5B] px-4 py-2 text-sm text-white">Add Brand</button></div>
+        <div className="flex flex-wrap gap-2"><button onClick={() => downloadAdminXlsx("brands", selectedIds.length ? { ids: selectedIds.join(",") } : {})} className="rounded-lg bg-black px-4 py-2 text-sm text-white">Export XLSX</button><button onClick={() => bulk("archive")} className="rounded-lg border bg-white px-4 py-2 text-sm">Archive selected</button><button onClick={() => bulk("delete")} className="rounded-lg bg-red-700 px-4 py-2 text-sm text-white">Delete selected</button><button onClick={() => navigate("/brands/new", { state: { listState: currentListState() } })} className="rounded-lg bg-[#A68B5B] px-4 py-2 text-sm text-white">Add Brand</button></div>
       </div>
 
       <div className="grid gap-4 md:grid-cols-3">
@@ -167,7 +199,7 @@ function BrandManagement() {
                   <tr key={brand.id} className="border-t">
                     <td className="p-3"><input type="checkbox" checked={selectedIds.includes(brand.id)} onChange={(event) => setSelectedIds(event.target.checked ? [...selectedIds, brand.id] : selectedIds.filter((id) => id !== brand.id))} /></td>
                     <td className="p-3">
-                      <button onClick={() => navigate(`/brands/${brand.id}`)} className="flex items-center gap-3 text-left">
+                      <button onClick={() => openBrand(brand.id)} className="flex items-center gap-3 text-left">
                         <BrandImage src={brand.logo} name={brand.name} />
                         <div>
                           <p className="font-semibold">{brand.name}</p>
@@ -190,7 +222,7 @@ function BrandManagement() {
                     <td className="p-3 text-gray-500">{brand.updated_at ? new Date(brand.updated_at).toLocaleDateString("en-IN") : "-"}</td>
                     <td className="p-3">
                       <div className="flex justify-end gap-2">
-                        <button onClick={() => navigate(`/brands/${brand.id}`)} className="rounded border px-3 py-1 text-xs">Details</button>
+                        <button onClick={() => openBrand(brand.id)} className="rounded border px-3 py-1 text-xs">Details</button>
                         {brand.deleted_at ? (
                           <button onClick={() => restoreBrand(brand)} className="rounded border px-3 py-1 text-xs text-green-700">Restore</button>
                         ) : (
