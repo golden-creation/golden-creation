@@ -116,7 +116,7 @@ export default function StockTransferWorkspace() {
     <div>
       <h1 className="text-2xl font-semibold">Stock Transfers</h1>
       <p className="mt-2 text-sm text-gray-600">
-        Shop to Warehouse and Warehouse to Shop transfers use approved physical counts and verified inventory UOM. Internal transfers keep total company stock and BUSY Main Store combined stock unchanged. Production posting stays OFF. Isolated testing: {gates?.isolatedOperationalApplication ? "Shop/Warehouse physical posting may apply after approval" : "off"}. Website stock, BUSY API, and Google Sheets remain disabled.
+        Shop to Warehouse and Warehouse to Shop transfers use approved physical counts and verified inventory UOM. Internal transfers keep total company stock and BUSY Main Store combined stock unchanged. Internal transfer completion: {gates?.internalInventory?.transferCompletionEnabled || gates?.isolatedOperationalApplication ? "enabled after approval" : "OFF"}. Isolated testing: {gates?.isolatedOperationalApplication ? "Shop/Warehouse physical posting may apply after approval" : "off"}. Website stock, BUSY API, and Google Sheets remain disabled.
       </p>
       <InventoryManualEntryGrid section="transfer" onSaved={() => load().catch(() => {})} />
       <section className="mt-5 rounded bg-white p-4 shadow">

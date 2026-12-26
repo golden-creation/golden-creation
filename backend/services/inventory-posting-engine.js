@@ -1,4 +1,5 @@
 import { isolatedOperationalApplicationEnabled } from "./physical-count.service.js";
+import { requireInternalTransferCompletion } from "./inventory-internal-gates.js";
 import { detectInventorySchema, SCHEMA_KIND } from "./inventory-schema-compat.js";
 import { convertWithVerifiedFactor } from "./inventory-unit-config.js";
 import { integerCompatibleQuantity } from "./inventory-spreadsheet-mapping.js";
@@ -132,6 +133,19 @@ export async function requireIsolatedPosting(query, env = process.env) {
   const ready = await postingSchemaReady(query);
   if (!ready.ok) {
     throw httpError(`Isolated posting schema is not compatible: ${ready.reason}`, 409);
+  }
+  return ready;
+}
+
+export async function requireInternalOrIsolatedTransferPosting(query, { sourceBucket, destinationBucket, approvedWorkflow = false } = {}, env = process.env) {
+  if (isolatedPostingEnabled(env)) return requireIsolatedPosting(query, env);
+  if (!approvedWorkflow) {
+    throw httpError("Approved transfer completion stays disabled outside the internal receipt workflow", 409);
+  }
+  requireInternalTransferCompletion(sourceBucket, destinationBucket, env);
+  const ready = await postingSchemaReady(query);
+  if (!ready.ok) {
+    throw httpError(`Internal transfer posting schema is not compatible: ${ready.reason}`, 409);
   }
   return ready;
 }

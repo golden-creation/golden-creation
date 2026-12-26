@@ -12,6 +12,7 @@ import {
   normalizeStockLocation,
 } from "../services/inventory-dashboard.js";
 import { writePhysicalStock } from "../services/inventory-stock-write.js";
+import { requireInternalStockWrite } from "../services/inventory-internal-gates.js";
 import { beginTransaction, commit, connectionQuery, rollback } from "../services/commerce.service.js";
 import { planLowStockStateWrite } from "../services/low-stock-state.js";
 import { applyShopImportPlan, planShopImport, SHOP_EXPORT_COLUMNS } from "../services/shop-import.js";
@@ -1071,6 +1072,8 @@ export async function updateProductStock(req, res) {
     if (!(await auditHistoryAvailable(dbQuery))) {
       return res.status(503).json({ message: "Stock was not changed because the stock audit history table is not available." });
     }
+
+    requireInternalStockWrite(req.body?.source || req.body?.writeSource || "adjustment");
 
     const connection = await dbConnection();
     try {

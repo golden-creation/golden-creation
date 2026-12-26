@@ -25,6 +25,7 @@ import {
 } from "../services/website-stock-sync.service.js";
 import { INVENTORY_REPORTS, exportInventoryReport, loadInventoryReport } from "../services/inventory-reports.service.js";
 import { isolatedOperationalApplicationEnabled } from "../services/physical-count.service.js";
+import { internalInventoryGates } from "../services/inventory-internal-gates.js";
 
 function dbQuery(sql, values = []) {
   return new Promise((resolve, reject) => {
@@ -70,6 +71,7 @@ export async function getInventoryGates(req, res) {
     registerPostingEnabled: false,
     adjustmentBusyApiEnabled: false,
     isolatedOperationalApplication: isolatedOperationalApplicationEnabled(),
+    internalInventory: internalInventoryGates(),
     officialBusyImportFormat: false,
     syntheticDataIsBusinessInventory: false,
     genuineBusyConfirmEnabled: false,

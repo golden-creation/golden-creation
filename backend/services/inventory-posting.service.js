@@ -12,6 +12,7 @@ import {
   readCombinedStock,
   recordPostingIdentity,
   requireIsolatedPosting,
+  requireInternalOrIsolatedTransferPosting,
   websiteOrderAlreadyDeducted,
   POSTING_GATES,
 } from "./inventory-posting-engine.js";
@@ -157,7 +158,11 @@ export async function postManualTransactions(query, { importType, lines = [], cl
 
 export async function postStockTransfer(query, payload = {}, admin = null) {
   requireApprover(admin);
-  await requireIsolatedPosting(query);
+  await requireInternalOrIsolatedTransferPosting(query, {
+    sourceBucket: payload.sourceBucket,
+    destinationBucket: payload.destinationBucket,
+    approvedWorkflow: payload.approvedWorkflow === true,
+  });
   return withInventoryWorkflowLock(query, "POST-XFER-LOCK", () => withPostingTransaction(async (tx) => {
     const source = payload.sourceBucket;
     const destination = payload.destinationBucket;

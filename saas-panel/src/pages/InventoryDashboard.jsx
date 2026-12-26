@@ -216,6 +216,7 @@ export default function InventoryDashboard() {
         requestId: modal.requestId,
         uom: modal.uom || "Pcs.",
         expectedStockOnHand: modal.expectedStockOnHand,
+        source: "adjustment",
       });
       const nextBalance = response.stockOnHand ?? preview.proposed;
       setModal(null);
@@ -228,7 +229,7 @@ export default function InventoryDashboard() {
     }
   };
 
-  const applyRows = async (rows) => {
+  const applyRows = async (rows, source = "bulk") => {
     const errors = [];
     let applied = 0;
     for (const [index, row] of rows.entries()) {
@@ -258,6 +259,7 @@ export default function InventoryDashboard() {
         requestId: newRequestId(),
         uom: valid.uom || "Pcs.",
         expectedStockOnHand: current,
+        source,
       });
       applied += 1;
     }
@@ -412,7 +414,7 @@ export default function InventoryDashboard() {
               if (importLock.current) return;
               importLock.current = true;
               try {
-                await applyRows((importPreview.ready || []).map((row) => row.source || row));
+                await applyRows((importPreview.ready || []).map((row) => row.source || row), "excel");
               } finally {
                 importLock.current = false;
               }
@@ -480,7 +482,7 @@ export default function InventoryDashboard() {
               <th className="sticky top-0 z-20 border-b bg-gray-50 p-3"><button type="button" onClick={() => toggleSort("warehouse")}>Warehouse</button></th>
               <th className="sticky top-0 z-20 border-b bg-gray-50 p-3"><button type="button" onClick={() => toggleSort("combined")}>Combined physical</button></th>
               <th className="sticky top-0 z-20 border-b bg-gray-50 p-3">Website stock</th>
-              <th className="sticky top-0 z-20 min-w-[220px] border-b bg-gray-50 p-3">Actions</th>
+              <th className="sticky right-0 top-0 z-30 min-w-[220px] border-b bg-gray-50 p-3">Actions</th>
             </tr>
           </thead>
           <tbody>
@@ -510,7 +512,7 @@ export default function InventoryDashboard() {
                     )}
                   </td>
                   <td className="border-b p-3">{formatQuantity(product.websiteStock ?? product.website_stock ?? product.stock_quantity) || "0"}</td>
-                  <td className="border-b p-3">
+                  <td className="sticky right-0 z-10 border-b bg-white p-3">
                     <div className="flex flex-nowrap items-center gap-[6px] overflow-visible">
                       <IconAction label="Add Stock" tone="add" onClick={() => openAction(product, "add")}>
                         <PlusCircle size={16} aria-hidden="true" />

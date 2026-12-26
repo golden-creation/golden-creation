@@ -9,6 +9,7 @@ import { withInventoryWorkflowLock } from "./busy-correction-approval.service.js
 import { loadApprovedCountEvidence } from "./physical-count-workflow.service.js";
 import { loadApprovedVerifiedBusySnapshot } from "./busy-verified-snapshot.service.js";
 import { isolatedPostingEnabled, postingSchemaReady } from "./inventory-posting-engine.js";
+import { anyInternalTransferGateEnabled, transferDirectionAllowed } from "./inventory-internal-gates.js";
 import { postStockTransfer } from "./inventory-posting.service.js";
 import { SHEET_WORKSHEETS } from "./google-sheets-worksheets.js";
 import {
@@ -471,11 +472,21 @@ export async function receiveStockTransfer(query, id, admin, receipts = []) {
     })));
     if (receipt.blocked) throw httpError(receipt.lines.find((line) => line.errors.length)?.errors[0] || "Receipt is blocked", 422);
     let operationalStockChanged = false;
-    const postingReady = isolatedPostingEnabled() ? await postingSchemaReady(query) : { ok: false };
+    const isolatedReady = isolatedPostingEnabled() ? await postingSchemaReady(query) : { ok: false };
+    const internalAllowed = transferDirectionAllowed(loaded.transfer.sourceBucket, loaded.transfer.destinationBucket);
+    if (!isolatedPostingEnabled() && anyInternalTransferGateEnabled() && !internalAllowed) {
+      throw httpError("This internal transfer direction stays disabled until the matching production gate is enabled", 409);
+    }
+    const internalReady = internalAllowed && !isolatedPostingEnabled() ? await postingSchemaReady(query) : { ok: false };
+    if (internalAllowed && !isolatedPostingEnabled() && !internalReady.ok) {
+      throw httpError(`Internal transfer posting schema is not compatible: ${internalReady.reason}`, 409);
+    }
+    const postingReady = { ok: Boolean(isolatedReady.ok || internalReady.ok) };
     if (postingReady.ok) {
       const posted = await postStockTransfer(query, {
         sourceBucket: loaded.transfer.sourceBucket,
         destinationBucket: loaded.transfer.destinationBucket,
+        approvedWorkflow: true,
         clientRequestId: loaded.transfer.batchRef || `xfer-${id}`,
         lines: (receipt.lines || loaded.lines).map((line) => ({
           productId: line.productId,
