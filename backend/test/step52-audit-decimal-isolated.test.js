@@ -29,7 +29,7 @@ test("STEP52 audit decimal migration SQL is non-destructive", () => {
 test("STEP52 isolated historical audit columns widen to DECIMAL without losing rows", { skip: !isolatedReady(), timeout: 60000 }, async () => {
   const host = process.env.DB_HOST || "127.0.0.1";
   const port = Number(process.env.DB_PORT);
-  const root = await mysql.createConnection({ host, port, user: "root", password: await rootPassword() });
+  const root = await mysql.createConnection({ allowPublicKeyRetrieval: true, host, port, user: "root", password: await rootPassword() });
   const [identity] = await root.query("SELECT @@port AS port, @@datadir AS datadir, @@version AS version");
   assert.equal(Number(identity[0].port), 3312);
   assert.match(String(identity[0].datadir).toLowerCase(), /mariadb-10\.11\.14-step370/);

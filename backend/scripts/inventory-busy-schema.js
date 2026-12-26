@@ -144,7 +144,7 @@ export async function ensureBusyInventorySchema(connection) {
 const isDirectRun = process.argv[1] && process.argv[1].endsWith("inventory-busy-schema.js");
 if (isDirectRun) {
   const database = refuseInventorySchemaTarget(process.env.DB_NAME);
-  const connection = await mysql.createConnection({
+  const connection = await mysql.createConnection({ allowPublicKeyRetrieval: true,
     host: process.env.DB_HOST,
     port: Number(process.env.DB_PORT) || 3306,
     user: process.env.DB_USER,

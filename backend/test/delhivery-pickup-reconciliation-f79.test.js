@@ -471,7 +471,7 @@ test("F79-A isolated MariaDB dual-applies migration and preserves seed + claim",
   `);
   assert.match(attemptCol.stdout, /provider_detail/);
 
-  const pool = mysql.createPool({
+  const pool = mysql.createPool({ allowPublicKeyRetrieval: true,
     host: "127.0.0.1",
     port: Number(port),
     user: "root",

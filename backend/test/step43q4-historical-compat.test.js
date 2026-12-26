@@ -76,13 +76,13 @@ async function prepareDatabase() {
   const port = Number(process.env.DB_PORT) || 3306;
   const host = process.env.DB_HOST || "127.0.0.1";
   const password = await rootPassword(port);
-  const admin = await mysql.createConnection({ host, port, user: "root", password });
+  const admin = await mysql.createConnection({ allowPublicKeyRetrieval: true, host, port, user: "root", password });
   await admin.query(`DROP DATABASE IF EXISTS \`${Q4_DB}\``);
   await admin.query(`CREATE DATABASE \`${Q4_DB}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
   await admin.query(`GRANT ALL PRIVILEGES ON \`${Q4_DB}\`.* TO 'gc_ci_user'@'127.0.0.1'`).catch(() => {});
   await admin.query(`GRANT ALL PRIVILEGES ON \`${Q4_DB}\`.* TO 'gc_ci_user'@'localhost'`).catch(() => {});
   await admin.end();
-  return mysql.createConnection({
+  return mysql.createConnection({ allowPublicKeyRetrieval: true,
     host,
     port,
     user: process.env.DB_USER || "gc_ci_user",

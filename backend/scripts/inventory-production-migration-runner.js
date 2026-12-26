@@ -375,7 +375,7 @@ export async function finishDurableLock(connection, owner, status, message = "")
 
 export async function runInventoryProductionMigration(env = process.env) {
   const request = reviewInventoryMigrationRequest(env);
-  const connection = await mysql.createConnection({
+  const connection = await mysql.createConnection({ allowPublicKeyRetrieval: true,
     host: request.dbHost,
     port: request.dbPort,
     user: env.DB_USER,
@@ -454,7 +454,7 @@ async function runIsolatedVerificationFromEnv(env = process.env) {
     throw new Error("STOP: isolated inventory migration verification is not requested");
   }
   const database = refuseInventorySchemaTarget(env.DB_NAME);
-  const connection = await mysql.createConnection({
+  const connection = await mysql.createConnection({ allowPublicKeyRetrieval: true,
     host: env.DB_HOST,
     port: Number(env.DB_PORT) || 3306,
     user: env.DB_USER,

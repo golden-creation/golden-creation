@@ -53,7 +53,7 @@ test("R5-E authenticated Google Sheets gates on isolated historical schema", { t
   }
   const port = Number(process.env.DB_PORT);
   const host = process.env.DB_HOST || "127.0.0.1";
-  const root = await mysql.createConnection({ host, port, user: "root", password: await rootPassword(port) });
+  const root = await mysql.createConnection({ allowPublicKeyRetrieval: true, host, port, user: "root", password: await rootPassword(port) });
   await root.query(`DROP DATABASE IF EXISTS \`${HTTP_DB}\``);
   await root.query(`CREATE DATABASE \`${HTTP_DB}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
   await root.query(`GRANT ALL PRIVILEGES ON \`${HTTP_DB}\`.* TO 'gc_ci_user'@'127.0.0.1'`).catch(() => {});
@@ -61,7 +61,7 @@ test("R5-E authenticated Google Sheets gates on isolated historical schema", { t
   await root.end();
 
   process.env.DB_NAME = HTTP_DB;
-  const db = await mysql.createConnection({
+  const db = await mysql.createConnection({ allowPublicKeyRetrieval: true,
     host,
     port,
     user: process.env.DB_USER || "gc_ci_user",
@@ -197,7 +197,7 @@ test("R5-E authenticated Google Sheets gates on isolated historical schema", { t
   } finally {
     if (child) await stopIsolatedApi(child, listenPort);
     await db.end();
-    const cleanup = await mysql.createConnection({ host, port, user: "root", password: await rootPassword(port) });
+    const cleanup = await mysql.createConnection({ allowPublicKeyRetrieval: true, host, port, user: "root", password: await rootPassword(port) });
     await cleanup.query(`DROP DATABASE IF EXISTS \`${HTTP_DB}\``);
     await cleanup.query(`CREATE DATABASE \`${HTTP_DB}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
     await cleanup.query(`GRANT ALL PRIVILEGES ON \`${HTTP_DB}\`.* TO 'gc_ci_user'@'127.0.0.1'`).catch(() => {});

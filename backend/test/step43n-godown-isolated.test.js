@@ -31,7 +31,7 @@ test("isolated Godown staging preview writes no operational warehouse stock", as
     t.skip("isolated inventory database is not configured");
     return;
   }
-  const connection = await mysql.createConnection({
+  const connection = await mysql.createConnection({ allowPublicKeyRetrieval: true,
     host: process.env.DB_HOST,
     port: Number(process.env.DB_PORT) || 3306,
     user: process.env.DB_USER,

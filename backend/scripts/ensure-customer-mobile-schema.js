@@ -5,7 +5,7 @@ import { refuseProductionSchemaTarget } from "./setup-safety.js";
 refuseProductionSchemaTarget();
 
 const dbName = process.env.DB_NAME || "lekhanmart";
-const db = await mysql.createConnection({
+const db = await mysql.createConnection({ allowPublicKeyRetrieval: true,
   host: process.env.DB_HOST || "localhost",
   user: process.env.DB_USER || "root",
   password: process.env.DB_PASSWORD || "",

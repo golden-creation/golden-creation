@@ -332,7 +332,7 @@ function openStagingConnection(passwordProvider) {
     return Promise.reject(error);
   }
   return new Promise((resolve, reject) => {
-    const connection = mysql.createConnection({
+    const connection = mysql.createConnection({ allowPublicKeyRetrieval: true,
       host: STAGING_DATABASE_HOST,
       port: STAGING_DATABASE_PORT,
       database: STAGING_DATABASE_NAME,

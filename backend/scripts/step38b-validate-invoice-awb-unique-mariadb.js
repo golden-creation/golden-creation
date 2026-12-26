@@ -77,7 +77,7 @@ async function main() {
   assertOk(runMysql([database], fs.readFileSync(f78, "utf8")), "f78 second idempotent");
   report.steps.push({ step: "f78_prereq_isolated", ok: true, note: "isolated only; production F78 not repeated" });
 
-  const conn = await mysql.createConnection({
+  const conn = await mysql.createConnection({ allowPublicKeyRetrieval: true,
     host: "127.0.0.1",
     port,
     user: "root",
@@ -198,7 +198,7 @@ async function main() {
   report.steps.push({ step: "db_unique_blocks_missing_awb_duplicate", ok: true });
 
   // Concurrent duplicate imports
-  const connB = await mysql.createConnection({
+  const connB = await mysql.createConnection({ allowPublicKeyRetrieval: true,
     host: "127.0.0.1",
     port,
     user: "root",

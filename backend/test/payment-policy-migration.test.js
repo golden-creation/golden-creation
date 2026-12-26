@@ -67,7 +67,7 @@ test("payment policy columns migrate a fresh schema and an existing schema", asy
   }
   let connection;
   try {
-    connection = await mysql.createConnection({
+    connection = await mysql.createConnection({ allowPublicKeyRetrieval: true,
       host: process.env.DB_HOST || "127.0.0.1",
       port: Number(process.env.DB_PORT) || 3306,
       user: process.env.DB_USER,

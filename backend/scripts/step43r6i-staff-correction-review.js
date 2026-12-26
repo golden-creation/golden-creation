@@ -42,7 +42,7 @@ const busyRows = mappedStock.rows.map((row) => ({
   mrp: mrpIndex >= 0 ? String(stockSheet.rows[row.rowNumber - 1]?.[mrpIndex]?.text || "").trim() : "",
 }));
 
-const connection = await mysql.createConnection({
+const connection = await mysql.createConnection({ allowPublicKeyRetrieval: true,
   host: parsed.DB_HOST,
   port: Number(parsed.DB_PORT) || 3306,
   user: parsed.DB_USER,

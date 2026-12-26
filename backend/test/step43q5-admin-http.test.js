@@ -64,7 +64,7 @@ test("Q5 authenticated admin HTTP routes on isolated historical schema", { timeo
   }
   const port = Number(process.env.DB_PORT);
   const host = process.env.DB_HOST || "127.0.0.1";
-  const root = await mysql.createConnection({ host, port, user: "root", password: await rootPassword(port) });
+  const root = await mysql.createConnection({ allowPublicKeyRetrieval: true, host, port, user: "root", password: await rootPassword(port) });
   await root.query(`DROP DATABASE IF EXISTS \`${Q5_HTTP_DB}\``);
   await root.query(`CREATE DATABASE \`${Q5_HTTP_DB}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
   await root.query(`GRANT ALL PRIVILEGES ON \`${Q5_HTTP_DB}\`.* TO 'gc_ci_user'@'127.0.0.1'`).catch(() => {});
@@ -72,7 +72,7 @@ test("Q5 authenticated admin HTTP routes on isolated historical schema", { timeo
   await root.end();
 
   process.env.DB_NAME = Q5_HTTP_DB;
-  const db = await mysql.createConnection({
+  const db = await mysql.createConnection({ allowPublicKeyRetrieval: true,
     host,
     port,
     user: process.env.DB_USER || "gc_ci_user",
@@ -252,7 +252,7 @@ test("Q5 authenticated admin HTTP routes on isolated historical schema", { timeo
   } finally {
     if (child) await stopIsolatedApi(child, listenPort);
     await db.end();
-    const cleanup = await mysql.createConnection({ host, port, user: "root", password: await rootPassword(port) });
+    const cleanup = await mysql.createConnection({ allowPublicKeyRetrieval: true, host, port, user: "root", password: await rootPassword(port) });
     await cleanup.query(`DROP DATABASE IF EXISTS \`${Q5_HTTP_DB}\``);
     await cleanup.query(`CREATE DATABASE \`${Q5_HTTP_DB}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
     await cleanup.query(`GRANT ALL PRIVILEGES ON \`${Q5_HTTP_DB}\`.* TO 'gc_ci_user'@'127.0.0.1'`).catch(() => {});

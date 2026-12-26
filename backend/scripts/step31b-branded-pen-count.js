@@ -15,7 +15,7 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 async function main() {
-  const c = await mysql.createConnection({
+  const c = await mysql.createConnection({ allowPublicKeyRetrieval: true,
     host: process.env.DB_HOST,
     port: Number(process.env.DB_PORT || 3306),
     user: process.env.DB_USER,

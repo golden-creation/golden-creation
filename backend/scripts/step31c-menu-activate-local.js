@@ -29,7 +29,7 @@ async function main() {
     throw new Error(`Refusing menu write: DB_NAME must be goldencreation_local (got ${dbName || "empty"})`);
   }
 
-  const c = await mysql.createConnection({
+  const c = await mysql.createConnection({ allowPublicKeyRetrieval: true,
     host: process.env.DB_HOST,
     port: Number(process.env.DB_PORT || 3306),
     user: process.env.DB_USER,

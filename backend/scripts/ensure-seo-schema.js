@@ -259,7 +259,7 @@ export async function ensureSeoSchema(db, options = {}) {
 
 async function runStandalone() {
   const dbName = process.env.DB_NAME || "lekhanmart";
-  const connection = await mysql.createConnection({
+  const connection = await mysql.createConnection({ allowPublicKeyRetrieval: true,
     host: process.env.DB_HOST || "localhost",
     user: process.env.DB_USER || "root",
     password: process.env.DB_PASSWORD || "",
