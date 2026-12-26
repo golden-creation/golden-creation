@@ -36,6 +36,8 @@ export function physicalStockFilter(alias, stockStatus, reorderExpression) {
   if (status === "in_stock") return `${alias}.id IS NOT NULL AND ${alias}.stock_on_hand > 0`;
   if (status === "out_of_stock") return `${alias}.id IS NOT NULL AND ${alias}.stock_on_hand <= 0`;
   if (status === "low_stock") return `${alias}.id IS NOT NULL AND ${alias}.stock_on_hand <= ${reorderExpression}`;
+  if (status === "uncounted" || status === "not_counted") return `${alias}.id IS NULL`;
+  if (status === "zero") return `${alias}.id IS NOT NULL AND ${alias}.stock_on_hand = 0`;
   return "";
 }
 

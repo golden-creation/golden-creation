@@ -13,6 +13,7 @@ import {
 } from "./isolated-admin-api-runtime.js";
 import { refuseInventorySchemaTarget } from "../scripts/inventory-busy-schema.js";
 import {
+  prepareStep49bIsolatedPostingDatabase,
   seedStep49bIsolatedInventory,
   STEP49B_ADMIN_EMAIL,
   STEP49B_PASSWORD,
@@ -80,14 +81,17 @@ async function api(port, token, pathName, { method = "GET", body } = {}) {
 
 test("STEP49-C isolated UI posting workflow HTTP", { skip: !isolatedReady() }, async () => {
   process.env.GC_ISOLATED_TEST = "true";
+  await prepareStep49bIsolatedPostingDatabase(process.env.DB_NAME);
   const conn = await connection();
   const query = queryFrom(conn);
+  let child;
+  try {
   const seed = await seedStep49bIsolatedInventory(conn, process.env.DB_NAME);
   const websiteBeforeRows = await query("SELECT stock_quantity FROM products WHERE id = ?", [seed.productId]);
   const websiteBefore = Number(websiteBeforeRows[0].stock_quantity);
 
   const port = inventoryIsolatedListenPort();
-  const child = spawn(process.execPath, [path.join(here, "../server.js")], {
+  child = spawn(process.execPath, [path.join(here, "../server.js")], {
     cwd: path.join(here, ".."),
     env: inventoryIsolatedServerEnv({
       PORT: String(port),
@@ -101,7 +105,6 @@ test("STEP49-C isolated UI posting workflow HTTP", { skip: !isolatedReady() }, a
     stdio: ["ignore", "pipe", "pipe"],
   });
 
-  try {
     await waitForOwnedHealth(child, port);
     const approver = await login(port, STEP49B_ADMIN_EMAIL);
     const staff = await login(port, STEP49B_STAFF_EMAIL);
@@ -225,7 +228,7 @@ test("STEP49-C isolated UI posting workflow HTTP", { skip: !isolatedReady() }, a
     const websiteAfter = await query("SELECT stock_quantity FROM products WHERE id = ?", [seed.productId]);
     assert.equal(Number(websiteAfter[0].stock_quantity), websiteBefore);
   } finally {
-    await stopIsolatedApi(child);
+    if (child) await stopIsolatedApi(child);
     await conn.end();
   }
 });

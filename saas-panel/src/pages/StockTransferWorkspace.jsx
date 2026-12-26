@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
   approveStockTransferMovement,
   cancelStockTransferMovement,
   dispatchStockTransferMovement,
   downloadStockTransferSheet,
+  getInventoryGates,
   getStockTransferCatalog,
   getStockTransferMovement,
   getStockTransferMovements,
@@ -27,11 +29,12 @@ function currentStaffName() {
 }
 
 export default function StockTransferWorkspace() {
+  const [searchParams] = useSearchParams();
   const [catalog, setCatalog] = useState([]);
   const [transfers, setTransfers] = useState([]);
   const [detail, setDetail] = useState(null);
   const [preview, setPreview] = useState(null);
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(searchParams.get("sku") || "");
   const [historyQuery, setHistoryQuery] = useState("");
   const [status, setStatus] = useState("");
   const [sourceBucket, setSourceBucket] = useState("shop");
@@ -43,6 +46,8 @@ export default function StockTransferWorkspace() {
   const [receivedQuantity, setReceivedQuantity] = useState("");
   const [transferDate, setTransferDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [message, setMessage] = useState("");
+  const [gates, setGates] = useState(null);
+  const [draftRequestId, setDraftRequestId] = useState("");
   const staffName = currentStaffName();
 
   const loadCatalog = async () => {
@@ -66,17 +71,26 @@ export default function StockTransferWorkspace() {
 
   useEffect(() => {
     load().catch((error) => setMessage(error.message));
-  }, [status]);
+  }, [status, query]);
+
+  useEffect(() => {
+    getInventoryGates()
+      .then(setGates)
+      .catch(() => setGates({ isolatedOperationalApplication: false, registerPostingEnabled: false }));
+  }, []);
 
   const selected = catalog.find((item) => `${item.productId}:${item.variantId || 0}` === itemKey);
   const available = sourceBucket === "warehouse" ? selected?.warehouseQty : selected?.shopQty;
   const draftPayload = () => {
     if (!selected) throw new Error("Select a product or variant SKU");
+    const clientRequestId = draftRequestId || (globalThis.crypto?.randomUUID?.() || `stf-${Date.now()}`);
+    if (!draftRequestId) setDraftRequestId(clientRequestId);
     return {
       sourceBucket,
       destinationBucket,
       remarks,
       transferDate,
+      clientRequestId,
       lines: [{
         productId: selected.productId,
         variantId: selected.variantId,
@@ -102,7 +116,7 @@ export default function StockTransferWorkspace() {
     <div>
       <h1 className="text-2xl font-semibold">Stock Transfers</h1>
       <p className="mt-2 text-sm text-gray-600">
-        Shop to Warehouse and Warehouse to Shop transfers use approved physical counts and verified inventory UOM. Internal transfers keep total company stock and BUSY Main Store combined stock unchanged. Operational posting stays OFF.
+        Shop to Warehouse and Warehouse to Shop transfers use approved physical counts and verified inventory UOM. Internal transfers keep total company stock and BUSY Main Store combined stock unchanged. Production posting stays OFF. Isolated testing: {gates?.isolatedOperationalApplication ? "Shop/Warehouse physical posting may apply after approval" : "off"}. Website stock, BUSY API, and Google Sheets remain disabled.
       </p>
       <InventoryManualEntryGrid section="transfer" onSaved={() => load().catch(() => {})} />
       <section className="mt-5 rounded bg-white p-4 shadow">
@@ -134,11 +148,15 @@ export default function StockTransferWorkspace() {
           <input value={remarks} onChange={(event) => setRemarks(event.target.value)} placeholder="Remarks" className="rounded border px-3 py-2 text-sm" />
           <p className="rounded border px-3 py-2 text-sm text-gray-600">Staff: {staffName}</p>
         </div>
-        <p className="mt-2 text-sm text-gray-600">Available approved physical stock: {available ?? "Not Recorded"}</p>
+        <p className="mt-2 text-sm text-gray-600">Available physical stock: {available ?? "Not Recorded"}</p>
         <div className="mt-3 flex flex-wrap gap-2">
           <button type="button" onClick={() => loadCatalog().catch((error) => setMessage(error.message))} className="rounded border px-3 py-2 text-sm">Search catalog</button>
           <button type="button" onClick={() => run(async () => setPreview(await previewStockTransferMovement(draftPayload())))} className="rounded border px-3 py-2 text-sm">Preview simulated impact</button>
-          <button type="button" onClick={() => run(async () => setDetail(await saveStockTransferMovement(draftPayload())))} className="rounded bg-[#A68B5B] px-4 py-2 text-sm font-semibold text-white">Save draft</button>
+          <button type="button" onClick={() => run(async () => {
+            const saved = await saveStockTransferMovement(draftPayload());
+            setDraftRequestId("");
+            setDetail(saved);
+          })} className="rounded bg-[#A68B5B] px-4 py-2 text-sm font-semibold text-white">Save draft</button>
           <button type="button" onClick={() => downloadStockTransferSheet().catch((error) => setMessage(error.message))} className="rounded border px-3 py-2 text-sm">Download transfer sheet</button>
           <button
             type="button"
@@ -159,7 +177,7 @@ export default function StockTransferWorkspace() {
       {preview && (
         <section className="mt-5 rounded bg-white p-4 shadow">
           <h2 className="text-lg font-semibold">Simulated stock impact</h2>
-          <p className="text-sm">Company stock conserved: {preview.companyStockConserved ? "yes" : "no"} · BUSY Main Store unchanged: yes · posting OFF</p>
+          <p className="text-sm">Company stock conserved: {preview.companyStockConserved ? "yes" : "no"} · BUSY Main Store unchanged: yes · production posting OFF · isolated preview only</p>
           {(preview.lines || []).map((line) => (
             <p key={line.catalogIdentity || line.itemCode} className="text-sm">
               {line.itemCode} · {line.inventoryQuantity} · source {line.sourceBefore} → {line.sourceAfter} · destination {line.destinationBefore} → {line.destinationAfter}

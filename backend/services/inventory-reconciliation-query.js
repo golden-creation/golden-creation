@@ -87,6 +87,7 @@ export function mapReconciliationSourceRow(row = {}, skuIndex = new Map()) {
     image: row.image || "",
     itemCode,
     productName: row.product_name || "",
+    barcode: row.barcode || "",
     brand: row.brand_name || "",
     category: row.category_name || "",
     categoryId: row.category_id ? Number(row.category_id) : null,
@@ -125,7 +126,20 @@ export function mapReconciliationSourceRow(row = {}, skuIndex = new Map()) {
   };
 }
 
-function itemUnionSql({ variantsAvailable, auditAvailable, busyAvailable, countAvailable }) {
+async function columnExists(query, table, column) {
+  const rows = await query(
+    `SELECT COUNT(*) AS n FROM information_schema.COLUMNS
+      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?`,
+    [table, column]
+  );
+  return Number(rows[0]?.n || rows[0]?.present || 0) > 0;
+}
+
+function itemUnionSql({ variantsAvailable, auditAvailable, busyAvailable, countAvailable, barcodeAvailable, variantBarcodeAvailable }) {
+  const productBarcode = barcodeAvailable ? "p.barcode" : "NULL";
+  const variantBarcode = variantBarcodeAvailable
+    ? (barcodeAvailable ? "COALESCE(NULLIF(v.barcode, ''), p.barcode)" : "v.barcode")
+    : productBarcode;
   const busyJoin = busyAvailable
     ? `LEFT JOIN busy_stock_snapshot_lines busy_line
          ON busy_line.snapshot_id = (SELECT id FROM busy_stock_snapshots WHERE status = 'confirmed' ORDER BY snapshot_date DESC, id DESC LIMIT 1)
@@ -176,6 +190,7 @@ function itemUnionSql({ variantsAvailable, auditAvailable, busyAvailable, countA
       NULL AS variant_id,
       p.sku AS item_code,
       p.name AS product_name,
+      ${productBarcode} AS barcode,
       p.image AS image,
       p.category_id,
       p.brand_id,
@@ -231,6 +246,7 @@ function itemUnionSql({ variantsAvailable, auditAvailable, busyAvailable, countA
       v.id AS variant_id,
       v.sku AS item_code,
       p.name AS product_name,
+      ${variantBarcode} AS barcode,
       COALESCE(NULLIF(v.image, ''), p.image) AS image,
       p.category_id,
       p.brand_id,
@@ -312,8 +328,8 @@ function filterSql(query, { membershipReady }) {
   const values = [];
   const q = clean(query.q);
   if (q) {
-    where.push("(item_code LIKE ? OR product_name LIKE ? OR brand_name LIKE ? OR variant_title LIKE ?)");
-    values.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`);
+    where.push("(item_code LIKE ? OR product_name LIKE ? OR brand_name LIKE ? OR variant_title LIKE ? OR barcode LIKE ? OR category_name LIKE ?)");
+    values.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`);
   }
   if (query.brandId) {
     where.push("brand_id = ?");
@@ -369,6 +385,8 @@ async function loadSourceRows(query, filters, options) {
 
 export async function loadInventoryReconciliation(query, filters = {}) {
   const variantsAvailable = await tableExists(query, "product_variants");
+  const barcodeAvailable = await columnExists(query, "products", "barcode");
+  const variantBarcodeAvailable = variantsAvailable && await columnExists(query, "product_variants", "barcode");
   const auditAvailable = await tableExists(query, "product_stock_audit_logs");
   const membershipReady = await tableExists(query, "product_categories");
   const detection = await detectInventorySchema(query);
@@ -388,6 +406,8 @@ export async function loadInventoryReconciliation(query, filters = {}) {
     membershipReady,
     busyAvailable,
     countAvailable,
+    barcodeAvailable,
+    variantBarcodeAvailable,
   });
   const mapped = await attachHistoricalInventoryUom(
     query,

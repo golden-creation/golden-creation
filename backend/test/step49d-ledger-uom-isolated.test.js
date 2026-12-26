@@ -3,7 +3,9 @@ import test from "node:test";
 import dotenv from "dotenv";
 import mysql from "mysql2/promise";
 import { refuseInventorySchemaTarget } from "../scripts/inventory-busy-schema.js";
+import { ensureIsolatedInventoryEnvFile } from "./isolated-admin-api-runtime.js";
 import {
+  prepareStep49bIsolatedPostingDatabase,
   seedStep49bIsolatedInventory,
   STEP49B_SKU,
   STEP49B_UOM_SKU,
@@ -58,6 +60,8 @@ function queryFrom(conn) {
 
 test("STEP49-D isolated ledger, UOM and rollback", { skip: !isolatedReady() }, async () => {
   process.env.GC_ISOLATED_TEST = "true";
+  process.env.DOTENV_CONFIG_PATH = ensureIsolatedInventoryEnvFile();
+  await prepareStep49bIsolatedPostingDatabase(process.env.DB_NAME);
   const conn = await connection();
   const query = queryFrom(conn);
   try {

@@ -6,9 +6,15 @@ import {
 } from "../services/referral-affiliate.service.js";
 import { readStockDetail, parseStockQuantity, stockWritePlan, auditHistoryAvailable } from "../services/stock-detail.js";
 import { inventoryStatusSql, physicalStockFilter } from "../services/inventory-status.js";
+import {
+  catalogOrderSql,
+  dashboardStockStatusFilter,
+  normalizeStockLocation,
+} from "../services/inventory-dashboard.js";
+import { writePhysicalStock } from "../services/inventory-stock-write.js";
+import { beginTransaction, commit, connectionQuery, rollback } from "../services/commerce.service.js";
 import { planLowStockStateWrite } from "../services/low-stock-state.js";
 import { applyShopImportPlan, planShopImport, SHOP_EXPORT_COLUMNS } from "../services/shop-import.js";
-import { connectionQuery } from "../services/commerce.service.js";
 import {
   categoryMembershipMatchSql,
   isProductCategoryMembershipReady,
@@ -32,6 +38,15 @@ function dbQuery(sql, values = []) {
     db.query(sql, values, (error, rows) => {
       if (error) reject(error);
       else resolve(rows);
+    });
+  });
+}
+
+function dbConnection() {
+  return new Promise((resolve, reject) => {
+    db.getConnection((error, connection) => {
+      if (error) reject(error);
+      else resolve(connection);
     });
   });
 }
@@ -318,6 +333,7 @@ async function deductDispatchStock(req, orderId, source) {
 async function descendantCategoryIds(categoryId) {
   const id = number(categoryId);
   if (!id) return [];
+  if (!(await columnAvailable("categories", "parent_id"))) return [id];
 
   const rows = await dbQuery(
     `
@@ -345,17 +361,32 @@ async function catalogQueryParts(catalog, query = {}) {
 
     if (q) {
     await probeProductCategoryMembership().catch(() => false);
+    const variantsReady = await productVariantsAvailable();
+    const barcodeReady = await columnAvailable("products", "barcode");
+    const variantBarcodeReady = variantsReady && await columnAvailable("product_variants", "barcode");
+    const searchParts = ["p.name LIKE ?", "p.sku LIKE ?", "CAST(p.id AS CHAR) LIKE ?", "c.name LIKE ?", "b.name LIKE ?"];
+    if (barcodeReady) searchParts.splice(2, 0, "p.barcode LIKE ?");
     if (isProductCategoryMembershipReady()) {
-      where.push(`(p.name LIKE ? OR p.sku LIKE ? OR p.barcode LIKE ? OR CAST(p.id AS CHAR) LIKE ? OR c.name LIKE ? OR b.name LIKE ? OR EXISTS (
+      searchParts.push(`EXISTS (
         SELECT 1 FROM product_categories search_pc
         INNER JOIN categories search_c ON search_c.id = search_pc.category_id
         WHERE search_pc.product_id = p.id AND search_c.name LIKE ?
-      ))`);
-      values.push(...Array(7).fill(`%${q}%`));
-    } else {
-      where.push("(p.name LIKE ? OR p.sku LIKE ? OR p.barcode LIKE ? OR CAST(p.id AS CHAR) LIKE ? OR c.name LIKE ? OR b.name LIKE ?)");
-      values.push(...Array(6).fill(`%${q}%`));
+      )`);
     }
+    if (variantsReady) {
+      searchParts.push(variantBarcodeReady
+        ? `EXISTS (
+        SELECT 1 FROM product_variants search_variant
+        WHERE search_variant.product_id = p.id AND (search_variant.sku LIKE ? OR search_variant.barcode LIKE ?)
+      )`
+        : `EXISTS (
+        SELECT 1 FROM product_variants search_variant
+        WHERE search_variant.product_id = p.id AND search_variant.sku LIKE ?
+      )`);
+    }
+    where.push(`(${searchParts.join(" OR ")})`);
+    const placeholderCount = searchParts.reduce((count, part) => count + (part.match(/\?/g) || []).length, 0);
+    values.push(...Array(placeholderCount).fill(`%${q}%`));
   }
   const multiCategoryRoots = clean(query.categoryIds || query.category_ids)
     .split(",")
@@ -409,8 +440,10 @@ async function catalogQueryParts(catalog, query = {}) {
     "SELECT 1 AS present FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'product_stock_audit_logs' LIMIT 1"
   );
   const reconciliationStatus = inventoryStatusSql({ auditAvailable: Boolean(auditRows[0]) });
+  const dashboardFilter = dashboardStockStatusFilter(stockStatus);
   const presenceFilter = physicalAlias ? physicalStockFilter(physicalAlias, stockStatus, config.reorder) : "";
-  if (presenceFilter && ["in_stock", "out_of_stock", "low_stock"].includes(stockStatus)) where.push(presenceFilter);
+  if (dashboardFilter) where.push(dashboardFilter);
+  else if (presenceFilter && ["in_stock", "out_of_stock", "low_stock", "uncounted", "not_counted", "zero"].includes(stockStatus)) where.push(presenceFilter);
   else if (stockStatus === "in_stock") where.push(`${selectedStockExpression} > 0`);
   else if (stockStatus === "out_of_stock") where.push(`${selectedStockExpression} <= 0`);
   else if (stockStatus === "low_stock") where.push(`${selectedStockExpression} <= ${config.reorder}`);
@@ -428,7 +461,6 @@ async function catalogQueryParts(catalog, query = {}) {
   const stock = config.stock;
   const reserved = config.reserved || "0";
   const reorder = config.reorder;
-  const price = config.price;
   const join = `
     LEFT JOIN product_stock_counts warehouse_stock
       ON warehouse_stock.product_id = p.id AND warehouse_stock.bucket = 'warehouse'
@@ -443,12 +475,15 @@ async function catalogQueryParts(catalog, query = {}) {
     ${join}
     WHERE ${where.join(" AND ")}
   `;
-  return { key, config, values, base, stock: config.stock, reserved: config.reserved || "0", reorder: config.reorder, price: config.price, reconciliationStatus };
+  const priceExpression = (await columnAvailable(config.table, "price")) ? "p.price" : "0";
+  return { key, config, values, base, stock: config.stock, reserved: config.reserved || "0", reorder: config.reorder, price: priceExpression, reconciliationStatus };
 }
 
 async function catalogRows(catalog, query = {}) {
   const { page, limit, offset } = pagination(query);
   const { values, base, stock, reserved, reorder, price, reconciliationStatus } = await catalogQueryParts(catalog, query);
+  const barcodeReady = await columnAvailable("products", "barcode");
+  const updatedReady = await columnAvailable("products", "updated_at");
   const rows = await dbQuery(
     `SELECT p.*, c.name AS category_name, b.name AS brand_name, ${price} AS display_price,
       ${stock} AS stock_on_hand, ${reserved} AS reserved_stock, ${reorder} AS reorder_level,
@@ -468,13 +503,17 @@ async function catalogRows(catalog, query = {}) {
       COALESCE(warehouse_stock.reorder_level, p.reorder_level, 0) AS warehouse_reorder_level,
       COALESCE(shop_stock.reorder_level, p.reorder_level, 0) AS shop_reorder_level
      ${base}
-     ORDER BY p.updated_at DESC, p.id DESC LIMIT ? OFFSET ?`,
+     ORDER BY ${catalogOrderSql(query.sort, query.order, { barcodeReady, updatedReady })} LIMIT ? OFFSET ?`,
     [...values, limit, offset]
   );
+  const labeled = await attachVariantLabels(rows);
   const countRows = await dbQuery(`SELECT COUNT(DISTINCT p.id) AS total ${base}`, values);
   return {
-    rows: rows.map((row) => ({
+    rows: labeled.map((row) => ({
       ...row,
+      barcode: row.barcode || "",
+      image: row.image || "",
+      variantLabel: row.variantLabel || "—",
       busyStock: number(row.busy_stock),
       websiteStock: number(row.website_stock),
       warehouseStock: row.warehouse_stock === null || row.warehouse_stock === undefined ? null : number(row.warehouse_stock),
@@ -488,6 +527,58 @@ async function catalogRows(catalog, query = {}) {
     })),
     pagination: { page, limit, total: number(countRows[0]?.total) },
   };
+}
+
+async function productVariantsAvailable() {
+  try {
+    const rows = await dbQuery(
+      "SELECT 1 AS present FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'product_variants' LIMIT 1"
+    );
+    return Boolean(rows[0]);
+  } catch {
+    return false;
+  }
+}
+
+async function columnAvailable(table, column) {
+  try {
+    const rows = await dbQuery(
+      "SELECT 1 AS present FROM information_schema.COLUMNS WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ? LIMIT 1",
+      [table, column]
+    );
+    return Boolean(rows[0]);
+  } catch {
+    return false;
+  }
+}
+
+async function attachVariantLabels(rows) {
+  if (!rows.length) return rows;
+  try {
+    const ids = rows.map((row) => number(row.id)).filter(Boolean);
+    if (!ids.length) return rows;
+    const variantBarcodeReady = await columnAvailable("product_variants", "barcode");
+    const variants = await dbQuery(
+      `SELECT product_id, sku${variantBarcodeReady ? ", barcode" : ""} FROM product_variants WHERE product_id IN (${ids.map(() => "?").join(",")}) ORDER BY id`,
+      ids
+    );
+    const byProduct = new Map();
+    for (const variant of variants) {
+      const list = byProduct.get(number(variant.product_id)) || [];
+      list.push(variant.sku || variant.barcode || "Variant");
+      byProduct.set(number(variant.product_id), list);
+    }
+    return rows.map((row) => ({
+      ...row,
+      variantLabel: (byProduct.get(number(row.id)) || []).join(", ") || "—",
+      variantPostingBlocked: (byProduct.get(number(row.id)) || []).length > 0,
+    }));
+  } catch (error) {
+    if (error?.code === "ER_NO_SUCH_TABLE" || error?.errno === 1146) {
+      return rows.map((row) => ({ ...row, variantLabel: "—", variantPostingBlocked: false }));
+    }
+    throw error;
+  }
 }
 
 async function catalogSummary(catalog, query = {}) {
@@ -647,6 +738,7 @@ function dimensionValue(dimensions, key) {
 async function categoryPath(categoryId, fallbackName = "") {
   const id = number(categoryId);
   if (!id) return clean(fallbackName);
+  if (!(await columnAvailable("categories", "parent_id"))) return clean(fallbackName);
 
   const rows = await dbQuery(
     `
@@ -667,8 +759,17 @@ async function categoryPath(categoryId, fallbackName = "") {
   return rows.map((row) => row.name).filter(Boolean).join(" > ") || clean(fallbackName);
 }
 
+async function tableAvailable(table) {
+  const rows = await dbQuery(
+    "SELECT 1 AS present FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ? LIMIT 1",
+    [table]
+  ).catch(() => []);
+  return Boolean(rows[0]);
+}
+
 async function productTags(productIds) {
   if (!productIds.length) return new Map();
+  if (!(await tableAvailable("product_tags")) || !(await tableAvailable("tags"))) return new Map();
   const rows = await dbQuery(
     `
       SELECT pt.product_id, GROUP_CONCAT(t.name ORDER BY t.name SEPARATOR ', ') AS tags
@@ -684,6 +785,7 @@ async function productTags(productIds) {
 
 async function productImages(productIds) {
   if (!productIds.length) return new Map();
+  if (!(await tableAvailable("product_images"))) return new Map();
   const rows = await dbQuery(
     `
       SELECT
@@ -713,8 +815,13 @@ async function productImages(productIds) {
 
 async function productVariants(productIds) {
   if (!productIds.length) return new Map();
+  if (!(await tableAvailable("product_variants"))) return new Map();
+  const variantOptionsReady = (await tableAvailable("variant_attribute_map"))
+    && (await tableAvailable("variant_options"))
+    && (await tableAvailable("variant_option_values"));
   const rows = await dbQuery(
-    `
+    variantOptionsReady
+      ? `
       SELECT
         pv.*,
         GROUP_CONCAT(
@@ -733,6 +840,12 @@ async function productVariants(productIds) {
       WHERE pv.product_id IN (?)
       GROUP BY pv.id
       ORDER BY pv.product_id, pv.is_default DESC, pv.id
+    `
+      : `
+      SELECT pv.*, NULL AS options_text
+      FROM product_variants pv
+      WHERE pv.product_id IN (?)
+      ORDER BY pv.product_id, pv.id
     `,
     [productIds]
   );
@@ -908,20 +1021,13 @@ export async function getProductStockDetail(req, res) {
 
 export async function updateProductStock(req, res) {
   const id = number(req.params.id);
-  const bucket = stockBucket(req.body?.bucket);
-  const mode = clean(req.body?.mode || "set").toLowerCase();
-  if (!id || !bucket || !["set", "increase", "decrease"].includes(mode)) {
+  const bucket = normalizeStockLocation(req.body?.bucket) || stockBucket(req.body?.bucket);
+  const mode = clean(req.body?.mode || req.body?.action || "set").toLowerCase();
+  if (!id || !bucket) {
     return res.status(400).json({ message: "Product, bucket, and adjustment mode are required" });
   }
 
   try {
-    const plan = stockWritePlan({
-      bucket,
-      mode,
-      stockOnHand: req.body?.stockOnHand ?? req.body?.stock_on_hand ?? req.body?.stock,
-      quantity: req.body?.quantity ?? req.body?.delta,
-    });
-    if (!plan.ok) return res.status(400).json({ message: plan.message });
     if (bucket === "website") {
       const detection = await detectInventorySchema(dbQuery).catch(() => null);
       if (detection?.kind === SCHEMA_KIND.HISTORICAL) {
@@ -929,47 +1035,87 @@ export async function updateProductStock(req, res) {
           message: "Website stock updates must use Website Stock Synchronization. Direct website stock writes stay blocked.",
         });
       }
+      const plan = stockWritePlan({
+        bucket,
+        mode: mode === "add" ? "increase" : mode === "edit" ? "set" : mode === "remove" ? "decrease" : mode,
+        stockOnHand: req.body?.stockOnHand ?? req.body?.stock_on_hand ?? req.body?.stock,
+        quantity: req.body?.quantity ?? req.body?.delta,
+      });
+      if (!plan.ok) return res.status(400).json({ message: plan.message });
+      if (!(await auditHistoryAvailable(dbQuery))) {
+        return res.status(503).json({ message: "Stock was not changed because the stock audit history table is not available." });
+      }
+      const rows = await dbQuery("SELECT stock_quantity AS stock_on_hand, reorder_level FROM products WHERE id = ? AND deleted_at IS NULL LIMIT 1", [id]);
+      const current = rows[0];
+      if (!current) return res.status(404).json({ message: "Product stock was not found" });
+      const currentStock = number(current.stock_on_hand);
+      let nextStock = currentStock;
+      if (plan.mode === "set") nextStock = plan.quantity;
+      if (plan.mode === "increase") nextStock = currentStock + plan.quantity;
+      if (plan.mode === "decrease") nextStock = currentStock - plan.quantity;
+      if (nextStock < 0) {
+        return res.status(400).json({ message: "Busy stock cannot go below zero" });
+      }
+      const reorderInput = req.body?.reorderLevel ?? req.body?.reorder_level;
+      const reorderLevel = reorderInput === undefined || reorderInput === null || String(reorderInput).trim() === ""
+        ? null
+        : parseStockQuantity(reorderInput);
+      if (reorderLevel && !reorderLevel.ok) return res.status(400).json({ message: reorderLevel.message });
+      await setProductStock(req, id, bucket, nextStock, reorderLevel ? reorderLevel.value : null, plan.mode, req.body?.reason || "Inventory adjustment");
+      await refreshLowStockNotifications();
+      await logActivity(req, "Updated stock", "Inventory", `Product ${id}: ${bucket} ${currentStock} -> ${nextStock}`);
+      const detail = await readStockDetail(dbQuery, id);
+      return res.json({ message: "Stock updated", product: detail.product || null });
     }
+
     if (!(await auditHistoryAvailable(dbQuery))) {
       return res.status(503).json({ message: "Stock was not changed because the stock audit history table is not available." });
     }
-    const rows =
-      bucket === "website"
-        ? await dbQuery("SELECT stock_quantity AS stock_on_hand, reorder_level FROM products WHERE id = ? AND deleted_at IS NULL LIMIT 1", [id])
-        : await dbQuery("SELECT stock_on_hand, reorder_level FROM product_stock_counts WHERE product_id = ? AND bucket = ? LIMIT 1", [id, bucket]);
-    const current = rows[0] || (bucket === "website" ? null : { stock_on_hand: 0, reorder_level: 0 });
-    if (!current) return res.status(404).json({ message: "Product stock was not found" });
 
-    const currentStock = number(current.stock_on_hand);
-    let nextStock = currentStock;
-    if (plan.mode === "set") nextStock = plan.quantity;
-    if (plan.mode === "increase") nextStock = currentStock + plan.quantity;
-    if (plan.mode === "decrease") nextStock = currentStock - plan.quantity;
-    if (nextStock < 0) {
-      return res.status(400).json({ message: `${catalogConfig[bucket === "shop" ? "store" : bucket]?.label || bucket} stock cannot go below zero` });
+    const connection = await dbConnection();
+    try {
+      await beginTransaction(connection);
+      const result = await writePhysicalStock((sql, values) => connectionQuery(connection, sql, values), {
+        productId: id,
+        bucket,
+        mode,
+        action: req.body?.action,
+        stockOnHand: req.body?.stockOnHand ?? req.body?.stock_on_hand ?? req.body?.stock,
+        quantity: req.body?.quantity ?? req.body?.delta,
+        reorderLevel: req.body?.reorderLevel ?? req.body?.reorder_level,
+        reason: req.body?.reason,
+        requestId: req.body?.requestId || req.body?.request_id,
+        expectedStockOnHand: req.body?.expectedStockOnHand ?? req.body?.expected_stock_on_hand ?? req.body?.previousStock,
+        uom: req.body?.uom || req.body?.unit || req.body?.inventoryUom,
+        variantId: req.body?.variantId || req.body?.variant_id,
+        actorId: req.admin?.id || null,
+        actor: req.admin?.name || req.admin?.email || "System",
+      });
+      await commit(connection);
+      try {
+        await refreshLowStockNotifications();
+      } catch (refreshError) {
+        console.log("Low-stock refresh skipped:", refreshError.message);
+      }
+      await logActivity(req, result.duplicate ? "Ignored duplicate stock posting" : "Updated stock", "Inventory", `Product ${id}: ${bucket} ${result.previousStock} -> ${result.stockOnHand}`);
+      const detail = await readStockDetail(dbQuery, id);
+      return res.json({
+        message: result.message,
+        duplicate: result.duplicate === true,
+        previousStock: result.previousStock,
+        stockOnHand: result.stockOnHand,
+        product: detail.product || null,
+      });
+    } catch (error) {
+      await rollback(connection);
+      throw error;
+    } finally {
+      connection.release();
     }
-
-    const reorderInput = req.body?.reorderLevel ?? req.body?.reorder_level;
-    const reorderLevel = reorderInput === undefined || reorderInput === null || String(reorderInput).trim() === ""
-      ? null
-      : parseStockQuantity(reorderInput);
-    if (reorderLevel && !reorderLevel.ok) return res.status(400).json({ message: reorderLevel.message });
-    await setProductStock(
-      req,
-      id,
-      bucket,
-      nextStock,
-      reorderLevel ? reorderLevel.value : null,
-      plan.mode,
-      req.body?.reason || "Inventory adjustment"
-    );
-    await refreshLowStockNotifications();
-    await logActivity(req, "Updated stock", "Inventory", `Product ${id}: ${bucket} ${currentStock} -> ${nextStock}`);
-    const detail = await readStockDetail(dbQuery, id);
-    res.json({ message: "Stock updated", product: detail.product || null });
   } catch (error) {
-    if (error?.message?.includes("required") || error?.message?.includes("not found")) {
-      return res.status(400).json({ message: error.message });
+    if (error?.status) return res.status(error.status).json({ message: error.message });
+    if (error?.message?.includes("required") || error?.message?.includes("not found") || error?.message?.includes("reason") || error?.message?.includes("below zero") || error?.message?.includes("negative") || error?.message?.includes("UOM") || error?.message?.includes("fractional") || error?.message?.includes("Stock changed")) {
+      return res.status(error.status || 400).json({ message: error.message });
     }
     respondError(res, error, "Failed to update product stock");
   }
@@ -1012,14 +1158,26 @@ export async function getLookups(req, res) {
       const config = map[type];
       if (!config) return res.status(404).json({ message: "Lookup type not found" });
       if (type === "categories") {
+        const parentReady = await columnAvailable("categories", "parent_id");
+        const statusReady = await columnAvailable("categories", "status");
+        const slugReady = await columnAvailable("categories", "slug");
+        if (!parentReady) {
+          rows = await dbQuery(
+            `SELECT id, name AS label${slugReady ? ", slug" : ""} FROM categories WHERE name LIKE ? ORDER BY name LIMIT ? OFFSET ?`,
+            [like, limit, offset]
+          );
+          const countRows = await dbQuery("SELECT COUNT(*) AS total FROM categories WHERE name LIKE ?", [like]);
+          total = number(countRows[0]?.total);
+          return res.json({ results: rows, pagination: { page, limit, total } });
+        }
         rows = await dbQuery(
           `
-            SELECT c.id, c.name AS label, c.slug, c.parent_id,
+            SELECT c.id, c.name AS label${slugReady ? ", c.slug" : ""}, c.parent_id,
                    CASE WHEN pc.name IS NULL THEN c.name ELSE CONCAT(pc.name, ' > ', c.name) END AS subtitle,
                    CASE WHEN pc.name IS NULL THEN c.name ELSE CONCAT(pc.name, ' > ', c.name) END AS path
             FROM categories c
             LEFT JOIN categories pc ON pc.id = c.parent_id
-            WHERE COALESCE(c.status, 'Active') = 'Active'
+            WHERE ${statusReady ? "COALESCE(c.status, 'Active') = 'Active'" : "1=1"}
               AND (c.name LIKE ? OR pc.name LIKE ?)
             ORDER BY COALESCE(pc.name, c.name), c.parent_id IS NOT NULL, c.name
             LIMIT ? OFFSET ?
@@ -1031,7 +1189,7 @@ export async function getLookups(req, res) {
             SELECT COUNT(*) AS total
             FROM categories c
             LEFT JOIN categories pc ON pc.id = c.parent_id
-            WHERE COALESCE(c.status, 'Active') = 'Active'
+            WHERE ${statusReady ? "COALESCE(c.status, 'Active') = 'Active'" : "1=1"}
               AND (c.name LIKE ? OR pc.name LIKE ?)
           `,
           [like, like]
@@ -1039,7 +1197,17 @@ export async function getLookups(req, res) {
         total = number(countRows[0]?.total);
         return res.json({ results: rows, pagination: { page, limit, total } });
       }
-      const [table, label, where, searchColumn, extraColumns] = config;
+      let [table, label, where, searchColumn, extraColumns] = config;
+      if (type === "brands") {
+        const deletedReady = await columnAvailable("brands", "deleted_at");
+        const statusReady = await columnAvailable("brands", "status");
+        const slugReady = await columnAvailable("brands", "slug");
+        where = [
+          deletedReady ? "deleted_at IS NULL" : "1=1",
+          statusReady ? "status = 'Active'" : "1=1",
+        ].join(" AND ");
+        extraColumns = slugReady ? "slug" : "";
+      }
       rows = await dbQuery(
         `SELECT id, ${label} AS label${extraColumns ? `, ${extraColumns}` : ""} FROM ${table} WHERE ${where} AND (${searchColumn} LIKE ?) ORDER BY label LIMIT ? OFFSET ?`,
         [like, limit, offset]
@@ -1159,12 +1327,14 @@ export async function saveOperationalStock(req, res) {
   const catalog = req.params.catalog === "warehouse" ? "warehouse" : "store";
   const productId = number(req.body?.productId || req.body?.product_id);
   if (!productId) return res.status(400).json({ message: "Product is required" });
+  const parsedStock = parseStockQuantity(req.body?.stockOnHand);
+  if (!parsedStock.ok) return res.status(400).json({ message: parsedStock.message });
   try {
     await setProductStock(
       req,
       productId,
       catalog === "warehouse" ? "warehouse" : "shop",
-      number(req.body?.stockOnHand),
+      parsedStock.value,
       number(req.body?.reorderLevel, 0),
       "set",
       `${catalog} stock save`
@@ -1926,35 +2096,43 @@ export async function updateReturnRequest(req, res) {
 }
 
 export async function refreshLowStockNotifications() {
-  for (const catalog of ["website", "warehouse", "store"]) {
-    const rows = await allCatalogRows(catalog);
-    for (const row of rows) {
-      const isLow = number(row.stock_on_hand) <= number(row.reorder_level);
-      const stateRows = await dbQuery(
-        "SELECT id, is_low FROM low_stock_alert_state WHERE catalog=? AND product_id=?",
-        [catalog, row.id]
-      );
-      const wasLow = stateRows.some((state) => Boolean(state.is_low));
-      const plan = planLowStockStateWrite({ existingCount: stateRows.length, isLow, wasLow });
-      if (plan.setAlertedAt) {
-        const dedupeKey = `low_stock:${catalog}:${row.id}:${Date.now()}`;
-        await dbQuery("INSERT INTO admin_notifications (type,title,message,link,dedupe_key) VALUES ('low_stock',?,?,?,?)", [`Low ${catalog} stock`, `${row.name} has ${number(row.stock_on_hand)} unit(s), threshold ${number(row.reorder_level)}`, "/inventory", dedupeKey]);
-      }
-      if (plan.mode === "update") {
-        await dbQuery(
-          `UPDATE low_stock_alert_state
-              SET is_low = ?,
-                  last_alerted_at = IF(? = 1, NOW(), last_alerted_at)
-            WHERE catalog = ? AND product_id = ?`,
-          [plan.isLow ? 1 : 0, plan.setAlertedAt ? 1 : 0, catalog, row.id]
+  try {
+    for (const catalog of ["website", "warehouse", "store"]) {
+      const rows = await allCatalogRows(catalog);
+      for (const row of rows) {
+        const isLow = number(row.stock_on_hand) <= number(row.reorder_level);
+        const stateRows = await dbQuery(
+          "SELECT id, is_low FROM low_stock_alert_state WHERE catalog=? AND product_id=?",
+          [catalog, row.id]
         );
-      } else {
-        await dbQuery(
-          "INSERT INTO low_stock_alert_state (catalog, product_id, is_low, last_alerted_at) VALUES (?, ?, ?, IF(? = 1, NOW(), NULL))",
-          [catalog, row.id, plan.isLow ? 1 : 0, plan.setAlertedAt ? 1 : 0]
-        );
+        const wasLow = stateRows.some((state) => Boolean(state.is_low));
+        const plan = planLowStockStateWrite({ existingCount: stateRows.length, isLow, wasLow });
+        if (plan.setAlertedAt) {
+          const dedupeKey = `low_stock:${catalog}:${row.id}:${Date.now()}`;
+          await dbQuery("INSERT INTO admin_notifications (type,title,message,link,dedupe_key) VALUES ('low_stock',?,?,?,?)", [`Low ${catalog} stock`, `${row.name} has ${number(row.stock_on_hand)} unit(s), threshold ${number(row.reorder_level)}`, "/inventory", dedupeKey]);
+        }
+        if (plan.mode === "update") {
+          await dbQuery(
+            `UPDATE low_stock_alert_state
+                SET is_low = ?,
+                    last_alerted_at = IF(? = 1, NOW(), last_alerted_at)
+              WHERE catalog = ? AND product_id = ?`,
+            [plan.isLow ? 1 : 0, plan.setAlertedAt ? 1 : 0, catalog, row.id]
+          );
+        } else {
+          await dbQuery(
+            "INSERT INTO low_stock_alert_state (catalog, product_id, is_low, last_alerted_at) VALUES (?, ?, ?, IF(? = 1, NOW(), NULL))",
+            [catalog, row.id, plan.isLow ? 1 : 0, plan.setAlertedAt ? 1 : 0]
+          );
+        }
       }
     }
+  } catch (error) {
+    if (error?.code === "ER_NO_SUCH_TABLE" || error?.errno === 1146) {
+      console.log("Low-stock refresh skipped:", error.message);
+      return;
+    }
+    throw error;
   }
 }
 

@@ -59,6 +59,7 @@ async function spawnSchemaInit() {
       NODE_ENV: "development",
       ALLOW_DATA_SEED: "no",
       SCHEMA_INIT_TIMEOUT_MS: "120000",
+      GC_ISOLATED_TEST: "false",
     },
     stdio: ["ignore", "pipe", "pipe"],
   });

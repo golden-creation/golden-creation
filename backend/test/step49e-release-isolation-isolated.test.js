@@ -7,6 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  ensureIsolatedInventoryEnvFile,
   inventoryIsolatedListenPort,
   inventoryIsolatedServerEnv,
   stopIsolatedApi,
@@ -14,6 +15,7 @@ import {
 } from "./isolated-admin-api-runtime.js";
 import { refuseInventorySchemaTarget } from "../scripts/inventory-busy-schema.js";
 import {
+  prepareStep49bIsolatedPostingDatabase,
   seedStep49bIsolatedInventory,
   STEP49B_ADMIN_EMAIL,
   STEP49B_PASSWORD,
@@ -64,6 +66,8 @@ function queryFrom(conn) {
 
 test("STEP49-E isolated candidate keeps production auth, ledger history and posting gates", { skip: !isolatedReady() }, async () => {
   process.env.GC_ISOLATED_TEST = "true";
+  process.env.DOTENV_CONFIG_PATH = ensureIsolatedInventoryEnvFile();
+  await prepareStep49bIsolatedPostingDatabase(process.env.DB_NAME);
   const conn = await connection();
   const query = queryFrom(conn);
   const stamp = `${process.env.DB_PORT}-${Date.now()}`;

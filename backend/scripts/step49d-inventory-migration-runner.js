@@ -22,7 +22,7 @@ export function sha256File(filePath) {
 export async function applyStep49dIsolatedMigration(connection, database) {
   refuseInventorySchemaTarget(database);
   const sql = fs.readFileSync(SQL_PATH, "utf8");
-  for (const statement of sql.split(";").map((part) => part.trim()).filter((part) => part && !part.startsWith("--"))) {
+  for (const statement of sql.split(";").map((part) => part.replace(/^\s*--.*$/gm, "").trim()).filter(Boolean)) {
     await connection.query(statement);
   }
   await ensureStep49bIsolatedUomSchema(connection, database);

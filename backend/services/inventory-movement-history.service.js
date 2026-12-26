@@ -18,6 +18,23 @@ function matches(row, filters) {
   if (filters.sku && !String(row.sku || "").includes(filters.sku)) return false;
   if (filters.applied === "applied" && row.application !== "applied") return false;
   if (filters.applied === "proposed" && row.application === "applied") return false;
+  if (filters.location) {
+    const wanted = String(filters.location).trim().toLowerCase();
+    const actual = String(row.location || "").trim().toLowerCase();
+    const wantedBucket = wanted === "godown" || wanted === "warehouse" ? "warehouse" : wanted === "store" ? "shop" : wanted;
+    const actualBucket = actual === "godown" || actual === "warehouse" ? "warehouse" : actual === "store" ? "shop" : actual;
+    if (actualBucket !== wantedBucket && actual !== wanted) return false;
+  }
+  if (filters.actor && !String(row.actor || "").toLowerCase().includes(String(filters.actor).trim().toLowerCase())) return false;
+  if (filters.reason && !String(row.notes || row.reason || "").toLowerCase().includes(String(filters.reason).trim().toLowerCase())) return false;
+  if (filters.from) {
+    const from = new Date(`${String(filters.from).slice(0, 10)}T00:00:00`);
+    if (row.timestamp && new Date(row.timestamp) < from) return false;
+  }
+  if (filters.to) {
+    const to = new Date(`${String(filters.to).slice(0, 10)}T23:59:59`);
+    if (row.timestamp && new Date(row.timestamp) > to) return false;
+  }
   return true;
 }
 
@@ -231,6 +248,31 @@ export async function listMovementHistory(query, filters = {}) {
       actor: row.created_by,
       timestamp: row.created_at,
       notes: "Website synchronization preview",
+    });
+  }
+
+  const stockAudits = await safeQuery(
+    query,
+    `SELECT a.id, a.bucket, a.previous_stock, a.new_stock, a.quantity_delta, a.adjustment_type, a.reason, a.actor, a.created_at, p.sku
+       FROM product_stock_audit_logs a
+       LEFT JOIN products p ON p.id = a.product_id
+      WHERE a.bucket IN ('shop', 'warehouse')
+      ORDER BY a.id DESC LIMIT 200`
+  );
+  for (const row of stockAudits) {
+    rows.push({
+      kind: "pending_adjustment",
+      sourceRef: `stock-audit:${row.id}`,
+      sku: preserveItemCode(row.sku || ""),
+      location: row.bucket === "warehouse" ? "Warehouse" : "Shop",
+      quantity: row.quantity_delta,
+      previousBalance: row.previous_stock,
+      newBalance: row.new_stock,
+      status: row.adjustment_type || "set",
+      application: "applied",
+      actor: row.actor,
+      timestamp: row.created_at,
+      notes: row.reason || "",
     });
   }
 

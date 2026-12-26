@@ -220,7 +220,7 @@ export default function InventoryManualEntryGrid({ section, onSaved }) {
           <p className="text-sm text-gray-600">
             {postingSection
               ? "Single and bulk entry stay inside this section. Review shows current stock, verified UOM, reserved quantity, and the proposed balance before approval. Production posting stays off. Isolated posting writes Shop/Warehouse physical stock only."
-              : "Single and bulk entry stay inside this section. Blank counts remain Not Counted. Zero is an explicit count. Submission saves evidence or drafts through the existing workflow. Actual stock posting stays off."}
+              : "Single and bulk entry stay inside this section. Blank counts remain Not Counted. Zero is an explicit count. Submission saves evidence or drafts through the existing workflow. Production posting stays off. Isolated testing is separate from production posting."}
           </p>
           <p className="text-xs text-gray-500">{config.excelLabel}</p>
         </div>

@@ -177,7 +177,7 @@ export default function InventoryReconciliationDashboard() {
           <input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search SKU, product name, or brand"
+            placeholder="Search name, SKU, barcode, brand, or category"
             className="rounded border px-3 py-2 text-sm"
           />
           <select value={categoryId} onChange={(event) => setCategoryId(event.target.value)} className="rounded border px-3 py-2 text-sm">
@@ -250,7 +250,9 @@ export default function InventoryReconciliationDashboard() {
               <th className="p-3">Image</th>
               <th>Item code</th>
               <th>Product</th>
+              <th>Barcode</th>
               <th>Brand</th>
+              <th>Category</th>
               <th>Variant</th>
               <th>UOM</th>
               <th>BUSY Book Stock</th>
@@ -271,7 +273,9 @@ export default function InventoryReconciliationDashboard() {
                 <td className="p-3"><ProductImage src={item.image} name={item.productName} /></td>
                 <td className="font-mono text-xs">{item.itemCode || "Unmapped SKU"}</td>
                 <td>{item.productName}</td>
+                <td>{item.barcode || "—"}</td>
                 <td>{item.brand || "—"}</td>
+                <td>{item.category || "—"}</td>
                 <td>{item.variant || "—"}</td>
                 <td>{item.inventoryUom || "Not Configured"}</td>
                 <td>

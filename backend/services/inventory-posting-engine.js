@@ -327,13 +327,13 @@ export async function websiteOrderAlreadyDeducted(query, websiteOrderRef, produc
   const orders = await query(
     "SELECT id, physical_stock_deducted_at, stock_restored_at FROM orders WHERE order_number = ? LIMIT 1",
     [ref]
-  ).catch(() => []);
+  );
   if (!orders[0]) return false;
   if (orders[0].stock_restored_at) return false;
   const items = await query(
     "SELECT id FROM order_items WHERE order_id = ? AND product_id = ? LIMIT 1",
     [orders[0].id, productId]
-  ).catch(() => []);
+  );
   return Boolean(items[0] && orders[0].physical_stock_deducted_at);
 }
 

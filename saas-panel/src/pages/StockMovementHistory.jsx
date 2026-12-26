@@ -1,15 +1,24 @@
 import React, { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { downloadMovementHistory, getMovementHistory } from "../lib/adminApi";
+import { formatQuantity } from "../lib/formatQuantity";
 
 export default function StockMovementHistory() {
+  const [searchParams] = useSearchParams();
   const [rows, setRows] = useState([]);
   const [kind, setKind] = useState("");
   const [applied, setApplied] = useState("");
-  const [sku, setSku] = useState("");
+  const [sku, setSku] = useState(searchParams.get("sku") || "");
+  const [location, setLocation] = useState("");
+  const [actor, setActor] = useState("");
+  const [reason, setReason] = useState("");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
   const [message, setMessage] = useState("");
+  const filters = { kind, applied, sku, location, actor, reason, from, to };
 
   const load = async () => {
-    const response = await getMovementHistory({ kind, applied, sku });
+    const response = await getMovementHistory(filters);
     setRows(response.movements || []);
   };
 
@@ -21,10 +30,19 @@ export default function StockMovementHistory() {
     <div>
       <h1 className="text-2xl font-semibold">Stock Movement History</h1>
       <p className="mt-2 text-sm text-gray-600">
-        Applied movements are separated from proposed, preview-only, staged, and pending records. Historical transfer and movement rows keep stored conversion factors. Execution stays disabled.
+        Applied movements are separated from proposed, preview-only, staged, and pending records. Historical transfer and movement rows keep stored conversion factors. Production execution stays OFF. Isolated testing may show applied Shop/Warehouse movements.
       </p>
       <div className="mt-4 grid gap-3 md:grid-cols-4">
         <input value={sku} onChange={(event) => setSku(event.target.value)} placeholder="SKU" className="rounded border px-3 py-2 text-sm" />
+        <select value={location} onChange={(event) => setLocation(event.target.value)} className="rounded border px-3 py-2 text-sm">
+          <option value="">All locations</option>
+          <option value="shop">Shop</option>
+          <option value="warehouse">Warehouse</option>
+        </select>
+        <input value={actor} onChange={(event) => setActor(event.target.value)} placeholder="Actor" className="rounded border px-3 py-2 text-sm" />
+        <input value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Reason" className="rounded border px-3 py-2 text-sm" />
+        <input type="date" value={from} onChange={(event) => setFrom(event.target.value)} className="rounded border px-3 py-2 text-sm" />
+        <input type="date" value={to} onChange={(event) => setTo(event.target.value)} className="rounded border px-3 py-2 text-sm" />
         <select value={kind} onChange={(event) => setKind(event.target.value)} className="rounded border px-3 py-2 text-sm">
           <option value="">All kinds</option>
           <option value="physical_count">Physical count</option>
@@ -44,7 +62,7 @@ export default function StockMovementHistory() {
         </select>
         <button type="button" onClick={() => load().catch((error) => setMessage(error.message))} className="rounded border px-3 py-2 text-sm">Apply filters</button>
       </div>
-      <button type="button" onClick={() => downloadMovementHistory({ kind, applied, sku }).catch((error) => setMessage(error.message))} className="mt-3 rounded border px-3 py-2 text-sm">
+      <button type="button" onClick={() => downloadMovementHistory(filters).catch((error) => setMessage(error.message))} className="mt-3 rounded border px-3 py-2 text-sm">
         Export Excel
       </button>
       {message && <p className="mt-3 text-sm text-red-700">{message}</p>}
@@ -62,6 +80,7 @@ export default function StockMovementHistory() {
               <th className="px-3 py-2">Application</th>
               <th className="px-3 py-2">Actor</th>
               <th className="px-3 py-2">Timestamp</th>
+              <th className="px-3 py-2">Reason</th>
             </tr>
           </thead>
           <tbody>
@@ -70,13 +89,14 @@ export default function StockMovementHistory() {
                 <td className="px-3 py-2">{row.sourceRef}</td>
                 <td className="px-3 py-2">{row.sku || "—"}</td>
                 <td className="px-3 py-2">{row.location || "—"}</td>
-                <td className="px-3 py-2">{row.quantity ?? "—"}</td>
-                <td className="px-3 py-2">{row.previousBalance ?? "—"}</td>
-                <td className="px-3 py-2">{row.newBalance ?? "—"}</td>
+                <td className="px-3 py-2">{row.quantity == null || row.quantity === "" ? "—" : (formatQuantity(row.quantity) || row.quantity)}</td>
+                <td className="px-3 py-2">{row.previousBalance == null || row.previousBalance === "" ? "—" : (formatQuantity(row.previousBalance) || row.previousBalance)}</td>
+                <td className="px-3 py-2">{row.newBalance == null || row.newBalance === "" ? "—" : (formatQuantity(row.newBalance) || row.newBalance)}</td>
                 <td className="px-3 py-2">{row.status}</td>
                 <td className="px-3 py-2">{row.application}</td>
                 <td className="px-3 py-2">{row.actor || "—"}</td>
                 <td className="px-3 py-2">{row.timestamp || "—"}</td>
+                <td className="px-3 py-2">{row.notes || row.reason || "—"}</td>
               </tr>
             ))}
           </tbody>

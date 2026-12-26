@@ -6,6 +6,7 @@ import { spawn } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  ensureIsolatedInventoryEnvFile,
   inventoryIsolatedListenPort,
   inventoryIsolatedServerEnv,
   stopIsolatedApi,
@@ -13,6 +14,7 @@ import {
 } from "./isolated-admin-api-runtime.js";
 import { refuseInventorySchemaTarget } from "../scripts/inventory-busy-schema.js";
 import {
+  prepareStep49bIsolatedPostingDatabase,
   seedStep49bIsolatedInventory,
   STEP49B_ADMIN_EMAIL,
   STEP49B_PASSWORD,
@@ -77,6 +79,8 @@ async function websiteStock(conn, productId) {
 
 test("STEP49-B isolated posting lifecycle", { skip: !isolatedReady() }, async () => {
   process.env.GC_ISOLATED_TEST = "true";
+  process.env.DOTENV_CONFIG_PATH = ensureIsolatedInventoryEnvFile();
+  await prepareStep49bIsolatedPostingDatabase(process.env.DB_NAME);
   const conn = await connection();
   const query = queryFrom(conn);
   try {
@@ -329,6 +333,7 @@ test("STEP49-B isolated posting lifecycle", { skip: !isolatedReady() }, async ()
 });
 
 test("STEP49-B isolated posting HTTP gates", { skip: !isolatedReady() }, async () => {
+  await prepareStep49bIsolatedPostingDatabase(process.env.DB_NAME);
   const port = inventoryIsolatedListenPort();
   const child = spawn(process.execPath, [path.join(here, "../server.js")], {
     cwd: path.join(here, ".."),

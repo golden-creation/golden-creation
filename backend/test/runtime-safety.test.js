@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { sendTransactionalEmail } from "../services/email.service.js";
 import { loadConfiguration } from "../config/load-env.js";
 import {
+  isolatedLibraryFailures,
   isolatedTestFailures,
   listenHost,
   productionDatabaseFailures,
@@ -79,6 +80,20 @@ test("GitHub CI gc_ci accepts the workflow database user and a free local port",
     DB_NAME: "gc_ci",
   });
   assert.deepEqual(isolatedTestFailures(env), []);
+});
+
+test("isolated library access allows dedicated local test databases and still refuses production", () => {
+  assert.deepEqual(isolatedLibraryFailures(safeIsolatedTestEnv({
+    DB_USER: "gc_ci_user",
+    DB_NAME: "gc_49f4_itest",
+    PORT: "5002",
+  })), []);
+  assert.ok(isolatedLibraryFailures(safeIsolatedTestEnv({ DB_NAME: "goldencreation_db" })).includes("DB_NAME must be an isolated test database"));
+  assert.ok(isolatedTestFailures(safeIsolatedTestEnv({
+    DB_USER: "gc_ci_user",
+    DB_NAME: "gc_49f4_itest",
+    PORT: "5002",
+  })).includes("DB_NAME must be goldencreation_restore_20261122T142649Z"));
 });
 
 test("isolated test refuses production database, payments, mail, sms, and storage", () => {

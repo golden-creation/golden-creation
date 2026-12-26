@@ -55,6 +55,10 @@ function queryFrom(conn) {
 
 test("STEP49-F4 production schema compatibility", { skip: !isolatedReady() }, async () => {
   process.env.GC_ISOLATED_TEST = "true";
+  if (!process.env.DOTENV_CONFIG_PATH) {
+    const { ensureIsolatedInventoryEnvFile } = await import("./isolated-admin-api-runtime.js");
+    process.env.DOTENV_CONFIG_PATH = ensureIsolatedInventoryEnvFile();
+  }
   const conn = await connection();
   const query = queryFrom(conn);
   try {

@@ -141,6 +141,7 @@ test("STEP45-D movements stay evidence-only on historical MySQL and MariaDB sche
       sourceBucket: "shop",
       destinationBucket: "warehouse",
       transferDate: "2026-12-22",
+      clientRequestId: "45d-transfer-1",
       lines: [{ itemCode: "45D-SAFE", catalogIdentity: identity, productId: product.id, quantity: "3", uom: "Pcs." }],
     }, admin);
     assert.equal(draft.transfer.status, "draft");
@@ -148,8 +149,19 @@ test("STEP45-D movements stay evidence-only on historical MySQL and MariaDB sche
       sourceBucket: "shop",
       destinationBucket: "warehouse",
       transferDate: "2026-12-22",
+      clientRequestId: "45d-transfer-1",
       lines: [{ itemCode: "45D-SAFE", catalogIdentity: identity, productId: product.id, quantity: "3", uom: "Pcs." }],
     }, admin), /already staged/);
+    const genuineRepeat = await saveStockTransferDraft(query, {
+      sourceBucket: "shop",
+      destinationBucket: "warehouse",
+      transferDate: "2026-12-22",
+      clientRequestId: "45d-transfer-2",
+      lines: [{ itemCode: "45D-SAFE", catalogIdentity: identity, productId: product.id, quantity: "3", uom: "Pcs." }],
+    }, admin);
+    assert.equal(genuineRepeat.transfer.status, "draft");
+    assert.notEqual(genuineRepeat.transfer.id, draft.transfer.id);
+    await cancelStockTransfer(query, genuineRepeat.transfer.id, admin, "release genuine repeat reservation");
 
     await submitStockTransfer(query, draft.transfer.id, admin);
     const concurrent = await Promise.allSettled([

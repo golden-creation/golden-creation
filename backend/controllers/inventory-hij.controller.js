@@ -330,6 +330,7 @@ export async function exportMovementHistory(req, res) {
       { header: "Application", key: "application", width: 16 },
       { header: "Actor", key: "actor", width: 16 },
       { header: "Timestamp", key: "timestamp", width: 22 },
+      { header: "Reason", key: "notes", width: 32 },
     ], rows);
   } catch (error) {
     sendError(res, error, "Failed to export movement history");

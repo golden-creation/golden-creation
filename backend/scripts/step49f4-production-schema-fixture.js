@@ -74,6 +74,11 @@ export async function ensureStep49f4ProductionSchemaReplica(connection, database
       created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
+  await connection.query("ALTER TABLE product_stock_audit_logs MODIFY previous_stock DECIMAL(20,6) NOT NULL DEFAULT 0");
+  await connection.query("ALTER TABLE product_stock_audit_logs MODIFY new_stock DECIMAL(20,6) NOT NULL DEFAULT 0");
+  await connection.query("ALTER TABLE product_stock_audit_logs MODIFY quantity_delta DECIMAL(20,6) NOT NULL DEFAULT 0");
+  await connection.query("ALTER TABLE product_stock_audit_logs MODIFY previous_reorder_level DECIMAL(20,6) NULL");
+  await connection.query("ALTER TABLE product_stock_audit_logs MODIFY new_reorder_level DECIMAL(20,6) NULL");
   await ensureHistoricalInventoryFixtureSchema(connection, database);
   await replaceStubTable(connection, "inventory_stock_movements", `
     CREATE TABLE inventory_stock_movements (

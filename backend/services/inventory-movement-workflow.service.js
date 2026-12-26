@@ -8,6 +8,8 @@ import { loadUnitConfigContext } from "./inventory-unit-config.js";
 import { withInventoryWorkflowLock } from "./busy-correction-approval.service.js";
 import { loadApprovedCountEvidence } from "./physical-count-workflow.service.js";
 import { loadApprovedVerifiedBusySnapshot } from "./busy-verified-snapshot.service.js";
+import { isolatedPostingEnabled, postingSchemaReady } from "./inventory-posting-engine.js";
+import { postStockTransfer } from "./inventory-posting.service.js";
 import { SHEET_WORKSHEETS } from "./google-sheets-worksheets.js";
 import {
   BTC_ALLOCATION_REASONS,
@@ -85,9 +87,13 @@ function requireApprover(admin, action) {
 async function loadCatalog(query) {
   let products = [];
   try {
-    products = await query("SELECT id, sku FROM products WHERE deleted_at IS NULL");
+    products = await query("SELECT id, sku, name, barcode FROM products WHERE deleted_at IS NULL");
   } catch (error) {
-    if (error?.code !== "ER_NO_SUCH_TABLE" && error?.errno !== 1146) throw error;
+    if (error?.code === "ER_BAD_FIELD_ERROR" || error?.errno === 1054) {
+      products = await query("SELECT id, sku, name FROM products WHERE deleted_at IS NULL");
+    } else if (error?.code !== "ER_NO_SUCH_TABLE" && error?.errno !== 1146) {
+      throw error;
+    }
   }
   let variants = [];
   try {
@@ -99,7 +105,14 @@ async function loadCatalog(query) {
   for (const product of products) {
     const sku = preserveItemCode(product.sku).trim();
     if (!sku) continue;
-    catalog.push({ catalogIdentity: `p${product.id}:v0:${sku}`, itemCode: sku, productId: Number(product.id), variantId: null });
+    catalog.push({
+      catalogIdentity: `p${product.id}:v0:${sku}`,
+      itemCode: sku,
+      productId: Number(product.id),
+      variantId: null,
+      name: product.name || "",
+      barcode: product.barcode || "",
+    });
   }
   for (const variant of variants) {
     const sku = preserveItemCode(variant.sku).trim();
@@ -109,9 +122,56 @@ async function loadCatalog(query) {
       itemCode: sku,
       productId: Number(variant.product_id),
       variantId: Number(variant.id),
+      name: "",
+      barcode: "",
     });
   }
   return catalog;
+}
+
+function catalogMatches(row, needle) {
+  if (!needle) return true;
+  return [row.itemCode, row.name, row.barcode].some((value) => String(value || "").toLowerCase().includes(needle));
+}
+
+async function loadOperationalStockMaps(query) {
+  const shop = new Map();
+  const warehouse = new Map();
+  try {
+    const rows = await query(
+      `SELECT c.product_id, c.bucket, c.stock_on_hand, p.sku
+         FROM product_stock_counts c
+         INNER JOIN products p ON p.id = c.product_id AND p.deleted_at IS NULL
+        WHERE c.bucket IN ('shop', 'warehouse')`
+    );
+    for (const row of rows) {
+      if (row.stock_on_hand === null || row.stock_on_hand === undefined || row.stock_on_hand === "") continue;
+      const qty = Number(row.stock_on_hand);
+      if (!Number.isFinite(qty)) continue;
+      const sku = preserveItemCode(row.sku).trim();
+      const identity = sku ? `p${row.product_id}:v0:${sku}` : "";
+      const target = row.bucket === "warehouse" ? warehouse : shop;
+      if (identity) target.set(identity, qty);
+      if (sku) target.set(sku, qty);
+    }
+  } catch (error) {
+    if (error?.code !== "ER_NO_SUCH_TABLE" && error?.errno !== 1146) throw error;
+  }
+  return { shop, warehouse };
+}
+
+function operationalQty(maps, evidence, row, bucket) {
+  if (!row.variantId) {
+    const operational = bucket === "warehouse" ? maps.warehouse : maps.shop;
+    if (operational.has(row.catalogIdentity)) return operational.get(row.catalogIdentity);
+    if (operational.has(row.itemCode)) return operational.get(row.itemCode);
+  }
+  return evidence.get(row.catalogIdentity)?.counted_qty ?? evidence.get(row.itemCode)?.counted_qty ?? null;
+}
+
+function overlayOperationalQty(map, operational) {
+  for (const [key, qty] of operational.entries()) map.set(key, qty);
+  return map;
 }
 
 function countMap(evidence) {
@@ -162,15 +222,18 @@ async function loadContext(query, { sourceBucket, destinationBucket } = {}) {
   const catalog = await loadCatalog(query);
   const shopEvidence = await loadApprovedCountEvidence(query, "shop");
   const warehouseEvidence = await loadApprovedCountEvidence(query, "warehouse");
+  const operational = await loadOperationalStockMaps(query);
   const sourceEvidence = sourceBucket === "warehouse" ? warehouseEvidence : sourceBucket === "shop" ? shopEvidence : new Map();
   const destEvidence = destinationBucket === "warehouse" ? warehouseEvidence : destinationBucket === "shop" ? shopEvidence : new Map();
+  const sourceOperational = sourceBucket === "warehouse" ? operational.warehouse : sourceBucket === "shop" ? operational.shop : new Map();
+  const destOperational = destinationBucket === "warehouse" ? operational.warehouse : destinationBucket === "shop" ? operational.shop : new Map();
   const cutoff = await loadSnapshotCutoff(query);
   return {
     catalog,
     unitConfig,
     quarantine,
-    sourceQtyByIdentity: countMap(sourceEvidence),
-    destinationQtyByIdentity: countMap(destEvidence),
+    sourceQtyByIdentity: overlayOperationalQty(countMap(sourceEvidence), sourceOperational),
+    destinationQtyByIdentity: overlayOperationalQty(countMap(destEvidence), destOperational),
     sourceCountDates: countDateMap(sourceEvidence),
     destinationCountDates: countDateMap(destEvidence),
     shopCountDates: countDateMap(shopEvidence),
@@ -230,8 +293,8 @@ function sessionPayload(session) {
     historyStatus: session.status,
     createdAt: session.created_at,
     actorId: session.actor_id,
-    postingEnabled: false,
-    operationalStockChanged: false,
+    postingEnabled: payload.postingEnabled === true,
+    operationalStockChanged: payload.operationalStockChanged === true,
   };
 }
 
@@ -253,14 +316,15 @@ export async function listMovementCatalog(query, { q = "" } = {}) {
   const catalog = await loadCatalog(query);
   const shop = await loadApprovedCountEvidence(query, "shop");
   const warehouse = await loadApprovedCountEvidence(query, "warehouse");
+  const operational = await loadOperationalStockMaps(query);
   const needle = String(q || "").trim().toLowerCase();
   return catalog
-    .filter((row) => !needle || row.itemCode.toLowerCase().includes(needle))
+    .filter((row) => catalogMatches(row, needle))
     .slice(0, 100)
     .map((row) => ({
       ...row,
-      shopQty: shop.get(row.catalogIdentity)?.counted_qty ?? shop.get(row.itemCode)?.counted_qty ?? null,
-      warehouseQty: warehouse.get(row.catalogIdentity)?.counted_qty ?? warehouse.get(row.itemCode)?.counted_qty ?? null,
+      shopQty: operationalQty(operational, shop, row, "shop"),
+      warehouseQty: operationalQty(operational, warehouse, row, "warehouse"),
     }));
 }
 
@@ -277,12 +341,9 @@ export async function saveStockTransferDraft(query, payload = {}, admin = null) 
   return withInventoryWorkflowLock(query, "XFER-MUTATE-LOCK", async () => {
     const preview = await previewStockTransfer(query, payload);
     if (preview.blocked) throw httpError(preview.errors[0] || preview.lines.find((line) => line.blocked)?.errors?.[0] || "Transfer preview is blocked", 422);
-    const hash = sha256(JSON.stringify({
-      source: preview.sourceBucket,
-      destination: preview.destinationBucket,
-      date: payload.transferDate || "",
-      lines: preview.lines.map((line) => [line.catalogIdentity, line.inventoryQuantity]),
-    }));
+    const clientRequestId = String(payload.clientRequestId || payload.requestId || "").trim().slice(0, 80);
+    const identity = clientRequestId || crypto.randomUUID();
+    const hash = sha256(identity);
     const ref = syncRef("STF", hash);
     const existing = await query("SELECT id FROM inventory_sheet_sync_history WHERE sync_ref = ? LIMIT 1", [ref]);
     if (existing[0]) throw httpError("This stock transfer was already staged", 409);
@@ -299,6 +360,7 @@ export async function saveStockTransferDraft(query, payload = {}, admin = null) 
         JSON.stringify({
           kind: "stock_transfer",
           transferRef: ref,
+          clientRequestId: identity,
           sourceBucket: preview.sourceBucket,
           destinationBucket: preview.destinationBucket,
           transferDate: payload.transferDate || new Date().toISOString().slice(0, 10),
@@ -408,13 +470,31 @@ export async function receiveStockTransfer(query, id, admin, receipts = []) {
       receivedQuantity: line.inventoryQuantity || line.quantity,
     })));
     if (receipt.blocked) throw httpError(receipt.lines.find((line) => line.errors.length)?.errors[0] || "Receipt is blocked", 422);
+    let operationalStockChanged = false;
+    const postingReady = isolatedPostingEnabled() ? await postingSchemaReady(query) : { ok: false };
+    if (postingReady.ok) {
+      const posted = await postStockTransfer(query, {
+        sourceBucket: loaded.transfer.sourceBucket,
+        destinationBucket: loaded.transfer.destinationBucket,
+        clientRequestId: loaded.transfer.batchRef || `xfer-${id}`,
+        lines: (receipt.lines || loaded.lines).map((line) => ({
+          productId: line.productId,
+          variantId: line.variantId || null,
+          itemCode: line.itemCode,
+          quantity: line.receivedQuantity || line.inventoryQuantity || line.quantity,
+          uom: line.uom || line.inventoryUom || "Pcs.",
+          verifiedUom: line.verifiedUom || line.inventoryUom || line.uom || "Pcs.",
+        })),
+      }, admin);
+      operationalStockChanged = posted.posted === true || posted.idempotentReplay === true;
+    }
     const payload = {
       ...loaded.transfer,
       status: "received",
       receipt,
       discrepancyReported: receipt.partial,
-      postingEnabled: false,
-      operationalStockChanged: false,
+      postingEnabled: postingReady.ok,
+      operationalStockChanged,
       audit: [...(loaded.audit || []), { action: "receive", actorId: admin?.id || null, at: new Date().toISOString() }],
     };
     const updated = await query(

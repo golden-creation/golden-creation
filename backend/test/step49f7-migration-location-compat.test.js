@@ -99,6 +99,10 @@ async function expectConflict(database, mutate) {
 
 test("STEP49-F7 warehouse location and consolidated migration", { skip: !isolatedReady(process.env.DB_NAME) }, async () => {
   process.env.GC_ISOLATED_TEST = "true";
+  if (!process.env.DOTENV_CONFIG_PATH) {
+    const { ensureIsolatedInventoryEnvFile } = await import("./isolated-admin-api-runtime.js");
+    process.env.DOTENV_CONFIG_PATH = ensureIsolatedInventoryEnvFile();
+  }
   const conn = await connect("gc_49f7_itest");
   const query = queryFrom(conn);
   try {
