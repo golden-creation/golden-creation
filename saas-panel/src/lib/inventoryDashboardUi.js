@@ -53,6 +53,80 @@ export function physicalLabel(value, verified = false) {
   return verified ? formatted : `${formatted} · Unverified`;
 }
 
+export const STOCK_STATUS_TONES = {
+  listed: {
+    card: "border-blue-200 bg-blue-50",
+    label: "text-blue-700",
+    value: "text-blue-800",
+    chip: "border-blue-200 bg-blue-50 text-blue-800",
+    chipActive: "border-blue-600 bg-blue-600 text-white",
+    cell: "bg-blue-50 text-blue-800",
+  },
+  not_recorded: {
+    card: "border-gray-200 bg-gray-50",
+    label: "text-gray-600",
+    value: "text-gray-800",
+    chip: "border-gray-200 bg-gray-100 text-gray-700",
+    chipActive: "border-gray-600 bg-gray-600 text-white",
+    cell: "bg-gray-100 text-gray-700",
+  },
+  unverified: {
+    card: "border-purple-200 bg-purple-50",
+    label: "text-purple-700",
+    value: "text-purple-800",
+    chip: "border-purple-200 bg-purple-50 text-purple-800",
+    chipActive: "border-purple-600 bg-purple-600 text-white",
+    cell: "bg-purple-50 text-purple-800",
+  },
+  low_stock: {
+    card: "border-amber-200 bg-amber-50",
+    label: "text-amber-800",
+    value: "text-amber-900",
+    chip: "border-amber-200 bg-amber-50 text-amber-900",
+    chipActive: "border-amber-600 bg-amber-600 text-white",
+    cell: "bg-amber-50 text-amber-900",
+  },
+  in_stock: {
+    card: "border-green-200 bg-green-50",
+    label: "text-green-700",
+    value: "text-green-800",
+    chip: "border-green-200 bg-green-50 text-green-800",
+    chipActive: "border-green-600 bg-green-600 text-white",
+    cell: "bg-green-50 text-green-800",
+  },
+  out_of_stock: {
+    card: "border-red-200 bg-red-50",
+    label: "text-red-700",
+    value: "text-red-800",
+    chip: "border-red-200 bg-red-50 text-red-800",
+    chipActive: "border-red-600 bg-red-600 text-white",
+    cell: "bg-red-50 text-red-800",
+  },
+};
+
+export function stockStatusKey(value, { verified = false, reorderLevel = 0 } = {}) {
+  if (value === null || value === undefined || value === "") return "not_recorded";
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) return "unverified";
+  if (verified && numeric <= 0) return "out_of_stock";
+  const reorder = Number(reorderLevel);
+  if (Number.isFinite(reorder) && numeric <= reorder) return "low_stock";
+  if (!verified) return "unverified";
+  return "in_stock";
+}
+
+export function stockStatusTone(value, options = {}) {
+  return STOCK_STATUS_TONES[stockStatusKey(value, options)] || STOCK_STATUS_TONES.unverified;
+}
+
+export function filterToneKey(filterValue) {
+  const value = String(filterValue || "");
+  if (value.includes("low_stock")) return "low_stock";
+  if (value.includes("out_of_stock") || value.includes("zero")) return "out_of_stock";
+  if (value.includes("uncounted")) return "not_recorded";
+  return "listed";
+}
+
 export function combinedPhysical(shop, warehouse) {
   if (shop === null || shop === undefined || shop === "" || warehouse === null || warehouse === undefined || warehouse === "") {
     return null;

@@ -680,18 +680,18 @@ function requiredPermissions(path) {
   if (path.startsWith("/media")) return mediaUsers;
   if (path.startsWith("/drive")) return ["drive"];
 
-  if (path.startsWith("/exports/website-products")) return "products";
-  if (path.startsWith("/exports/warehouse-products")) return "warehouse";
-  if (path.startsWith("/exports/store-products")) return "store";
-  if (path.startsWith("/exports/brands")) return "brands";
-  if (path.startsWith("/exports/orders")) return "orders";
-  if (path.startsWith("/exports/bills")) return "billing";
-  if (path.startsWith("/exports/customers")) return "customers";
-  if (path.startsWith("/exports/free-pen-registrations")) return "customers";
-  if (path.startsWith("/free-pen-registrations")) return "customers";
-  if (path.startsWith("/exports/suppliers")) return "suppliers";
-  if (path.startsWith("/exports/subscribers")) return "newsletter";
-  if (path.startsWith("/exports/blogs")) return "blog";
+  if (path.startsWith("/exports/website-products")) return ["products"];
+  if (path.startsWith("/exports/warehouse-products")) return ["warehouse"];
+  if (path.startsWith("/exports/store-products")) return ["store"];
+  if (path.startsWith("/exports/brands")) return ["brands"];
+  if (path.startsWith("/exports/orders")) return ["orders"];
+  if (path.startsWith("/exports/bills")) return ["billing"];
+  if (path.startsWith("/exports/customers")) return ["customers"];
+  if (path.startsWith("/exports/free-pen-registrations")) return ["customers"];
+  if (path.startsWith("/free-pen-registrations")) return ["customers"];
+  if (path.startsWith("/exports/suppliers")) return ["suppliers"];
+  if (path.startsWith("/exports/subscribers")) return ["newsletter"];
+  if (path.startsWith("/exports/blogs")) return ["blog"];
 
   const rules = [
     ["/orders", "orders"],
@@ -751,7 +751,8 @@ function requireModulePermission(req, res, next) {
     return;
   }
 
-  const permissions = requiredPermissions(req.path);
+  const required = requiredPermissions(req.path);
+  const permissions = Array.isArray(required) ? required : required ? [required] : [];
   if (!permissions.length) {
     next();
     return;

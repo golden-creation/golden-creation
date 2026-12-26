@@ -7,8 +7,10 @@ import {
   mapStockAction,
   normalizeLocation,
   pasteStockRows,
+  filterToneKey,
   physicalLabel,
   productMatchesQuery,
+  stockStatusKey,
   proposedBalance,
   requireReason,
   validateStockImportRow,
@@ -32,6 +34,20 @@ test("uncounted stock stays distinct from zero stock", () => {
   assert.equal(physicalLabel(0, true), "Verified zero");
   assert.equal(combinedPhysical(null, 2), null);
   assert.equal(combinedPhysical(2, 3), 5);
+});
+
+test("stock status colors follow recorded quantity without changing labels", () => {
+  assert.equal(stockStatusKey(null), "not_recorded");
+  assert.equal(stockStatusKey(4, { verified: false, reorderLevel: 2 }), "unverified");
+  assert.equal(stockStatusKey(1, { verified: false, reorderLevel: 2 }), "low_stock");
+  assert.equal(stockStatusKey(0, { verified: true, reorderLevel: 2 }), "out_of_stock");
+  assert.equal(stockStatusKey(2, { verified: true, reorderLevel: 2 }), "low_stock");
+  assert.equal(stockStatusKey(5, { verified: true, reorderLevel: 2 }), "in_stock");
+  assert.equal(physicalLabel(5, true), "5");
+  assert.equal(filterToneKey("shop_low_stock"), "low_stock");
+  assert.equal(filterToneKey("warehouse_out_of_stock"), "out_of_stock");
+  assert.equal(filterToneKey("shop_uncounted"), "not_recorded");
+  assert.equal(filterToneKey(""), "listed");
 });
 
 test("proposed balances reject negative remove and missing reason", () => {

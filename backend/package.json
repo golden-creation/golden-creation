@@ -40,7 +40,7 @@
     "google-auth-library": "^10.6.2",
     "jsonwebtoken": "^9.0.3",
     "multer": "^2.3.0",
-    "mysql2": "^3.24.3",
+    "mysql2": "3.27.0",
     "nodemailer": "^10.0.0",
     "otp-generator": "^4.0.1",
     "pdf-lib": "1.17.1",

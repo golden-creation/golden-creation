@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
+import { AlertTriangle, ArrowLeftRight, CheckCircle2, CircleDashed, CircleHelp, History, MinusCircle, Package, Pencil, PlusCircle, XCircle } from "lucide-react";
 import {
   downloadAdminXlsx,
   getAdminLookup,
@@ -18,6 +19,7 @@ import {
   actionLabel,
   combinedPhysical,
   emptyBulkRow,
+  filterToneKey,
   locationLabel,
   mapStockAction,
   newRequestId,
@@ -25,6 +27,9 @@ import {
   physicalLabel,
   proposedBalance,
   requireReason,
+  STOCK_STATUS_TONES,
+  stockStatusKey,
+  stockStatusTone,
   validateStockImportRow,
 } from "../lib/inventoryDashboardUi";
 
@@ -33,8 +38,65 @@ function ProductImage({ src, name }) {
   return <img src={src} alt={name || "Product"} className="h-10 w-10 rounded object-cover" />;
 }
 
+const ACTION_TONES = {
+  add: "text-green-600 hover:bg-green-50 focus-visible:ring-green-500",
+  edit: "text-blue-600 hover:bg-blue-50 focus-visible:ring-blue-500",
+  remove: "text-red-600 hover:bg-red-50 focus-visible:ring-red-500",
+  history: "text-purple-600 hover:bg-purple-50 focus-visible:ring-purple-500",
+  transfer: "text-teal-600 hover:bg-teal-50 focus-visible:ring-teal-500",
+};
+
+function IconAction({ label, tone, onClick, to, children }) {
+  const className = `group relative inline-flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-md ${ACTION_TONES[tone]} focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-1`;
+  const tip = (
+    <span className="pointer-events-none absolute left-1/2 top-[calc(100%+6px)] z-50 hidden -translate-x-1/2 whitespace-nowrap rounded bg-gray-800 px-2 py-1 text-[11px] font-medium text-white shadow group-hover:block group-focus-visible:block">
+      {label}
+    </span>
+  );
+  if (to) {
+    return (
+      <Link to={to} aria-label={label} title={label} className={className}>
+        {children}
+        {tip}
+      </Link>
+    );
+  }
+  return (
+    <button type="button" aria-label={label} title={label} onClick={onClick} className={className}>
+      {children}
+      {tip}
+    </button>
+  );
+}
+
 function currentFor(product, location) {
   return location === "warehouse" ? product.warehouseStock ?? product.warehouse_stock : product.shopStock ?? product.shop_stock;
+}
+
+function reorderFor(product, location) {
+  if (location === "warehouse") return product.warehouse_reorder_level ?? product.warehouseReorderLevel ?? product.reorderLevel ?? product.reorder_level ?? 0;
+  return product.shop_reorder_level ?? product.shopReorderLevel ?? product.reorderLevel ?? product.reorder_level ?? 0;
+}
+
+const STOCK_STATUS_ICONS = {
+  listed: Package,
+  not_recorded: Package,
+  unverified: CircleDashed,
+  low_stock: AlertTriangle,
+  in_stock: CheckCircle2,
+  out_of_stock: XCircle,
+};
+
+function StockBadge({ value, verified, reorderLevel }) {
+  const key = stockStatusKey(value, { verified, reorderLevel });
+  const tone = stockStatusTone(value, { verified, reorderLevel });
+  const Icon = STOCK_STATUS_ICONS[key] || CircleDashed;
+  return (
+    <span className={`inline-flex max-w-full items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${tone.cell}`}>
+      <Icon size={12} aria-hidden="true" />
+      {displayPhysicalEvidence(value, verified, physicalLabel(value))}
+    </span>
+  );
 }
 
 export default function InventoryDashboard() {
@@ -267,10 +329,10 @@ export default function InventoryDashboard() {
       </div>
 
       <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <Metric label="Listed products" value={data.summary?.listedProducts} />
-        <Metric label="Not recorded" value={data.summary?.notRecorded} />
-        <Metric label="Unverified" value={data.summary?.unverified} />
-        <Metric label="Low stock" value={data.summary?.lowStock} warning />
+        <Metric label="Listed products" value={data.summary?.listedProducts} tone="listed" icon={Package} />
+        <Metric label="Not recorded" value={data.summary?.notRecorded} tone="not_recorded" icon={CircleHelp} />
+        <Metric label="Unverified" value={data.summary?.unverified} tone="unverified" icon={CircleDashed} />
+        <Metric label="Low stock" value={data.summary?.lowStock} tone="low_stock" icon={AlertTriangle} />
       </div>
 
       <section className="mt-5 rounded bg-white p-4 shadow">
@@ -314,11 +376,23 @@ export default function InventoryDashboard() {
               key={filter.value || "all"}
               type="button"
               onClick={() => setStockStatus(filter.value)}
-              className={`rounded-full border px-3 py-1.5 text-xs font-medium ${stockStatus === filter.value ? "border-[#A68B5B] bg-[#A68B5B] text-white" : "border-gray-200 bg-white text-gray-700"}`}
+              className={`rounded-full border px-3 py-1.5 text-xs font-medium ${stockStatus === filter.value ? STOCK_STATUS_TONES[filterToneKey(filter.value)].chipActive : STOCK_STATUS_TONES[filterToneKey(filter.value)].chip}`}
             >
               {filter.label}
             </button>
           ))}
+        </div>
+        <div className="mt-3 flex flex-wrap gap-2">
+          {STATUS_LEGEND.map((item) => {
+            const Icon = item.icon;
+            const tone = STOCK_STATUS_TONES[item.key];
+            return (
+              <span key={item.key} className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${tone.cell}`}>
+                <Icon size={12} aria-hidden="true" />
+                {item.label}
+              </span>
+            );
+          })}
         </div>
       </section>
 
@@ -391,22 +465,22 @@ export default function InventoryDashboard() {
         </section>
       )}
 
-      <section className="mt-4 overflow-x-auto rounded bg-white shadow">
-        <table className="w-full min-w-[1280px] text-sm">
-          <thead className="border-b bg-gray-50 text-left text-gray-500">
+      <section className="inventory-table-scroll mt-4 rounded bg-white shadow">
+        <table className="w-full min-w-[1400px] border-separate border-spacing-0 text-sm">
+          <thead className="text-left text-gray-500">
             <tr>
-              <th className="p-3">Image</th>
-              <th><button type="button" onClick={() => toggleSort("name")}>Product</button></th>
-              <th><button type="button" onClick={() => toggleSort("sku")}>SKU</button></th>
-              <th>Barcode</th>
-              <th>Brand</th>
-              <th>Category</th>
-              <th>Variant</th>
-              <th><button type="button" onClick={() => toggleSort("shop")}>Shop</button></th>
-              <th><button type="button" onClick={() => toggleSort("warehouse")}>Warehouse</button></th>
-              <th><button type="button" onClick={() => toggleSort("combined")}>Combined physical</button></th>
-              <th>Website stock</th>
-              <th>Actions</th>
+              <th className="sticky left-0 top-0 z-30 w-[64px] min-w-[64px] max-w-[64px] overflow-hidden border-b bg-gray-50 p-2">Image</th>
+              <th className="sticky left-[64px] top-0 z-30 min-w-[220px] border-b bg-gray-50 p-3"><button type="button" onClick={() => toggleSort("name")}>Product</button></th>
+              <th className="sticky top-0 z-20 border-b bg-gray-50 p-3"><button type="button" onClick={() => toggleSort("sku")}>SKU</button></th>
+              <th className="sticky top-0 z-20 border-b bg-gray-50 p-3">Barcode</th>
+              <th className="sticky top-0 z-20 border-b bg-gray-50 p-3">Brand</th>
+              <th className="sticky top-0 z-20 border-b bg-gray-50 p-3">Category</th>
+              <th className="sticky top-0 z-20 border-b bg-gray-50 p-3">Variant</th>
+              <th className="sticky top-0 z-20 border-b bg-gray-50 p-3"><button type="button" onClick={() => toggleSort("shop")}>Shop</button></th>
+              <th className="sticky top-0 z-20 border-b bg-gray-50 p-3"><button type="button" onClick={() => toggleSort("warehouse")}>Warehouse</button></th>
+              <th className="sticky top-0 z-20 border-b bg-gray-50 p-3"><button type="button" onClick={() => toggleSort("combined")}>Combined physical</button></th>
+              <th className="sticky top-0 z-20 border-b bg-gray-50 p-3">Website stock</th>
+              <th className="sticky top-0 z-20 min-w-[220px] border-b bg-gray-50 p-3">Actions</th>
             </tr>
           </thead>
           <tbody>
@@ -415,25 +489,44 @@ export default function InventoryDashboard() {
               const warehouse = product.warehouseStock ?? product.warehouse_stock;
               const combined = product.physicalTotal ?? combinedPhysical(shop, warehouse);
               return (
-                <tr key={product.id} className="border-b align-middle">
-                  <td className="p-3"><ProductImage src={product.image} name={product.name} /></td>
-                  <td className="font-medium">{product.name}</td>
-                  <td className="font-mono text-xs">{product.sku || "—"}</td>
-                  <td>{product.barcode || "—"}</td>
-                  <td>{product.brand_name || "—"}</td>
-                  <td>{product.category_name || "—"}</td>
-                  <td>{product.variantLabel || "—"}{product.variantPostingBlocked ? <span className="block text-xs text-gray-500">Variant posting blocked</span> : null}</td>
-                  <td>{displayPhysicalEvidence(shop, product.reconciliationStatus === "balanced", physicalLabel(shop))}</td>
-                  <td>{displayPhysicalEvidence(warehouse, product.reconciliationStatus === "balanced", physicalLabel(warehouse))}</td>
-                  <td>{combined == null ? "Not Counted" : formatQuantity(combined) || "0"}</td>
-                  <td>{formatQuantity(product.websiteStock ?? product.website_stock ?? product.stock_quantity) || "0"}</td>
-                  <td>
-                    <div className="flex flex-wrap gap-1 py-2">
-                      <button type="button" onClick={() => openAction(product, "add")} className="rounded border px-2 py-1 text-xs">Add Stock</button>
-                      <button type="button" onClick={() => openAction(product, "edit")} className="rounded border px-2 py-1 text-xs">Edit Stock</button>
-                      <button type="button" onClick={() => openAction(product, "remove")} className="rounded border px-2 py-1 text-xs">Remove Stock</button>
-                      <button type="button" onClick={() => openAction(product, "history")} className="rounded border px-2 py-1 text-xs">Stock History</button>
-                      <Link to={`/inventory?view=transfer&sku=${encodeURIComponent(product.sku || "")}`} className="rounded border px-2 py-1 text-xs">Transfer Stock</Link>
+                <tr key={product.id} className="align-middle">
+                  <td className="sticky left-0 z-10 w-[64px] min-w-[64px] max-w-[64px] overflow-hidden border-b bg-white p-2"><ProductImage src={product.image} name={product.name} /></td>
+                  <td className="sticky left-[64px] z-10 min-w-[220px] max-w-[280px] whitespace-normal break-words border-b bg-white p-3 font-medium">{product.name}</td>
+                  <td className="border-b p-3 font-mono text-xs">{product.sku || "—"}</td>
+                  <td className="border-b p-3">{product.barcode || "—"}</td>
+                  <td className="border-b p-3">{product.brand_name || "—"}</td>
+                  <td className="border-b p-3">{product.category_name || "—"}</td>
+                  <td className="border-b p-3">{product.variantLabel || "—"}{product.variantPostingBlocked ? <span className="block text-xs text-gray-500">Variant posting blocked</span> : null}</td>
+                  <td className="border-b p-3"><StockBadge value={shop} verified={product.reconciliationStatus === "balanced"} reorderLevel={reorderFor(product, "shop")} /></td>
+                  <td className="border-b p-3"><StockBadge value={warehouse} verified={product.reconciliationStatus === "balanced"} reorderLevel={reorderFor(product, "warehouse")} /></td>
+                  <td className="border-b p-3">
+                    {combined == null ? (
+                      <StockBadge value={null} verified={false} />
+                    ) : (
+                      <span className={`inline-flex max-w-full items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${product.reconciliationStatus === "balanced" ? (Number(combined) <= 0 ? STOCK_STATUS_TONES.out_of_stock.cell : STOCK_STATUS_TONES.in_stock.cell) : STOCK_STATUS_TONES.unverified.cell}`}>
+                        {product.reconciliationStatus === "balanced" ? (Number(combined) <= 0 ? <XCircle size={12} aria-hidden="true" /> : <CheckCircle2 size={12} aria-hidden="true" />) : <CircleDashed size={12} aria-hidden="true" />}
+                        {formatQuantity(combined) || "0"}
+                      </span>
+                    )}
+                  </td>
+                  <td className="border-b p-3">{formatQuantity(product.websiteStock ?? product.website_stock ?? product.stock_quantity) || "0"}</td>
+                  <td className="border-b p-3">
+                    <div className="flex flex-nowrap items-center gap-[6px] overflow-visible">
+                      <IconAction label="Add Stock" tone="add" onClick={() => openAction(product, "add")}>
+                        <PlusCircle size={16} aria-hidden="true" />
+                      </IconAction>
+                      <IconAction label="Edit Stock" tone="edit" onClick={() => openAction(product, "edit")}>
+                        <Pencil size={16} aria-hidden="true" />
+                      </IconAction>
+                      <IconAction label="Remove Stock" tone="remove" onClick={() => openAction(product, "remove")}>
+                        <MinusCircle size={16} aria-hidden="true" />
+                      </IconAction>
+                      <IconAction label="Stock History" tone="history" onClick={() => openAction(product, "history")}>
+                        <History size={16} aria-hidden="true" />
+                      </IconAction>
+                      <IconAction label="Transfer Stock" tone="transfer" to={`/inventory?view=transfer&sku=${encodeURIComponent(product.sku || "")}`}>
+                        <ArrowLeftRight size={16} aria-hidden="true" />
+                      </IconAction>
                     </div>
                   </td>
                 </tr>
@@ -521,11 +614,24 @@ export default function InventoryDashboard() {
   );
 }
 
-function Metric({ label, value = 0, warning = false }) {
+function Metric({ label, value = 0, tone = "listed", icon = Package }) {
+  const colors = STOCK_STATUS_TONES[tone] || STOCK_STATUS_TONES.listed;
+  const Glyph = icon;
   return (
-    <div className="rounded bg-white p-4 shadow">
-      <p className="text-xs text-gray-500">{label}</p>
-      <p className={`mt-2 text-2xl font-semibold ${warning ? "text-yellow-700" : ""}`}>{value || 0}</p>
+    <div className={`rounded border p-4 shadow-sm ${colors.card}`}>
+      <div className="flex items-center justify-between gap-2">
+        <p className={`text-xs font-medium ${colors.label}`}>{label}</p>
+        <Glyph size={16} className={colors.label} aria-hidden="true" />
+      </div>
+      <p className={`mt-2 text-2xl font-semibold ${colors.value}`}>{value || 0}</p>
     </div>
   );
 }
+
+const STATUS_LEGEND = [
+  { key: "in_stock", label: "Verified in stock", icon: CheckCircle2 },
+  { key: "out_of_stock", label: "Verified out of stock", icon: XCircle },
+  { key: "low_stock", label: "Low stock", icon: AlertTriangle },
+  { key: "unverified", label: "Unverified", icon: CircleDashed },
+  { key: "not_recorded", label: "Not recorded", icon: Package },
+];
