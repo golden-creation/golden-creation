@@ -55,11 +55,25 @@ async function rootPassword(port) {
   return "";
 }
 
+async function connectAdmin(host, port) {
+  const password = await rootPassword(port);
+  try {
+    return await mysql.createConnection({ allowPublicKeyRetrieval: true, host, port, user: "root", password });
+  } catch (error) {
+    if (Number(port) !== 3306) throw error;
+    return mysql.createConnection({
+      allowPublicKeyRetrieval: true,
+      socketPath: process.env.MYSQL_SOCKET || "/var/lib/mysql/mysql.sock",
+      user: "root",
+    });
+  }
+}
+
 async function prepareDatabase() {
   const port = Number(process.env.DB_PORT);
   const host = process.env.DB_HOST || "127.0.0.1";
   const password = await rootPassword(port);
-  const admin = await mysql.createConnection({ allowPublicKeyRetrieval: true, host, port, user: "root", password });
+  const admin = await connectAdmin(host, port);
   await admin.query(`DROP DATABASE IF EXISTS \`${INTERNAL_DB}\``);
   await admin.query(`CREATE DATABASE \`${INTERNAL_DB}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
   await admin.query(`GRANT ALL PRIVILEGES ON \`${INTERNAL_DB}\`.* TO 'gc_ci_user'@'127.0.0.1'`).catch(() => {});
