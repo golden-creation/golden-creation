@@ -65,6 +65,10 @@ export function createLazyDatabase({
           connectionLimit: Number(env.DB_CONNECTION_LIMIT) || 10,
           queueLimit: 0,
           connectTimeout,
+          // mysql2 3.27 no longer retrieves the server RSA key on a non-TLS
+          // connection unless this is explicit. Local MariaDB/MySQL keep the
+          // previous 3.24 connection behaviour on the trusted local path.
+          allowPublicKeyRetrieval: true,
         });
         if (startupProbe) {
           await new Promise((resolve, reject) => {
