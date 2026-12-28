@@ -351,19 +351,21 @@ async function loadIndexes(query, table) {
 }
 
 async function loadForeignKeys(query, table) {
+  // A scoped subquery avoids MariaDB scanning every schema for the referential constraints.
   return query(
     `SELECT kcu.CONSTRAINT_NAME AS constraint_name, kcu.COLUMN_NAME AS column_name,
             kcu.REFERENCED_TABLE_NAME AS referenced_table, kcu.REFERENCED_COLUMN_NAME AS referenced_column,
-            rc.DELETE_RULE AS delete_rule
+            (SELECT rc.DELETE_RULE
+               FROM information_schema.REFERENTIAL_CONSTRAINTS rc
+              WHERE rc.CONSTRAINT_SCHEMA = DATABASE()
+                AND rc.TABLE_NAME = ?
+                AND rc.CONSTRAINT_NAME = kcu.CONSTRAINT_NAME
+              LIMIT 1) AS delete_rule
        FROM information_schema.KEY_COLUMN_USAGE kcu
-       LEFT JOIN information_schema.REFERENTIAL_CONSTRAINTS rc
-         ON rc.CONSTRAINT_SCHEMA = kcu.CONSTRAINT_SCHEMA
-        AND rc.CONSTRAINT_NAME = kcu.CONSTRAINT_NAME
-        AND rc.TABLE_NAME = kcu.TABLE_NAME
       WHERE kcu.TABLE_SCHEMA = DATABASE()
         AND kcu.TABLE_NAME = ?
         AND kcu.REFERENCED_TABLE_NAME IS NOT NULL`,
-    [table]
+    [table, table]
   );
 }
 

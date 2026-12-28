@@ -12,6 +12,7 @@ import {
   devCustomerLogin,
   localDevCustomerLoginAllowed,
   updateAuthenticatedProfile,
+  requestContactChangeOtp,
   removeAuthenticatedProfileImage,
 } from "../controllers/auth.fallback.controller.js";
 import { requireRecaptcha } from "../middleware/recaptcha.middleware.js";
@@ -47,6 +48,7 @@ if (localDevCustomerLoginAllowed()) {
 }
 router.get("/me", requireCustomer, getAuthenticatedProfile);
 router.put("/me", requireCustomer, updateAuthenticatedProfile);
+router.post("/me/contact-otp", requireCustomer, requestContactChangeOtp);
 router.delete("/me/image", requireCustomer, removeAuthenticatedProfileImage);
 
 export default router;

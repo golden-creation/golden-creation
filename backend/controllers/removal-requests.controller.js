@@ -1,6 +1,8 @@
 import jwt from "jsonwebtoken";
 import db from "../config/db.js";
 import { safelyDeleteMedia } from "../services/media-reference.service.js";
+import { adminSessionRevoked } from "../services/admin-session.js";
+import { staffChangeDenied } from "../services/staff-role-guard.js";
 
 function dbQuery(sql, values = []) {
   return new Promise((resolve, reject) => {
@@ -136,7 +138,15 @@ export async function requireProductDeleteApproval(req, res, next) {
     if (payload.type !== "admin") {
       return res.status(403).json({ message: "Admin access required" });
     }
-    req.admin = payload;
+    const rows = await dbQuery("SELECT id, name, email, role, status, permissions FROM admins WHERE id = ? LIMIT 1", [payload.id]);
+    const admin = rows[0];
+    if (!admin || clean(admin.status).toLowerCase() !== "active") {
+      return res.status(403).json({ message: "Admin account is inactive or unavailable" });
+    }
+    if (await adminSessionRevoked(token)) {
+      return res.status(401).json({ message: "Invalid or expired admin session" });
+    }
+    req.admin = { ...payload, ...admin };
   } catch {
     return res.status(401).json({ message: "Invalid or expired admin session" });
   }
@@ -154,10 +164,12 @@ function parseRequestBody(value) {
   }
 }
 
-async function assertCanDeleteStaff(id) {
+async function assertCanDeleteStaff(id, actor) {
   const rows = await dbQuery("SELECT id, name, email, role FROM admins WHERE id = ? LIMIT 1", [id]);
   const staff = rows[0];
   if (!staff) throw new Error("Staff member not found");
+  const denied = staffChangeDenied({ actor, target: staff, remove: true });
+  if (denied) throw new Error(denied);
   if (
     number(staff.id) === 1 ||
     clean(staff.email).toLowerCase() === "goldencreation@lekhanmart.in" ||
@@ -167,7 +179,7 @@ async function assertCanDeleteStaff(id) {
   }
 }
 
-async function deleteOneByPath(path) {
+async function deleteOneByPath(path, actor) {
   if (clean(path).startsWith("/api/admin/media")) {
     throw new Error("Media approval requires request body details");
   }
@@ -181,7 +193,7 @@ async function deleteOneByPath(path) {
   match = clean(path).match(/^\/api\/admin\/staff\/(\d+)/);
   if (match) {
     const id = number(match[1]);
-    await assertCanDeleteStaff(id);
+    await assertCanDeleteStaff(id, actor);
     try {
       await dbQuery("DELETE FROM admins WHERE id = ?", [id]);
     } catch {
@@ -250,7 +262,7 @@ async function deleteOneByPath(path) {
   throw new Error("This delete request type is not supported yet");
 }
 
-async function performBulkRemoval(path, body) {
+async function performBulkRemoval(path, body, actor) {
   if (clean(path).startsWith("/api/admin/media")) {
     await safelyDeleteMedia(body.key || body.url);
     return "Media deleted";
@@ -281,7 +293,7 @@ async function performBulkRemoval(path, body) {
     return `Bulk tag request applied to ${ids.length} tag(s)`;
   }
 
-  return deleteOneByPath(path);
+  return deleteOneByPath(path, actor);
 }
 
 export async function getRemovalRequests(req, res) {
@@ -329,7 +341,7 @@ export async function decideRemovalRequest(req, res) {
 
     let resultMessage = "Removal request rejected";
     if (decision === "approved") {
-      resultMessage = await performBulkRemoval(request.request_path, parseRequestBody(request.request_body));
+      resultMessage = await performBulkRemoval(request.request_path, parseRequestBody(request.request_body), req.admin);
     }
 
     const nextStatus = decision === "approved" ? "Approved" : "Rejected";

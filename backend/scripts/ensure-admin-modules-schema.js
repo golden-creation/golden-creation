@@ -14,6 +14,7 @@ let root;
 let db;
 const timer = setTimeout(() => {
   console.error(`schema_init TIMEOUT after ${timeoutMs}ms`);
+  setTimeout(() => process.exit(1), 5000).unref();
   Promise.all([
     db?.end().catch(() => {}),
     root?.end().catch(() => {}),

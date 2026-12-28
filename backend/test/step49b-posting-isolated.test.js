@@ -333,7 +333,16 @@ test("STEP49-B isolated posting lifecycle", { skip: !isolatedReady() }, async ()
 });
 
 test("STEP49-B isolated posting HTTP gates", { skip: !isolatedReady() }, async () => {
+  process.env.GC_ISOLATED_TEST = "true";
+  process.env.DOTENV_CONFIG_PATH = ensureIsolatedInventoryEnvFile();
   await prepareStep49bIsolatedPostingDatabase(process.env.DB_NAME);
+  const seedConn = await connection();
+  try {
+    const [admins] = await seedConn.query("SELECT id FROM admins WHERE email = ? LIMIT 1", [STEP49B_ADMIN_EMAIL]);
+    if (!admins.length) await seedStep49bIsolatedInventory(seedConn, process.env.DB_NAME);
+  } finally {
+    await seedConn.end();
+  }
   const port = inventoryIsolatedListenPort();
   const child = spawn(process.execPath, [path.join(here, "../server.js")], {
     cwd: path.join(here, ".."),

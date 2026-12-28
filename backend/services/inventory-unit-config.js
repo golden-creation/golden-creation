@@ -189,7 +189,7 @@ export function validateProductUnitConfig({ product, config, unitIds = new Set()
   return { ok: true, reason: null };
 }
 
-export async function loadUnitConfigContext(queryLike) {
+export async function loadUnitConfigContext(queryLike, { productId = null } = {}) {
   const query = asRowQuery(queryLike);
   const detection = await detectInventorySchema(query);
   if (!isHistoricalSchema(detection) && detection.kind !== SCHEMA_KIND.HISTORICAL) {
@@ -201,23 +201,28 @@ export async function loadUnitConfigContext(queryLike) {
   const aliases = await query(
     "SELECT id, unit_id, alias, normalized_alias, source_system FROM inventory_unit_aliases"
   );
-  const configs = await query(
-    `SELECT id, product_id, version_no, main_unit_id, base_unit_id, website_unit_id, website_price,
+  const scoped = Number(productId) > 0 ? Number(productId) : null;
+  const configSql = `SELECT id, product_id, version_no, main_unit_id, base_unit_id, website_unit_id, website_price,
             quantity_precision, quantity_increment, allow_fractional, change_type, reason, is_active,
             effective_from, created_by, created_at
-       FROM product_unit_config_versions`
-  );
-  const products = await query(
-    `SELECT id, sku, stock_quantity, active_unit_config_id, busy_snapshot_at, inventory_group, inventory_imported
+       FROM product_unit_config_versions`;
+  const productSql = `SELECT id, sku, stock_quantity, active_unit_config_id, busy_snapshot_at, inventory_group, inventory_imported
        FROM products
-      WHERE deleted_at IS NULL`
-  );
-  const conversions = detection.tables?.product_unit_conversions
-    ? await query(
-      `SELECT id, config_version_id, unit_id, factor_to_base, created_at
-         FROM product_unit_conversions`
-    )
-    : [];
+      WHERE deleted_at IS NULL`;
+  const conversionSql = `SELECT id, config_version_id, unit_id, factor_to_base, created_at
+         FROM product_unit_conversions`;
+  if (scoped) {
+    const products = await query(`${productSql} AND id = ?`, [scoped]);
+    const configId = Number(products.find((row) => Number(row.id) === scoped)?.active_unit_config_id) || 0;
+    const configs = configId ? await query(`${configSql} WHERE id = ?`, [configId]) : [];
+    const conversions = configId && detection.tables?.product_unit_conversions
+      ? await query(`${conversionSql} WHERE config_version_id = ?`, [configId])
+      : [];
+    return { detection, units, aliases, configs, products, conversions };
+  }
+  const configs = await query(configSql);
+  const products = await query(productSql);
+  const conversions = detection.tables?.product_unit_conversions ? await query(conversionSql) : [];
   return { detection, units, aliases, configs, products, conversions };
 }
 
@@ -285,7 +290,7 @@ export function uomFromUnitConfigContext(context, productId) {
 }
 
 export async function loadProductInventoryUom(queryLike, productId) {
-  const context = await loadUnitConfigContext(queryLike);
+  const context = await loadUnitConfigContext(queryLike, { productId });
   if (context.detection.kind === SCHEMA_KIND.STEP43 || context.detection.kind === SCHEMA_KIND.ABSENT) {
     return { uom: "", source: "step43_item_map", blocked: false };
   }

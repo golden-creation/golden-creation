@@ -415,6 +415,7 @@ export async function downloadOrderInvoice(req, res) {
   if (!orderNumber) {
     return res.status(400).json({ message: "Order number is required" });
   }
+  if (!userId) return res.status(401).json({ message: "Authentication is required" });
 
   try {
     const rows = await dbQuery(
@@ -660,11 +661,7 @@ export async function getCustomerOrders(req, res) {
   const email = cleanString(req.query.email);
   const phone = cleanString(req.query.phone);
 
-  if (!userId && !email && !phone) {
-    return res.status(400).json({
-      message: "Email or phone is required",
-    });
-  }
+  if (!userId) return res.status(401).json({ message: "Authentication is required" });
 
   try {
     const rows = await dbQuery(

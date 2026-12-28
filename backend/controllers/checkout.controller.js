@@ -679,6 +679,7 @@ export async function verifyRazorpayPayment(req, res) {
   if (!safeEqual(expected, signature)) {
     return res.status(400).json({ message: "Payment signature is invalid" });
   }
+  if (!req.customer?.id) return res.status(401).json({ message: "Authentication is required" });
   try {
     if (req.customer?.id) {
       const ownedRows = await dbQuery(
@@ -861,6 +862,7 @@ export async function getPaymentStatus(req, res) {
   const userId = Number(req.customer?.id || 0);
   const email = cleanString(req.query.email);
   const phone = cleanString(req.query.phone);
+  if (!userId) return res.status(401).json({ message: "Authentication is required" });
   try {
     const rows = await dbQuery(
       `SELECT order_number, order_status, payment_status, total_amount,

@@ -400,7 +400,7 @@ export async function refreshSession(req, res) {
 
 export async function logoutSession(req, res) {
   await revokeCustomerSession({
-    refreshToken: cleanString(req.body?.refreshToken),
+    refreshToken: req.customerSessionId ? "" : cleanString(req.body?.refreshToken),
     sessionId: req.customerSessionId,
     userId: req.customer?.id,
   }).catch(() => {});

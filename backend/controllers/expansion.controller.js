@@ -1,5 +1,6 @@
 import ExcelJS from "exceljs";
 import db from "../config/db.js";
+import { createSchemaProbeCache } from "../services/schema-probe-cache.js";
 import {
   releaseEligibleCommissions,
   reverseOrderCommissions,
@@ -1169,7 +1170,7 @@ export async function updateProductStock(req, res) {
         : parseStockQuantity(reorderInput);
       if (reorderLevel && !reorderLevel.ok) return res.status(400).json({ message: reorderLevel.message });
       await setProductStock(req, id, bucket, nextStock, reorderLevel ? reorderLevel.value : null, plan.mode, req.body?.reason || "Inventory adjustment");
-      await refreshLowStockNotifications();
+      await refreshLowStockNotifications(id);
       await logActivity(req, "Updated stock", "Inventory", `Product ${id}: ${bucket} ${currentStock} -> ${nextStock}`);
       const detail = await readStockDetail(dbQuery, id);
       return res.json({ message: "Stock updated", product: detail.product || null });
@@ -1181,10 +1182,11 @@ export async function updateProductStock(req, res) {
 
     requireInternalStockWrite(req.body?.source || req.body?.writeSource || "adjustment");
 
+    const schemaProbes = createSchemaProbeCache();
     const connection = await dbConnection();
     try {
       await beginTransaction(connection);
-      const result = await writePhysicalStock((sql, values) => connectionQuery(connection, sql, values), {
+      const result = await writePhysicalStock(schemaProbes((sql, values) => connectionQuery(connection, sql, values)), {
         productId: id,
         bucket,
         mode,
@@ -1202,12 +1204,12 @@ export async function updateProductStock(req, res) {
       });
       await commit(connection);
       try {
-        await refreshLowStockNotifications();
+        await refreshLowStockNotifications(id);
       } catch (refreshError) {
         console.log("Low-stock refresh skipped:", refreshError.message);
       }
       await logActivity(req, result.duplicate ? "Ignored duplicate stock posting" : "Updated stock", "Inventory", `Product ${id}: ${bucket} ${result.previousStock} -> ${result.stockOnHand}`);
-      const detail = await readStockDetail(dbQuery, id);
+      const detail = await readStockDetail(schemaProbes(dbQuery), id);
       return res.json({
         message: result.message,
         duplicate: result.duplicate === true,
@@ -1448,7 +1450,7 @@ export async function saveOperationalStock(req, res) {
       "set",
       `${catalog} stock save`
     );
-    await refreshLowStockNotifications();
+    await refreshLowStockNotifications(productId);
     await logActivity(req, `Saved ${catalog} stock`, catalog, `Product ${productId}`);
     res.json({ message: "Stock saved" });
   } catch (error) {
@@ -1528,7 +1530,7 @@ export async function approveOperationalMovement(req, res) {
       );
     }
     await dbQuery(`UPDATE ${table} SET status=?, approved_by=?, approved_at=NOW() WHERE id=?`, [status, req.admin?.email || "Super Admin", id]);
-    await refreshLowStockNotifications();
+    await refreshLowStockNotifications(number(movement.product_id || movement.store_product_id));
     await logActivity(req, `${status} ${catalog} movement`, catalog, `Movement ${id}`);
     res.json({ message: `Movement ${status.toLowerCase()}` });
   } catch (error) {
@@ -2126,12 +2128,7 @@ export async function createReturnRequest(req, res) {
     const order = orderRows[0];
     if (!order) return res.status(404).json({ message: "Order not found" });
     const isPanel = Boolean(req.admin);
-    const email = clean(req.body?.email).toLowerCase();
-    const phone = clean(req.body?.phone);
-    const ownsOrder = req.customer
-      ? number(order.user_id) === number(req.customer.id)
-      : (email && email === clean(order.customer_email).toLowerCase()) ||
-        (phone && phone === clean(order.customer_phone));
+    const ownsOrder = Boolean(req.customer) && number(order.user_id) === number(req.customer.id);
     if (!isPanel && !ownsOrder) return res.status(404).json({ message: "Order not found" });
     const deliveredAt = order.delivered_at ? new Date(order.delivered_at) : null;
     const elapsedDays = deliveredAt ? (Date.now() - deliveredAt.getTime()) / 86400000 : Infinity;
@@ -2148,6 +2145,7 @@ export async function getCustomerReturns(req, res) {
   const userId = number(req.customer?.id);
   const email = clean(req.query.email);
   const phone = clean(req.query.phone);
+  if (!userId) return res.status(401).json({ message: "Authentication is required" });
   try {
     const rows = await dbQuery(
       `SELECT rr.id, rr.request_type, rr.status, rr.reason, rr.created_at, rr.updated_at, o.order_number
@@ -2204,35 +2202,67 @@ export async function updateReturnRequest(req, res) {
   }
 }
 
-export async function refreshLowStockNotifications() {
+export async function refreshLowStockNotifications(productIds = null) {
+  const ids = productIds == null
+    ? null
+    : [...new Set([].concat(productIds).map((id) => number(id)).filter((id) => id > 0))];
+  if (ids && !ids.length) return;
   try {
+    const scope = ids ? " AND p.id IN (?)" : "";
+    const rows = await dbQuery(
+      `SELECT p.id, p.name,
+        ${catalogConfig.website.stock} AS website_stock, ${catalogConfig.website.reorder} AS website_reorder,
+        ${catalogConfig.warehouse.stock} AS warehouse_stock, ${catalogConfig.warehouse.reorder} AS warehouse_reorder,
+        ${catalogConfig.store.stock} AS store_stock, ${catalogConfig.store.reorder} AS store_reorder
+       FROM products p
+       LEFT JOIN product_stock_counts warehouse_stock
+         ON warehouse_stock.product_id = p.id AND warehouse_stock.bucket = 'warehouse'
+       LEFT JOIN product_stock_counts shop_stock
+         ON shop_stock.product_id = p.id AND shop_stock.bucket = 'shop'
+       WHERE p.deleted_at IS NULL${scope}
+       ORDER BY p.id`,
+      ids ? [ids] : []
+    );
+    if (!rows.length) return;
+    const states = await dbQuery(
+      `SELECT catalog, product_id, is_low FROM low_stock_alert_state${ids ? " WHERE product_id IN (?)" : ""}`,
+      ids ? [ids] : []
+    );
+    const statesByKey = new Map();
+    for (const state of states) {
+      const key = `${state.catalog}:${state.product_id}`;
+      if (!statesByKey.has(key)) statesByKey.set(key, []);
+      statesByKey.get(key).push(state);
+    }
     for (const catalog of ["website", "warehouse", "store"]) {
-      const rows = await allCatalogRows(catalog);
-      for (const row of rows) {
+      for (const source of rows) {
+        const row = { id: source.id, name: source.name, stock_on_hand: source[`${catalog}_stock`], reorder_level: source[`${catalog}_reorder`] };
         const isLow = number(row.stock_on_hand) <= number(row.reorder_level);
-        const stateRows = await dbQuery(
-          "SELECT id, is_low FROM low_stock_alert_state WHERE catalog=? AND product_id=?",
-          [catalog, row.id]
-        );
+        const key = `${catalog}:${row.id}`;
+        const stateRows = statesByKey.get(key) || [];
         const wasLow = stateRows.some((state) => Boolean(state.is_low));
         const plan = planLowStockStateWrite({ existingCount: stateRows.length, isLow, wasLow });
-        if (plan.setAlertedAt) {
-          const dedupeKey = `low_stock:${catalog}:${row.id}:${Date.now()}`;
-          await dbQuery("INSERT INTO admin_notifications (type,title,message,link,dedupe_key) VALUES ('low_stock',?,?,?,?)", [`Low ${catalog} stock`, `${row.name} has ${number(row.stock_on_hand)} unit(s), threshold ${number(row.reorder_level)}`, "/inventory", dedupeKey]);
-        }
-        if (plan.mode === "update") {
-          await dbQuery(
+        if (plan.mode === "update" && stateRows.every((state) => Boolean(state.is_low) === plan.isLow)) continue;
+        statesByKey.set(key, [{ is_low: plan.isLow ? 1 : 0 }]);
+        const written = plan.mode === "update"
+          ? await dbQuery(
             `UPDATE low_stock_alert_state
                 SET is_low = ?,
                     last_alerted_at = IF(? = 1, NOW(), last_alerted_at)
-              WHERE catalog = ? AND product_id = ?`,
-            [plan.isLow ? 1 : 0, plan.setAlertedAt ? 1 : 0, catalog, row.id]
-          );
-        } else {
-          await dbQuery(
-            "INSERT INTO low_stock_alert_state (catalog, product_id, is_low, last_alerted_at) VALUES (?, ?, ?, IF(? = 1, NOW(), NULL))",
+              WHERE catalog = ? AND product_id = ? AND is_low <> ?`,
+            [plan.isLow ? 1 : 0, plan.setAlertedAt ? 1 : 0, catalog, row.id, plan.isLow ? 1 : 0]
+          )
+          : await dbQuery(
+            "INSERT IGNORE INTO low_stock_alert_state (catalog, product_id, is_low, last_alerted_at) VALUES (?, ?, ?, IF(? = 1, NOW(), NULL))",
             [catalog, row.id, plan.isLow ? 1 : 0, plan.setAlertedAt ? 1 : 0]
           );
+        if (!plan.setAlertedAt || !written.affectedRows) continue;
+        const dedupeKey = `low_stock:${catalog}:${row.id}:${Date.now()}`;
+        try {
+          await dbQuery("INSERT INTO admin_notifications (type,title,message,link,dedupe_key) VALUES ('low_stock',?,?,?,?)", [`Low ${catalog} stock`, `${row.name} has ${number(row.stock_on_hand)} unit(s), threshold ${number(row.reorder_level)}`, "/inventory", dedupeKey]);
+        } catch (error) {
+          await dbQuery("UPDATE low_stock_alert_state SET is_low = 0 WHERE catalog = ? AND product_id = ?", [catalog, row.id]).catch(() => {});
+          throw error;
         }
       }
     }

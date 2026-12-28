@@ -1,5 +1,6 @@
 import bcrypt from "bcrypt";
 import { splitJoinedImageUrls } from "../services/product-image-refs.js";
+import { staffChangeDenied } from "../services/staff-role-guard.js";
 import fs from "fs";
 import PDFDocument from "pdfkit";
 import path from "path";
@@ -875,6 +876,9 @@ export async function createAdminStaff(req, res) {
     return res.status(400).json({ message: "Name and email are required" });
   }
 
+  const roleDenied = staffChangeDenied({ actor: req.admin, nextRole: role });
+  if (roleDenied) return res.status(403).json({ message: roleDenied, code: "STAFF_ROLE_DENIED" });
+
   try {
     assertCanAssignPackagingVerifyPermission(req.admin || {}, [], permissions);
   } catch (error) {
@@ -942,6 +946,11 @@ export async function updateAdminStaff(req, res) {
     try {
       await new Promise((resolve, reject) => connection.beginTransaction((error) => (error ? reject(error) : resolve())));
       const beforeRows = await queryOn("SELECT id, name, role, status, permissions FROM admins WHERE id = ? FOR UPDATE", [id]);
+      const roleDenied = staffChangeDenied({ actor: req.admin, target: beforeRows?.[0], nextRole: role });
+      if (roleDenied) {
+        await new Promise((resolve) => connection.rollback(() => resolve()));
+        return res.status(403).json({ message: roleDenied, code: "STAFF_ROLE_DENIED" });
+      }
       if (permissions) {
         const previousPermissions = normalizePermissions(parseJson(beforeRows?.[0]?.permissions));
         try {
@@ -1042,6 +1051,9 @@ export async function deleteAdminStaff(req, res) {
     ) {
       return res.status(409).json({ message: "Ajay Malhotra's Super Admin account cannot be deleted" });
     }
+
+    const roleDenied = staffChangeDenied({ actor: req.admin, target: staff, remove: true });
+    if (roleDenied) return res.status(403).json({ message: roleDenied, code: "STAFF_ROLE_DENIED" });
 
     if (String(staff.role || "").trim().toLowerCase() === "super admin") {
       const countRows = await dbQuery(

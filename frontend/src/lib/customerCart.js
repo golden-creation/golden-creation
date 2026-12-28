@@ -2,6 +2,23 @@ import { rememberProductImage } from "./productImages.js";
 
 export const OTP_RESEND_COOLDOWN_SECONDS = 30;
 
+function comparableContact(channel, value) {
+  const text = String(value || "").trim();
+  if (!text) return "";
+  if (channel === "email") return text.toLowerCase();
+  let digits = text.replace(/\D/g, "");
+  if (digits.startsWith("0091") && digits.length === 14) digits = digits.slice(4);
+  else if (digits.startsWith("91") && digits.length === 12) digits = digits.slice(2);
+  else if (digits.startsWith("0") && digits.length === 11) digits = digits.slice(1);
+  return /^[6-9]\d{9}$/.test(digits) ? digits : text;
+}
+
+export function changedContacts(user, form) {
+  return ["email", "phone"].filter(
+    (channel) => comparableContact(channel, user?.[channel]) !== comparableContact(channel, form?.[channel])
+  );
+}
+
 export function restoreCustomerCartItem(item) {
   if (!item) return item;
   const isBundle = Boolean(item.isBundle || item.itemType === "Bundle");

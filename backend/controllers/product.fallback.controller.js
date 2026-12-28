@@ -1,4 +1,5 @@
 import jwt from "jsonwebtoken";
+import { adminSessionRevoked } from "../services/admin-session.js";
 import {
   createMockProduct,
   deleteMockProduct,
@@ -98,7 +99,8 @@ async function loadAdminFromRequest(req) {
       "SELECT id, role, status, permissions FROM admins WHERE id = ? AND status = 'Active' LIMIT 1",
       [payload.id]
     );
-    return rows[0] || null;
+    if (!rows[0] || (await adminSessionRevoked(token))) return null;
+    return rows[0];
   } catch {
     return null;
   }

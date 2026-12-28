@@ -3,6 +3,7 @@ import { listFreePenRegistrations } from "../controllers/free-pen.controller.js"
 import jwt from "jsonwebtoken";
 import db from "../config/db.js";
 import { attachAdminAudit } from "../middleware/admin-audit.middleware.js";
+import { adminSessionRevoked } from "../services/admin-session.js";
 import {
   exportAuditEvents,
   listAuditEvents,
@@ -605,6 +606,10 @@ async function requireAdminAuth(
       return res.status(403).json({
         message: "Admin account is inactive or unavailable",
       });
+    }
+
+    if (await adminSessionRevoked(token)) {
+      return res.status(401).json({ message: "Invalid or expired admin session" });
     }
 
     req.admin = {

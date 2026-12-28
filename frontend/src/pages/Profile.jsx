@@ -40,6 +40,7 @@ import {
   getCustomerReferralSummary,
   getCustomerWithdrawals,
   getUserProfile,
+  requestContactChangeOtp,
   requestCustomerWithdrawal,
   saveCustomerPayoutMethod,
   submitProductReview,
@@ -47,6 +48,7 @@ import {
   uploadMedia,
   removeUserProfileImage,
 } from "../lib/api";
+import { changedContacts } from "../lib/customerCart";
 
 function Profile() {
   const [active, setActive] = useState("dashboard");
@@ -56,6 +58,7 @@ function Profile() {
   const [profileError, setProfileError] = useState("");
   const [editingProfile, setEditingProfile] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
+  const [contactCodes, setContactCodes] = useState({});
   const [editForm, setEditForm] = useState({
     name: "",
     email: "",
@@ -235,11 +238,35 @@ function Profile() {
     }
 
     if (msg === "Edit Profile") {
+      setContactCodes({});
+      setProfileError("");
       setEditingProfile(true);
       return;
     }
 
     alert(msg);
+  };
+
+  const pendingContacts = changedContacts(profileUser, editForm);
+
+  const sendContactCode = async (channel) => {
+    const value = String(editForm[channel] || "").trim();
+    try {
+      const result = await requestContactChangeOtp(channel, value);
+      setContactCodes((previous) => ({
+        ...previous,
+        [channel]: { value, code: "", preview: result?.otp || "", sent: true },
+      }));
+      setProfileError("");
+    } catch (error) {
+      if (error.code === "OTP_RESEND_COOLDOWN") {
+        setContactCodes((previous) => ({
+          ...previous,
+          [channel]: previous[channel]?.value === value ? previous[channel] : { value, code: "", preview: "", sent: true },
+        }));
+      }
+      setProfileError(error.message || "Unable to send verification code.");
+    }
   };
 
   const handleProfileSave = async (event) => {
@@ -255,6 +282,26 @@ function Profile() {
       return;
     }
 
+    const codes = {};
+    for (const channel of pendingContacts) {
+      const entry = contactCodes[channel];
+      const value = String(editForm[channel] || "").trim();
+      if (!entry?.sent || entry.value !== value) {
+        try {
+          setSavingProfile(true);
+          await sendContactCode(channel);
+        } finally {
+          setSavingProfile(false);
+        }
+        return;
+      }
+      if (!entry.code.trim()) {
+        setProfileError("Enter the verification code to save this change.");
+        return;
+      }
+      codes[`${channel}Otp`] = entry.code.trim();
+    }
+
     try {
       setSavingProfile(true);
       const nextUser = await updateUserProfile({
@@ -263,6 +310,7 @@ function Profile() {
         email: editForm.email.trim(),
         phone: editForm.phone.trim(),
         profileImage: editForm.profileImage,
+        ...codes,
       });
 
       if (nextUser) {
@@ -272,6 +320,7 @@ function Profile() {
           ...nextUser,
         }));
         setProfileError("");
+        setContactCodes({});
         setEditingProfile(false);
       }
     } catch (error) {
@@ -542,6 +591,10 @@ function Profile() {
           saving={savingProfile}
           error={profileError}
           userId={profileUser?.id}
+          pendingContacts={pendingContacts}
+          contactCodes={contactCodes}
+          setContactCodes={setContactCodes}
+          sendContactCode={sendContactCode}
           onRemoved={(nextUser) => {
             setProfileUser(nextUser);
             setCurrentUser((previous) => ({ ...(previous || {}), ...nextUser }));
@@ -554,7 +607,7 @@ function Profile() {
   );
 }
 
-function EditProfileModal({ form, setForm, onClose, onSubmit, saving, error, userId, onRemoved }) {
+function EditProfileModal({ form, setForm, onClose, onSubmit, saving, error, userId, onRemoved, pendingContacts, contactCodes, setContactCodes, sendContactCode }) {
   const [uploading, setUploading] = useState(false);
   const handleImage = async (event) => {
     const file = event.target.files?.[0];
@@ -579,7 +632,7 @@ function EditProfileModal({ form, setForm, onClose, onSubmit, saving, error, use
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 px-4">
       <form
         onSubmit={onSubmit}
-        className="w-full max-w-md rounded-2xl bg-white p-6 shadow-lg"
+        className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl bg-white p-6 shadow-lg"
       >
         <div className="flex items-center justify-between">
           <h3 className="text-lg font-semibold">Edit Profile</h3>
@@ -617,6 +670,36 @@ function EditProfileModal({ form, setForm, onClose, onSubmit, saving, error, use
             value={form.phone}
             onChange={(value) => setForm((previous) => ({ ...previous, phone: value }))}
           />
+          {pendingContacts.map((channel) => {
+            const label = channel === "email" ? "email" : "mobile number";
+            const value = String(form[channel] || "").trim();
+            const entry = contactCodes[channel];
+            const sent = entry?.sent && entry.value === value;
+            return (
+              <div key={channel} className="space-y-2 rounded-xl border p-3 text-sm">
+                <p className="text-gray-600">
+                  {value
+                    ? `Verify your new ${label} with a one-time code.`
+                    : `Verify your current ${label} before removing it.`}
+                </p>
+                {sent && (
+                  <Field
+                    label={`${channel === "email" ? "Email" : "Mobile"} verification code`}
+                    value={entry.code}
+                    onChange={(code) => setContactCodes((previous) => ({ ...previous, [channel]: { ...previous[channel], code } }))}
+                  />
+                )}
+                {sent && entry.preview && <p className="text-xs text-gray-500">Code for testing: {entry.preview}</p>}
+                <button
+                  type="button"
+                  onClick={() => sendContactCode(channel)}
+                  className="rounded-lg border border-[#1B332F] px-3 py-1.5 text-xs text-[#1B332F]"
+                >
+                  {sent ? `Resend ${label} code` : `Send ${label} code`}
+                </button>
+              </div>
+            );
+          })}
           {error && <p className="text-sm text-[#1B332F]">{error}</p>}
         </div>
         <div className="mt-5 flex justify-end gap-3">

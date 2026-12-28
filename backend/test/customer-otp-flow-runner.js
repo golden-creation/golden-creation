@@ -34,7 +34,7 @@ const { dbQuery } = await import("../services/commerce.service.js");
 
 const app = express();
 app.use(express.json());
-app.use("/api/auth", rateLimit({ windowMs: 15 * 60 * 1000, max: 60 }), authRoutes);
+app.use("/api/auth", rateLimit({ windowMs: 15 * 60 * 1000, max: 120 }), authRoutes);
 app.use("/api/customer", customerRoutes);
 app.use("/limited", rateLimit({ windowMs: 60_000, max: 3 }), (_req, res) => res.json({ ok: true }));
 const server = await new Promise((resolve) => { const s = app.listen(0, "127.0.0.1", () => resolve(s)); });
@@ -64,6 +64,12 @@ const first = lastOtp();
 assert.match(first, /^\d{6}$/);
 const [created] = await dbQuery("SELECT * FROM users WHERE phone = ?", [phone]);
 assert.equal(Number(created.is_verified), 0);
+assert.equal(created.otp.length, 12);
+assert.equal(created.otp.includes(first), false);
+const cooled = await send(phone);
+assert.equal(cooled.status, 429);
+assert.equal(cooled.body.code, "OTP_RESEND_COOLDOWN");
+assert.ok(cooled.body.retryAfter > 0 && cooled.body.retryAfter <= 30);
 
 assert.equal((await verify(phone, wrong(first))).body.message, "Invalid OTP");
 await dbQuery("UPDATE users SET otp_expires_at = DATE_SUB(NOW(), INTERVAL 1 MINUTE) WHERE phone = ?", [phone]);
@@ -125,17 +131,54 @@ assert.equal((await call("POST", "/api/customer/session/refresh", { refreshToken
 
 const duplicatePhone = "9876500002";
 const duplicates = await Promise.all([send(duplicatePhone), send(duplicatePhone)]);
-assert.deepEqual(duplicates.map((row) => row.status), [200, 200]);
+assert.deepEqual(duplicates.map((row) => row.status).sort(), [200, 429]);
 const rows = await dbQuery("SELECT id FROM users WHERE phone = ?", [duplicatePhone]);
 assert.equal(rows.length, 1);
-assert.deepEqual(duplicates.map((row) => Object.keys(row.body)), [["message"], ["message"]]);
+assert.deepEqual(Object.keys(duplicates.find((row) => row.status === 200).body), ["message"]);
+const duplicateSends = delivered.filter((row) => row.phone === duplicatePhone);
+assert.equal(duplicateSends.length, 1);
 const [stored] = await dbQuery("SELECT otp FROM users WHERE phone = ?", [duplicatePhone]);
-assert.ok(delivered.filter((row) => row.phone === duplicatePhone).some((row) => row.otp === stored.otp));
-assert.equal((await verify(duplicatePhone, stored.otp)).status, 200);
+assert.notEqual(stored.otp, duplicateSends[0].otp);
+assert.equal((await verify(duplicatePhone, stored.otp)).status, 400);
+assert.equal((await verify(duplicatePhone, duplicateSends[0].otp)).status, 200);
 
 providerBody = "Error: invalid credentials";
 assert.equal((await send("9876500003")).status, 502);
 providerBody = "Success";
+assert.equal((await send("9876500003")).status, 200);
+
+const lockedPhone = "9876500004";
+assert.equal((await send(lockedPhone)).status, 200);
+const lockedOtp = lastOtp();
+const failures = [];
+for (let i = 0; i < 5; i += 1) failures.push((await verify(lockedPhone, wrong(lockedOtp))).status);
+assert.deepEqual(failures, [400, 400, 400, 400, 429]);
+assert.equal((await verify(lockedPhone, lockedOtp)).status, 429);
+await dbQuery("UPDATE users SET otp_expires_at = DATE_SUB(otp_expires_at, INTERVAL 31 SECOND) WHERE phone = ?", [lockedPhone]);
+assert.equal((await send(lockedPhone)).status, 200);
+const lockedLogin = await verify(lockedPhone, lastOtp());
+assert.equal(lockedLogin.status, 200);
+
+const contactToken = lockedLogin.body.session.accessToken;
+const newPhone = "9876500005";
+const unverifiedChange = await call("PUT", "/api/auth/me", { name: "Contact", phone: newPhone }, contactToken);
+assert.equal(unverifiedChange.status, 403);
+assert.equal(unverifiedChange.body.code, "CONTACT_VERIFICATION_REQUIRED");
+assert.equal((await call("POST", "/api/auth/me/contact-otp", { channel: "phone", value: phone }, contactToken)).status, 409);
+const contactCode = await call("POST", "/api/auth/me/contact-otp", { channel: "phone", value: newPhone }, contactToken);
+assert.equal(contactCode.status, 200);
+assert.equal(contactCode.body.otp, undefined);
+assert.equal(delivered.at(-1).phone, newPhone);
+const changeOtp = lastOtp();
+assert.equal((await call("POST", "/api/auth/me/contact-otp", { channel: "phone", value: newPhone }, contactToken)).status, 429);
+assert.equal((await call("PUT", "/api/auth/me", { name: "Contact", phone: newPhone, phoneOtp: wrong(changeOtp) }, contactToken)).status, 400);
+const changed = await call("PUT", "/api/auth/me", { name: "Contact", phone: newPhone, phoneOtp: changeOtp }, contactToken);
+assert.equal(changed.status, 200);
+assert.equal(changed.body.user.phone, newPhone);
+assert.equal((await call("PUT", "/api/auth/me", { name: "Contact", email: "new@goldencreation.test", phone: newPhone }, contactToken)).status, 403);
+assert.equal((await call("PUT", "/api/auth/me", { name: "Contact", phone: "" }, contactToken)).status, 400);
+const nameOnly = await call("PUT", "/api/auth/me", { name: "Renamed" }, contactToken);
+assert.equal(nameOnly.body.user.phone, newPhone);
 
 const limited = [];
 for (let i = 0; i < 4; i += 1) limited.push((await call("POST", "/limited", {})).status);

@@ -133,9 +133,18 @@ const Login = () => {
     const { isResend = false } = options;
     const cleanIdentifier = validateIdentifier();
 
-    const result = isEmailLogin
-      ? await sendEmailOtp(cleanIdentifier)
-      : await sendMobileOtp(cleanIdentifier);
+    let result;
+    try {
+      result = isEmailLogin
+        ? await sendEmailOtp(cleanIdentifier)
+        : await sendMobileOtp(cleanIdentifier);
+    } catch (error) {
+      if (error.code === "OTP_RESEND_COOLDOWN") {
+        setOtpSent(true);
+        setResendIn(Number(error.retryAfter) || OTP_RESEND_COOLDOWN_SECONDS);
+      }
+      throw error;
+    }
 
     setOtpSent(true);
     setResendIn(OTP_RESEND_COOLDOWN_SECONDS);

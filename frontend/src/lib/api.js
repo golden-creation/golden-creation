@@ -142,6 +142,22 @@ export function clearCustomerSession() {
   }
 }
 
+export const CUSTOMER_SESSION_EXPIRED_EVENT = "goldencreation:customer-session-expired";
+
+export function hasCustomerSession() {
+  const session = readCustomerSession();
+  if (!session?.accessToken && !session?.refreshToken) return false;
+  const refreshExpiresAt = Date.parse(session.refreshExpiresAt || "");
+  return !(Number.isFinite(refreshExpiresAt) && refreshExpiresAt <= Date.now());
+}
+
+function expireCustomerSession() {
+  clearCustomerSession();
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event(CUSTOMER_SESSION_EXPIRED_EVENT));
+  }
+}
+
 let pendingSessionRefresh = null;
 
 function refreshCustomerSession(usedAccessToken) {
@@ -166,11 +182,23 @@ async function rotateStoredCustomerSession() {
     body: JSON.stringify({ refreshToken: session.refreshToken }),
   });
   if (!response.ok) {
-    clearCustomerSession();
+    if (response.status === 401 || response.status === 403) {
+      const latest = readCustomerSession();
+      if (latest?.refreshToken && latest.refreshToken !== session.refreshToken) return true;
+      expireCustomerSession();
+    }
     return false;
   }
   saveCustomerSession(await response.json());
   return true;
+}
+
+async function recoverCustomerSession(usedAccessToken) {
+  if (!readCustomerSession()?.refreshToken) {
+    expireCustomerSession();
+    return false;
+  }
+  return refreshCustomerSession(usedAccessToken);
 }
 
 async function request(
@@ -195,9 +223,13 @@ async function request(
     }
   );
 
-  if (authenticated && response.status === 401 && !retried) {
-    if (await refreshCustomerSession(session?.accessToken)) {
-      return request(path, options, true);
+  if (authenticated && response.status === 401) {
+    if (!retried) {
+      if (await recoverCustomerSession(session?.accessToken)) {
+        return request(path, options, true);
+      }
+    } else if (readCustomerSession()?.accessToken === session?.accessToken) {
+      expireCustomerSession();
     }
   }
 
@@ -220,7 +252,14 @@ async function request(
         : payload?.message ||
           "Something went wrong";
 
-    throw new Error(message);
+    const error = new Error(message);
+    error.status = response.status;
+    if (payload && typeof payload === "object") {
+      error.code = payload.code;
+      error.retryAfter = payload.retryAfter;
+      error.channels = payload.channels;
+    }
+    throw error;
   }
 
   return payload;
@@ -1465,12 +1504,16 @@ export async function updateUserProfile({
   email,
   phone,
   profileImage,
+  emailOtp,
+  phoneOtp,
 }) {
   const body = {
     name,
     email: email || null,
     phone: phone || null,
   };
+  if (emailOtp) body.emailOtp = emailOtp;
+  if (phoneOtp) body.phoneOtp = phoneOtp;
   if (profileImage !== undefined) {
     body.profileImage = profileImage;
   }
@@ -1489,17 +1532,24 @@ export async function updateUserProfile({
   );
 }
 
+export function requestContactChangeOtp(channel, value) {
+  return request("/auth/me/contact-otp", {
+    method: "POST",
+    authenticated: true,
+    body: JSON.stringify({ channel, value }),
+  });
+}
+
 /* ORDERS */
 
 export async function createOrder(order) {
-  const authenticated = Boolean(readCustomerSession()?.accessToken);
   const referralAttribution = order?.referralAttribution || getStoredReferralAttribution();
   const payload =
     await request(
-      authenticated ? "/customer/orders" : "/orders",
+      "/customer/orders",
       {
         method: "POST",
-        authenticated,
+        authenticated: true,
         headers: order.idempotencyKey ? { "Idempotency-Key": order.idempotencyKey } : {},
         body: JSON.stringify(
           {
@@ -1709,8 +1759,12 @@ export async function downloadOrderInvoice(orderNumber) {
           : {},
       }
     );
-    if (response.status === 401 && !retried && await refreshCustomerSession()) {
-      return download(true);
+    if (response.status === 401) {
+      if (!retried) {
+        if (await recoverCustomerSession(session?.accessToken)) return download(true);
+      } else if (readCustomerSession()?.accessToken === session?.accessToken) {
+        expireCustomerSession();
+      }
     }
     return response;
   }

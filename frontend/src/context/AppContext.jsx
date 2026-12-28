@@ -3,7 +3,10 @@ import { rememberProductImage } from "../lib/productImages";
 import { mergeCustomerCart } from "../lib/customerCart";
 
 import {
+  CUSTOMER_SESSION_EXPIRED_EVENT,
   addCustomerWishlistItem,
+  clearCustomerSession,
+  hasCustomerSession,
   clearCustomerCart,
   createCustomerAddress,
   createOrder,
@@ -138,14 +141,19 @@ function hasKnownInsufficientStock(item, quantity = item?.quantity) {
 }
 
 export function AppProvider({ children }) {
+  const [staleSession] = useState(() => {
+    if (!readStorage(STORAGE_KEYS.user, null) || hasCustomerSession()) return false;
+    clearCustomerSession();
+    return true;
+  });
   const [currentUser, setCurrentUser] = useState(() =>
-    readStorage(STORAGE_KEYS.user, null)
+    staleSession ? null : readStorage(STORAGE_KEYS.user, null)
   );
   const [cartItems, setCartItems] = useState(() =>
-    readStorage(STORAGE_KEYS.cart, [])
+    staleSession ? [] : readStorage(STORAGE_KEYS.cart, [])
   );
   const [orders, setOrders] = useState(() =>
-    readStorage(STORAGE_KEYS.orders, [])
+    staleSession ? [] : readStorage(STORAGE_KEYS.orders, [])
   );
   const [discountState, setDiscountState] = useState(() =>
     readStorage(STORAGE_KEYS.discount, {
@@ -157,11 +165,37 @@ export function AppProvider({ children }) {
     })
   );
   const [wishlistItems, setWishlistItems] = useState(() =>
-    readStorage(STORAGE_KEYS.wishlist, [])
+    staleSession ? [] : readStorage(STORAGE_KEYS.wishlist, [])
   );
   const [addresses, setAddresses] = useState(() =>
-    readStorage(STORAGE_KEYS.addresses, [])
+    staleSession ? [] : readStorage(STORAGE_KEYS.addresses, [])
   );
+
+  useEffect(() => {
+    const endSession = () => {
+      setCurrentUser(null);
+      setCartItems([]);
+      setWishlistItems([]);
+      setAddresses([]);
+      setOrders([]);
+      setDiscountState({
+        code: "",
+        appliedDiscount: null,
+        appliedDiscounts: [],
+        totals: null,
+        message: "",
+      });
+    };
+    const syncFromOtherTab = (event) => {
+      if (event.key === "goldencreation.customer.session" && !event.newValue) endSession();
+    };
+    window.addEventListener(CUSTOMER_SESSION_EXPIRED_EVENT, endSession);
+    window.addEventListener("storage", syncFromOtherTab);
+    return () => {
+      window.removeEventListener(CUSTOMER_SESSION_EXPIRED_EVENT, endSession);
+      window.removeEventListener("storage", syncFromOtherTab);
+    };
+  }, []);
 
   useEffect(() => {
     writeStorage(STORAGE_KEYS.user, currentUser);

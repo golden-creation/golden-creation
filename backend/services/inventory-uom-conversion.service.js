@@ -101,7 +101,7 @@ async function loadHistoricalConversion(query, { productId, fromUom, toUom }) {
   if (detection.conversionFactorSourceVerified !== true) {
     return { verified: [], unverified: [{ approvalStatus: "unverified", source: "product_unit_conversions.factor_to_base" }], reason: "conversion_factor_source_unverified" };
   }
-  const context = await loadUnitConfigContext(query);
+  const context = await loadUnitConfigContext(query, { productId });
   const product = context.products.find((row) => Number(row.id) === Number(productId));
   if (!product) return { verified: [], unverified: [], reason: "unmatched_product" };
   const config = context.configs.find((row) => Number(row.id) === Number(product.active_unit_config_id) && Number(row.is_active) === 1)
@@ -150,7 +150,7 @@ export async function loadVerifiedUnitFactor(query, { productId, unit } = {}) {
     if (detection.conversionFactorSourceVerified !== true) {
       return { ok: false, blocked: true, reason: "UOM conversion is unverified", assumedFactorOne: false };
     }
-    const context = await loadUnitConfigContext(query);
+    const context = await loadUnitConfigContext(query, { productId });
     const product = context.products.find((row) => Number(row.id) === Number(productId));
     if (!product) return { ok: false, blocked: true, reason: "Verified UOM conversion is missing", assumedFactorOne: false };
     const config = context.configs.find((row) => Number(row.id) === Number(product.active_unit_config_id) && Number(row.is_active) === 1)
