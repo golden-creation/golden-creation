@@ -1,5 +1,15 @@
 # Changelog
 
+## [Fix] Storefront header dropdowns above the category navigation
+
+28 December 2026. The category navigation bar was stacked above the header row, which covered the customer account, cart, wishlist and search dropdowns. The header row now stacks above that bar. Header popups close on any click outside them and support Escape and arrow-key navigation. Between 768px and 1023px the logo and search box shrink so the account button stays on screen, and the mobile menu scrolls when it is taller than the viewport. Account options, customer authentication, logout, colors and navigation are unchanged.
+
+Files: frontend/src/components/Navbar.jsx, frontend/test/header-dropdowns.test.js, CHANGELOG.md.
+
+Tests: Storefront tests 23/23 and 27/27 PASS. Focused backend authentication and internal inventory gate tests 8/8 PASS on isolated MySQL. Storefront lint 0 errors and 1 warning, unchanged from baseline. Storefront production build PASS. Browser checks covered desktop, tablet, mobile and scrolled layouts, outside-click closing, keyboard navigation, the brand dropdown, profile navigation and customer logout revocation.
+
+Remaining risks: none known. The remaining internal inventory gates stay OFF pending owner approval. Deployment status: not deployed; pending GitHub CI and owner approval.
+
 ## [Fix] Admin sidebar Logout button
 
 28 December 2026. The admin sidebar had no Logout control. A Logout button with a red icon now sits in a fixed footer below the scrollable navigation for every admin role, on desktop and in the mobile drawer. It uses the existing `/admin/logout` session revocation handler, clears the local admin session and replaces the current history entry with the admin login page. Existing menu items, permissions, icons and styling are unchanged. The admin panel has no collapsed sidebar layout, so none was added.

@@ -134,6 +134,10 @@ const Navbar = () => {
 
   useEffect(() => {
     const closeOnOutsideClick = (event) => {
+      if (!event.target?.closest?.("[data-header-popup]")) {
+        window.clearTimeout(closePopupTimerRef.current);
+        setActiveHeaderPopup(null);
+      }
       if (navRef.current?.contains(event.target)) return;
       setActiveMenuId(null);
       setActiveHeaderPopup(null);
@@ -160,6 +164,11 @@ const Navbar = () => {
     closePopupTimerRef.current = window.setTimeout(() => {
       setActiveHeaderPopup(null);
     }, 220);
+  };
+
+  const dismissHeaderPopup = () => {
+    window.clearTimeout(closePopupTimerRef.current);
+    setActiveHeaderPopup(null);
   };
 
   useEffect(() => {
@@ -337,16 +346,17 @@ const Navbar = () => {
 
   return (
     <nav ref={navRef} className="sticky top-0 z-[1000] border-b border-[#E8DDBF] bg-white/95 shadow-sm backdrop-blur">
-      <div className="relative z-[1100] px-3 py-3 md:px-8">
+      {/* Keep the header row above the category bar so its dropdowns are not covered. */}
+      <div data-header-row className="relative z-[3100] px-3 py-3 md:px-8">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-3">
           <img
             src={logo}
             alt="Golden Creation"
             onClick={() => navigate("/")}
-            className="h-9 max-w-[210px] cursor-pointer object-contain md:h-14 md:max-w-none"
+            className="h-9 max-w-[210px] cursor-pointer object-contain md:h-14 md:max-w-[34%] lg:max-w-none"
           />
 
-          <div className="relative hidden min-w-[320px] max-w-xl flex-1 md:block">
+          <div className="relative hidden min-w-0 max-w-xl flex-1 md:block lg:min-w-[320px]">
             <SearchBox
               value={search}
               placeholder="Search pens, notebooks, art supplies..."
@@ -387,6 +397,7 @@ const Navbar = () => {
               activePopup={activeHeaderPopup}
               onOpen={openHeaderPopup}
               onClose={closeHeaderPopup}
+              onDismiss={dismissHeaderPopup}
             >
               <PopupTitle title="Wishlist" meta={`${wishlistItems.length} product${wishlistItems.length === 1 ? "" : "s"}`} />
               <MiniItemList items={wishlistItems} emptyText="Your wishlist is empty." />
@@ -403,6 +414,7 @@ const Navbar = () => {
               activePopup={activeHeaderPopup}
               onOpen={openHeaderPopup}
               onClose={closeHeaderPopup}
+              onDismiss={dismissHeaderPopup}
             >
               <PopupTitle title="Cart" meta={`${cartCount} item${cartCount === 1 ? "" : "s"}`} />
               <MiniItemList items={cartItems} emptyText="Your cart is empty." showQuantity />
@@ -416,17 +428,21 @@ const Navbar = () => {
 
             {currentUser ? (
               <div
+                data-header-popup="account"
                 className="relative hidden md:block"
                 onMouseEnter={() => openHeaderPopup("account")}
                 onMouseLeave={closeHeaderPopup}
                 onFocus={() => openHeaderPopup("account")}
                 onBlur={closeHeaderPopup}
+                onKeyDown={(event) => handleHeaderPopupKeyDown(event, "account", openHeaderPopup, dismissHeaderPopup)}
               >
                 <button
                   type="button"
                   onClick={() => navigate("/profile")}
                   className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full bg-[#1B332F] text-xs font-semibold text-white shadow-sm transition hover:bg-[#142621]"
                   aria-label="Account"
+                  aria-expanded={activeHeaderPopup === "account"}
+                  aria-controls="header-account-menu"
                 >
                   {profileImageUrl ? (
                     <img
@@ -439,6 +455,7 @@ const Navbar = () => {
                   )}
                 </button>
                 <div
+                  id="header-account-menu"
                   className={`absolute right-0 top-full z-[1010] w-52 pt-2 text-sm transition ${
                     activeHeaderPopup === "account"
                       ? "visible opacity-100"
@@ -446,15 +463,16 @@ const Navbar = () => {
                   }`}
                 >
                   <div className="rounded-xl border border-gray-100 bg-white p-3 shadow-xl">
-                  <button onClick={() => navigate("/profile")} className="w-full rounded-lg px-3 py-2 text-left font-medium hover:bg-[#93c57287]">
+                  <button type="button" onClick={() => navigate("/profile")} className="w-full rounded-lg px-3 py-2 text-left font-medium hover:bg-[#93c57287] focus-visible:bg-[#93c57287]">
                     Profile Dashboard
                   </button>
                   <button
+                    type="button"
                     onClick={() => {
                       logout();
                       navigate("/");
                     }}
-                    className="mt-1 w-full rounded-lg px-3 py-2 text-left font-medium text-red-600 hover:bg-red-50"
+                    className="mt-1 w-full rounded-lg px-3 py-2 text-left font-medium text-red-600 hover:bg-red-50 focus-visible:bg-red-50"
                   >
                     Logout
                   </button>
@@ -517,7 +535,7 @@ const Navbar = () => {
         </div>
 
         {open && (
-          <div id="mobile-store-menu" className="mx-auto mt-3 flex max-w-7xl flex-col gap-2 rounded-2xl border border-gray-100 bg-[#93c57287] p-3 lg:hidden">
+          <div id="mobile-store-menu" className="mx-auto mt-3 flex max-h-[calc(100dvh-12rem)] max-w-7xl flex-col gap-2 overflow-y-auto overscroll-contain [&>*]:shrink-0 rounded-2xl border border-gray-100 bg-[#93c57287] p-3 lg:hidden">
             {menuState === "loading" && <p className="px-3 py-2 text-sm">Loading menu…</p>}
             {menuState === "empty" && <p className="px-3 py-2 text-sm">No menu items are published.</p>}
             {menuState === "error" && <p className="px-3 py-2 text-sm">Menu could not be loaded.</p>}
@@ -854,7 +872,7 @@ function SearchBox({
             onSubmit();
           }
         }}
-        className="w-full bg-transparent text-sm outline-none placeholder:text-gray-400"
+        className="w-full min-w-0 bg-transparent text-sm outline-none placeholder:text-gray-400"
       />
     </div>
   );
@@ -1009,6 +1027,31 @@ function IconButton({
   );
 }
 
+function handleHeaderPopupKeyDown(event, id, onOpen, onDismiss) {
+  const buttons = [...event.currentTarget.querySelectorAll("button")];
+  const [trigger, ...items] = buttons;
+  if (!trigger || !items.length) return;
+  const panel = event.currentTarget.lastElementChild;
+  if (!panel || window.getComputedStyle(panel).display === "none") return;
+
+  if (event.key === "Escape") {
+    trigger.focus();
+    // Focusing the trigger reopens the popup, so dismiss after focus moves.
+    window.setTimeout(onDismiss, 0);
+    return;
+  }
+
+  if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+  event.preventDefault();
+  onOpen(id);
+  const index = items.indexOf(document.activeElement);
+  const step = event.key === "ArrowDown" ? 1 : -1;
+  const next = index === -1
+    ? (step === 1 ? 0 : items.length - 1)
+    : (index + step + items.length) % items.length;
+  window.setTimeout(() => items[next].focus(), 0);
+}
+
 function HeaderHoverAction({
   id,
   icon,
@@ -1019,17 +1062,20 @@ function HeaderHoverAction({
   activePopup,
   onOpen,
   onClose,
+  onDismiss,
   children,
 }) {
   const isOpen = activePopup === id;
 
   return (
     <div
+      data-header-popup={id}
       className="relative"
       onMouseEnter={() => onOpen(id)}
       onMouseLeave={onClose}
       onFocus={() => onOpen(id)}
       onBlur={onClose}
+      onKeyDown={(event) => handleHeaderPopupKeyDown(event, id, onOpen, onDismiss)}
     >
       <IconButton icon={icon} count={count} onClick={onClick} label={label} countClass={countClass} />
       <div
