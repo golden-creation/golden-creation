@@ -8,6 +8,17 @@ export function normalizeUnitAlias(value) {
   return text(value).toLowerCase().replace(/\s+/g, " ");
 }
 
+export function compactUnitAlias(value) {
+  return normalizeUnitAlias(value).replace(/[.\s]/g, "");
+}
+
+function uniqueResolvedUnitId(unitIds, missingReason) {
+  const ids = [...new Set(unitIds.filter((id) => Number.isFinite(id) && id > 0))];
+  if (!ids.length) return { unitId: null, reason: missingReason };
+  if (ids.length > 1) return { unitId: null, reason: "ambiguous_alias" };
+  return { unitId: ids[0], reason: null };
+}
+
 const VERIFIED_FACTOR_SOURCES = new Set([
   "busy_stock_snapshot_lines.factor_to_base",
   "product_unit_conversions.factor_to_base",
@@ -213,11 +224,39 @@ export async function loadUnitConfigContext(queryLike) {
 export function resolveAliasUnitId(aliases, busyUom) {
   const needle = normalizeUnitAlias(busyUom);
   if (!needle) return { unitId: null, reason: "missing_busy_unit" };
-  const matches = aliases.filter((row) => normalizeUnitAlias(row.normalized_alias || row.alias) === needle);
-  const unitIds = [...new Set(matches.map((row) => Number(row.unit_id)).filter((id) => Number.isFinite(id)))];
-  if (!unitIds.length) return { unitId: null, reason: "unknown_alias" };
-  if (unitIds.length > 1) return { unitId: null, reason: "ambiguous_alias" };
-  return { unitId: unitIds[0], reason: null };
+  const rows = Array.isArray(aliases) ? aliases : [];
+  const exact = uniqueResolvedUnitId(
+    rows
+      .filter((row) => normalizeUnitAlias(row.normalized_alias || row.alias) === needle)
+      .map((row) => Number(row.unit_id)),
+    "unknown_alias"
+  );
+  if (exact.unitId || exact.reason === "ambiguous_alias") return exact;
+  const compact = compactUnitAlias(busyUom);
+  if (!compact) return { unitId: null, reason: "unknown_alias" };
+  return uniqueResolvedUnitId(
+    rows
+      .filter((row) => compactUnitAlias(row.normalized_alias || row.alias) === compact || compactUnitAlias(row.alias) === compact)
+      .map((row) => Number(row.unit_id)),
+    "unknown_alias"
+  );
+}
+
+export function resolveEnteredUnitId(aliases, units, enteredUom) {
+  const alias = resolveAliasUnitId(aliases, enteredUom);
+  if (alias.unitId || alias.reason === "ambiguous_alias" || alias.reason === "missing_busy_unit") return alias;
+  const compact = compactUnitAlias(enteredUom);
+  if (!compact) return { unitId: null, reason: "unknown_alias" };
+  return uniqueResolvedUnitId(
+    (Array.isArray(units) ? units : [])
+      .filter((row) => {
+        const status = text(row.status).toLowerCase();
+        if (status && status !== "active") return false;
+        return [row.code, row.print_name, row.normalized_code].some((value) => compactUnitAlias(value) === compact);
+      })
+      .map((row) => Number(row.id)),
+    "unknown_alias"
+  );
 }
 
 export function displayUnitForConfig(config, aliases) {

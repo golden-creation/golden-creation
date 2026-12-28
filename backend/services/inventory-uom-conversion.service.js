@@ -2,7 +2,7 @@ import { detectInventorySchema, SCHEMA_KIND } from "./inventory-schema-compat.js
 import {
   loadUnitConfigContext,
   lookupConversionFactor,
-  resolveAliasUnitId,
+  resolveEnteredUnitId,
 } from "./inventory-unit-config.js";
 
 function text(value) {
@@ -107,8 +107,8 @@ async function loadHistoricalConversion(query, { productId, fromUom, toUom }) {
   const config = context.configs.find((row) => Number(row.id) === Number(product.active_unit_config_id) && Number(row.is_active) === 1)
     || context.configs.find((row) => Number(row.id) === Number(product.active_unit_config_id));
   if (!config) return { verified: [], unverified: [], reason: "missing_unit_config" };
-  const entered = resolveAliasUnitId(context.aliases, fromUom);
-  const verifiedUnit = resolveAliasUnitId(context.aliases, toUom);
+  const entered = resolveEnteredUnitId(context.aliases, context.units, fromUom);
+  const verifiedUnit = resolveEnteredUnitId(context.aliases, context.units, toUom);
   if (!entered.unitId) return { verified: [], unverified: [], reason: entered.reason || "unknown_alias" };
   if (!verifiedUnit.unitId) return { verified: [], unverified: [], reason: verifiedUnit.reason || "unknown_alias" };
   const enteredFactor = lookupConversionFactor(context.conversions, config.id, entered.unitId);
@@ -156,7 +156,7 @@ export async function loadVerifiedUnitFactor(query, { productId, unit } = {}) {
     const config = context.configs.find((row) => Number(row.id) === Number(product.active_unit_config_id) && Number(row.is_active) === 1)
       || context.configs.find((row) => Number(row.id) === Number(product.active_unit_config_id));
     if (!config) return { ok: false, blocked: true, reason: "Verified UOM conversion is missing", assumedFactorOne: false };
-    const resolved = resolveAliasUnitId(context.aliases, unit);
+    const resolved = resolveEnteredUnitId(context.aliases, context.units, unit);
     if (!resolved.unitId) {
       return {
         ok: false,

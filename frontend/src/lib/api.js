@@ -3,6 +3,7 @@ import { resolveProductionApiBase, resolveProductionSiteBase } from "./apiOrigin
 import { publicRecaptchaSiteKey } from "./publicFrontendConfig.js";
 import { asProductArray, shouldIncludeProductsMeta } from "./productListShape.js";
 import { resolveRecaptchaSiteKey } from "./recaptchaSiteKey.js";
+import { rememberProductImage, splitJoinedImageUrls } from "./productImages.js";
 
 export { asProductArray, shouldIncludeProductsMeta } from "./productListShape.js";
 
@@ -141,7 +142,22 @@ export function clearCustomerSession() {
   }
 }
 
-async function refreshCustomerSession() {
+let pendingSessionRefresh = null;
+
+function refreshCustomerSession(usedAccessToken) {
+  const current = readCustomerSession();
+  if (usedAccessToken && current?.accessToken && current.accessToken !== usedAccessToken) {
+    return Promise.resolve(true);
+  }
+  if (!pendingSessionRefresh) {
+    pendingSessionRefresh = rotateStoredCustomerSession().finally(() => {
+      pendingSessionRefresh = null;
+    });
+  }
+  return pendingSessionRefresh;
+}
+
+async function rotateStoredCustomerSession() {
   const session = readCustomerSession();
   if (!session?.refreshToken) return false;
   const response = await fetch(`${API_BASE_URL}/customer/session/refresh`, {
@@ -180,7 +196,7 @@ async function request(
   );
 
   if (authenticated && response.status === 401 && !retried) {
-    if (await refreshCustomerSession()) {
+    if (await refreshCustomerSession(session?.accessToken)) {
       return request(path, options, true);
     }
   }
@@ -397,6 +413,10 @@ function parseMaybeJson(value, fallbackValue = null) {
   }
 }
 
+function buildProductImageUrl(imagePath) {
+  return rememberProductImage(buildImageUrl(imagePath));
+}
+
 export function normaliseProduct(
   product
 ) {
@@ -406,17 +426,21 @@ export function normaliseProduct(
 
   const imageDetails = Array.isArray(product.imagesDetailed || product.images_detailed)
     ? (product.imagesDetailed || product.images_detailed)
+        .flatMap((image) => {
+          const parts = splitJoinedImageUrls(image.url || image.image_url || image.image || "");
+          return parts.length > 1 ? parts.map((url) => ({ ...image, url })) : [image];
+        })
         .map((image, index) => ({
           ...image,
           id: image.id ? Number(image.id) : null,
-          url: buildImageUrl(image.url || image.image_url || image.image || ""),
+          url: buildProductImageUrl(image.url || image.image_url || image.image || ""),
           altText: image.altText || image.alt_text || image.alt || "",
           titleText: image.titleText || image.title_text || "",
           caption: image.caption || "",
           description: image.description || "",
           sortOrder: Number(image.sortOrder || image.sort_order || index + 1) || index + 1,
         }))
-        .filter((image) => image.url)
+        .filter((image, index, list) => image.url && list.findIndex((item) => item.url === image.url) === index)
     : [];
 
   const rawImages =
@@ -440,12 +464,13 @@ export function normaliseProduct(
         ? item.trim()
         : ""
     )
-    .filter(Boolean);
+    .filter(Boolean)
+    .flatMap(splitJoinedImageUrls);
 
   const images = [
     ...new Set(
       imageCandidates.map(
-        buildImageUrl
+        buildProductImageUrl
       )
     ),
   ];
@@ -481,7 +506,7 @@ export function normaliseProduct(
         weightUnit: variant.weightUnit || variant.weight_unit || "",
         dimensions: parseMaybeJson(variant.dimensions, variant.dimensions || null),
         specifications: parseMaybeJson(variant.specifications, variant.specifications || null),
-        image: variant.image ? buildImageUrl(variant.image) : "",
+        image: variant.image ? buildProductImageUrl(splitJoinedImageUrls(variant.image)[0] || variant.image) : "",
         status: variant.status || "Active",
         visibility: variant.visibility || "Visible",
         isDefault: Boolean(variant.isDefault || variant.is_default),
@@ -1125,7 +1150,7 @@ export async function getBundles(options = {}) {
     items: Array.isArray(bundle.items)
       ? bundle.items.map((item) => ({
           ...item,
-          imageUrl: item.imageUrl ? buildImageUrl(item.imageUrl) : "",
+          imageUrl: item.imageUrl ? buildProductImageUrl(item.imageUrl) : "",
         }))
       : [],
   }));
@@ -1144,7 +1169,7 @@ export async function getBundleBySlug(slug) {
     items: Array.isArray(bundle.items)
       ? bundle.items.map((item) => ({
           ...item,
-          imageUrl: item.imageUrl ? buildImageUrl(item.imageUrl) : "",
+          imageUrl: item.imageUrl ? buildProductImageUrl(item.imageUrl) : "",
         }))
       : [],
   };
@@ -1290,10 +1315,13 @@ export function getCustomerState() {
 }
 
 export function upsertCustomerCartItem(cartKey, item) {
+  const metadata = item?.variantSku || item?.variantTitle
+    ? { ...(item.metadata || {}), variantSku: item.variantSku || "", variantTitle: item.variantTitle || "" }
+    : item?.metadata;
   return request(`/customer/cart/items/${encodeURIComponent(cartKey)}`, {
     method: "PUT",
     authenticated: true,
-    body: JSON.stringify(item),
+    body: JSON.stringify(metadata ? { ...item, metadata } : item),
   });
 }
 
@@ -1358,7 +1386,12 @@ export function setDefaultCustomerAddress(id) {
 }
 
 export async function logoutCustomerSession() {
-  const session = readCustomerSession();
+  let session = readCustomerSession();
+  const expiresAt = Date.parse(session?.accessExpiresAt || "");
+  if (session?.refreshToken && Number.isFinite(expiresAt) && expiresAt <= Date.now() + 5000) {
+    await refreshCustomerSession(session.accessToken).catch(() => false);
+    session = readCustomerSession();
+  }
   try {
     await request("/customer/session/logout", {
       method: "POST",

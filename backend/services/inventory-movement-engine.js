@@ -2,6 +2,12 @@ import crypto from "node:crypto";
 import { preserveItemCode } from "./inventory-reconciliation.js";
 import { catalogIdentityKey, normalizeCatalogIdentity } from "./catalog-identity-conflicts.js";
 import { convertBusyQuantityToInventoryUom } from "./busy-verified-snapshot.service.js";
+import {
+  displayUnitForConfig,
+  lookupConversionFactor,
+  resolveEnteredUnitId,
+  uomFromUnitConfigContext,
+} from "./inventory-unit-config.js";
 import { TRANSACTION_GATES } from "./inventory-transaction-engine.js";
 
 export const MOVEMENT_GATES = {
@@ -60,6 +66,45 @@ function conversionFor(line, context) {
   });
 }
 
+function unitName(context, unitId) {
+  const alias = displayUnitForConfig({ main_unit_id: unitId }, context.aliases || []);
+  if (alias) return alias;
+  const unit = (context.units || []).find((row) => Number(row.id) === Number(unitId));
+  return String(unit?.code || "").trim();
+}
+
+function transferConversionFor(line, context) {
+  const unitConfig = context.unitConfig;
+  const entered = String(line.uom || line.inventoryUom || "").trim();
+  let conversion = conversionFor(line, context);
+  if (!unitConfig || !line.productId || line.variantId) return conversion;
+  if (conversion.reason === "unknown_alias") {
+    const resolved = resolveEnteredUnitId(unitConfig.aliases || [], unitConfig.units || [], entered);
+    if (resolved.unitId) {
+      conversion = convertBusyQuantityToInventoryUom({
+        ...unitConfig,
+        aliases: [...(unitConfig.aliases || []), { unit_id: resolved.unitId, alias: entered, normalized_alias: entered }],
+      }, { productId: line.productId, quantity: line.quantity, uom: entered });
+      if (conversion.ok) {
+        const mapped = uomFromUnitConfigContext(unitConfig, line.productId);
+        conversion = { ...conversion, inventoryUom: mapped.uom || "" };
+      }
+    }
+  }
+  if (!conversion.ok) return conversion;
+  const product = (unitConfig.products || []).find((row) => Number(row.id) === Number(line.productId));
+  const config = (unitConfig.configs || []).find((row) => Number(row.id) === Number(product?.active_unit_config_id));
+  if (!config) return conversion;
+  const baseFactor = lookupConversionFactor(unitConfig.conversions || [], config.id, config.base_unit_id).factor;
+  if (baseFactor === "1.0000000000" && conversion.inventoryFactorToBase !== "1.0000000000") {
+    const baseUom = unitName(unitConfig, config.base_unit_id);
+    if (baseUom) {
+      return { ...conversion, inventoryQuantity: conversion.baseQuantity, inventoryUom: baseUom };
+    }
+  }
+  return { ...conversion, inventoryUom: conversion.inventoryUom || unitName(unitConfig, config.main_unit_id) };
+}
+
 function resolveCatalog(line, catalog = []) {
   if (line.catalogIdentity) {
     const match = catalog.find((row) => row.catalogIdentity === line.catalogIdentity);
@@ -102,10 +147,12 @@ export function simulateTransferLine(line, context = {}) {
     itemCode: preserveItemCode(line.itemCode || catalogRow.itemCode || ""),
   };
   if (quarantined(resolved, catalogRow, context)) errors.push("Quarantined catalog identity is excluded from operational posting");
-  const conversion = conversionFor(resolved, context);
+  const conversion = transferConversionFor(resolved, context);
   if (conversion.blocked) errors.push(conversion.reason === "missing_conversion_factor" || conversion.reason === "missing_busy_unit"
     ? "Verified UOM conversion is missing"
-    : "UOM conversion is blocked");
+    : conversion.reason === "missing_configuration_pointer"
+      ? "UOM conversion is blocked: confirm this product's stock unit in Inventory first"
+      : "UOM conversion is blocked");
   if (conversion.assumedFactorOne) errors.push("Conversion factor 1 was assumed");
   const qty = quantityText(conversion.inventoryQuantity ?? line.quantity);
   const sourceKey = resolved.catalogIdentity || resolved.itemCode;

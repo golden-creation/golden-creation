@@ -21,6 +21,7 @@ import {
 import {
   approveStockTransfer,
   dispatchStockTransfer,
+  listMovementCatalog,
   receiveStockTransfer,
   saveStockTransferDraft,
   submitStockTransfer,
@@ -519,6 +520,21 @@ test("internal inventory operations stay default-OFF and write only when product
       }, admin),
       /internal receipt workflow/
     );
+
+    const catalog = await listMovementCatalog(query, { q: STEP49F4_SKU });
+    const entry = catalog.find((row) => Number(row.productId) === productId && !row.variantId);
+    assert.equal(entry.uom.ready, true);
+    assert.equal(entry.uom.units.some((unit) => unit.code === "BOX" && Number(unit.factorToBase) === 12), true);
+    const boxed = await stageTransfer(query, {
+      sourceBucket: "shop",
+      destinationBucket: "warehouse",
+      transferDate: "2026-12-26",
+      clientRequestId: "internal-box-transfer",
+      lines: [{ itemCode: STEP49F4_SKU, catalogIdentity: identity, productId, quantity: "0.25", uom: "BOX" }],
+    }, admin);
+    await receiveStockTransfer(query, boxed.transfer.id, admin);
+    assert.equal(await stock(connection, productId, "shop"), shopBeforeTransfer - 3);
+    assert.equal(await stock(connection, productId, "warehouse"), warehouseBeforeTransfer + 3);
 
     assert.equal(await websiteStock(connection, productId), websiteBefore);
     assert.equal(POSTING_GATES.websiteStockWrites, false);

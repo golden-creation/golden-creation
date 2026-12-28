@@ -1,4 +1,5 @@
 import bcrypt from "bcrypt";
+import { splitJoinedImageUrls } from "../services/product-image-refs.js";
 import fs from "fs";
 import PDFDocument from "pdfkit";
 import path from "path";
@@ -651,6 +652,10 @@ async function mergeImportedProductImages(productId, images = []) {
 
 function splitImageList(value) {
   return cleanString(value).split(/\s+\|\s+/).map((item) => item.trim()).filter(Boolean);
+}
+
+function splitImageUrlList(value) {
+  return splitImageList(value).flatMap((item) => splitJoinedImageUrls(item));
 }
 
 function acceptableImageReference(url) {
@@ -1660,14 +1665,14 @@ export async function importAdminProducts(req, res) {
       }
 
       for (const { row, rowNumber } of group.rows) {
-        const imageParts = splitImageList(importValue(row, ["Image Src", "image", "Image"]));
-        const galleryUrls = splitImageList(importValue(row, ["Gallery Images", "gallery_images"]));
+        const imageParts = splitImageUrlList(importValue(row, ["Image Src", "image", "Image"]));
+        const galleryUrls = splitImageUrlList(importValue(row, ["Gallery Images", "gallery_images"]));
         const galleryAlts = splitImageList(importValue(row, ["Gallery Image Alt Text", "gallery_image_alt_text"]));
         const galleryTitles = splitImageList(importValue(row, ["Gallery Image Title", "gallery_image_title"]));
         const galleryCaptions = splitImageList(importValue(row, ["Gallery Image Caption", "gallery_image_caption"]));
         const galleryDescriptions = splitImageList(importValue(row, ["Gallery Image Description", "gallery_image_description"]));
         const galleryFilenames = splitImageList(importValue(row, ["Gallery SEO Filename", "gallery_seo_filename"]));
-        const variantImage = importValue(row, ["Variant Image"]);
+        const variantImage = splitJoinedImageUrls(importValue(row, ["Variant Image"]))[0] || "";
         const queueImage = async (rawUrl, metadata, position) => {
           const url = cleanString(rawUrl);
           if (!url) return "";

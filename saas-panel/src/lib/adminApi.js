@@ -2713,6 +2713,25 @@ export async function updateProductStock(id, stock) {
   });
 }
 
+export async function getMissingProductUnitConfigs(filters = {}) {
+  return apiRequest(withQuery("/admin/inventory/unit-config/missing", filters));
+}
+
+export async function getProductUnitSummaries(ids = []) {
+  return apiRequest(withQuery("/admin/inventory/unit-config/summary", { ids: ids.join(",") }));
+}
+
+export async function confirmProductUnitConfigsBulk(payload) {
+  return apiRequest("/admin/inventory/unit-config/bulk", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function confirmProductUnitConfig(id, payload) {
+  return apiRequest(`/admin/inventory/products/${id}/unit-config`, {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
+}
+
 export async function getOperationalCatalog(catalog, filters = {}) {
   return apiRequest(withQuery(`/admin/catalogs/${catalog}`, filters));
 }

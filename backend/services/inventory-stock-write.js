@@ -10,6 +10,7 @@ import {
   recordDurableLedgerEntry,
 } from "./inventory-ledger.service.js";
 import { convertWithVerifiedFactor, loadProductInventoryUom } from "./inventory-unit-config.js";
+import { detectInventorySchema, SCHEMA_KIND } from "./inventory-schema-compat.js";
 import { loadVerifiedUnitFactor } from "./inventory-uom-conversion.service.js";
 
 function httpError(message, status) {
@@ -86,13 +87,20 @@ export async function convertDashboardQuantity(query, { productId, quantity, uom
   const enteredQuantity = number(quantity, NaN);
   if (!Number.isFinite(enteredQuantity)) throw httpError("Enter a valid stock quantity", 400);
   const productUom = await loadProductInventoryUom(query, productId).catch(() => ({ uom: "", blocked: true }));
-  const enteredUnit = String(uom || productUom.uom || "Pcs.").trim() || "Pcs.";
+  let enteredUnit = String(uom || productUom.uom || "").trim();
+  if (!enteredUnit && productUom.config?.main_unit_id) {
+    const units = await query("SELECT code FROM inventory_unit_master WHERE id = ? LIMIT 1", [productUom.config.main_unit_id]).catch(() => []);
+    enteredUnit = String(units[0]?.code || "").trim();
+  }
+  enteredUnit = enteredUnit || "Pcs.";
   const factor = await loadVerifiedUnitFactor(query, { productId, unit: enteredUnit }).catch(() => ({
     ok: false,
     reason: "Verified UOM conversion is missing",
   }));
   if (!factor.ok) {
-    if (pieceUnit(enteredUnit) && (productUom.blocked || pieceUnit(productUom.uom) || !uom)) {
+    const detection = await detectInventorySchema(query).catch(() => null);
+    const historical = detection?.kind === SCHEMA_KIND.HISTORICAL;
+    if (!historical && pieceUnit(enteredUnit) && (productUom.blocked || pieceUnit(productUom.uom) || !uom)) {
       return {
         quantity: enteredQuantity,
         originalQuantity: enteredQuantity,
@@ -102,7 +110,19 @@ export async function convertDashboardQuantity(query, { productId, quantity, uom
         converted: false,
       };
     }
-    throw httpError(factor.reason || "Verified UOM conversion is missing", 422);
+    const reason = factor.reason || "Verified UOM conversion is missing";
+    if (historical && reason === "Verified UOM conversion is missing") {
+      if (productUom.reason === "missing_configuration_pointer") {
+        throw httpError(`${reason}. A Super Admin must confirm this product's stock unit before saving stock.`, 422);
+      }
+      if (productUom.uom) {
+        throw httpError(`${reason} for "${enteredUnit}". Use this product's verified unit (${productUom.uom}) or another configured unit.`, 422);
+      }
+    }
+    throw httpError(reason, 422);
+  }
+  if (productUom.blocked && productUom.source === "product_unit_config_versions") {
+    throw httpError(`Verified UOM conversion is missing. This product's unit configuration needs review (${productUom.reason}).`, 422);
   }
   const converted = convertWithVerifiedFactor({
     quantity: enteredQuantity,

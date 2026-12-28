@@ -5,6 +5,7 @@ import { SHEET_PERSISTENCE_TABLES } from "../scripts/inventory-sheet-persistence
 import { loadOperationalQuarantine } from "./catalog-identity-conflicts.js";
 import { detectInventorySchema } from "./inventory-schema-compat.js";
 import { loadUnitConfigContext } from "./inventory-unit-config.js";
+import { readProductUomSummaries } from "./inventory-product-uom.service.js";
 import { withInventoryWorkflowLock } from "./busy-correction-approval.service.js";
 import { loadApprovedCountEvidence } from "./physical-count-workflow.service.js";
 import { loadApprovedVerifiedBusySnapshot } from "./busy-verified-snapshot.service.js";
@@ -319,14 +320,19 @@ export async function listMovementCatalog(query, { q = "" } = {}) {
   const warehouse = await loadApprovedCountEvidence(query, "warehouse");
   const operational = await loadOperationalStockMaps(query);
   const needle = String(q || "").trim().toLowerCase();
-  return catalog
+  const rows = catalog
     .filter((row) => catalogMatches(row, needle))
-    .slice(0, 100)
-    .map((row) => ({
+    .slice(0, 100);
+  const units = rows.length ? await readProductUomSummaries(query, rows.map((row) => row.productId)) : new Map();
+  return rows.map((row) => {
+    const uom = units.get(Number(row.productId));
+    return {
       ...row,
       shopQty: operationalQty(operational, shop, row, "shop"),
       warehouseQty: operationalQty(operational, warehouse, row, "warehouse"),
-    }));
+      ...(uom ? { uom } : {}),
+    };
+  });
 }
 
 export async function previewStockTransfer(query, payload = {}) {
@@ -488,14 +494,17 @@ export async function receiveStockTransfer(query, id, admin, receipts = []) {
         destinationBucket: loaded.transfer.destinationBucket,
         approvedWorkflow: true,
         clientRequestId: loaded.transfer.batchRef || `xfer-${id}`,
-        lines: (receipt.lines || loaded.lines).map((line) => ({
-          productId: line.productId,
-          variantId: line.variantId || null,
-          itemCode: line.itemCode,
-          quantity: line.receivedQuantity || line.inventoryQuantity || line.quantity,
-          uom: line.uom || line.inventoryUom || "Pcs.",
-          verifiedUom: line.verifiedUom || line.inventoryUom || line.uom || "Pcs.",
-        })),
+        lines: (receipt.lines || loaded.lines).map((line) => {
+          const stockUom = line.conversion?.ok ? String(line.conversion.inventoryUom || "").trim() : "";
+          return {
+            productId: line.productId,
+            variantId: line.variantId || null,
+            itemCode: line.itemCode,
+            quantity: line.receivedQuantity || line.inventoryQuantity || line.quantity,
+            uom: stockUom || line.uom || line.inventoryUom || "Pcs.",
+            verifiedUom: stockUom || line.verifiedUom || line.inventoryUom || line.uom || "Pcs.",
+          };
+        }),
       }, admin);
       operationalStockChanged = posted.posted === true || posted.idempotentReplay === true;
     }

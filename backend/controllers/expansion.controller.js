@@ -12,6 +12,12 @@ import {
   normalizeStockLocation,
 } from "../services/inventory-dashboard.js";
 import { writePhysicalStock } from "../services/inventory-stock-write.js";
+import {
+  confirmProductBaseUnit,
+  confirmProductBaseUnitsBulk,
+  listMissingProductUom,
+  readProductUomSummaries,
+} from "../services/inventory-product-uom.service.js";
 import { requireInternalStockWrite } from "../services/inventory-internal-gates.js";
 import { beginTransaction, commit, connectionQuery, rollback } from "../services/commerce.service.js";
 import { planLowStockStateWrite } from "../services/low-stock-state.js";
@@ -1014,9 +1020,109 @@ export async function getProductStockDetail(req, res) {
   try {
     const detail = await readStockDetail(dbQuery, id);
     if (!detail.ok) return res.status(detail.status).json({ message: detail.message });
-    res.json({ product: detail.product, auditLogs: detail.auditLogs });
+    res.json({ product: detail.product, auditLogs: detail.auditLogs, inventoryUom: detail.inventoryUom || null });
   } catch (error) {
     respondError(res, error, "Failed to load product stock");
+  }
+}
+
+export async function confirmProductUnitConfig(req, res) {
+  const id = number(req.params.id);
+  if (!id) return res.status(400).json({ message: "Valid product is required" });
+  if (String(req.admin?.role || "").trim().toLowerCase() !== "super admin") {
+    return res.status(403).json({ message: "Only Super Admin can confirm a product stock unit" });
+  }
+
+  const connection = await dbConnection();
+  try {
+    await beginTransaction(connection);
+    const result = await confirmProductBaseUnit((sql, values) => connectionQuery(connection, sql, values), {
+      productId: id,
+      unitId: req.body?.unitId || req.body?.unit_id,
+      confirmed: req.body?.confirmed === true || req.body?.confirmed === "true",
+      reason: req.body?.reason,
+      actorId: req.admin?.id || null,
+    });
+    await commit(connection);
+    await logActivity(
+      req,
+      result.duplicate ? "Ignored duplicate unit confirmation" : "Confirmed product stock unit",
+      "Inventory",
+      `Product ${id}: ${result.status?.inventoryUom || "unit"} 1:1`
+    );
+    const detail = await readStockDetail(dbQuery, id);
+    return res.json({
+      message: result.message,
+      duplicate: result.duplicate === true,
+      inventoryUom: detail.inventoryUom || result.status,
+      product: detail.product || null,
+    });
+  } catch (error) {
+    await rollback(connection);
+    if (error?.status) return res.status(error.status).json({ message: error.message });
+    return respondError(res, error, "Failed to confirm product stock unit");
+  } finally {
+    connection.release();
+  }
+}
+
+export async function getMissingProductUnitConfigs(req, res) {
+  if (String(req.admin?.role || "").trim().toLowerCase() !== "super admin") {
+    return res.status(403).json({ message: "Only Super Admin can review missing product stock units" });
+  }
+  try {
+    return res.json(await listMissingProductUom(dbQuery, {
+      q: req.query?.q,
+      status: req.query?.status,
+      page: req.query?.page,
+      limit: req.query?.limit,
+    }));
+  } catch (error) {
+    return respondError(res, error, "Failed to load products missing a stock unit");
+  }
+}
+
+export async function getProductUnitSummaries(req, res) {
+  const ids = [...new Set(String(req.query?.ids || "").split(",").map(Number).filter((id) => Number.isInteger(id) && id > 0))];
+  if (ids.length > 500) return res.status(400).json({ message: "Request at most 500 products at a time" });
+  try {
+    const summaries = ids.length ? await readProductUomSummaries(dbQuery, ids) : new Map();
+    return res.json({ historical: summaries.size > 0, products: Object.fromEntries(summaries) });
+  } catch (error) {
+    return respondError(res, error, "Failed to load product stock units");
+  }
+}
+
+export async function confirmProductUnitConfigsBulk(req, res) {
+  if (String(req.admin?.role || "").trim().toLowerCase() !== "super admin") {
+    return res.status(403).json({ message: "Only Super Admin can confirm product stock units" });
+  }
+  const connection = await dbConnection();
+  try {
+    await beginTransaction(connection);
+    const result = await confirmProductBaseUnitsBulk((sql, values) => connectionQuery(connection, sql, values), {
+      items: req.body?.items,
+      confirmed: req.body?.confirmed === true || req.body?.confirmed === "true",
+      reason: req.body?.reason,
+      actorId: req.admin?.id || null,
+    });
+    await commit(connection);
+    await logActivity(
+      req,
+      "Confirmed product stock units in bulk",
+      "Inventory",
+      `${result.confirmed} confirmed, ${result.duplicates} already confirmed: ${result.results.map((row) => `${row.productId}=${row.inventoryUom}`).join(", ")}`.slice(0, 250)
+    );
+    return res.json({
+      message: `${result.confirmed} product stock unit(s) confirmed${result.duplicates ? `, ${result.duplicates} already confirmed` : ""}`,
+      ...result,
+    });
+  } catch (error) {
+    await rollback(connection);
+    if (error?.status) return res.status(error.status).json({ message: error.message });
+    return respondError(res, error, "Failed to confirm product stock units");
+  } finally {
+    connection.release();
   }
 }
 

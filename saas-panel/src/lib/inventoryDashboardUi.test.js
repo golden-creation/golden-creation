@@ -14,7 +14,42 @@ import {
   proposedBalance,
   requireReason,
   validateStockImportRow,
+  adjustmentUomOptions,
+  defaultAdjustmentUom,
+  baseAdjustmentUom,
+  bulkUnitConfigItems,
+  emptyBulkRow,
+  resolveRowUom,
+  stockSaveError,
+  uomFactor,
 } from "./inventoryDashboardUi.js";
+
+test("bulk and Excel rows use the verified product unit and factor", () => {
+  const summary = {
+    ready: true,
+    inventoryUom: "BOX",
+    baseUnit: "Pcs.",
+    units: [
+      { label: "Pcs.", code: "PCS", aliases: ["pcs"], factorToBase: "1.0000000000" },
+      { label: "BOX", code: "BOX", aliases: ["box"], factorToBase: "12.0000000000" },
+    ],
+  };
+  assert.equal(emptyBulkRow().uom, "");
+  assert.equal(validateStockImportRow({ SKU: "A", Location: "Shop", Action: "Add", Quantity: 1, Reason: "Opening" }, 0).uom, "");
+  assert.deepEqual(resolveRowUom(summary, "", "A"), { ok: true, uom: "BOX", factor: 12 });
+  assert.equal(resolveRowUom(summary, "pcs", "A").uom, "Pcs.");
+  assert.match(resolveRowUom(summary, "GRO", "A").message, /Use Pcs\., BOX/);
+  assert.match(resolveRowUom({ ready: false, units: [] }, "", "A").message, /Super Admin/);
+  assert.equal(resolveRowUom(null, "", "A").uom, "Pcs.");
+  assert.equal(baseAdjustmentUom(summary), "Pcs.");
+  assert.equal(proposedBalance({ action: "add", current: 2, quantity: 1.5, factor: uomFactor(summary, "BOX") }).proposed, 20);
+});
+
+test("bulk unit configuration only includes explicitly chosen units", () => {
+  assert.deepEqual(bulkUnitConfigItems({ 1: "", 2: "5", 3: undefined }), [{ productId: 2, unitId: 5 }]);
+  assert.match(stockSaveError(new Error("Failed to update product stock")), /Reload the inventory/);
+  assert.equal(stockSaveError(new Error("Enter a valid stock quantity")), "Enter a valid stock quantity");
+});
 
 test("Godown is treated as Warehouse", () => {
   assert.equal(normalizeLocation("Godown"), "warehouse");
@@ -82,4 +117,19 @@ test("clipboard paste and Excel validation keep bulk rows", () => {
   assert.equal(valid.uom, "Pcs.");
   const invalid = validateStockImportRow({ SKU: "", Location: "Shop", Action: "Add", Quantity: 1, Reason: "Damaged" }, 0);
   assert.equal(invalid.ok, false);
+});
+
+test("adjustment UOM defaults to the verified product unit and hides invented units when mapping is missing", () => {
+  const configured = {
+    historical: true,
+    ready: true,
+    blocked: false,
+    inventoryUom: "SET",
+    units: [{ label: "SET" }, { label: "Pcs." }],
+  };
+  assert.deepEqual(adjustmentUomOptions(configured), ["SET", "Pcs."]);
+  assert.equal(defaultAdjustmentUom(configured), "SET");
+  const missing = { historical: true, ready: false, blocked: true, inventoryUom: "", units: [] };
+  assert.deepEqual(adjustmentUomOptions(missing), []);
+  assert.equal(defaultAdjustmentUom(missing), "");
 });

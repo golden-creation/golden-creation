@@ -28,6 +28,10 @@ function currentStaffName() {
   }
 }
 
+function newTransferRequestId() {
+  return globalThis.crypto?.randomUUID?.() || `stf-${Date.now()}`;
+}
+
 export default function StockTransferWorkspace() {
   const [searchParams] = useSearchParams();
   const [catalog, setCatalog] = useState([]);
@@ -81,9 +85,17 @@ export default function StockTransferWorkspace() {
 
   const selected = catalog.find((item) => `${item.productId}:${item.variantId || 0}` === itemKey);
   const available = sourceBucket === "warehouse" ? selected?.warehouseQty : selected?.shopQty;
+  const verifiedUnits = selected?.uom?.units || [];
+  const uomBlocked = Boolean(selected?.uom && !selected.uom.ready);
+  const selectItem = (key) => {
+    setItemKey(key);
+    const item = catalog.find((row) => `${row.productId}:${row.variantId || 0}` === key);
+    if (item?.uom) setUom(item.uom.inventoryUom || "");
+  };
   const draftPayload = () => {
     if (!selected) throw new Error("Select a product or variant SKU");
-    const clientRequestId = draftRequestId || (globalThis.crypto?.randomUUID?.() || `stf-${Date.now()}`);
+    if (uomBlocked) throw new Error("This product has no verified stock unit. A Super Admin must confirm it in Inventory first.");
+    const clientRequestId = draftRequestId || newTransferRequestId();
     if (!draftRequestId) setDraftRequestId(clientRequestId);
     return {
       sourceBucket,
@@ -132,7 +144,7 @@ export default function StockTransferWorkspace() {
           <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search SKU" className="rounded border px-3 py-2 text-sm" />
           <select
             value={itemKey}
-            onChange={(event) => setItemKey(event.target.value)}
+            onChange={(event) => selectItem(event.target.value)}
             className="rounded border px-3 py-2 text-sm"
           >
             <option value="">Select product or variant SKU</option>
@@ -143,12 +155,20 @@ export default function StockTransferWorkspace() {
             ))}
           </select>
           <input value={quantity} onChange={(event) => setQuantity(event.target.value)} placeholder="Transfer quantity" className="rounded border px-3 py-2 text-sm" />
-          <input value={uom} onChange={(event) => setUom(event.target.value)} placeholder="Inventory UOM" className="rounded border px-3 py-2 text-sm" />
+          {selected?.uom ? (
+            <select aria-label="Inventory UOM" value={uom} disabled={uomBlocked} onChange={(event) => setUom(event.target.value)} className="rounded border px-3 py-2 text-sm">
+              {uomBlocked && <option value="">Stock unit not configured</option>}
+              {verifiedUnits.map((unit) => <option key={unit.unitId} value={unit.label}>{unit.label}</option>)}
+            </select>
+          ) : (
+            <input value={uom} onChange={(event) => setUom(event.target.value)} placeholder="Inventory UOM" className="rounded border px-3 py-2 text-sm" />
+          )}
           <input type="date" value={transferDate} onChange={(event) => setTransferDate(event.target.value)} className="rounded border px-3 py-2 text-sm" />
           <input value={remarks} onChange={(event) => setRemarks(event.target.value)} placeholder="Remarks" className="rounded border px-3 py-2 text-sm" />
           <p className="rounded border px-3 py-2 text-sm text-gray-600">Staff: {staffName}</p>
         </div>
-        <p className="mt-2 text-sm text-gray-600">Available physical stock: {available ?? "Not Recorded"}</p>
+        <p className="mt-2 text-sm text-gray-600">Available physical stock: {available ?? "Not Recorded"}{available != null && selected?.uom?.baseUnit ? ` ${selected.uom.baseUnit}` : ""}</p>
+        {uomBlocked && <p className="mt-2 text-sm text-red-700">This product has no verified stock unit. A Super Admin must confirm it in Inventory first.</p>}
         <div className="mt-3 flex flex-wrap gap-2">
           <button type="button" onClick={() => loadCatalog().catch((error) => setMessage(error.message))} className="rounded border px-3 py-2 text-sm">Search catalog</button>
           <button type="button" onClick={() => run(async () => setPreview(await previewStockTransferMovement(draftPayload())))} className="rounded border px-3 py-2 text-sm">Preview simulated impact</button>
@@ -180,9 +200,11 @@ export default function StockTransferWorkspace() {
           <p className="text-sm">Company stock conserved: {preview.companyStockConserved ? "yes" : "no"} · BUSY Main Store unchanged: yes · production posting OFF · isolated preview only</p>
           {(preview.lines || []).map((line) => (
             <p key={line.catalogIdentity || line.itemCode} className="text-sm">
-              {line.itemCode} · {line.inventoryQuantity} · source {line.sourceBefore} → {line.sourceAfter} · destination {line.destinationBefore} → {line.destinationAfter}
+              {line.itemCode} · {line.inventoryQuantity} {line.conversion?.inventoryUom || ""} · source {line.sourceBefore} → {line.sourceAfter} · destination {line.destinationBefore} → {line.destinationAfter}
+              {line.errors?.length ? <span className="block text-red-700">{line.errors.join(". ")}</span> : null}
             </p>
           ))}
+          {preview.errors?.length ? <p className="text-sm text-red-700">{preview.errors.join(". ")}</p> : null}
         </section>
       )}
       {message && <p className={`mt-3 text-sm ${/Sheet preview/.test(message) ? "text-amber-800" : "text-red-700"}`}>{message}</p>}

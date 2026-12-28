@@ -1,4 +1,5 @@
 import { User } from "../models/user.model.js";
+import { randomInt } from "crypto";
 import jwt from "jsonwebtoken";
 import { OAuth2Client } from "google-auth-library";
 import {
@@ -37,7 +38,7 @@ export function requestIsLoopback(req) {
 }
 
 function createOtp() {
-  return Math.floor(100000 + Math.random() * 900000).toString();
+  return randomInt(100000, 1000000).toString();
 }
 
 function cleanString(value) {
@@ -121,6 +122,18 @@ function otpResponse(payload, otp) {
   };
 }
 
+function mockOtpFallbackAllowed() {
+  return String(process.env.NODE_ENV || "").trim().toLowerCase() !== "production";
+}
+
+function otpStoreUnavailable(res) {
+  return res.status(503).json({ message: "Unable to process OTP right now. Please try again shortly." });
+}
+
+function isDuplicateUser(error) {
+  return error?.code === "ER_DUP_ENTRY";
+}
+
 function otpExpiresAt() {
   return new Date(Date.now() + 10 * 60 * 1000);
 }
@@ -182,14 +195,16 @@ export const sendOtp = (req, res) => {
 
   User.findByEmail(email, async (err, results) => {
     if (err) {
-      const user = upsertMockEmailOtp(email, otp, expiresAt);
+      if (!mockOtpFallbackAllowed()) return otpStoreUnavailable(res);
+      const user = sanitizeUser(upsertMockEmailOtp(email, otp, expiresAt));
       return deliverEmailOtp(res, email, otp, { message: "OTP sent successfully", user });
     }
 
     if (results.length > 0) {
       User.updateOtp(email, otp, expiresAt, async (updateError) => {
         if (updateError) {
-          const user = upsertMockEmailOtp(email, otp, expiresAt);
+          if (!mockOtpFallbackAllowed()) return otpStoreUnavailable(res);
+          const user = sanitizeUser(upsertMockEmailOtp(email, otp, expiresAt));
           return deliverEmailOtp(res, email, otp, { message: "OTP sent successfully", user });
         }
 
@@ -199,8 +214,16 @@ export const sendOtp = (req, res) => {
     }
 
     User.create({ name: "User", email, phone: null, otp, otpExpiresAt: expiresAt }, async (createError) => {
+      if (isDuplicateUser(createError)) {
+        User.updateOtp(email, otp, expiresAt, async (updateError) => {
+          if (updateError) return otpStoreUnavailable(res);
+          return deliverEmailOtp(res, email, otp, { message: "OTP sent successfully" });
+        });
+        return;
+      }
       if (createError) {
-        const user = upsertMockEmailOtp(email, otp, expiresAt);
+        if (!mockOtpFallbackAllowed()) return otpStoreUnavailable(res);
+        const user = sanitizeUser(upsertMockEmailOtp(email, otp, expiresAt));
         return deliverEmailOtp(res, email, otp, { message: "OTP sent successfully", user });
       }
 
@@ -217,6 +240,11 @@ export const verifyOtp = (req, res) => {
   }
 
   User.findByEmail(email, (err, results) => {
+    if (err && !mockOtpFallbackAllowed()) return otpStoreUnavailable(res);
+    if (!err && !results.length && !mockOtpFallbackAllowed()) {
+      return res.status(404).json({ message: "User not found" });
+    }
+
     if (err || !results.length) {
       const fallback = verifyMockEmailOtp(email, otp);
 
@@ -224,7 +252,7 @@ export const verifyOtp = (req, res) => {
         return res.status(fallback.status).json({ message: fallback.error });
       }
 
-      return res.json({ message: "Login successful", user: fallback.user });
+      return res.json({ message: "Login successful", user: sanitizeUser(fallback.user) });
     }
 
     const user = results[0];
@@ -238,6 +266,7 @@ export const verifyOtp = (req, res) => {
     }
 
     User.verifyOtp(email, async (verifyError) => {
+      if (verifyError && !mockOtpFallbackAllowed()) return otpStoreUnavailable(res);
       if (verifyError) {
         const fallback = verifyMockEmailOtp(email, otp);
 
@@ -245,14 +274,10 @@ export const verifyOtp = (req, res) => {
           return res.status(fallback.status).json({ message: fallback.error });
         }
 
-        try {
-          return res.json(await loginResponse(req, fallback.user, "Login successful"));
-        } catch {
-          return res.status(500).json({ message: "Unable to create login session" });
-        }
+        return res.json({ message: "Login successful", user: sanitizeUser(fallback.user) });
       }
 
-      loginResponse(req, user, "Login successful")
+      loginResponse(req, { ...user, is_verified: true }, "Login successful")
         .then((payload) => res.json(payload))
         .catch(() => res.status(500).json({ message: "Unable to create login session" }));
     });
@@ -273,14 +298,16 @@ export const sendOtpMobile = (req, res) => {
 
   User.findByPhone(phone, async (err, results) => {
     if (err) {
-      const user = upsertMockPhoneOtp(phone, otp, expiresAt);
+      if (!mockOtpFallbackAllowed()) return otpStoreUnavailable(res);
+      const user = sanitizeUser(upsertMockPhoneOtp(phone, otp, expiresAt));
       return deliverMobileOtp(res, phone, otp, { message: "OTP sent", user });
     }
 
     if (results.length > 0) {
       User.updateOtpByPhone(phone, otp, expiresAt, async (updateError) => {
         if (updateError) {
-          const user = upsertMockPhoneOtp(phone, otp, expiresAt);
+          if (!mockOtpFallbackAllowed()) return otpStoreUnavailable(res);
+          const user = sanitizeUser(upsertMockPhoneOtp(phone, otp, expiresAt));
           return deliverMobileOtp(res, phone, otp, { message: "OTP sent", user });
         }
 
@@ -292,8 +319,16 @@ export const sendOtpMobile = (req, res) => {
     User.create(
       { name: "User", email: null, phone, otp, otpExpiresAt: expiresAt },
       async (createError) => {
+        if (isDuplicateUser(createError)) {
+          User.updateOtpByPhone(phone, otp, expiresAt, async (updateError) => {
+            if (updateError) return otpStoreUnavailable(res);
+            return deliverMobileOtp(res, phone, otp, { message: "OTP sent" });
+          });
+          return;
+        }
         if (createError) {
-          const user = upsertMockPhoneOtp(phone, otp, expiresAt);
+          if (!mockOtpFallbackAllowed()) return otpStoreUnavailable(res);
+          const user = sanitizeUser(upsertMockPhoneOtp(phone, otp, expiresAt));
           return deliverMobileOtp(res, phone, otp, { message: "OTP sent", user });
         }
 
@@ -318,6 +353,11 @@ export const verifyOtpMobile = (req, res) => {
   }
 
   User.findByPhone(phone, (err, results) => {
+    if (err && !mockOtpFallbackAllowed()) return otpStoreUnavailable(res);
+    if (!err && !results.length && !mockOtpFallbackAllowed()) {
+      return res.status(404).json({ message: "User not found" });
+    }
+
     if (err || !results.length) {
       const fallback = verifyMockPhoneOtp(phone, otp);
 
@@ -325,7 +365,7 @@ export const verifyOtpMobile = (req, res) => {
         return res.status(fallback.status).json({ message: fallback.error });
       }
 
-      return res.json({ message: "Login success", user: fallback.user });
+      return res.json({ message: "Login success", user: sanitizeUser(fallback.user) });
     }
 
     const user = results[0];
@@ -339,6 +379,7 @@ export const verifyOtpMobile = (req, res) => {
     }
 
     User.verifyOtpByPhone(phone, async (verifyError) => {
+      if (verifyError && !mockOtpFallbackAllowed()) return otpStoreUnavailable(res);
       if (verifyError) {
         const fallback = verifyMockPhoneOtp(phone, otp);
 
@@ -346,14 +387,10 @@ export const verifyOtpMobile = (req, res) => {
           return res.status(fallback.status).json({ message: fallback.error });
         }
 
-        try {
-          return res.json(await loginResponse(req, fallback.user, "Login success"));
-        } catch {
-          return res.status(500).json({ message: "Unable to create login session" });
-        }
+        return res.json({ message: "Login success", user: sanitizeUser(fallback.user) });
       }
 
-      loginResponse(req, user, "Login success")
+      loginResponse(req, { ...user, is_verified: true }, "Login success")
         .then((payload) => res.json(payload))
         .catch(() => res.status(500).json({ message: "Unable to create login session" }));
     });

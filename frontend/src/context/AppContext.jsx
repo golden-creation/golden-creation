@@ -1,4 +1,6 @@
 import { createContext, useContext, useEffect, useState } from "react";
+import { rememberProductImage } from "../lib/productImages";
+import { mergeCustomerCart } from "../lib/customerCart";
 
 import {
   addCustomerWishlistItem,
@@ -117,7 +119,7 @@ function normaliseStoreItem(product) {
     comparePrice: selectedVariant?.comparePrice || product.comparePrice || null,
     mrp: product.mrp || null,
     discountPercent: product.discountPercent || 0,
-    imageUrl: selectedVariant?.image || product.imageUrl || product.image || "",
+    imageUrl: rememberProductImage(selectedVariant?.image || product.imageUrl || product.image || ""),
     stock: Number(selectedVariant?.stock ?? product.stock ?? product.stock_quantity ?? 0) || 0,
   };
 }
@@ -235,21 +237,11 @@ export function AppProvider({ children }) {
         if (cancelled) return;
 
         const remoteCart = Array.isArray(state.cart) ? state.cart : [];
-        const cartByKey = new Map(
-          remoteCart.map((item) => [item.cartKey || `product-${item.id}`, item])
-        );
-        cartItems.forEach((item) => {
-          const key = item.cartKey || `product-${item.id}`;
-          const remote = cartByKey.get(key);
-          if (!remote || Number(item.quantity) > Number(remote.quantity)) {
-            cartByKey.set(key, item);
-          }
-        });
-        const mergedCart = Array.from(cartByKey.values());
+        const mergedCart = mergeCustomerCart(remoteCart, cartItems);
         setCartItems(mergedCart);
         await Promise.all(
           mergedCart.map((item) =>
-            upsertCustomerCartItem(item.cartKey || `product-${item.id}`, item)
+            syncRequest(upsertCustomerCartItem(item.cartKey || `product-${item.id}`, item))
           )
         );
 
@@ -263,7 +255,7 @@ export function AppProvider({ children }) {
         const mergedWishlist = Array.from(wishlistById.values());
         setWishlistItems(mergedWishlist);
         await Promise.all(
-          mergedWishlist.map((item) => addCustomerWishlistItem(item.id))
+          mergedWishlist.map((item) => syncRequest(addCustomerWishlistItem(item.id)))
         );
 
         const remoteAddresses = (Array.isArray(state.addresses)
@@ -676,6 +668,8 @@ export function AppProvider({ children }) {
     setCurrentUser(null);
     setCartItems([]);
     setWishlistItems([]);
+    setAddresses([]);
+    setOrders([]);
     removeDiscount();
   };
 

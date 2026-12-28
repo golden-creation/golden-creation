@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { productBreadcrumbItems, syncBreadcrumbSchema } from "../lib/productBreadcrumb";
 import Footer from "../components/Footer";
 import PriceOffer from "../components/PriceOffer";
 import Navbar from "../components/Navbar";
@@ -251,6 +252,16 @@ function ConnectedProductDetail() {
     return schema;
   }, [currentStock, product, realAverageRating, realReviewCount, selectedVariant, thumbnails]);
 
+  const breadcrumbItems = useMemo(
+    () => (product && !loading && !error ? productBreadcrumbItems(product, productPath(product)) : productBreadcrumbItems(null)),
+    [product, loading, error]
+  );
+
+  useEffect(() => {
+    if (breadcrumbItems.length < 2) return undefined;
+    return syncBreadcrumbSchema(document, breadcrumbItems, SITE_BASE_URL || window.location.origin);
+  }, [breadcrumbItems]);
+
   useEffect(() => {
     if (!product) return;
     pushDataLayer("view_item", {
@@ -478,20 +489,24 @@ function ConnectedProductDetail() {
         />
       )}
       <div className="mx-auto max-w-7xl px-4 py-4 pb-28 sm:px-6 md:pb-4 lg:px-10">
-        <div className="flex items-center gap-2 px-2 pt-4 text-sm text-gray-500">
-          <span onClick={() => navigate("/")} className="cursor-pointer hover:text-black">
-            Home
-          </span>
-          <img src={chevron} className="h-3 w-3 opacity-60" />
-          <span
-            onClick={() => navigate("/writing-essentials")}
-            className="cursor-pointer hover:text-black"
-          >
-            Writing Essentials
-          </span>
-          <img src={chevron} className="h-3 w-3 opacity-60" />
-          <span className="font-medium text-black">Product</span>
-        </div>
+        <nav aria-label="Breadcrumb" className="px-2 pb-3 pt-4 text-sm text-gray-500">
+          <ol className="flex flex-wrap items-center gap-2">
+            {breadcrumbItems.map((item, index) => (
+              <li key={`${item.path}-${index}`} className="flex min-w-0 items-center gap-2">
+                {index > 0 && <img src={chevron} className="h-3 w-3 shrink-0 opacity-60" alt="" aria-hidden="true" />}
+                {item.current ? (
+                  <span aria-current="page" className="max-w-[16rem] truncate font-medium text-black sm:max-w-md">
+                    {item.name}
+                  </span>
+                ) : (
+                  <Link to={item.path} className="hover:text-black">
+                    {item.name}
+                  </Link>
+                )}
+              </li>
+            ))}
+          </ol>
+        </nav>
 
         {loading ? (
           <div className="mt-8" aria-busy="true">

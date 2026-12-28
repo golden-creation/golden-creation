@@ -20,6 +20,7 @@ import {
 } from "../services/category-membership.service.js";
 import { createProductAtomically, updateProductAtomically } from "../services/product-save.service.js";
 import { attachPurchaseCost } from "../services/purchase-cost.service.js";
+import { loadProductCategoryTrail } from "../services/product-breadcrumb.js";
 
 async function syncProductImageList(productId, primaryImage, images) {
   if (!Array.isArray(images)) return;
@@ -342,6 +343,13 @@ export const getProduct = async (req, res) => {
         return attachVariantsToProduct(product, { includeCost: filters.adminRequest === true });
       })
       .then((productWithVariants) => attachCategoriesToProduct(productWithVariants))
+      .then(async (productWithCategories) => {
+        const categoryTrail = await loadProductCategoryTrail(dbQuery, {
+          categoryId: productWithCategories.category_id,
+          memberships: productWithCategories.categories,
+        }).catch(() => []);
+        return { ...productWithCategories, categoryTrail };
+      })
       .then((productWithCategories) => {
         const payload =
           filters.adminRequest === true

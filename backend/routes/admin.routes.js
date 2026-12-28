@@ -51,6 +51,10 @@ import {
   getLookups,
   getNewsletterSubscribers,
   getOperationalCatalog,
+  confirmProductUnitConfig,
+  confirmProductUnitConfigsBulk,
+  getMissingProductUnitConfigs,
+  getProductUnitSummaries,
   getProductStockDetail,
   getTasks,
   importStoreProducts,
@@ -1380,6 +1384,15 @@ router.put(
   "/inventory/products/:id/stock",
   updateProductStock
 );
+
+router.put(
+  "/inventory/products/:id/unit-config",
+  confirmProductUnitConfig
+);
+
+router.get("/inventory/unit-config/missing", getMissingProductUnitConfigs);
+router.get("/inventory/unit-config/summary", getProductUnitSummaries);
+router.post("/inventory/unit-config/bulk", confirmProductUnitConfigsBulk);
 
 router.get(
   "/catalogs/:catalog",

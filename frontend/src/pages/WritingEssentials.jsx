@@ -7,15 +7,7 @@ import down from "../assets/down-arrow.png";
 import star from "../assets/star.png";
 import leftIcon from "../assets/left.png";
 import chevron from "../assets/chevron.png";
-import r1 from "../assets/r1.jpeg";
-import r2 from "../assets/r2.jpeg";
-import r3 from "../assets/r3.jpeg";
-import r4 from "../assets/r4.jpeg";
-import r5 from "../assets/r5.jpeg";
-import r6 from "../assets/r6.jpeg";
-import r7 from "../assets/r7.jpeg";
-import r8 from "../assets/r8.jpeg";
-import r9 from "../assets/r9.jpeg";
+import { PRODUCT_IMAGE_PLACEHOLDER } from "../lib/productImages";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import PriceOffer from "../components/PriceOffer";
 import { getBrands, getCategories, getProducts, getVariantFilters, productPath } from "../lib/api";
@@ -32,7 +24,6 @@ import {
 import ProductRating from "../components/ProductRating";
 import { ProductGridSkeleton } from "../components/Skeleton";
 
-const fallbackImages = [r1, r2, r3, r4, r5, r6, r7, r8, r9];
 const ratingOptions = [4, 3, 2];
 const priceRanges = [
   { label: "Under ₹500", min: 0, max: 500 },
@@ -221,9 +212,9 @@ function WritingEssentials() {
         if (!isMounted || seq !== productRequestSeq.current) return;
         const apiProducts = Array.isArray(response) ? response : response.products || [];
         setProducts(
-          apiProducts.map((product, index) => ({
+          apiProducts.map((product) => ({
             ...product,
-            img: product.imageUrl || fallbackImages[index % fallbackImages.length],
+            img: product.imageUrl || PRODUCT_IMAGE_PLACEHOLDER,
           }))
         );
         setListMeta(

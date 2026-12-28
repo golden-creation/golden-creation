@@ -78,7 +78,16 @@ export async function readStockDetail(query, productId) {
   } catch (error) {
     if (!isMissingTableError(error)) throw error;
   }
-  return { ok: true, status: 200, product, auditLogs };
+  let inventoryUom = null;
+  try {
+    const { readProductUomStatus } = await import("./inventory-product-uom.service.js");
+    inventoryUom = await readProductUomStatus(query, id);
+    product.inventoryUom = inventoryUom.inventoryUom || "";
+    product.inventoryUomReady = inventoryUom.ready === true;
+  } catch (error) {
+    if (!isMissingTableError(error)) throw error;
+  }
+  return { ok: true, status: 200, product, auditLogs, inventoryUom };
 }
 
 export function stockWritePlan({ bucket, mode, stockOnHand, quantity }) {

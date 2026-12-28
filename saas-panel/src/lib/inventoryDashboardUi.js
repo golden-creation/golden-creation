@@ -16,6 +16,72 @@ export const STOCK_EXCEL_HEADERS = ["SKU", "Location", "Action", "Quantity", "UO
 
 export const STOCK_UOM_OPTIONS = ["Pcs.", "Box", "Pack"];
 
+export function adjustmentUomOptions(inventoryUom) {
+  const units = Array.isArray(inventoryUom?.units) ? inventoryUom.units : [];
+  const labels = units.map((unit) => String(unit.label || unit.code || "").trim()).filter(Boolean);
+  if (labels.length) return labels;
+  if (inventoryUom?.historical && inventoryUom?.blocked) return [];
+  return STOCK_UOM_OPTIONS;
+}
+
+export function defaultAdjustmentUom(inventoryUom) {
+  const verified = String(inventoryUom?.inventoryUom || "").trim();
+  if (verified) return verified;
+  return adjustmentUomOptions(inventoryUom)[0] || "";
+}
+
+function compactUom(value) {
+  return String(value || "").trim().toLowerCase().replace(/[.\s]/g, "");
+}
+
+export function findVerifiedUnit(inventoryUom, uom) {
+  const needle = compactUom(uom);
+  if (!needle) return null;
+  const units = Array.isArray(inventoryUom?.units) ? inventoryUom.units : [];
+  const matches = units.filter((unit) => [unit.label, unit.code, ...(unit.aliases || [])].some((value) => compactUom(value) === needle));
+  return matches.length === 1 ? matches[0] : null;
+}
+
+export function uomFactor(inventoryUom, uom) {
+  const factor = Number(findVerifiedUnit(inventoryUom, uom)?.factorToBase);
+  return Number.isFinite(factor) && factor > 0 ? factor : 1;
+}
+
+export function baseAdjustmentUom(inventoryUom) {
+  const base = findVerifiedUnit(inventoryUom, inventoryUom?.baseUnit);
+  return base?.label || defaultAdjustmentUom(inventoryUom);
+}
+
+export function resolveRowUom(summary, uom, sku = "") {
+  const entered = String(uom || "").trim();
+  if (!summary) return { ok: true, uom: entered || "Pcs.", factor: 1 };
+  if (!summary.ready) {
+    return { ok: false, message: `SKU ${sku} has no verified stock unit. A Super Admin must confirm it under Configure stock units.` };
+  }
+  const unit = entered ? findVerifiedUnit(summary, entered) : findVerifiedUnit(summary, summary.inventoryUom);
+  if (!unit) {
+    const allowed = (summary.units || []).map((row) => row.label).join(", ");
+    return { ok: false, message: `UOM "${entered}" is not configured for SKU ${sku}. Use ${allowed}.` };
+  }
+  return { ok: true, uom: unit.label, factor: uomFactor(summary, unit.label) };
+}
+
+export function stockSaveError(error) {
+  const message = String(error?.message || "").trim();
+  if (!message) return "Stock was not saved. Check your connection and try again.";
+  if (/Failed to update product stock|Internal Server Error/i.test(message)) {
+    return `${message}. Stock was not saved. Reload the inventory and retry; if it continues, contact the technical team.`;
+  }
+  if (/disabled|gate/i.test(message)) return `${message}. Ask a Super Admin to review the inventory gates.`;
+  return message;
+}
+
+export function bulkUnitConfigItems(selection = {}) {
+  return Object.entries(selection)
+    .filter(([, unitId]) => Number(unitId) > 0)
+    .map(([productId, unitId]) => ({ productId: Number(productId), unitId: Number(unitId) }));
+}
+
 export function normalizeLocation(value) {
   const key = String(value || "").trim().toLowerCase();
   if (key === "godown" || key === "warehouse") return "warehouse";
@@ -134,14 +200,16 @@ export function combinedPhysical(shop, warehouse) {
   return Number(shop) + Number(warehouse);
 }
 
-export function proposedBalance({ action, current, quantity }) {
+export function proposedBalance({ action, current, quantity, factor = 1 }) {
   const mode = mapStockAction(action);
-  const qty = Number(quantity);
+  const entered = Number(quantity);
   if (!mode) return { ok: false, message: "Choose Add, Edit, or Remove" };
-  if (!Number.isFinite(qty) || qty < 0) return { ok: false, message: "Enter a valid quantity" };
-  if (mode !== "set" && qty === 0) return { ok: false, message: "Enter a quantity greater than zero" };
+  if (!Number.isFinite(entered) || entered < 0) return { ok: false, message: "Enter a valid quantity" };
+  if (mode !== "set" && entered === 0) return { ok: false, message: "Enter a quantity greater than zero" };
+  const qty = factor === 1 ? entered : Math.round(entered * factor * 1e6) / 1e6;
   const currentValue = current === null || current === undefined || current === "" ? 0 : Number(current);
-  const proposed = mode === "set" ? qty : mode === "increase" ? currentValue + qty : currentValue - qty;
+  const raw = mode === "set" ? qty : mode === "increase" ? currentValue + qty : currentValue - qty;
+  const proposed = Math.round(raw * 1e6) / 1e6;
   if (proposed < 0) return { ok: false, message: "Stock cannot go below zero" };
   return {
     ok: true,
@@ -163,7 +231,7 @@ export function newRequestId() {
 }
 
 export function emptyBulkRow() {
-  return { sku: "", location: "shop", action: "increase", quantity: "", uom: "Pcs.", reason: "" };
+  return { sku: "", location: "shop", action: "increase", quantity: "", uom: "", reason: "" };
 }
 
 export function pasteStockRows(raw, startRow, currentRows) {
@@ -179,7 +247,7 @@ export function pasteStockRows(raw, startRow, currentRows) {
       location: normalizeLocation(values[1]) || next[index].location,
       action: mapStockAction(values[2]) || next[index].action,
       quantity: values[3] ?? next[index].quantity,
-      uom: values.length >= 6 ? (values[4] || next[index].uom || "Pcs.") : (next[index].uom || "Pcs."),
+      uom: values.length >= 6 ? String(values[4] || "").trim() : (next[index].uom || ""),
       reason: values.length >= 6 ? (values[5] ?? next[index].reason) : (values[4] ?? next[index].reason),
     };
   });
@@ -192,7 +260,7 @@ export function validateStockImportRow(row, index) {
   const action = mapStockAction(row.Action || row.action || row.Mode || row.mode);
   const quantity = row.Quantity ?? row.quantity;
   const reason = requireReason(row.Reason || row.reason);
-  const uom = String(row.UOM || row.uom || row.Unit || "Pcs.").trim() || "Pcs.";
+  const uom = String(row.UOM || row.uom || row.Unit || "").trim();
   if (!sku) return { ok: false, row: index + 2, message: "SKU is required" };
   if (!location) return { ok: false, row: index + 2, message: "Location must be Shop or Warehouse" };
   if (!action) return { ok: false, row: index + 2, message: "Action must be Add, Edit, or Remove" };

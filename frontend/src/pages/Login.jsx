@@ -8,6 +8,7 @@ import arrow from "../assets/right-arrow.png";
 import google from "../assets/google.png";
 import info from "../assets/information.png";
 import { useAppStore } from "../context/AppContext";
+import { OTP_RESEND_COOLDOWN_SECONDS } from "../lib/customerCart";
 import {
   completeGoogleLogin,
   sanitiseUser,
@@ -25,10 +26,17 @@ const Login = () => {
   const [otpPreview, setOtpPreview] = useState("");
   const [otpSent, setOtpSent] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [resendIn, setResendIn] = useState(0);
   const navigate = useNavigate();
   const location = useLocation();
   const { currentUser, setCurrentUser } = useAppStore();
   const redirectTo = location.state?.from || "/";
+
+  useEffect(() => {
+    if (resendIn <= 0) return undefined;
+    const timer = setTimeout(() => setResendIn((seconds) => Math.max(0, seconds - 1)), 1000);
+    return () => clearTimeout(timer);
+  }, [resendIn]);
 
   useEffect(() => {
     if (currentUser) {
@@ -97,6 +105,7 @@ const Login = () => {
     setFeedback("");
     setOtpPreview("");
     setOtpSent(false);
+    setResendIn(0);
   };
 
   const validateIdentifier = () => {
@@ -129,6 +138,7 @@ const Login = () => {
       : await sendMobileOtp(cleanIdentifier);
 
     setOtpSent(true);
+    setResendIn(OTP_RESEND_COOLDOWN_SECONDS);
     setOtp("");
     setOtpPreview(result.otp || "");
     setFeedback(
@@ -180,6 +190,7 @@ const Login = () => {
   };
 
   const handleResendOtp = async () => {
+    if (resendIn > 0) return;
     try {
       setLoading(true);
       setFeedback("");
@@ -241,7 +252,16 @@ const Login = () => {
                   ? "name@company.com"
                   : "Enter mobile number"}
               value={identifier}
-              onChange={(event) => setIdentifier(event.target.value)}
+              onChange={(event) => {
+                setIdentifier(event.target.value);
+                if (otpSent) {
+                  setOtpSent(false);
+                  setResendIn(0);
+                  setOtp("");
+                  setOtpPreview("");
+                  setFeedback("");
+                }
+              }}
               className="outline-none text-sm w-full"/>
           </div>
         </div>
@@ -277,10 +297,10 @@ const Login = () => {
           <button
             type="button"
             onClick={handleResendOtp}
-            disabled={loading}
-            className="mt-2 w-full rounded-md border border-[#1B332F] py-2 text-sm text-[#1B332F]"
+            disabled={loading || resendIn > 0}
+            className="mt-2 w-full rounded-md border border-[#1B332F] py-2 text-sm text-[#1B332F] disabled:cursor-not-allowed disabled:opacity-60"
           >
-            Resend OTP
+            {resendIn > 0 ? `Resend OTP in ${resendIn}s` : "Resend OTP"}
           </button>
         )}
         <p className="text-center text-xs text-gray-400 my-3">
@@ -295,7 +315,7 @@ const Login = () => {
       </div>
       <div className="text-center text-xs text-gray-500 mt-6 px-4 space-y-2">
         <p>Secure Checkout • SSL 256-bit • No Hidden Fees</p>
-        <p> By continuing, you agree to LekhanMart's{" "}
+        <p> By continuing, you agree to Golden Creation's{" "}
           <span onClick={handleTerms} className="underline cursor-pointer"> Terms of Service </span>{" "}
           and{" "}
           <span onClick={handlePrivacy} className="underline cursor-pointer"> Privacy Policy </span>
