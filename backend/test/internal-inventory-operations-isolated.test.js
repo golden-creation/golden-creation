@@ -4,6 +4,10 @@ import fs from "node:fs";
 import test from "node:test";
 import mysql from "mysql2/promise";
 import { refuseInventorySchemaTarget } from "../scripts/inventory-busy-schema.js";
+import {
+  createIsolatedInventorySchemaName,
+  refuseProductionInventorySchema,
+} from "./internal-inventory-schema-guard.js";
 import { applyStep49f4IsolatedMigration } from "../scripts/step49f4-apply-isolated-migration.js";
 import { seedStep49f4ProductionSchemaReplica, STEP49F4_SKU } from "../scripts/step49f4-production-schema-fixture.js";
 import { ensureInventorySheetPersistenceSchema } from "../scripts/inventory-sheet-persistence-schema.js";
@@ -22,7 +26,9 @@ import {
   submitStockTransfer,
 } from "../services/inventory-movement-workflow.service.js";
 
-const INTERNAL_DB = "gc_internal_itest";
+const INTERNAL_DB = createIsolatedInventorySchemaName();
+let createdInternalSchema = false;
+let isolatedAdminMode = "";
 const ENV_KEYS = [
   "DB_NAME",
   "GC_ISOLATED_TEST",
@@ -56,9 +62,35 @@ async function rootPassword(port) {
   return "";
 }
 
+function isolatedClientDefaultsPath() {
+  const supplied = String(process.env.GC_ISOLATED_CLIENT_DEFAULTS || "").trim();
+  const candidate = supplied || "/root/.my.cnf";
+  if (!candidate.startsWith("/")) {
+    throw new Error("Isolated MariaDB client defaults must be an absolute path");
+  }
+  const stat = fs.statSync(candidate);
+  if (!stat.isFile()) {
+    throw new Error("Isolated MariaDB client defaults file is missing");
+  }
+  if ((stat.mode & 0o077) !== 0) {
+    throw new Error("Isolated MariaDB client defaults must not be group or world accessible");
+  }
+  return candidate;
+}
+
 function runLocalRootSql(sql) {
+  const schema = refuseProductionInventorySchema(INTERNAL_DB);
+  if (sql.includes("goldencreation_db") || sql.includes("goldencreation_local") || !sql.includes(`\`${schema}\``)) {
+    throw new Error("Isolated MariaDB client SQL must target only the disposable test schema");
+  }
   const socketPath = process.env.MYSQL_SOCKET || "/var/lib/mysql/mysql.sock";
-  const args = ["--protocol=socket", `--socket=${socketPath}`, "-u", "root", "-e", sql];
+  const args = [
+    `--defaults-extra-file=${isolatedClientDefaultsPath()}`,
+    "--protocol=socket",
+    `--socket=${socketPath}`,
+    "-e",
+    sql,
+  ];
   try {
     execFileSync("mariadb", args, { stdio: "pipe" });
   } catch {
@@ -67,22 +99,47 @@ function runLocalRootSql(sql) {
 }
 
 function createDedicatedDatabaseWithLocalSocket() {
-  runLocalRootSql(`DROP DATABASE IF EXISTS \`${INTERNAL_DB}\``);
-  runLocalRootSql(`CREATE DATABASE \`${INTERNAL_DB}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
-  runLocalRootSql(`GRANT ALL PRIVILEGES ON \`${INTERNAL_DB}\`.* TO 'gc_ci_user'@'127.0.0.1'`);
-  runLocalRootSql(`GRANT ALL PRIVILEGES ON \`${INTERNAL_DB}\`.* TO 'gc_ci_user'@'localhost'`);
+  const schema = refuseProductionInventorySchema(INTERNAL_DB);
+  runLocalRootSql(`CREATE DATABASE \`${schema}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+  createdInternalSchema = true;
+  isolatedAdminMode = "defaults-file";
+  runLocalRootSql(`GRANT ALL PRIVILEGES ON \`${schema}\`.* TO 'gc_ci_user'@'127.0.0.1'`);
+  runLocalRootSql(`GRANT ALL PRIVILEGES ON \`${schema}\`.* TO 'gc_ci_user'@'localhost'`);
+}
+
+async function dropCreatedInternalSchema() {
+  if (!createdInternalSchema) return;
+  const schema = refuseProductionInventorySchema(INTERNAL_DB);
+  const port = Number(process.env.DB_PORT);
+  const host = process.env.DB_HOST || "127.0.0.1";
+  if (isolatedAdminMode === "tcp-root") {
+    const admin = await mysql.createConnection({
+      allowPublicKeyRetrieval: true,
+      host,
+      port,
+      user: "root",
+      password: await rootPassword(port),
+    });
+    await admin.query(`DROP DATABASE IF EXISTS \`${schema}\``);
+    await admin.end();
+  } else if (isolatedAdminMode === "defaults-file") {
+    runLocalRootSql(`DROP DATABASE IF EXISTS \`${schema}\``);
+  }
+  createdInternalSchema = false;
 }
 
 async function prepareDatabase() {
   const port = Number(process.env.DB_PORT);
   const host = process.env.DB_HOST || "127.0.0.1";
   const password = await rootPassword(port);
+  const schema = refuseProductionInventorySchema(INTERNAL_DB);
   try {
     const admin = await mysql.createConnection({ allowPublicKeyRetrieval: true, host, port, user: "root", password });
-    await admin.query(`DROP DATABASE IF EXISTS \`${INTERNAL_DB}\``);
-    await admin.query(`CREATE DATABASE \`${INTERNAL_DB}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
-    await admin.query(`GRANT ALL PRIVILEGES ON \`${INTERNAL_DB}\`.* TO 'gc_ci_user'@'127.0.0.1'`).catch(() => {});
-    await admin.query(`GRANT ALL PRIVILEGES ON \`${INTERNAL_DB}\`.* TO 'gc_ci_user'@'localhost'`).catch(() => {});
+    await admin.query(`CREATE DATABASE \`${schema}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+    createdInternalSchema = true;
+    isolatedAdminMode = "tcp-root";
+    await admin.query(`GRANT ALL PRIVILEGES ON \`${schema}\`.* TO 'gc_ci_user'@'127.0.0.1'`).catch(() => {});
+    await admin.query(`GRANT ALL PRIVILEGES ON \`${schema}\`.* TO 'gc_ci_user'@'localhost'`).catch(() => {});
     await admin.end();
   } catch (error) {
     if (Number(port) !== 3306) throw error;
@@ -96,7 +153,7 @@ async function prepareDatabase() {
     port,
     user: Number(port) === 3306 ? user : "root",
     password: Number(port) === 3306 ? dbPassword : password,
-    database: refuseInventorySchemaTarget(INTERNAL_DB),
+    database: refuseInventorySchemaTarget(refuseProductionInventorySchema(schema)),
   });
 }
 
@@ -146,9 +203,10 @@ test("internal inventory operations stay default-OFF and write only when product
   timeout: 180000,
 }, async () => {
   const previous = snapshotEnv();
-  const connection = await prepareDatabase();
-  const query = queryFrom(connection);
+  let connection;
   try {
+    connection = await prepareDatabase();
+    const query = queryFrom(connection);
     const seed = await seedStep49f4ProductionSchemaReplica(connection, INTERNAL_DB);
     await applyStep49f4IsolatedMigration(connection, INTERNAL_DB);
     await ensureInventorySheetPersistenceSchema(connection);
@@ -457,6 +515,7 @@ test("internal inventory operations stay default-OFF and write only when product
     assert.equal(POSTING_GATES.productionPostingEnabled, false);
   } finally {
     restoreEnv(previous);
-    await connection.end();
+    if (connection) await connection.end();
+    await dropCreatedInternalSchema();
   }
 });
