@@ -115,6 +115,11 @@ const ProductDetail = () => {
   }, [id]);
 
   useEffect(() => {
+    if (!product) return;
+    document.title = product.metaTitle || product.meta_title || `${product.name || "Product"} | Golden Creation`;
+  }, [product]);
+
+  useEffect(() => {
     let isMounted = true;
 
     getProductReviews(id)

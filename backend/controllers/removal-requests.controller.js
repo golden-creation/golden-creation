@@ -1,4 +1,5 @@
 import jwt from "jsonwebtoken";
+import { configuredJwtSecret } from "../config/runtime-safety.js";
 import db from "../config/db.js";
 import { safelyDeleteMedia } from "../services/media-reference.service.js";
 import { adminSessionRevoked } from "../services/admin-session.js";
@@ -134,7 +135,7 @@ export async function requireProductDeleteApproval(req, res, next) {
   }
 
   try {
-    const payload = jwt.verify(token, process.env.JWT_SECRET || "local_dev_secret_change_before_deploy");
+    const payload = jwt.verify(token, configuredJwtSecret(process.env, "JWT_SECRET"));
     if (payload.type !== "admin") {
       return res.status(403).json({ message: "Admin access required" });
     }

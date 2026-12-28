@@ -2,6 +2,7 @@
 import bcrypt from "bcrypt";
 import crypto from "crypto";
 import jwt from "jsonwebtoken";
+import { configuredJwtSecret } from "../config/runtime-safety.js";
 import { sendEmailOtp } from "../services/email.service.js";
 import { sendOtpSms } from "../services/sms.service.js";
 import { confirmedOrderPredicate } from "../services/payment-policy.js";
@@ -343,8 +344,7 @@ function createAdminToken(
       type: "admin",
     },
 
-    process.env.JWT_SECRET ||
-      "local_dev_secret_change_before_deploy",
+    configuredJwtSecret(process.env, "JWT_SECRET"),
 
     {
       expiresIn: "8h",

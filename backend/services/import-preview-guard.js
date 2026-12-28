@@ -1,8 +1,9 @@
 import crypto from "node:crypto";
+import { configuredJwtSecret } from "../config/runtime-safety.js";
 import { beginTransaction, commit, connectionQuery, getConnection, rollback } from "./commerce.service.js";
 
 function previewSecret() {
-  return process.env.IMPORT_PREVIEW_SECRET || process.env.JWT_SECRET || "local_dev_secret_change_before_deploy";
+  return process.env.IMPORT_PREVIEW_SECRET || configuredJwtSecret(process.env, "JWT_SECRET");
 }
 
 function numberOrNull(value) {

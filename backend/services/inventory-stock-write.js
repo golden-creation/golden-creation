@@ -49,6 +49,11 @@ async function ledgerReady(query) {
   }
 }
 
+function productionLedgerRequired(reason, env = process.env) {
+  const dbName = String(env.DB_NAME || "").trim();
+  return dbName === "goldencreation_db" || reason === "ledger_probe_failed";
+}
+
 export async function findDuplicateByPostingIdentity(query, { productId, bucket, requestId }) {
   const identity = dashboardPostingIdentity({ requestId, bucket, productId });
   if (!identity) return null;
@@ -201,6 +206,9 @@ export async function writePhysicalStock(query, input = {}) {
   await assertFractionalAllowed(query, productId, converted.quantity);
 
   const durable = await ledgerReady(query);
+  if (!durable.ok && productionLedgerRequired(durable.reason)) {
+    throw httpError(`Stock was not changed because the durable inventory ledger is not available: ${durable.reason}`, 503);
+  }
   const locked = await lockPhysicalStockRow(query, productId, plan.bucket);
   const duplicate = durable.ok
     ? await findDuplicateByPostingIdentity(query, {
@@ -338,6 +346,12 @@ export function createMemoryStockStore(seed = {}) {
 
   async function query(sql, values = []) {
     const text = String(sql).replace(/\s+/g, " ").trim();
+    if (text.includes("FROM information_schema.TABLES")) {
+      return [{ n: 0 }];
+    }
+    if (text.includes("FROM information_schema.COLUMNS") || text.includes("FROM information_schema.STATISTICS")) {
+      return [];
+    }
     if (text.includes("FROM products") && text.includes("FOR UPDATE")) {
       const product = products.get(Number(values[0]));
       return product && !product.deleted_at ? [product] : [];

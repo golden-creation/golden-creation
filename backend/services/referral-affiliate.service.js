@@ -2,6 +2,7 @@ import crypto from "crypto";
 import jwt from "jsonwebtoken";
 import bcrypt from "bcrypt";
 
+import { configuredJwtSecret } from "../config/runtime-safety.js";
 import {
   beginTransaction,
   commit,
@@ -41,7 +42,7 @@ function randomCode(prefix) {
 }
 
 function jwtSecret() {
-  return process.env.JWT_SECRET || "local_dev_secret_change_before_deploy";
+  return configuredJwtSecret(process.env, "JWT_SECRET");
 }
 
 function affiliateToken(affiliate) {

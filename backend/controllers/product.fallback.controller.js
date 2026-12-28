@@ -1,4 +1,5 @@
 import jwt from "jsonwebtoken";
+import { configuredJwtSecret } from "../config/runtime-safety.js";
 import { adminSessionRevoked } from "../services/admin-session.js";
 import {
   createMockProduct,
@@ -93,7 +94,7 @@ async function loadAdminFromRequest(req) {
   const token = header.startsWith("Bearer ") ? header.slice(7) : "";
   if (!token) return null;
   try {
-    const payload = jwt.verify(token, process.env.JWT_SECRET || "local_dev_secret_change_before_deploy");
+    const payload = jwt.verify(token, configuredJwtSecret(process.env, "JWT_SECRET"));
     if (payload.type !== "admin" || !payload.id) return null;
     const rows = await dbQuery(
       "SELECT id, role, status, permissions FROM admins WHERE id = ? AND status = 'Active' LIMIT 1",

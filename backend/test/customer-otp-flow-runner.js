@@ -111,10 +111,14 @@ const state = await call("GET", "/api/customer/state", undefined, accessToken);
 assert.equal(state.body.cart[0].quantity, 2);
 assert.equal(state.body.addresses[0].id, office.body.address.id);
 
-const refreshed = await call("POST", "/api/customer/session/refresh", { refreshToken });
-assert.equal(refreshed.status, 200);
-assert.equal((await call("POST", "/api/customer/session/refresh", { refreshToken })).status, 401);
-const next = refreshed.body.session;
+const racedRefresh = await Promise.all([
+  call("POST", "/api/customer/session/refresh", { refreshToken }),
+  call("POST", "/api/customer/session/refresh", { refreshToken }),
+]);
+assert.deepEqual(racedRefresh.map((row) => row.status).sort(), [200, 401]);
+const staleRefresh = racedRefresh.find((row) => row.status === 401);
+assert.equal(staleRefresh.body.code, "SESSION_REFRESH_STALE");
+const next = racedRefresh.find((row) => row.status === 200).body.session;
 assert.equal((await call("POST", "/api/customer/session/logout", { refreshToken: next.refreshToken }, next.accessToken)).status, 200);
 assert.equal((await call("GET", "/api/auth/me", undefined, next.accessToken)).status, 401);
 assert.equal((await call("POST", "/api/customer/session/refresh", { refreshToken: next.refreshToken })).status, 401);

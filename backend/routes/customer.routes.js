@@ -18,6 +18,7 @@ import {
   upsertCartItem,
 } from "../controllers/customer.controller.js";
 import { requireCustomer } from "../middleware/customer-auth.middleware.js";
+import { requireRecaptcha } from "../middleware/recaptcha.middleware.js";
 import { startFreePenRegistration, verifyFreePenRegistration } from "../controllers/free-pen.controller.js";
 import {
   downloadOrderInvoice,
@@ -137,14 +138,18 @@ router.post("/returns", (req, res) => {
   };
   return createReturnRequest(req, res);
 });
-router.post("/products/:id/reviews", (req, res) => {
-  req.body = {
-    ...(req.body || {}),
-    email: req.customer.email || "",
-    phone: req.customer.phone || "",
-  };
-  return createProductReview(req, res);
-});
+router.post(
+  "/products/:id/reviews",
+  requireRecaptcha("product_review", { minScore: 0.5, allowMobileApp: true }),
+  (req, res) => {
+    req.body = {
+      ...(req.body || {}),
+      email: req.customer.email || "",
+      phone: req.customer.phone || "",
+    };
+    return createProductReview(req, res);
+  }
+);
 router.post("/checkout/payment-preview", (req, res) => {
   attachCustomerToCheckout(req);
   return previewPaymentEligibility(req, res);

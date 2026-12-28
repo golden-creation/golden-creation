@@ -573,6 +573,9 @@ function WritingEssentials() {
     : brandedPensMode
     ? "Branded Pens"
     : "All Products";
+  useEffect(() => {
+    document.title = `${catalogTitle} | Golden Creation`;
+  }, [catalogTitle]);
   const breadcrumbParts = [
     { label: "Home", href: "/" },
     landing.kind === "brand"

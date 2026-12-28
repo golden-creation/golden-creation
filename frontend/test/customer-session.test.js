@@ -18,7 +18,24 @@ test("expired customer sessions clear storefront state and orders stay authentic
   const context = read("context/AppContext.jsx");
   assert.match(api, /dispatchEvent\(new Event\(CUSTOMER_SESSION_EXPIRED_EVENT\)\)/);
   assert.match(api, /recoverCustomerSession\(session\?\.accessToken\)/);
+  assert.match(api, /SESSION_REFRESH_STALE/);
+  assert.match(api, /latest\?\.refreshToken && latest\.refreshToken !== session\.refreshToken/);
+  assert.match(api, /refreshExpiresAt <= Date\.now\(\)/);
   assert.doesNotMatch(api, /: "\/orders"/);
   assert.match(context, /addEventListener\(CUSTOMER_SESSION_EXPIRED_EVENT, endSession\)/);
   assert.match(context, /hasCustomerSession\(\)/);
+});
+
+test("client-side catalog and product navigation refreshes document titles", () => {
+  const listing = read("pages/WritingEssentials.jsx");
+  const product = read("pages/ProductDetail.jsx");
+  assert.match(listing, /document\.title = `\$\{catalogTitle\} \| Golden Creation`/);
+  assert.match(product, /document\.title = product\.metaTitle \|\| product\.meta_title \|\| `\$\{product\.name \|\| "Product"\} \| Golden Creation`/);
+});
+
+test("customer review submissions include the product review reCAPTCHA token", () => {
+  const api = read("lib/api.js");
+  assert.match(api, /getRecaptchaToken\(\s*"product_review"\s*\)/);
+  assert.match(api, /`\/customer\/products\/\$\{productId\}\/reviews`/);
+  assert.match(api, /recaptchaToken/);
 });

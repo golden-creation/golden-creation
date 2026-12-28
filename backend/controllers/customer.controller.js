@@ -394,7 +394,7 @@ export async function refreshSession(req, res) {
       userAgent: req.headers["user-agent"],
     }));
   } catch (error) {
-    res.status(error.statusCode || 401).json({ message: error.message });
+    res.status(error.statusCode || 401).json({ message: error.message, code: error.code || undefined });
   }
 }
 

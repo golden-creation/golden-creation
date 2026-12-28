@@ -1,5 +1,6 @@
 const TRUE_VALUES = new Set(["1", "true", "yes", "on"]);
 const FALSE_VALUES = new Set(["0", "false", "no", "off"]);
+const DEV_JWT_SECRET = "local_dev_secret_change_before_deploy";
 
 export const RAZORPAY_KEYS = [
   "RAZORPAY_KEY_ID",
@@ -87,6 +88,15 @@ export function productionDatabaseFailures(env = process.env) {
     failures.push("A test configuration file cannot be used in production");
   }
   return failures;
+}
+
+export function configuredJwtSecret(env = process.env, keys = ["JWT_SECRET"], fallback = DEV_JWT_SECRET) {
+  const names = Array.isArray(keys) ? keys : [keys];
+  const value = names.map((key) => String(env[key] ?? "").trim()).find(Boolean) || fallback;
+  if (token(env.NODE_ENV) === "production" && value === fallback) {
+    throw new Error(`${names.join(" or ")} is required in production`);
+  }
+  return value;
 }
 
 export function isolatedLibraryFailures(env = process.env) {

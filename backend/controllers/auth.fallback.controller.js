@@ -38,6 +38,7 @@ import {
   publicUser,
 } from "../services/customer-session.service.js";
 import { dbQuery } from "../services/commerce.service.js";
+import { configuredJwtSecret } from "../config/runtime-safety.js";
 
 export function localDevCustomerLoginAllowed(env = process.env) {
   const nodeEnv = String(env.NODE_ENV || "").trim().toLowerCase();
@@ -87,7 +88,7 @@ function signGoogleSession(user) {
       type: "customer_google_login",
       user,
     },
-    process.env.JWT_SECRET || "local_dev_secret_change_before_deploy",
+    configuredJwtSecret(process.env, "JWT_SECRET"),
     { expiresIn: "10m" }
   );
 }
@@ -651,7 +652,7 @@ export const completeGoogleLogin = async (req, res) => {
     const token = cleanString(req.body?.token || req.query?.token);
     const payload = jwt.verify(
       token,
-      process.env.JWT_SECRET || "local_dev_secret_change_before_deploy"
+      configuredJwtSecret(process.env, "JWT_SECRET")
     );
 
     if (payload.type !== "customer_google_login" || !payload.user) {

@@ -1,6 +1,7 @@
 import express from "express";
 import { listFreePenRegistrations } from "../controllers/free-pen.controller.js";
 import jwt from "jsonwebtoken";
+import { configuredJwtSecret } from "../config/runtime-safety.js";
 import db from "../config/db.js";
 import { attachAdminAudit } from "../middleware/admin-audit.middleware.js";
 import { adminSessionRevoked } from "../services/admin-session.js";
@@ -578,11 +579,7 @@ async function requireAdminAuth(
   }
 
   try {
-    const payload = jwt.verify(
-      token,
-      process.env.JWT_SECRET ||
-        "local_dev_secret_change_before_deploy"
-    );
+    const payload = jwt.verify(token, configuredJwtSecret(process.env, "JWT_SECRET"));
 
     if (payload.type !== "admin") {
       return res.status(403).json({

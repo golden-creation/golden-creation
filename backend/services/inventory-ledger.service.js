@@ -12,7 +12,7 @@ async function tableExists(query, table) {
   const rows = await query(
     "SELECT COUNT(*) AS n FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?",
     [table]
-  ).catch(() => [{ n: 0 }]);
+  );
   return Number(rows[0]?.n || 0) > 0;
 }
 
@@ -23,7 +23,7 @@ async function tableColumns(query, table) {
       WHERE TABLE_SCHEMA = DATABASE()
         AND TABLE_NAME = ?`,
     [table]
-  ).catch(() => []);
+  );
   return new Set(rows.map((row) => String(row.column_name)));
 }
 
@@ -36,7 +36,7 @@ async function uniqueIndexPresent(query, table, indexName, columns) {
         AND INDEX_NAME = ?
       ORDER BY SEQ_IN_INDEX`,
     [table, indexName]
-  ).catch(() => []);
+  );
   if (!rows.length || Number(rows[0].non_unique) !== 0) return false;
   return columns.every((column, index) => String(rows[index]?.column_name) === column);
 }

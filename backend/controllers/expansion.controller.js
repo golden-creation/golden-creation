@@ -1137,8 +1137,22 @@ export async function updateProductStock(req, res) {
 
   try {
     if (bucket === "website") {
-      const detection = await detectInventorySchema(dbQuery).catch(() => null);
-      if (detection?.kind === SCHEMA_KIND.HISTORICAL) {
+      let detection;
+      try {
+        detection = await detectInventorySchema(dbQuery);
+      } catch {
+        return res.status(503).json({
+          message: "Website stock was not changed because inventory schema detection is unavailable.",
+        });
+      }
+      const productionWebsiteWrite = String(process.env.DB_NAME || "").trim() === "goldencreation_db";
+      if (
+        productionWebsiteWrite ||
+        detection?.kind === SCHEMA_KIND.HISTORICAL ||
+        detection?.kind === SCHEMA_KIND.INCOMPLETE ||
+        detection?.kind === SCHEMA_KIND.UNKNOWN ||
+        detection?.kind === SCHEMA_KIND.MIXED
+      ) {
         return res.status(409).json({
           message: "Website stock updates must use Website Stock Synchronization. Direct website stock writes stay blocked.",
         });

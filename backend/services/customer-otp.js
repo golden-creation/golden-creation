@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import { configuredJwtSecret } from "../config/runtime-safety.js";
 
 export const OTP_TTL_MS = 10 * 60 * 1000;
 export const OTP_MAX_ATTEMPTS = 5;
@@ -8,7 +9,7 @@ const FAILURE_WINDOW_LIMIT = 15;
 const SEND_WINDOW_LIMIT = 8;
 
 function otpKey() {
-  const secret = process.env.CUSTOMER_JWT_SECRET || process.env.JWT_SECRET || "local_dev_secret_change_before_deploy";
+  const secret = configuredJwtSecret(process.env, ["CUSTOMER_JWT_SECRET", "JWT_SECRET"]);
   return crypto.createHmac("sha256", secret).update("golden-creation:customer-otp:v1").digest();
 }
 

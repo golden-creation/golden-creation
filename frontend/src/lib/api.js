@@ -183,9 +183,14 @@ async function rotateStoredCustomerSession() {
   });
   if (!response.ok) {
     if (response.status === 401 || response.status === 403) {
+      const payload = await response.clone().json().catch(() => ({}));
       const latest = readCustomerSession();
       if (latest?.refreshToken && latest.refreshToken !== session.refreshToken) return true;
-      expireCustomerSession();
+      if (payload?.code === "SESSION_REFRESH_STALE") return false;
+      const refreshExpiresAt = Date.parse(session.refreshExpiresAt || "");
+      if (Number.isFinite(refreshExpiresAt) && refreshExpiresAt <= Date.now()) {
+        expireCustomerSession();
+      }
     }
     return false;
   }
@@ -1738,12 +1743,19 @@ export async function getProductReviews(productId) {
 }
 
 export async function submitProductReview(productId, review) {
+  const recaptchaToken =
+    await getRecaptchaToken(
+      "product_review"
+    );
   return request(
     `/customer/products/${productId}/reviews`,
     {
       method: "POST",
       authenticated: true,
-      body: JSON.stringify(review),
+      body: JSON.stringify({
+        ...review,
+        recaptchaToken,
+      }),
     }
   );
 }
