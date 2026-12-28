@@ -1,5 +1,13 @@
 # Changelog
 
+## [Fix] Delhivery B75 cancel-gate CI assertion
+
+28 December 2026. GitHub CI on `768b388a5619605fbdeae5889c61febdc0274874` failed one backend source assertion on both MySQL 8.0 and MariaDB 10.11: B75 still required a permanently disabled Cancel shipment button. The operational completion already replaced that dead button with a gated cancel request that the server still refuses while cancellation execution stays off. The B75 assertion now checks the gated cancel wiring and the closed-gate copy. Order 108 remains on HOLD, order 106 remains blocked, and automatic pickup plus unverified provider operations stay off. The pickup migration is still unapplied. Deployment status: not deployed.
+
+Files: backend/test/delhivery-admin-workflow-b75.test.js, CHANGELOG.md.
+
+Tests: B75 workflow suite 4/4 PASS locally. Full MySQL, MariaDB, storefront and admin regression is GitHub CI on the follow-up SHA.
+
 ## [Release] Delhivery final release preparation
 
 28 December 2026. Prepared the completed Delhivery source, tests, unapplied pickup claim-scope migration and changelog for commit and push. Order 108 remains on HOLD, order 106 remains blocked, and automatic pickup plus unverified provider operations stay off. The pickup migration is included as source only and is not applied. Generated admin/storefront bundles, isolated env files, synthetic fixtures and local outputs are excluded.

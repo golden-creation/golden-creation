@@ -304,7 +304,10 @@ test("B75 execution gates and admin reasons stay disabled", () => {
   assert.equal(managementSource.includes("previewOrderAuthorized"), true);
   assert.equal(managementSource.includes("Shipping eligibility is not permission to execute shipment booking."), true);
   assert.equal(managementSource.includes("Order 106 booking is temporarily blocked until genuine packing is verified."), true);
-  assert.equal(managementSource.includes("disabled={true}"), true);
+  assert.equal(managementSource.includes("evaluateCancelShipmentUi"), true);
+  assert.equal(managementSource.includes("disabled={cancelShipmentUi.disabled || selected[0] !== item.id}"), true);
+  assert.equal(managementSource.includes("Cancellation execution is currently disabled."), true);
+  assert.equal(managementSource.includes("cancelDelhiveryShipment"), true);
   assert.match(trackingMigration, /UNIQUE KEY uq_delhivery_tracking_event \(awb_number, scanned_at, raw_status, location\)/);
   assert.match(lifecycleSource, /cleanText\(event\.awb\)\}\|\$\{cleanText\(event\.scannedAt\)\}\|\$\{cleanText\(event\.rawStatus\)\}\|\$\{cleanText\(event\.location\)\}/);
   assert.match(adminApiSource, /new URLSearchParams\(\{ size, action \}\)/);
