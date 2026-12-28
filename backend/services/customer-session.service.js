@@ -88,6 +88,7 @@ export async function rotateCustomerSession(refreshToken, metadata = {}) {
   if (!row) {
     const error = new Error("Refresh session is invalid or expired");
     error.statusCode = 401;
+    error.code = "SESSION_REFRESH_STALE";
     throw error;
   }
 
