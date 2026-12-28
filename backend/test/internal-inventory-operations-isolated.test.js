@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import test from "node:test";
 import mysql from "mysql2/promise";
@@ -55,30 +56,38 @@ async function rootPassword(port) {
   return "";
 }
 
-async function connectAdmin(host, port) {
-  const password = await rootPassword(port);
+function runLocalRootSql(sql) {
+  const socketPath = process.env.MYSQL_SOCKET || "/var/lib/mysql/mysql.sock";
+  const args = ["--protocol=socket", `--socket=${socketPath}`, "-u", "root", "-e", sql];
   try {
-    return await mysql.createConnection({ allowPublicKeyRetrieval: true, host, port, user: "root", password });
-  } catch (error) {
-    if (Number(port) !== 3306) throw error;
-    return mysql.createConnection({
-      allowPublicKeyRetrieval: true,
-      socketPath: process.env.MYSQL_SOCKET || "/var/lib/mysql/mysql.sock",
-      user: "root",
-    });
+    execFileSync("mariadb", args, { stdio: "pipe" });
+  } catch {
+    execFileSync("mysql", args, { stdio: "pipe" });
   }
+}
+
+function createDedicatedDatabaseWithLocalSocket() {
+  runLocalRootSql(`DROP DATABASE IF EXISTS \`${INTERNAL_DB}\``);
+  runLocalRootSql(`CREATE DATABASE \`${INTERNAL_DB}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+  runLocalRootSql(`GRANT ALL PRIVILEGES ON \`${INTERNAL_DB}\`.* TO 'gc_ci_user'@'127.0.0.1'`);
+  runLocalRootSql(`GRANT ALL PRIVILEGES ON \`${INTERNAL_DB}\`.* TO 'gc_ci_user'@'localhost'`);
 }
 
 async function prepareDatabase() {
   const port = Number(process.env.DB_PORT);
   const host = process.env.DB_HOST || "127.0.0.1";
   const password = await rootPassword(port);
-  const admin = await connectAdmin(host, port);
-  await admin.query(`DROP DATABASE IF EXISTS \`${INTERNAL_DB}\``);
-  await admin.query(`CREATE DATABASE \`${INTERNAL_DB}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
-  await admin.query(`GRANT ALL PRIVILEGES ON \`${INTERNAL_DB}\`.* TO 'gc_ci_user'@'127.0.0.1'`).catch(() => {});
-  await admin.query(`GRANT ALL PRIVILEGES ON \`${INTERNAL_DB}\`.* TO 'gc_ci_user'@'localhost'`).catch(() => {});
-  await admin.end();
+  try {
+    const admin = await mysql.createConnection({ allowPublicKeyRetrieval: true, host, port, user: "root", password });
+    await admin.query(`DROP DATABASE IF EXISTS \`${INTERNAL_DB}\``);
+    await admin.query(`CREATE DATABASE \`${INTERNAL_DB}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+    await admin.query(`GRANT ALL PRIVILEGES ON \`${INTERNAL_DB}\`.* TO 'gc_ci_user'@'127.0.0.1'`).catch(() => {});
+    await admin.query(`GRANT ALL PRIVILEGES ON \`${INTERNAL_DB}\`.* TO 'gc_ci_user'@'localhost'`).catch(() => {});
+    await admin.end();
+  } catch (error) {
+    if (Number(port) !== 3306) throw error;
+    createDedicatedDatabaseWithLocalSocket();
+  }
   const user = Number(port) === 3306 ? (process.env.DB_USER || "root") : (process.env.DB_USER || "gc_ci_user");
   const dbPassword = Number(port) === 3306 ? (process.env.DB_PASSWORD || "") : (process.env.DB_PASSWORD || "gc-ci-local-only");
   return mysql.createConnection({
