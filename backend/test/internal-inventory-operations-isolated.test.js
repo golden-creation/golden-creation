@@ -103,8 +103,18 @@ function createDedicatedDatabaseWithLocalSocket() {
   runLocalRootSql(`CREATE DATABASE \`${schema}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
   createdInternalSchema = true;
   isolatedAdminMode = "defaults-file";
-  runLocalRootSql(`GRANT ALL PRIVILEGES ON \`${schema}\`.* TO 'gc_ci_user'@'127.0.0.1'`);
-  runLocalRootSql(`GRANT ALL PRIVILEGES ON \`${schema}\`.* TO 'gc_ci_user'@'localhost'`);
+  let granted = 0;
+  for (const host of ["localhost", "127.0.0.1"]) {
+    try {
+      runLocalRootSql(`GRANT ALL PRIVILEGES ON \`${schema}\`.* TO 'gc_ci_user'@'${host}'`);
+      granted += 1;
+    } catch {
+      // The isolated account may exist on only one of these hosts.
+    }
+  }
+  if (!granted) {
+    throw new Error("Unable to grant the disposable isolated schema to gc_ci_user");
+  }
 }
 
 async function dropCreatedInternalSchema() {
