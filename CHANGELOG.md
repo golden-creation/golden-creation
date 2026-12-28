@@ -1,14 +1,14 @@
 # Changelog
 
-## [Fix] Storefront header dropdowns above the category navigation
+## [Fix] Customer profile dropdown overlap
 
-28 December 2026. The category navigation bar was stacked above the header row, which covered the customer account, cart, wishlist and search dropdowns. The header row now stacks above that bar. Header popups close on any click outside them and support Escape and arrow-key navigation. Between 768px and 1023px the logo and search box shrink so the account button stays on screen, and the mobile menu scrolls when it is taller than the viewport. Account options, customer authentication, logout, colors and navigation are unchanged.
+28 December 2026. The customer profile dropdown sat inside a header layer stacked below the category navigation bar, so Profile Dashboard was covered. While the profile dropdown is open, that layer is raised above the category bar. The dropdown keeps its position below the profile icon, closes on outside clicks and Escape, and keeps Profile Dashboard and secure logout. The category navigation, header layout, logo, search box, cart and wishlist are unchanged.
 
 Files: frontend/src/components/Navbar.jsx, frontend/test/header-dropdowns.test.js, CHANGELOG.md.
 
-Tests: Storefront tests 23/23 and 27/27 PASS. Focused backend authentication and internal inventory gate tests 8/8 PASS on isolated MySQL. Storefront lint 0 errors and 1 warning, unchanged from baseline. Storefront production build PASS. Browser checks covered desktop, tablet, mobile and scrolled layouts, outside-click closing, keyboard navigation, the brand dropdown, profile navigation and customer logout revocation.
+Tests: Storefront tests 23/23 and 27/27 PASS. Storefront lint 0 errors and 1 warning, unchanged from baseline. Storefront production build PASS. Browser checks covered desktop and tablet layouts, outside-click closing, Escape, Profile Dashboard navigation and customer logout revocation.
 
-Remaining risks: none known. The remaining internal inventory gates stay OFF pending owner approval. Deployment status: not deployed; pending GitHub CI and owner approval.
+Remaining risks: the profile icon is not shown below 768px, where mobile customers use the existing Profile menu entry. Between 768px and about 900px the existing header layout extends past the viewport. Deployment status: not deployed; pending GitHub CI and owner approval.
 
 ## [Fix] Admin sidebar Logout button
 
