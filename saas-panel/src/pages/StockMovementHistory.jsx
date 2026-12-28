@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { downloadMovementHistory, getMovementHistory } from "../lib/adminApi";
+import { downloadMovementHistory, getInventoryGates, getMovementHistory } from "../lib/adminApi";
 import { formatQuantity } from "../lib/formatQuantity";
+import { stockWriteStatus, transferStatus } from "../lib/inventoryGateStatus";
 
 export default function StockMovementHistory() {
   const [searchParams] = useSearchParams();
@@ -15,6 +16,7 @@ export default function StockMovementHistory() {
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [message, setMessage] = useState("");
+  const [gates, setGates] = useState(null);
   const filters = { kind, applied, sku, location, actor, reason, from, to };
 
   const load = async () => {
@@ -26,11 +28,17 @@ export default function StockMovementHistory() {
     load().catch((error) => setMessage(error.message));
   }, [kind, applied]);
 
+  useEffect(() => {
+    getInventoryGates()
+      .then(setGates)
+      .catch(() => setGates({}));
+  }, []);
+
   return (
     <div>
       <h1 className="text-2xl font-semibold">Stock Movement History</h1>
       <p className="mt-2 text-sm text-gray-600">
-        Applied movements are separated from proposed, preview-only, staged, and pending records. Historical transfer and movement rows keep stored conversion factors. Production execution stays OFF. Isolated testing may show applied Shop/Warehouse movements.
+        Applied movements are separated from proposed, preview-only, staged, and pending records. Historical transfer and movement rows keep stored conversion factors. Internal stock writes: {stockWriteStatus(gates, "ON", "OFF")} · Internal transfers: {transferStatus(gates, "ON", "OFF")}.
       </p>
       <div className="mt-4 grid gap-3 md:grid-cols-4">
         <input value={sku} onChange={(event) => setSku(event.target.value)} placeholder="SKU" className="rounded border px-3 py-2 text-sm" />

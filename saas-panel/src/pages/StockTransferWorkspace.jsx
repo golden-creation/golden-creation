@@ -18,6 +18,7 @@ import {
   submitStockTransferMovement,
 } from "../lib/adminApi";
 import InventoryManualEntryGrid from "../components/InventoryManualEntryGrid";
+import { transferPreviewStatus, transferStatus } from "../lib/inventoryGateStatus";
 
 function currentStaffName() {
   try {
@@ -128,7 +129,7 @@ export default function StockTransferWorkspace() {
     <div>
       <h1 className="text-2xl font-semibold">Stock Transfers</h1>
       <p className="mt-2 text-sm text-gray-600">
-        Shop to Warehouse and Warehouse to Shop transfers use approved physical counts and verified inventory UOM. Internal transfers keep total company stock and BUSY Main Store combined stock unchanged. Internal transfer completion: {gates?.internalInventory?.transferCompletionEnabled || gates?.isolatedOperationalApplication ? "enabled after approval" : "OFF"}. Isolated testing: {gates?.isolatedOperationalApplication ? "Shop/Warehouse physical posting may apply after approval" : "off"}. Website stock, BUSY API, and Google Sheets remain disabled.
+        Shop to Warehouse and Warehouse to Shop transfers use approved physical counts and verified inventory UOM. Internal transfers keep total company stock and BUSY Main Store combined stock unchanged. Internal transfer completion: {transferStatus(gates, "enabled after approval", "OFF")}. Isolated testing: {gates?.isolatedOperationalApplication ? "Shop/Warehouse physical posting may apply after approval" : "off"}. Website stock, BUSY API, and Google Sheets remain disabled.
       </p>
       <InventoryManualEntryGrid section="transfer" onSaved={() => load().catch(() => {})} />
       <section className="mt-5 rounded bg-white p-4 shadow">
@@ -197,7 +198,7 @@ export default function StockTransferWorkspace() {
       {preview && (
         <section className="mt-5 rounded bg-white p-4 shadow">
           <h2 className="text-lg font-semibold">Simulated stock impact</h2>
-          <p className="text-sm">Company stock conserved: {preview.companyStockConserved ? "yes" : "no"} · BUSY Main Store unchanged: yes · production posting OFF · isolated preview only</p>
+          <p className="text-sm">Company stock conserved: {preview.companyStockConserved ? "yes" : "no"} · BUSY Main Store unchanged: yes · {transferPreviewStatus(gates, preview.sourceBucket, preview.destinationBucket)}</p>
           {(preview.lines || []).map((line) => (
             <p key={line.catalogIdentity || line.itemCode} className="text-sm">
               {line.itemCode} · {line.inventoryQuantity} {line.conversion?.inventoryUom || ""} · source {line.sourceBefore} → {line.sourceAfter} · destination {line.destinationBefore} → {line.destinationAfter}
@@ -252,7 +253,11 @@ export default function StockTransferWorkspace() {
             >
               Receive
             </button>
-            <button type="button" onClick={() => run(async () => setPreview(await simulateStockTransferMovement(detail.transfer.id)))} className="rounded border px-3 py-2 text-xs">Simulate execution</button>
+            <button type="button" onClick={() => run(async () => setPreview({
+                ...(await simulateStockTransferMovement(detail.transfer.id)),
+                sourceBucket: detail.transfer.sourceBucket,
+                destinationBucket: detail.transfer.destinationBucket,
+              }))} className="rounded border px-3 py-2 text-xs">Simulate execution</button>
             <button type="button" onClick={() => run(async () => setDetail(await rejectStockTransferMovement(detail.transfer.id, "Rejected from transfer workspace")))} className="rounded border px-3 py-2 text-xs">Reject</button>
             <button type="button" onClick={() => run(async () => setDetail(await cancelStockTransferMovement(detail.transfer.id, "Cancelled from transfer workspace")))} className="rounded border px-3 py-2 text-xs">Cancel</button>
             <button type="button" onClick={() => window.print()} className="rounded border px-3 py-2 text-xs">Print slip</button>

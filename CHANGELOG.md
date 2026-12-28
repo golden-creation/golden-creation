@@ -1,5 +1,15 @@
 # Changelog
 
+## [Fix] Inventory gate status messages
+
+28 December 2026. After all eight internal inventory gates were enabled, the Stock Transfer preview still said "production posting OFF · isolated preview only", and the inventory banner, transfer header and Stock Movement History described internal stock writes and transfers with wording that no longer matched the server. The transfer preview now reads the backend gate status for the selected direction and says whether stock will move when the transfer is received. The inventory banner, transfer header and movement history show the server gate status, including when only one transfer direction is enabled, and show "checking" or "unavailable" until the status loads. The approval-workflow entry grids describe their own posting state, which stays off, and point to the live transfer form or Inventory tab actions. Layout, colors, icons, stock actions, transfer steps and API responses are unchanged.
+
+Files: saas-panel/src/lib/inventoryGateStatus.js, saas-panel/src/lib/inventoryGateStatus.test.js, saas-panel/src/pages/StockTransferWorkspace.jsx, saas-panel/src/pages/InventoryManagement.jsx, saas-panel/src/pages/StockMovementHistory.jsx, saas-panel/src/components/InventoryManualEntryGrid.jsx, CHANGELOG.md.
+
+Tests: Admin tests 130/130 PASS, including 5 new gate status tests. Admin lint 0 errors and 31 warnings, unchanged from baseline. Admin production build PASS. Focused backend inventory gate, operations and UOM tests 6/6 PASS on isolated MySQL. On the isolated fixture with all eight gates on, the UI gate logic matched the backend gate logic for all 256 gate combinations. Both transfer directions completed Save draft, Submit, Approve, Mark in transit and Receive with conserved combined stock, two audit rows per transfer, and duplicate draft, step and concurrent receive requests rejected. Adjustment, bulk and Excel writes replayed as duplicates and rejected stale balances. Website stock was unchanged. Browser checks on the isolated fixture confirmed the banner, transfer header, both preview directions and movement history text, with the dashboard controls unchanged.
+
+Remaining risks: the Shop Stock, Warehouse Stock, physical count and BUSY adjustment screens still say their own workflows keep operational stock writes off, which remains true for those workflows. Stock Movement History shows received transfers as applied stock audit rows. Deployment status: not deployed; pending GitHub CI and owner approval.
+
 ## [Fix] Customer profile dropdown overlap
 
 28 December 2026. The customer profile dropdown sat inside a header layer stacked below the category navigation bar, so Profile Dashboard was covered. While the profile dropdown is open, that layer is raised above the category bar. The dropdown keeps its position below the profile icon, closes on outside clicks and Escape, and keeps Profile Dashboard and secure logout. The category navigation, header layout, logo, search box, cart and wishlist are unchanged.

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { getInventoryGates } from "../lib/adminApi";
+import { stockWriteStatus, transferStatus } from "../lib/inventoryGateStatus";
 import InventoryDashboard from "./InventoryDashboard";
 import InventoryReconciliationDashboard from "./InventoryReconciliationDashboard";
 import BusyStockImport from "./BusyStockImport";
@@ -58,7 +59,7 @@ export default function InventoryManagement() {
   return (
     <main className="min-h-screen bg-[#F8F6F2] p-4 md:p-6">
       <p className="mb-3 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-        Production execution gates stay disabled unless an internal physical inventory gate is explicitly enabled. Internal stock writes: {gates?.internalInventory?.stockAdjustmentEnabled || gates?.internalInventory?.bulkStockEnabled || gates?.internalInventory?.excelStockImportEnabled ? "enabled" : "disabled"} · Internal transfers: {gates?.internalInventory?.transferCompletionEnabled ? "enabled" : "disabled"} · BUSY API: {gates?.busyApiEnabled ? "enabled" : "disabled"} · Google Sheets live sync: {gates?.googleSheetsLive ? "enabled" : "disabled"} · Website stock synchronization: {gates?.websiteSyncProduction ? "enabled" : "disabled"} · Register posting: {gates?.registerPostingEnabled ? "enabled" : "disabled"} · Genuine BUSY confirm: {gates?.genuineBusyConfirmEnabled ? "enabled" : "disabled"} · Warehouse apply: {gates?.warehouseApplyEnabled || gates?.godownApplyEnabled ? "enabled" : "disabled"} · Sellable-stock policy: pending owner approval. Missing shop counts stay Not Counted. Warehouse recorded balances stay unverified until staff confirmation.
+        Inventory gate status from the server. Internal stock writes: {stockWriteStatus(gates)} · Internal transfers: {transferStatus(gates)} · BUSY API: {gates?.busyApiEnabled ? "enabled" : "disabled"} · Google Sheets live sync: {gates?.googleSheetsLive ? "enabled" : "disabled"} · Website stock synchronization: {gates?.websiteSyncProduction ? "enabled" : "disabled"} · Register posting: {gates?.registerPostingEnabled ? "enabled" : "disabled"} · Genuine BUSY confirm: {gates?.genuineBusyConfirmEnabled ? "enabled" : "disabled"} · Warehouse apply: {gates?.warehouseApplyEnabled || gates?.godownApplyEnabled ? "enabled" : "disabled"} · Sellable-stock policy: pending owner approval. Missing shop counts stay Not Counted. Warehouse recorded balances stay unverified until staff confirmation.
       </p>
       <nav className="mb-5 flex flex-wrap gap-2">
         {PRIMARY_INVENTORY_MODULES.map((module) => {

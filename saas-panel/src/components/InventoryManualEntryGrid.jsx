@@ -21,6 +21,7 @@ import {
   emptyManualRow,
   pasteRowsFromClipboard,
 } from "../lib/inventoryManualEntryUi";
+import { manualEntryPostingNote } from "../lib/inventoryGateStatus";
 
 function today() {
   return new Date().toISOString().slice(0, 10);
@@ -219,7 +220,7 @@ export default function InventoryManualEntryGrid({ section, onSaved }) {
           <h2 className="text-lg font-semibold">{config.title}</h2>
           <p className="text-sm text-gray-600">
             {postingSection
-              ? "Single and bulk entry stay inside this section. Review shows current stock, verified UOM, reserved quantity, and the proposed balance before approval. Production posting stays off. Isolated posting writes Shop/Warehouse physical stock only."
+              ? `Single and bulk entry stay inside this section. Review shows current stock, verified UOM, reserved quantity, and the proposed balance before approval. ${manualEntryPostingNote(section, gates)}`
               : "Single and bulk entry stay inside this section. Blank counts remain Not Counted. Zero is an explicit count. Submission saves evidence or drafts through the existing workflow. Production posting stays off. Isolated testing is separate from production posting."}
           </p>
           <p className="text-xs text-gray-500">{config.excelLabel}</p>
@@ -406,7 +407,7 @@ export default function InventoryManualEntryGrid({ section, onSaved }) {
         <p className="mt-3 text-sm">
           Accepted {review.accepted} · Rejected {review.rejected} · Pending {review.pending}.
           {postingSection
-            ? ` Isolated posting: ${gates.isolatedPostingEnabled ? "available after approval" : "off"}. Production posting: off.`
+            ? ` Isolated posting: ${gates.isolatedPostingEnabled ? "available after approval" : "off"}. Approval workflow production posting: ${gates.productionPostingEnabled ? "on" : "off"}.`
             : " Posting enabled: no."}
         </p>
       )}
