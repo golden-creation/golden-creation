@@ -3,6 +3,7 @@
  * Reuses durable pickup request/attempt tables. Does not invent a provider lookup API.
  * Documented create contract remains POST /fm/request/new/ only.
  * Production reconciliation writes stay OFF until separate owner approval.
+ * Owner decision: protected request 1 remains on HOLD and cannot be resolved/released.
  */
 
 import { sanitizeProviderDetail } from "./delhivery-client.js";
@@ -44,6 +45,15 @@ function moneyAdminId(value) {
   return Number.isInteger(id) && id > 0 ? id : 0;
 }
 
+function isProtectedPickupRequest(row = {}) {
+  const requestReference = clean(row.requestReference || row.request_reference);
+  if (requestReference === DELHIVERY_PROTECTED_PICKUP_REQUEST_REFERENCE) return true;
+  const requestId = Number(row.id || row.requestId || row.pickupRequestId);
+  const manifest = clean(row.manifestReference || row.manifest_reference);
+  return requestId === DELHIVERY_PROTECTED_PICKUP_REQUEST_ID
+    && manifest === DELHIVERY_AUTHORIZED_PICKUP_MANIFEST_REFERENCE;
+}
+
 /**
  * Manual Delhivery One portal workflow when no verified provider pickup lookup API exists.
  * Staff confirm existence/absence in the portal, then record evidence here.
@@ -65,6 +75,7 @@ export function describeDelhiveryOnePortalReconciliationWorkflow() {
       "Inventing a provider GET/list pickup API",
       "Automatic retry of pickup request id 1",
       "Rebooking AWB 48351010003194",
+      "Resolving or releasing pickup request id 1 while the owner HOLD remains active",
       "Marking the shipment picked up from reconciliation alone",
       "Deleting request or attempt history",
     ]),
@@ -213,17 +224,27 @@ export function mapReconciliationOutcomeToStatus(outcome) {
 export function describeAllowedPickupReconciliationActions(row = {}) {
   const status = clean(row.requestStatus || row.request_status);
   const writeEnabled = DELHIVERY_PICKUP_RECONCILIATION_WRITE_ENABLED === true;
+  const protectedHold = isProtectedPickupRequest(row);
   const base = {
     canView: true,
     canRecordEvidencePreview: true,
-    canPersistReconciliation: writeEnabled && status === "reconciliation_required",
+    canPersistReconciliation: writeEnabled && status === "reconciliation_required" && !protectedHold,
     canRetryPickup: false,
     canReleaseClaimBlindly: false,
     canDeleteHistory: false,
     canRebookProtectedAwb: false,
+    protectedHold,
     portalWorkflowRequired: true,
     nextActions: [],
   };
+  if (protectedHold) {
+    base.nextActions = [
+      "Owner HOLD is active for order 108 / pickup request 1.",
+      "Preserve shipment, AWB, booking attempt, pickup claim, tracking, order, payment, and audit records.",
+      "Do not cancel, retry, release, rebook, resolve, or modify this pickup request.",
+    ];
+    return base;
+  }
   if (status === "reconciliation_required") {
     base.nextActions = [
       "Open Delhivery One portal and verify pickup existence for facility + IST window + AWB",
@@ -258,6 +279,24 @@ export function previewPickupReconciliation(requestRow = {}, input = {}) {
   const actions = describeAllowedPickupReconciliationActions(requestRow);
   const gates = describePickupReconciliationGates();
   const portal = describeDelhiveryOnePortalReconciliationWorkflow();
+
+  if (actions.protectedHold) {
+    return {
+      ok: false,
+      code: "PICKUP_HISTORICAL_HOLD",
+      message: "Order 108 and pickup request 1 are on owner HOLD; reconciliation may be viewed only.",
+      requestStatus: status,
+      validated,
+      actions,
+      gates,
+      portalWorkflow: portal,
+      wouldWrite: false,
+      pickedUp: false,
+      changesOrder: false,
+      providerRequest: false,
+      releasesActiveLocation: false,
+    };
+  }
 
   if (status && status !== "reconciliation_required") {
     return {
@@ -391,6 +430,20 @@ export async function persistPickupReconciliation(query, requestId, input = {}, 
     const row = Array.isArray(rows) && rows[0] ? rows[0] : deps.loadRequest?.(id) || null;
     if (!row) {
       return { ok: false, code: "PICKUP_REQUEST_NOT_FOUND", providerRequest: false, pickedUp: false };
+    }
+
+    if (isProtectedPickupRequest(row)) {
+      return {
+        ok: false,
+        code: "PICKUP_HISTORICAL_HOLD",
+        message: "Order 108 and pickup request 1 are on owner HOLD; do not resolve, release, retry, rebook, cancel, or modify.",
+        pickupRequestId: id,
+        requestReference: row.requestReference,
+        providerRequest: false,
+        pickedUp: false,
+        changesOrder: false,
+        releasesActiveLocation: false,
+      };
     }
 
     const preview = previewPickupReconciliation(row, input);
@@ -558,7 +611,7 @@ export function evidenceRequiredToResolvePickupRequestOne() {
       evidenceRef: "Exact Delhivery One / provider pickup_id for this facility+IST window",
       reason: "Authorized admin note citing portal confirmation",
       adminIdentity: "Authenticated shipping admin id",
-      writeGate: "DELHIVERY_PICKUP_RECONCILIATION_WRITE_ENABLED must be approved ON",
+      writeGate: "Owner HOLD blocks persistence while active even if the write gate is separately approved",
     }),
     requiredForConfirmedAbsent: Object.freeze({
       outcome: PICKUP_RECONCILIATION_OUTCOMES.PROVIDER_CONFIRMED_ABSENT,
@@ -566,8 +619,8 @@ export function evidenceRequiredToResolvePickupRequestOne() {
       evidenceRef: "Must be request-specific (include PU-1797419946890-1 or AWB/manifest) — not empty/generic search",
       reason: "Authorized admin note; empty portal search alone is insufficient",
       authorizedReviewConfirmed: true,
-      effect: "Status becomes resolved_absent and releases active location claim",
-      writeGate: "DELHIVERY_PICKUP_RECONCILIATION_WRITE_ENABLED must be approved ON",
+      effect: "Blocked while owner HOLD remains active; it must not release the active claim",
+      writeGate: "Owner HOLD blocks persistence while active even if the write gate is separately approved",
       rejects: Object.freeze([
         "Empty portal search",
         "Generic support response",
@@ -577,7 +630,7 @@ export function evidenceRequiredToResolvePickupRequestOne() {
     }),
     insufficientEvidenceKeepsActive: Object.freeze({
       outcome: PICKUP_RECONCILIATION_OUTCOMES.UNRESOLVED_INSUFFICIENT_EVIDENCE,
-      effect: "Remains reconciliation_required; duplicate pickup still blocked",
+      effect: "Remains reconciliation_required; owner HOLD stays active",
     }),
     never: Object.freeze([
       "Blind claim release without evidence",

@@ -49,6 +49,12 @@ import {
 
 const FACILITY = REGISTERED_DELHIVERY_PICKUP_FACILITY;
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const FUTURE_MANIFEST_REFERENCE = "GC-MF-FUTURE-001";
+const FUTURE_PICKUP_DATE = "2026-12-18";
+const FUTURE_PICKUP_TIME = "13:30:00";
+const FUTURE_SHIPMENT_ID = 44;
+const FUTURE_ORDER_NUMBER = "122";
+const FUTURE_AWB = "48351010009999";
 
 function admin() {
   return { id: 7, role: "operations", permissions: ["shipping"] };
@@ -71,22 +77,22 @@ function fakeEnv() {
 function authorizedBody(overrides = {}) {
   return {
     pickupLocation: FACILITY,
-    pickupDate: DELHIVERY_AUTHORIZED_PICKUP_DATE,
-    pickupTime: DELHIVERY_AUTHORIZED_PICKUP_TIME,
-    manifestReference: DELHIVERY_AUTHORIZED_PICKUP_MANIFEST_REFERENCE,
-    shipmentIds: [DELHIVERY_AUTHORIZED_PICKUP_SHIPMENT_ID],
+    pickupDate: FUTURE_PICKUP_DATE,
+    pickupTime: FUTURE_PICKUP_TIME,
+    manifestReference: FUTURE_MANIFEST_REFERENCE,
+    shipmentIds: [FUTURE_SHIPMENT_ID],
     ...overrides,
   };
 }
 
 function createPickupHarness(overrides = {}) {
   const state = {
-    manifests: [{ id: 1, manifest_reference: DELHIVERY_AUTHORIZED_PICKUP_MANIFEST_REFERENCE }],
+    manifests: [{ id: 1, manifest_reference: FUTURE_MANIFEST_REFERENCE }],
     shipments: [{
-      id: DELHIVERY_AUTHORIZED_PICKUP_SHIPMENT_ID,
-      order_id: 108,
-      order_number: "108",
-      awb_number: DELHIVERY_AUTHORIZED_PICKUP_AWB,
+      id: FUTURE_SHIPMENT_ID,
+      order_id: 122,
+      order_number: FUTURE_ORDER_NUMBER,
+      awb_number: FUTURE_AWB,
       booking_status: "booked",
       pickup_location: FACILITY,
       parcel_reference: "1",
@@ -121,9 +127,16 @@ function createPickupHarness(overrides = {}) {
           parcelReference: row.parcel_reference,
         }));
     }
+    if (text.includes("information_schema.COLUMNS")) {
+      return [{ columnName: "active_facility_date_key" }];
+    }
+    if (text.includes("information_schema.STATISTICS")) {
+      return [{ indexName: "uq_delhivery_pickup_active_facility_date" }];
+    }
     if (text.includes("FROM delhivery_pickup_requests") && text.includes("request_status IN")) {
       return state.pickups
         .filter((row) => row.pickup_location === params[0]
+          && String(row.pickup_date) === String(params[1])
           && ["requested", "reconciliation_required"].includes(row.request_status))
         .map((row) => ({
           id: row.id,
@@ -131,6 +144,7 @@ function createPickupHarness(overrides = {}) {
           requestStatus: row.request_status,
           providerReference: row.provider_reference,
           pickupLocation: row.pickup_location,
+          pickupDate: row.pickup_date,
         }));
     }
     if (text.startsWith("INSERT INTO delhivery_pickup_requests")) {
@@ -292,42 +306,48 @@ test("F61-02 production controller wires trusted transaction and server-owned tr
   assert.match(handler, /pickupExecutionEnabled:\s*isPickupExecutionEnabled\(env\)/);
 });
 
-test("F61-03 authorized scope accepts exact window and rejects unrelated targets", () => {
+test("F61-03 pickup scope accepts future eligible shipments and rejects protected holds", () => {
   const shipment = {
-    id: 4,
-    awbNumber: "48351010003194",
-    orderNumber: "108",
+    id: FUTURE_SHIPMENT_ID,
+    awbNumber: FUTURE_AWB,
+    orderNumber: FUTURE_ORDER_NUMBER,
+    bookingStatus: "booked",
   };
   assert.equal(assertControlledPickupActivationScope({
-    manifestReference: "GC-MF-20261216T09250",
-    pickupDate: "2026-12-17",
-    pickupTime: "12:00:00",
-    shipmentIds: [4],
+    manifestReference: FUTURE_MANIFEST_REFERENCE,
+    pickupDate: FUTURE_PICKUP_DATE,
+    pickupTime: FUTURE_PICKUP_TIME,
+    shipmentIds: [FUTURE_SHIPMENT_ID],
     shipments: [shipment],
   }).ok, true);
 
   assert.equal(assertControlledPickupActivationScope({
-    manifestReference: "GC-MF-OTHER",
-    pickupDate: "2026-12-17",
-    pickupTime: "12:00:00",
-    shipmentIds: [4],
-    shipments: [shipment],
-  }).code, "PICKUP_MANIFEST_NOT_AUTHORIZED");
+    manifestReference: DELHIVERY_AUTHORIZED_PICKUP_MANIFEST_REFERENCE,
+    pickupDate: DELHIVERY_AUTHORIZED_PICKUP_DATE,
+    pickupTime: DELHIVERY_AUTHORIZED_PICKUP_TIME,
+    shipmentIds: [DELHIVERY_AUTHORIZED_PICKUP_SHIPMENT_ID],
+    shipments: [{
+      id: DELHIVERY_AUTHORIZED_PICKUP_SHIPMENT_ID,
+      awbNumber: DELHIVERY_AUTHORIZED_PICKUP_AWB,
+      orderNumber: "108",
+      bookingStatus: "booked",
+    }],
+  }).code, "PICKUP_HISTORICAL_HOLD");
 
   assert.equal(assertControlledPickupActivationScope({
-    manifestReference: "GC-MF-20261216T09250",
-    pickupDate: "2026-12-17",
-    pickupTime: "14:00:00",
-    shipmentIds: [4],
+    manifestReference: FUTURE_MANIFEST_REFERENCE,
+    pickupDate: "2026-12-32",
+    pickupTime: FUTURE_PICKUP_TIME,
+    shipmentIds: [FUTURE_SHIPMENT_ID],
     shipments: [shipment],
-  }).code, "PICKUP_WINDOW_NOT_AUTHORIZED");
+  }).code, "PICKUP_DATE_INVALID");
 
   assert.equal(assertControlledPickupActivationScope({
-    manifestReference: "GC-MF-20261216T09250",
-    pickupDate: "2026-12-17",
-    pickupTime: "12:00:00",
+    manifestReference: FUTURE_MANIFEST_REFERENCE,
+    pickupDate: FUTURE_PICKUP_DATE,
+    pickupTime: FUTURE_PICKUP_TIME,
     shipmentIds: [99],
-    shipments: [{ ...shipment, id: 99 }],
+    shipments: [{ ...shipment, id: FUTURE_SHIPMENT_ID }],
   }).code, "PICKUP_SHIPMENT_NOT_AUTHORIZED");
 });
 
@@ -401,22 +421,73 @@ test("F61-06 rejects unrelated manifest, shipment and window before provider dis
     admin: admin(),
     body: authorizedBody({ manifestReference: "GC-MF-OTHER" }),
   }, deps);
-  assert.equal(wrongManifest.body.code, "PICKUP_MANIFEST_NOT_AUTHORIZED");
+  assert.equal(wrongManifest.body.code, "MANIFEST_NOT_FOUND");
   assert.equal(wrongManifest.body.pickedUp, false);
 
   const wrongWindow = await runAdminDelhiveryPickup({
     admin: admin(),
-    body: authorizedBody({ pickupTime: "14:00:00" }),
+    body: authorizedBody({ pickupTime: "24:00:00" }),
   }, deps);
-  assert.equal(wrongWindow.body.code, "PICKUP_WINDOW_NOT_AUTHORIZED");
+  assert.equal(wrongWindow.body.code, "PICKUP_TIME_INVALID");
 
   const wrongShipment = await runAdminDelhiveryPickup({
     admin: admin(),
     body: authorizedBody({ shipmentIds: [99] }),
   }, deps);
-  assert.equal(wrongShipment.body.code, "PICKUP_SHIPMENT_NOT_AUTHORIZED");
+  assert.equal(wrongShipment.body.code, "SHIPMENT_SELECTION_INVALID");
   assert.equal(fetchCalls, 0);
   assert.equal(harness.state.pickups.length, 0);
+});
+
+test("F81 pickup readiness keeps order 108 on HOLD and order 106 blocked", async () => {
+  const heldHarness = createPickupHarness({
+    manifests: [{ id: 1, manifest_reference: DELHIVERY_AUTHORIZED_PICKUP_MANIFEST_REFERENCE }],
+    shipments: [{
+      id: DELHIVERY_AUTHORIZED_PICKUP_SHIPMENT_ID,
+      order_id: 108,
+      order_number: "108",
+      awb_number: DELHIVERY_AUTHORIZED_PICKUP_AWB,
+      booking_status: "booked",
+      pickup_location: FACILITY,
+      parcel_reference: "1",
+    }],
+  });
+  const held = await runAdminDelhiveryPickup({
+    admin: admin(),
+    body: {
+      pickupLocation: FACILITY,
+      pickupDate: DELHIVERY_AUTHORIZED_PICKUP_DATE,
+      pickupTime: DELHIVERY_AUTHORIZED_PICKUP_TIME,
+      manifestReference: DELHIVERY_AUTHORIZED_PICKUP_MANIFEST_REFERENCE,
+      shipmentIds: [DELHIVERY_AUTHORIZED_PICKUP_SHIPMENT_ID],
+    },
+  }, productionDeps(heldHarness, async () => {
+    throw new Error("provider must not be called for held pickup");
+  }));
+  assert.equal(held.httpStatus, 403);
+  assert.equal(held.body.code, "PICKUP_HISTORICAL_HOLD");
+  assert.equal(heldHarness.state.pickups.length, 0);
+
+  const blockedHarness = createPickupHarness({
+    shipments: [{
+      id: FUTURE_SHIPMENT_ID,
+      order_id: 106,
+      order_number: "106",
+      awb_number: FUTURE_AWB,
+      booking_status: "booked",
+      pickup_location: FACILITY,
+      parcel_reference: "1",
+    }],
+  });
+  const blocked = await runAdminDelhiveryPickup({
+    admin: admin(),
+    body: authorizedBody(),
+  }, productionDeps(blockedHarness, async () => {
+    throw new Error("provider must not be called for blocked order 106");
+  }));
+  assert.equal(blocked.httpStatus, 403);
+  assert.equal(blocked.body.code, "ORDER_106_BLOCKED");
+  assert.equal(blockedHarness.state.pickups.length, 0);
 });
 
 test("F61-07 duplicate open pickup is rejected without a second provider call", async () => {

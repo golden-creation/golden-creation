@@ -39,10 +39,20 @@ export function normalizeCourierExpense(body = {}) {
   if (body.treatEstimateAsActual === true) {
     problems.push("Estimated courier cost must never be recorded as actual expense.");
   }
+  const orderNumber = String(body.orderNumber || "").trim();
+  const awbNumber = String(body.awb || body.awbNumber || "").trim();
+  const invoiceReference = String(body.invoiceReference || "").trim();
+  const estimatedEqualsActual = amounts.estimated && amounts.actual && amounts.estimated === amounts.actual && amounts.actual !== "0.00";
+  if ((orderNumber === "108" || awbNumber === "48351010003194") && estimatedEqualsActual) {
+    problems.push("Order 108 AWB 48351010003194 estimate and observed wallet reduction are not verified final courier expense.");
+  }
+  if ((orderNumber === "108" || awbNumber === "48351010003194") && amounts.actual !== "0.00" && !invoiceReference) {
+    problems.push("Protected live AWB actual expense requires a verified invoice reference.");
+  }
   const protectedCheck = assertNotProtectedLiveBackfill({
-    orderNumber: String(body.orderNumber || "").trim(),
-    awb: String(body.awb || body.awbNumber || "").trim(),
-    treatEstimateAsActual: body.treatEstimateAsActual === true,
+    orderNumber,
+    awb: awbNumber,
+    treatEstimateAsActual: body.treatEstimateAsActual === true || estimatedEqualsActual,
     treatObservedWalletAsActual: body.treatObservedWalletAsActual === true,
   });
   if (!protectedCheck.ok) problems.push(protectedCheck.message || protectedCheck.code);

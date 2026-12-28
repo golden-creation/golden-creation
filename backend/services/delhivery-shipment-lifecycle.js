@@ -26,6 +26,7 @@ import {
   classifyProviderTrackingStatus,
   detectDeliveredTrackingConflict,
 } from "./delhivery-tracking-classification.js";
+import { assertHistoricalOrderHold } from "./delhivery-finance-guards.js";
 export const DELHIVERY_LABEL_EXECUTION_ENABLED = true;
 export const DELHIVERY_TRACKING_EXECUTION_ENABLED = true;
 export const DELHIVERY_CANCELLATION_CONTRACT_VERIFIED = false;
@@ -759,6 +760,8 @@ export function evaluateCancellationPrerequisites(shipment = {}, request = {}) {
   if (request.url || request.baseUrl || request.providerUrl) return { ok: false, code: "PROVIDER_URL_REJECTED" };
   if (request.awb || request.waybill || request.awbNumber) return { ok: false, code: "CLIENT_AWB_REJECTED" };
   if (!shipment || !Number(shipment.id)) return { ok: false, code: "SHIPMENT_NOT_FOUND" };
+  const historicalHold = assertHistoricalOrderHold(shipment);
+  if (!historicalHold.ok) return historicalHold;
   if (request.orderId != null && Number(request.orderId) !== Number(shipment.orderId)) return { ok: false, code: "SHIPMENT_ORDER_MISMATCH" };
   if (request.confirm !== true) return { ok: false, code: "CANCELLATION_CONFIRMATION_REQUIRED" };
   const awb = cleanText(shipment.awbNumber);

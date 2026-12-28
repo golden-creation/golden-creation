@@ -35,6 +35,11 @@ import {
 } from "../services/delhivery-admin-tracking-flow.js";
 
 const FACILITY = REGISTERED_DELHIVERY_PICKUP_FACILITY;
+const FUTURE_MANIFEST_REFERENCE = "GC-MF-FUTURE-055";
+const FUTURE_PICKUP_DATE = "2026-12-18";
+const FUTURE_PICKUP_TIME = "13:30:00";
+const FUTURE_SHIPMENT_ID = 55;
+const FUTURE_AWB = "48351010005555";
 
 function admin() {
   return { id: 7, role: "operations", permissions: ["shipping"] };
@@ -56,12 +61,12 @@ function fakeEnv() {
 
 function createPickupHarness() {
   const state = {
-    manifests: [{ id: 1, manifest_reference: "GC-MF-20261216T09250" }],
+    manifests: [{ id: 1, manifest_reference: FUTURE_MANIFEST_REFERENCE }],
     shipments: [{
-      id: 4,
-      order_id: 108,
-      order_number: "108",
-      awb_number: "48351010003194",
+      id: FUTURE_SHIPMENT_ID,
+      order_id: 122,
+      order_number: "122",
+      awb_number: FUTURE_AWB,
       booking_status: "booked",
       pickup_location: FACILITY,
       parcel_reference: "1",
@@ -91,9 +96,16 @@ function createPickupHarness() {
           parcelReference: row.parcel_reference,
         }));
     }
+    if (text.includes("information_schema.COLUMNS")) {
+      return [{ columnName: "active_facility_date_key" }];
+    }
+    if (text.includes("information_schema.STATISTICS")) {
+      return [{ indexName: "uq_delhivery_pickup_active_facility_date" }];
+    }
     if (text.includes("FROM delhivery_pickup_requests") && text.includes("request_status IN")) {
       return state.pickups
         .filter((row) => row.pickup_location === params[0]
+          && String(row.pickup_date) === String(params[1])
           && ["requested", "reconciliation_required"].includes(row.request_status))
         .map((row) => ({
           id: row.id,
@@ -101,6 +113,7 @@ function createPickupHarness() {
           requestStatus: row.request_status,
           providerReference: row.provider_reference,
           pickupLocation: row.pickup_location,
+          pickupDate: row.pickup_date,
         }));
     }
     if (text.startsWith("INSERT INTO delhivery_pickup_requests")) {
@@ -196,10 +209,10 @@ test("F55 production pickup composition books one synthetic request and rejects 
     admin: admin(),
     body: {
       pickupLocation: FACILITY,
-      pickupDate: "2026-12-17",
-      pickupTime: "12:00:00",
-      manifestReference: "GC-MF-20261216T09250",
-      shipmentIds: [4],
+      pickupDate: FUTURE_PICKUP_DATE,
+      pickupTime: FUTURE_PICKUP_TIME,
+      manifestReference: FUTURE_MANIFEST_REFERENCE,
+      shipmentIds: [FUTURE_SHIPMENT_ID],
     },
   }, deps);
 
@@ -218,10 +231,10 @@ test("F55 production pickup composition books one synthetic request and rejects 
     admin: admin(),
     body: {
       pickupLocation: FACILITY,
-      pickupDate: "2026-12-17",
-      pickupTime: "12:00:00",
-      manifestReference: "GC-MF-20261216T09250",
-      shipmentIds: [4],
+      pickupDate: FUTURE_PICKUP_DATE,
+      pickupTime: FUTURE_PICKUP_TIME,
+      manifestReference: FUTURE_MANIFEST_REFERENCE,
+      shipmentIds: [FUTURE_SHIPMENT_ID],
     },
   }, deps);
 
@@ -247,10 +260,10 @@ test("F55 injected closed pickup gate still refuses provider dispatch", async ()
     admin: admin(),
     body: {
       pickupLocation: FACILITY,
-      pickupDate: "2026-12-17",
-      pickupTime: "12:00:00",
-      manifestReference: "GC-MF-20261216T09250",
-      shipmentIds: [4],
+      pickupDate: FUTURE_PICKUP_DATE,
+      pickupTime: FUTURE_PICKUP_TIME,
+      manifestReference: FUTURE_MANIFEST_REFERENCE,
+      shipmentIds: [FUTURE_SHIPMENT_ID],
     },
   }, deps);
   assert.equal(refused.httpStatus, 403);

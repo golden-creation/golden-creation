@@ -18,6 +18,9 @@ import {
   evaluateBookShipmentUi,
   evaluatePickupReconciliationUi,
   evaluateSubmitPickupUi,
+  evaluateCancelShipmentUi,
+  describeHistoricalHold,
+  canReconcileCourierAccounts,
   executeGuardedPackingLoad,
   formatCapabilityStatus,
   isBookShipmentUiDisabled,
@@ -277,11 +280,46 @@ test("submit pickup UI stays disabled when execution gate is off and enables for
     pickupDate: "2026-12-17",
     pickupTime: "12:00",
     manifestReference: "GC-MF-20261216T09250",
-    selectedShipments: [{ id: 4, awbNumber: "48351010003194", bookingStatus: "booked" }],
+    selectedShipments: [{ id: 4, orderNumber: "9001", awbNumber: "LIVEAWB9001", bookingStatus: "booked", pickupLocation: "Warehouse" }],
   });
   assert.equal(ready.disabled, false);
   assert.equal(ready.normalizedPickupTime, "12:00:00");
   assert.match(ready.reason, /Server will re-check/);
+
+  const multi = evaluateSubmitPickupUi({
+    pickupExecutionEnabled: true,
+    pickupFacilityMatched: true,
+    pickupDate: "2026-12-18",
+    pickupTime: "12:00",
+    manifestReference: "GC-MF-FUTURE",
+    selectedShipments: [
+      { id: 11, orderNumber: "9001", awbNumber: "LIVEAWB9001", bookingStatus: "booked", pickupLocation: "Warehouse" },
+      { id: 12, orderNumber: "9002", awbNumber: "LIVEAWB9002", bookingStatus: "booked", pickupLocation: "Warehouse" },
+    ],
+  });
+  assert.equal(multi.disabled, false);
+
+  const held = evaluateSubmitPickupUi({
+    pickupExecutionEnabled: true,
+    pickupFacilityMatched: true,
+    pickupDate: "2026-12-18",
+    pickupTime: "12:00",
+    manifestReference: "GC-MF-FUTURE",
+    selectedShipments: [{ id: 4, orderNumber: "108", awbNumber: "48351010003194", bookingStatus: "booked" }],
+  });
+  assert.equal(held.disabled, true);
+  assert.equal(held.code, "PROTECTED_LIVE_SHIPMENT");
+});
+
+test("cancel UI stays available for eligible booked shipments and blocks historical holds", () => {
+  assert.equal(describeHistoricalHold({ orderNumber: "106" }).code, "ORDER_106_BLOCKED");
+  assert.equal(evaluateCancelShipmentUi({ shipment: { orderNumber: "108", awbNumber: "48351010003194", bookingStatus: "booked" } }).disabled, true);
+  const ready = evaluateCancelShipmentUi({ shipment: { id: 9, orderNumber: "9001", awbNumber: "LIVEAWB9001", bookingStatus: "booked" } });
+  assert.equal(ready.disabled, false);
+  assert.match(ready.reason, /Cancellation execution stays closed/);
+  assert.equal(canReconcileCourierAccounts({ role: "Staff", permissions: ["shipping"] }), false);
+  assert.equal(canReconcileCourierAccounts({ role: "Staff", permissions: ["shipping", "reports"] }), true);
+  assert.equal(canReconcileCourierAccounts({ role: "Super Admin", permissions: [] }), true);
 });
 
 test("missing capability data shown as unverified", () => {

@@ -16,4 +16,9 @@ test("verified courier expenses filter and report without changing customer ship
   assert.equal(customerShippingOffer({ subtotal: "800.00" }, {}).customerCharge, null);
   assert.equal(customerShippingOffer({ subtotal: "800.00", courierCharge: "40.00" }, {}).customerCharge, "99.00");
   assert.equal(customerShippingOffer({ subtotal: "1000.00", courierCharge: "40.00" }, {}).customerCharge, "0.00");
+  const protectedEstimate = normalizeCourierExpense({
+    state: "Delhi", mode: "express", paymentMode: "cod", expenseDate: "2026-12-16",
+    estimated: "89.21", actual: "89.21", orderNumber: "108", awbNumber: "48351010003194",
+  });
+  assert.equal(protectedEstimate.ok, false);
 });

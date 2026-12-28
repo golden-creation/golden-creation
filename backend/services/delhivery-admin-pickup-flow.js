@@ -1,6 +1,6 @@
 /**
  * STEP 29-F55 / F61 — Guarded admin pickup request flow.
- * F61 opens controlled execution for one authorized manifest/shipment/IST window.
+ * Pickup source stays execution-gated; validation is reusable for future eligible shipments.
  * Never marks a shipment picked up or dispatched from a request alone.
  * Ambiguous provider responses persist as reconciliation_required without retries.
  */
@@ -8,12 +8,18 @@
 import {
   DELHIVERY_PICKUP_CONTRACT,
   DELHIVERY_PICKUP_EXECUTION_ENABLED,
+  DELHIVERY_HELD_PICKUP_REQUEST_REFERENCE,
+  DELHIVERY_PICKUP_CLAIM_SCOPE_COLUMN,
+  DELHIVERY_PICKUP_CLAIM_SCOPE_INDEX,
+  DELHIVERY_PICKUP_LEGACY_LOCATION_INDEX,
   ISOLATED_FAKE_PICKUP,
   assertControlledPickupActivationScope,
+  assertPickupFacilityDateClaimScope,
   buildPickupRequest,
   classifyPickupResponse,
   createPickupRequest,
   isPickupExecutionEnabled,
+  normalizePickupClaimDate,
   prepareLocalPickupRequest,
 } from "./delhivery-pickup.js";
 import { sanitizeProviderDetail } from "./delhivery-client.js";
@@ -64,16 +70,64 @@ export function buildProductionPickupRequestDeps({
   };
 }
 
-async function loadActivePickupForLocation(query, pickupLocation) {
+async function inspectPickupClaimScopeSchema(query) {
+  if (typeof query !== "function") {
+    return {
+      ready: false,
+      code: "PICKUP_ACTIVE_CLAIM_MIGRATION_REQUIRED",
+      message: "Pickup claim-scope schema cannot be verified.",
+    };
+  }
+  try {
+    const columns = await query(
+      `SELECT COLUMN_NAME AS columnName
+         FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE()
+          AND TABLE_NAME = 'delhivery_pickup_requests'
+          AND COLUMN_NAME = ?`,
+      [DELHIVERY_PICKUP_CLAIM_SCOPE_COLUMN]
+    );
+    const indexes = await query(
+      `SELECT INDEX_NAME AS indexName
+         FROM information_schema.STATISTICS
+        WHERE TABLE_SCHEMA = DATABASE()
+          AND TABLE_NAME = 'delhivery_pickup_requests'
+          AND INDEX_NAME IN (?, ?)`,
+      [DELHIVERY_PICKUP_CLAIM_SCOPE_INDEX, DELHIVERY_PICKUP_LEGACY_LOCATION_INDEX]
+    );
+    const columnReady = Array.isArray(columns) && columns.some((row) => clean(row.columnName || row.COLUMN_NAME) === DELHIVERY_PICKUP_CLAIM_SCOPE_COLUMN);
+    const indexNames = new Set((Array.isArray(indexes) ? indexes : []).map((row) => clean(row.indexName || row.INDEX_NAME)));
+    const newIndexReady = indexNames.has(DELHIVERY_PICKUP_CLAIM_SCOPE_INDEX);
+    const legacyIndexPresent = indexNames.has(DELHIVERY_PICKUP_LEGACY_LOCATION_INDEX);
+    if (!columnReady || !newIndexReady || legacyIndexPresent) {
+      return {
+        ready: false,
+        code: "PICKUP_ACTIVE_CLAIM_MIGRATION_REQUIRED",
+        message: "Pickup claims require the reviewed facility + IST date uniqueness migration before a new request can be stored.",
+      };
+    }
+    return { ready: true, code: "", message: "" };
+  } catch (_error) {
+    return {
+      ready: false,
+      code: "PICKUP_ACTIVE_CLAIM_MIGRATION_REQUIRED",
+      message: "Pickup claim-scope schema cannot be verified.",
+    };
+  }
+}
+
+async function loadActivePickupForFacilityDate(query, pickupLocation, pickupDate) {
   if (typeof query !== "function") return null;
   const rows = await query(
     `SELECT id, request_reference AS requestReference, request_status AS requestStatus,
-            provider_reference AS providerReference, pickup_location AS pickupLocation
+            provider_reference AS providerReference, pickup_location AS pickupLocation,
+            pickup_date AS pickupDate
        FROM delhivery_pickup_requests
       WHERE pickup_location = ?
+        AND pickup_date = ?
         AND request_status IN ('requested', 'reconciliation_required')
       LIMIT 1`,
-    [clean(pickupLocation)]
+    [clean(pickupLocation), normalizePickupClaimDate(pickupDate)]
   );
   return Array.isArray(rows) && rows[0] ? rows[0] : null;
 }
@@ -166,15 +220,15 @@ export async function runAdminDelhiveryPickup(request = {}, deps = {}) {
     };
   }
 
-  // When the controlled gate is open, reject unauthorized request fields before DB/provider work.
+  // Reject malformed request fields before DB/provider work; shipment eligibility is verified after loading rows.
   const earlyScope = assertControlledPickupActivationScope({
     manifestReference,
     pickupDate,
     pickupTime,
     shipmentIds: ids,
-    shipments: ids.map((id) => ({ id })),
+    shipments: [],
   });
-  if (!earlyScope.ok && earlyScope.code !== "PICKUP_AWB_NOT_AUTHORIZED" && earlyScope.code !== "PICKUP_ORDER_NOT_AUTHORIZED") {
+  if (!earlyScope.ok) {
     return {
       httpStatus: 403,
       body: {
@@ -335,17 +389,44 @@ export async function runAdminDelhiveryPickup(request = {}, deps = {}) {
     };
   }
 
-  // Durable claim BEFORE provider dispatch. Uses active_location_key uniqueness
-  // (requested/reconciliation_required) so concurrent callers cannot both submit.
+  const claimScope = assertPickupFacilityDateClaimScope({ pickupLocation, pickupDate });
+  if (!claimScope.ok) {
+    return {
+      httpStatus: 422,
+      body: {
+        ok: false,
+        code: claimScope.code,
+        message: claimScope.message,
+        providerRequest: false,
+        pickedUp: false,
+        changesOrder: false,
+      },
+      counters,
+    };
+  }
+
+  // Durable claim BEFORE provider dispatch. Uses facility + IST pickup-date
+  // uniqueness (requested/reconciliation_required) so concurrent callers cannot
+  // both submit the same warehouse/day window. Pickup time is not the claim key.
   const requestReference = `PU-${Date.now()}-${moneyCount(admin.id)}`;
   let claim;
   try {
     claim = await deps.runTransaction(async (query) => {
       counters.persistCalls += 1;
-      const duplicate = await loadActivePickupForLocation(query, pickupLocation);
+      const schema = await inspectPickupClaimScopeSchema(query);
+      if (!schema.ready) {
+        const error = new Error(schema.message);
+        error.code = schema.code;
+        throw error;
+      }
+      const duplicate = await loadActivePickupForFacilityDate(query, pickupLocation, pickupDate);
       if (duplicate) {
         const error = new Error("An open pickup request must be resolved first.");
         error.code = "PICKUP_DUPLICATE";
+        if (clean(duplicate.requestReference) === DELHIVERY_HELD_PICKUP_REQUEST_REFERENCE) {
+          error.message = "Order 108 and pickup request PU-1797419946890-1 remain on HOLD for this facility and IST date. Do not retry, release, rebook, cancel, or reconcile that claim.";
+          error.code = "PICKUP_HISTORICAL_HOLD";
+        }
         error.existingRequestReference = duplicate.requestReference || null;
         throw error;
       }
@@ -386,10 +467,13 @@ export async function runAdminDelhiveryPickup(request = {}, deps = {}) {
     });
   } catch (error) {
     return {
-      httpStatus: isDuplicateKeyError(error) || clean(error?.code) === "PICKUP_DUPLICATE" ? 409 : 500,
+      httpStatus: isDuplicateKeyError(error)
+        || ["PICKUP_DUPLICATE", "PICKUP_ACTIVE_CLAIM_MIGRATION_REQUIRED", "PICKUP_HISTORICAL_HOLD"].includes(clean(error?.code))
+        ? 409
+        : 500,
       body: {
         ok: false,
-        code: clean(error?.code) === "PICKUP_PERSIST_FAILED" ? "PICKUP_PERSIST_FAILED" : "PICKUP_DUPLICATE",
+        code: clean(error?.code) === "PICKUP_PERSIST_FAILED" ? "PICKUP_PERSIST_FAILED" : (clean(error?.code) || "PICKUP_DUPLICATE"),
         message: clean(error?.message) || "An open pickup request must be resolved first.",
         providerRequest: false,
         pickedUp: false,
@@ -555,7 +639,8 @@ export async function runAdminDelhiveryPickup(request = {}, deps = {}) {
 }
 
 export const __testables = {
-  loadActivePickupForLocation,
+  inspectPickupClaimScopeSchema,
+  loadActivePickupForFacilityDate,
   loadSavedManifest,
   loadBookedShipments,
 };

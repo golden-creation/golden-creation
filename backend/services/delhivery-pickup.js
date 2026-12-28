@@ -4,26 +4,28 @@ import { labelEligibility } from "./delhivery-label.js";
 export const PICKUP_REQUEST_PATH = "/fm/request/new/";
 
 /**
- * Controlled production pickup activation (STEP 29-F61 / F66).
- * Closed after production request id 1 returned DELHIVERY_REQUEST_FAILED.
- * Immediate closure remains available via DELHIVERY_PICKUP_GATE_CLOSED=true.
- * Request bodies cannot widen the authorized scope or reopen this flag.
+ * Pickup execution remains owner-gated. Source readiness is reusable for future
+ * genuine shipments, but protected historical shipments stay immutable.
  */
 export const DELHIVERY_PICKUP_EXECUTION_ENABLED = false;
 
 /** Env kill-switch. When true/1/yes, pickup execution is closed even if the source flag is open. */
 export const DELHIVERY_PICKUP_GATE_CLOSED_ENV = "DELHIVERY_PICKUP_GATE_CLOSED";
 
-/** Exact production activation target. Request bodies cannot change these values. */
+/** Historical production pickup attempt now on owner HOLD. */
 export const DELHIVERY_AUTHORIZED_PICKUP_MANIFEST_REFERENCE = "GC-MF-20261216T09250";
 export const DELHIVERY_AUTHORIZED_PICKUP_SHIPMENT_ID = 4;
 export const DELHIVERY_AUTHORIZED_PICKUP_ORDER_NUMBER = "108";
 export const DELHIVERY_AUTHORIZED_PICKUP_AWB = "48351010003194";
-/** IST wall-clock date/time for Delhivery `/fm/request/new/` — no UTC conversion. */
 export const DELHIVERY_AUTHORIZED_PICKUP_DATE = "2026-12-17";
 export const DELHIVERY_AUTHORIZED_PICKUP_TIME = "12:00:00";
 export const DELHIVERY_AUTHORIZED_PICKUP_PACKAGE_COUNT = 1;
 export const DELHIVERY_AUTHORIZED_PICKUP_TIMEZONE = "Asia/Kolkata";
+export const DELHIVERY_HELD_PICKUP_REQUEST_ID = 1;
+export const DELHIVERY_HELD_PICKUP_REQUEST_REFERENCE = "PU-1797419946890-1";
+export const DELHIVERY_BLOCKED_PICKUP_ORDER_NUMBERS = Object.freeze(["106"]);
+export const DELHIVERY_HELD_PICKUP_ORDER_NUMBERS = Object.freeze([DELHIVERY_AUTHORIZED_PICKUP_ORDER_NUMBER]);
+export const DELHIVERY_HELD_PICKUP_AWBS = Object.freeze([DELHIVERY_AUTHORIZED_PICKUP_AWB]);
 
 /** Explicit fake-only marker. Request bodies cannot contain this symbol. */
 export const ISOLATED_FAKE_PICKUP = Symbol("isolated-fake-delhivery-pickup");
@@ -40,16 +42,86 @@ export const DELHIVERY_PICKUP_CONTRACT = Object.freeze({
   responseReferenceField: "pickup_id",
   retry: false,
   timezone: DELHIVERY_AUTHORIZED_PICKUP_TIMEZONE,
+  uniqueness: "facility_ist_date",
+  uniquenessFields: Object.freeze(["pickup_location", "pickup_date"]),
 });
+
+export const DELHIVERY_PICKUP_ACTIVE_CLAIM_STATUSES = Object.freeze([
+  "requested",
+  "reconciliation_required",
+]);
+export const DELHIVERY_PICKUP_KNOWN_CLAIM_STATUSES = Object.freeze([
+  "requested",
+  "reconciliation_required",
+  "failed",
+  "resolved_absent",
+]);
+export const DELHIVERY_PICKUP_CLAIM_SCOPE_COLUMN = "active_facility_date_key";
+export const DELHIVERY_PICKUP_CLAIM_SCOPE_INDEX = "uq_delhivery_pickup_active_facility_date";
+export const DELHIVERY_PICKUP_LEGACY_LOCATION_INDEX = "uq_delhivery_pickup_active_location";
 
 function clean(value) {
   return String(value ?? "").trim();
 }
 
+function orderNumberFor(shipment = {}) {
+  return clean(shipment.orderNumber || shipment.order_number);
+}
+
+function awbFor(shipment = {}) {
+  return clean(shipment.awbNumber || shipment.awb_number);
+}
+
+export function normalizePickupClaimDate(value) {
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    return value.toISOString().slice(0, 10);
+  }
+  const text = clean(value);
+  if (/^\d{4}-\d{2}-\d{2}/.test(text)) return text.slice(0, 10);
+  return text;
+}
+
+export function buildActivePickupFacilityDateKey(pickupLocation, pickupDate) {
+  const location = clean(pickupLocation);
+  const date = normalizePickupClaimDate(pickupDate);
+  if (!location || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return "";
+  return `${location}|${date}`;
+}
+
 /**
- * Server-owned activation scope. Bodies and deps cannot enlarge it.
- * Always validates the frozen authorized target so injected execution paths cannot widen scope
- * even while the source gate is closed.
+ * Local claim uniqueness follows the documented Delhivery warehouse+day rule.
+ * pickup_time remains a required request field and is not part of the claim key.
+ */
+export function assertPickupFacilityDateClaimScope(input = {}) {
+  const pickupLocation = clean(input.pickupLocation);
+  const pickupDate = normalizePickupClaimDate(input.pickupDate);
+  if (!pickupLocation) {
+    return {
+      ok: false,
+      code: "PICKUP_LOCATION_MISSING",
+      message: "An approved pickup location is required.",
+    };
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(pickupDate) || Number.isNaN(Date.parse(`${pickupDate}T00:00:00Z`))) {
+    return {
+      ok: false,
+      code: "PICKUP_DATE_INVALID",
+      message: "Pickup date must be YYYY-MM-DD.",
+    };
+  }
+  return {
+    ok: true,
+    pickupLocation,
+    pickupDate,
+    claimKey: buildActivePickupFacilityDateKey(pickupLocation, pickupDate),
+    uniqueness: DELHIVERY_PICKUP_CONTRACT.uniqueness,
+  };
+}
+
+/**
+ * Server-owned pickup scope for future eligible orders. Request bodies cannot
+ * override held historical orders, blocked order 106, booked/AWB requirements,
+ * or the documented pickup date/time/count contract.
  */
 export function assertControlledPickupActivationScope(input = {}) {
   const manifestReference = clean(input.manifestReference);
@@ -60,68 +132,78 @@ export function assertControlledPickupActivationScope(input = {}) {
     : [];
   const shipments = Array.isArray(input.shipments) ? input.shipments : [];
 
-  if (manifestReference !== DELHIVERY_AUTHORIZED_PICKUP_MANIFEST_REFERENCE) {
+  if (!manifestReference) {
     return {
       ok: false,
-      code: "PICKUP_MANIFEST_NOT_AUTHORIZED",
-      message: "Pickup is restricted to the authorized production manifest only.",
+      code: "PICKUP_MANIFEST_REQUIRED",
+      message: "A saved internal manifest reference is required before pickup.",
     };
   }
-  if (pickupDate !== DELHIVERY_AUTHORIZED_PICKUP_DATE || pickupTime !== DELHIVERY_AUTHORIZED_PICKUP_TIME) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(pickupDate) || Number.isNaN(Date.parse(`${pickupDate}T00:00:00Z`))) {
     return {
       ok: false,
-      code: "PICKUP_WINDOW_NOT_AUTHORIZED",
-      message: "Pickup is restricted to the authorized IST date and time window only.",
+      code: "PICKUP_DATE_INVALID",
+      message: "Pickup date must be YYYY-MM-DD.",
     };
   }
-  if (ids.length !== DELHIVERY_AUTHORIZED_PICKUP_PACKAGE_COUNT || ids[0] !== DELHIVERY_AUTHORIZED_PICKUP_SHIPMENT_ID) {
+  if (!/^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(pickupTime)) {
+    return {
+      ok: false,
+      code: "PICKUP_TIME_INVALID",
+      message: "Pickup time must be HH:MM:SS.",
+    };
+  }
+  if (!ids.length || ids.length > 50 || new Set(ids).size !== ids.length) {
     return {
       ok: false,
       code: "PICKUP_SHIPMENT_NOT_AUTHORIZED",
-      message: "Pickup is restricted to the authorized production shipment only.",
+      message: "Select one or more unique booked shipments for pickup.",
     };
   }
-  if (shipments.length !== DELHIVERY_AUTHORIZED_PICKUP_PACKAGE_COUNT) {
+  if (shipments.length && shipments.length !== ids.length) {
     return {
       ok: false,
       code: "PICKUP_SHIPMENT_NOT_AUTHORIZED",
-      message: "Pickup is restricted to the authorized production shipment only.",
+      message: "Selected shipment details must match the requested pickup count.",
     };
   }
-  const shipment = shipments[0] || {};
-  if (Number(shipment.id) !== DELHIVERY_AUTHORIZED_PICKUP_SHIPMENT_ID) {
-    return {
-      ok: false,
-      code: "PICKUP_SHIPMENT_NOT_AUTHORIZED",
-      message: "Pickup is restricted to the authorized production shipment only.",
-    };
-  }
-  if (clean(shipment.awbNumber) !== DELHIVERY_AUTHORIZED_PICKUP_AWB) {
-    return {
-      ok: false,
-      code: "PICKUP_AWB_NOT_AUTHORIZED",
-      message: "Pickup is restricted to the authorized production AWB only.",
-    };
-  }
-  const orderNumber = clean(shipment.orderNumber || shipment.order_number);
-  if (orderNumber && orderNumber !== DELHIVERY_AUTHORIZED_PICKUP_ORDER_NUMBER) {
-    return {
-      ok: false,
-      code: "PICKUP_ORDER_NOT_AUTHORIZED",
-      message: "Pickup is restricted to the authorized production order only.",
-    };
+  for (const shipment of shipments) {
+    const id = Number(shipment.id);
+    if (!ids.includes(id)) {
+      return {
+        ok: false,
+        code: "PICKUP_SHIPMENT_NOT_AUTHORIZED",
+        message: "Selected shipment details do not match the requested pickup shipments.",
+      };
+    }
+    const orderNumber = orderNumberFor(shipment);
+    if (DELHIVERY_BLOCKED_PICKUP_ORDER_NUMBERS.includes(orderNumber)) {
+      return { ok: false, code: "ORDER_106_BLOCKED", message: "Order 106 remains independently blocked." };
+    }
+    if (DELHIVERY_HELD_PICKUP_ORDER_NUMBERS.includes(orderNumber) || DELHIVERY_HELD_PICKUP_AWBS.includes(awbFor(shipment))) {
+      return {
+        ok: false,
+        code: "PICKUP_HISTORICAL_HOLD",
+        message: "Order 108 and its unresolved pickup claim are on HOLD and cannot be retried, released, rebooked, cancelled, or modified.",
+      };
+    }
+    if (clean(shipment.bookingStatus || shipment.booking_status) !== "booked" || !awbFor(shipment) || awbFor(shipment).startsWith("MOCK-")) {
+      return {
+        ok: false,
+        code: "PICKUP_INELIGIBLE",
+        message: "Pickup requires a booked shipment with a persisted real AWB.",
+      };
+    }
   }
   return {
     ok: true,
     enforced: true,
     sourceGateEnabled: DELHIVERY_PICKUP_EXECUTION_ENABLED === true,
     timezone: DELHIVERY_AUTHORIZED_PICKUP_TIMEZONE,
-    manifestReference: DELHIVERY_AUTHORIZED_PICKUP_MANIFEST_REFERENCE,
-    shipmentId: DELHIVERY_AUTHORIZED_PICKUP_SHIPMENT_ID,
-    awb: DELHIVERY_AUTHORIZED_PICKUP_AWB,
-    pickupDate: DELHIVERY_AUTHORIZED_PICKUP_DATE,
-    pickupTime: DELHIVERY_AUTHORIZED_PICKUP_TIME,
-    packageCount: DELHIVERY_AUTHORIZED_PICKUP_PACKAGE_COUNT,
+    manifestReference,
+    pickupDate,
+    pickupTime,
+    packageCount: ids.length,
   };
 }
 
@@ -141,9 +223,9 @@ export function describeControlledPickupGateClosure() {
     immediate: `Set ${DELHIVERY_PICKUP_GATE_CLOSED_ENV}=true on the production host/process and restart Node workers. No code redeploy required.`,
     durable: "Set DELHIVERY_PICKUP_EXECUTION_ENABLED = false in backend/services/delhivery-pickup.js, commit, push, and redeploy.",
     action: `Immediate: set ${DELHIVERY_PICKUP_GATE_CLOSED_ENV}=true and restart workers. Durable: set DELHIVERY_PICKUP_EXECUTION_ENABLED=false, commit, push, redeploy.`,
-    keepAuthorizedConstants: true,
+    keepHistoricalHolds: true,
     reopenRequiresOwnerApproval: true,
-    afterOutcome: "Close immediately whether the attempt returns requested, duplicate, ambiguous/reconciliation, or failure.",
+    afterOutcome: "Close immediately whether an attempt returns requested, duplicate, ambiguous/reconciliation, or failure.",
   };
 }
 

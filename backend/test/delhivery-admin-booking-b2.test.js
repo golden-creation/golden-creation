@@ -5192,7 +5192,9 @@ test("B2-B34DA admin label tracking and cancellation stay protected", async () =
   assert.equal(ui.includes("previewOrderAuthorized"), true);
   assert.equal(ui.includes("Shipping eligibility is not permission to execute shipment booking."), true);
   assert.equal(ui.includes("Order 106 booking is temporarily blocked until genuine packing is verified."), true);
-  assert.equal(ui.includes('disabled={true} title="Cancellation execution is disabled."'), true);
+  assert.equal(ui.includes("cancelDelhiveryShipment"), true);
+  assert.equal(ui.includes("evaluateCancelShipmentUi"), true);
+  assert.equal(ui.includes("Order 108 stays on HOLD and order 106 stays blocked."), true);
   const { createDelhiveryAdminHandlers, requireShippingAccess } = await import("../controllers/delhivery-admin.controller.js");
   const denied = { statusCode: 0, status(code) { this.statusCode = code; return this; }, json() { return this; } };
   requireShippingAccess({ admin: null }, denied, () => {});

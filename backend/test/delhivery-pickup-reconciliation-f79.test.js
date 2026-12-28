@@ -58,6 +58,7 @@ test("F79 documents portal workflow and does not invent a provider lookup API", 
   assert.equal(evidence.pickupRequestId, 1);
   assert.equal(evidence.requestReference, "PU-1797419946890-1");
   assert.equal(evidence.awb, "48351010003194");
+  assert.match(evidence.requiredForConfirmedAbsent.effect, /Blocked while owner HOLD/i);
 });
 
 test("F79 evidence validation requires provider ref for exists and portal evidence for absent", () => {
@@ -159,14 +160,14 @@ test("F79 preview blocks non-reconciling statuses and ambiguous insufficient evi
   assert.equal(unresolved.wouldWrite, false);
 });
 
-test("F79 isolated persist: exists, absent release, concurrency conflict, no duplicate retry", async () => {
+test("F79 isolated persist: future requests can reconcile, protected request 1 stays on hold", async () => {
   const store = {
     request: {
-      id: 1,
-      requestReference: "PU-1797419946890-1",
+      id: 2,
+      requestReference: "PU-FUTURE-2",
       requestStatus: "reconciliation_required",
       providerReference: null,
-      manifestReference: "GC-MF-20261216T09250",
+      manifestReference: "GC-MF-FUTURE-002",
     },
     attempts: [],
     version: 0,
@@ -202,7 +203,29 @@ test("F79 isolated persist: exists, absent release, concurrency conflict, no dup
   assert.equal(denied.ok, false);
   assert.equal(denied.code, "PICKUP_RECONCILIATION_WRITE_DISABLED");
 
-  const exists = await persistPickupReconciliation(null, 1, {
+  const held = await persistPickupReconciliation(null, 1, {
+    outcome: "provider_confirmed_exists",
+    evidenceType: "portal_pickup_id",
+    evidenceRef: "PX-HELD",
+    reason: "Seen in Delhivery One portal today",
+  }, {
+    adminId: 9,
+    isolatedFake: true,
+    reconciliationWriteOverride: true,
+    loadRequest: () => ({
+      id: 1,
+      requestReference: "PU-1797419946890-1",
+      requestStatus: "reconciliation_required",
+      providerReference: null,
+      manifestReference: "GC-MF-20261216T09250",
+    }),
+    applyFakePersist,
+  });
+  assert.equal(held.ok, false);
+  assert.equal(held.code, "PICKUP_HISTORICAL_HOLD");
+  assert.equal(store.attempts.length, 0);
+
+  const exists = await persistPickupReconciliation(null, 2, {
     outcome: "provider_confirmed_exists",
     evidenceType: "portal_pickup_id",
     evidenceRef: "PX-1",
@@ -222,11 +245,11 @@ test("F79 isolated persist: exists, absent release, concurrency conflict, no dup
   assert.equal(exists.historyPreserved, true);
   assert.equal(store.attempts.length, 1);
 
-  const alreadyResolved = await persistPickupReconciliation(null, 1, {
+  const alreadyResolved = await persistPickupReconciliation(null, 2, {
     outcome: "provider_confirmed_absent",
     evidenceType: "portal_screen_ref",
-    evidenceRef: "SCR-PU-1797419946890-1",
-    reason: "Should reject because already reconciled for PU-1797419946890-1",
+    evidenceRef: "SCR-PU-FUTURE-2",
+    reason: "Should reject because already reconciled for PU-FUTURE-2",
     authorizedReviewConfirmed: true,
   }, {
     adminId: 9,
@@ -249,7 +272,7 @@ test("F79 isolated persist: exists, absent release, concurrency conflict, no dup
     raceClaimed = true;
     return applyFakePersist(args);
   };
-  const first = await persistPickupReconciliation(null, 1, {
+  const first = await persistPickupReconciliation(null, 2, {
     outcome: "provider_confirmed_exists",
     evidenceType: "portal_pickup_id",
     evidenceRef: "PX-RACE-1",
@@ -258,23 +281,23 @@ test("F79 isolated persist: exists, absent release, concurrency conflict, no dup
     adminId: 3,
     isolatedFake: true,
     reconciliationWriteOverride: true,
-    loadRequest: () => ({ id: 1, requestReference: "PU-1797419946890-1", requestStatus: "reconciliation_required", providerReference: null }),
+    loadRequest: () => ({ id: 2, requestReference: "PU-FUTURE-2", requestStatus: "reconciliation_required", providerReference: null }),
     applyFakePersist: racePersist,
   });
   assert.equal(first.ok, true);
   assert.equal(first.pickedUp, false);
   assert.equal(first.changesOrder, false);
-  const second = await persistPickupReconciliation(null, 1, {
+  const second = await persistPickupReconciliation(null, 2, {
     outcome: "provider_confirmed_absent",
     evidenceType: "portal_screen_ref",
-    evidenceRef: "SCR-PU-1797419946890-1-RACE",
-    reason: "Second concurrent reconciler must lose the race for PU-1797419946890-1",
+    evidenceRef: "SCR-PU-FUTURE-2-RACE",
+    reason: "Second concurrent reconciler must lose the race for PU-FUTURE-2",
     authorizedReviewConfirmed: true,
   }, {
     adminId: 4,
     isolatedFake: true,
     reconciliationWriteOverride: true,
-    loadRequest: () => ({ id: 1, requestReference: "PU-1797419946890-1", requestStatus: "reconciliation_required", providerReference: null }),
+    loadRequest: () => ({ id: 2, requestReference: "PU-FUTURE-2", requestStatus: "reconciliation_required", providerReference: null }),
     applyFakePersist: racePersist,
   });
   assert.equal(second.ok, false);
@@ -283,7 +306,7 @@ test("F79 isolated persist: exists, absent release, concurrency conflict, no dup
 
   store.request.requestStatus = "reconciliation_required";
   store.request.providerReference = null;
-  const weakAbsent = await persistPickupReconciliation(null, 1, {
+  const weakAbsent = await persistPickupReconciliation(null, 2, {
     outcome: "provider_confirmed_absent",
     evidenceType: "portal_screen_ref",
     evidenceRef: "no pickup",
@@ -299,11 +322,11 @@ test("F79 isolated persist: exists, absent release, concurrency conflict, no dup
   assert.equal(weakAbsent.ok, false);
   assert.ok(["ABSENCE_EVIDENCE_NOT_AUTHORITATIVE", "ABSENCE_EVIDENCE_NOT_REQUEST_SPECIFIC"].includes(weakAbsent.code));
 
-  const absent = await persistPickupReconciliation(null, 1, {
+  const absent = await persistPickupReconciliation(null, 2, {
     outcome: "provider_confirmed_absent",
     evidenceType: "portal_screen_ref",
-    evidenceRef: "SCR-PU-1797419946890-1-ABSENT",
-    reason: "Authorized review: portal screen confirms absence for PU-1797419946890-1 / AWB 48351010003194",
+    evidenceRef: "SCR-PU-FUTURE-2-ABSENT",
+    reason: "Authorized review: portal screen confirms absence for PU-FUTURE-2",
     authorizedReviewConfirmed: true,
   }, {
     adminId: 11,

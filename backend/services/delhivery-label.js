@@ -2,6 +2,7 @@ import PDFDocument from "pdfkit";
 import { PDFDocument as OfficialPdfDocument } from "pdf-lib";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { delhiveryRequest } from "./delhivery-client.js";
+import { assertHistoricalOrderHold } from "./delhivery-finance-guards.js";
 
 export const PACKING_SLIP_PATH = "/api/p/packing_slip";
 export const MAX_LABEL_BYTES = 1_000_000;
@@ -446,6 +447,8 @@ export function buildInternalManifest(shipments, { preparedBy = "", reference = 
   for (const shipment of rows) {
     const decision = labelEligibility(shipment);
     if (!decision.eligible) throw Object.assign(new Error(decision.blocks[0]), { code: "MANIFEST_INELIGIBLE" });
+    const historicalHold = assertHistoricalOrderHold(shipment);
+    if (!historicalHold.ok) throw Object.assign(new Error(historicalHold.message), { code: historicalHold.code });
     if (shipment.activeManifest) throw Object.assign(new Error("This shipment is already on an active handover manifest."), { code: "MANIFEST_DUPLICATE" });
     const awb = clean(shipment.awbNumber);
     if (testOnly && !awb.startsWith("MOCK-")) throw Object.assign(new Error("The test manifest accepts mock AWBs only."), { code: "MANIFEST_TEST_ONLY" });

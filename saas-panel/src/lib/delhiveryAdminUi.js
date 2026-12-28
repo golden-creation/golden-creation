@@ -536,25 +536,34 @@ export function evaluateSubmitPickupUi({
   }
 
   const shipments = Array.isArray(selectedShipments) ? selectedShipments.filter(Boolean) : [];
-  if (shipments.length !== 1) {
+  if (shipments.length < 1) {
     return blocked(
       "SHIPMENT_SELECTION_REQUIRED",
-      shipments.length === 0
-        ? "Select the booked shipment with the authorized real AWB before submitting pickup."
-        : "Controlled pickup accepts exactly one authorized shipment. Clear extra selections.",
+      "Select one or more booked shipments with persisted real AWBs before submitting pickup.",
     );
   }
 
-  const shipment = shipments[0];
-  const awb = String(shipment.awbNumber || "").trim();
-  if (!awb) {
-    return blocked("AWB_REQUIRED", "Selected shipment has no persisted AWB.");
+  const pickupLocations = new Set();
+  for (const shipment of shipments) {
+    const hold = describeHistoricalHold(shipment);
+    if (hold.held) {
+      return blocked(hold.code, hold.reason);
+    }
+    const awb = String(shipment.awbNumber || "").trim();
+    if (!awb) {
+      return blocked("AWB_REQUIRED", "A selected shipment has no persisted AWB.");
+    }
+    if (awb.startsWith("MOCK-")) {
+      return blocked("MOCK_AWB", "A mock AWB cannot be submitted for live pickup.");
+    }
+    if (String(shipment.bookingStatus || "").trim() !== "booked") {
+      return blocked("BOOKING_REQUIRED", "Pickup requires a booked shipment with a persisted real AWB.");
+    }
+    const location = String(shipment.pickupLocation || "").trim();
+    if (location) pickupLocations.add(location);
   }
-  if (awb.startsWith("MOCK-")) {
-    return blocked("MOCK_AWB", "A mock AWB cannot be submitted for live pickup.");
-  }
-  if (String(shipment.bookingStatus || "").trim() !== "booked") {
-    return blocked("BOOKING_REQUIRED", "Pickup requires a booked shipment with a persisted real AWB.");
+  if (pickupLocations.size > 1) {
+    return blocked("PICKUP_LOCATION_MISMATCH", "Pickup accepts shipments from one registered facility only.");
   }
 
   return {
@@ -563,6 +572,60 @@ export function evaluateSubmitPickupUi({
     reason: "Server will re-check authorized scope, duplicates, and provider acceptance on submit.",
     normalizedPickupTime,
   };
+}
+
+export function describeHistoricalHold(shipment = {}) {
+  const orderNumber = String(shipment.orderNumber || shipment.order_number || "").trim();
+  const awb = String(shipment.awbNumber || shipment.awb_number || "").trim();
+  if (orderNumber === "106") {
+    return { held: true, code: "ORDER_106_BLOCKED", reason: "Order 106 remains independently blocked." };
+  }
+  if (orderNumber === "108" || awb === "48351010003194") {
+    return {
+      held: true,
+      code: "PROTECTED_LIVE_SHIPMENT",
+      reason: "Order 108 / AWB 48351010003194 is on HOLD and cannot be cancelled, remanifested, picked up, returned, or refunded.",
+    };
+  }
+  return { held: false, code: "", reason: "" };
+}
+
+export function evaluateCancelShipmentUi({
+  pending = false,
+  shipment = null,
+} = {}) {
+  if (pending) {
+    return { disabled: true, code: "PENDING", reason: "A pickup or related action is already in progress. Repeated submission is blocked." };
+  }
+  if (!shipment) {
+    return { disabled: true, code: "SHIPMENT_SELECTION_REQUIRED", reason: "Select a booked shipment before requesting cancellation." };
+  }
+  const hold = describeHistoricalHold(shipment);
+  if (hold.held) {
+    return { disabled: true, code: hold.code, reason: hold.reason };
+  }
+  const awb = String(shipment.awbNumber || "").trim();
+  if (!awb) {
+    return { disabled: true, code: "AWB_REQUIRED", reason: "Cancellation requires a persisted AWB." };
+  }
+  if (awb.startsWith("MOCK-")) {
+    return { disabled: true, code: "MOCK_AWB", reason: "Use Cancel mock shipment for a TEST ONLY AWB." };
+  }
+  if (String(shipment.bookingStatus || "").trim() !== "booked") {
+    return { disabled: true, code: "BOOKING_REQUIRED", reason: "Cancellation requires a booked shipment." };
+  }
+  return {
+    disabled: false,
+    code: "",
+    reason: "Cancellation execution stays closed until the provider response contract is verified. The server will refuse the live cancel.",
+  };
+}
+
+export function canReconcileCourierAccounts(admin = null) {
+  const role = String(admin?.role || "").trim().toLowerCase();
+  if (role === "super admin" || role === "technical developer") return true;
+  const permissions = Array.isArray(admin?.permissions) ? admin.permissions.map((item) => String(item?.key || item || "").trim()) : [];
+  return permissions.includes("reports");
 }
 
 export function isSubmitPickupUiDisabled(input = {}) {

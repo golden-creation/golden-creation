@@ -74,6 +74,25 @@ export function isProtectedLiveShipment({ orderNumber = "", awb = "" } = {}) {
     || clean(awb) === DELHIVERY_PROTECTED_LIVE_AWB;
 }
 
+export const DELHIVERY_BLOCKED_ORDER_NUMBER = "106";
+
+/** Shared historical hold used by cancel, manifest, pickup and finance mutations. */
+export function assertHistoricalOrderHold(input = {}) {
+  const orderNumber = clean(input.orderNumber || input.order_number);
+  const awb = clean(input.awb || input.awbNumber || input.awb_number);
+  if (orderNumber === DELHIVERY_BLOCKED_ORDER_NUMBER) {
+    return { ok: false, code: "ORDER_106_BLOCKED", message: "Order 106 remains independently blocked." };
+  }
+  if (isProtectedLiveShipment({ orderNumber, awb })) {
+    return {
+      ok: false,
+      code: "PROTECTED_LIVE_SHIPMENT",
+      message: "Order 108 / AWB 48351010003194 is on HOLD and cannot be cancelled, remanifested, rebooked, returned, or refunded.",
+    };
+  }
+  return { ok: true };
+}
+
 /**
  * Reject treating estimate / observed wallet movement as verified actual expense
  * for the protected live AWB.
