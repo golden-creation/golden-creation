@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { useLocation } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import Sidebar from "./components/Sidebar";
 import Navbar from "./components/Navbar";
 import Dashboard from "./pages/Dashboard";
@@ -73,6 +73,7 @@ function App() {
 
 function AppShell() {
   const location = useLocation();
+  const navigate = useNavigate();
   const [admin, setAdmin] = useState(() => getStoredAdmin());
   const isLoggedIn = Boolean(getAdminToken() && admin);
   const role = String(admin?.role || "").trim().toLowerCase();
@@ -135,6 +136,7 @@ function AppShell() {
 
     clearAdminSession();
     setAdmin(null);
+    navigate("/login", { replace: true });
   };
 
   const printPreview = /^\/orders\/print$/.test(location.pathname) || /^\/orders\/[^/]+\/print$/.test(location.pathname);
@@ -173,7 +175,7 @@ function AppShell() {
           </Routes>
         ) : (
         <>
-          <Sidebar admin={admin} />
+          <Sidebar admin={admin} onLogout={handleLogout} />
           <div className="min-h-screen min-w-0 overflow-x-hidden bg-gray-100 md:ml-64">
             <Navbar admin={admin} onLogout={handleLogout} />
             {isSalesman ? (

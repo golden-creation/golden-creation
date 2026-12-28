@@ -12,8 +12,10 @@ import usersIcon from "../assets/user.png";
 import godownIcon from "../assets/warehouse.png";
 import supplierIcon from "../assets/cargo-truck.png";
 import reportIcon from "../assets/report.png";
-function Sidebar({ admin }) {
+import { LogOut } from "lucide-react";
+function Sidebar({ admin, onLogout }) {
   const [open, setOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
   const location = useLocation();
   const navigate = useNavigate();
   const role = String(admin?.role || "").trim().toLowerCase();
@@ -200,6 +202,26 @@ function Sidebar({ admin }) {
               </div>
             ))}
         </nav>
+        <div data-sidebar-footer className="shrink-0 border-t border-white/10 px-3 py-3">
+          <button
+            type="button"
+            aria-label="Logout"
+            title="Logout"
+            disabled={loggingOut}
+            onClick={async () => {
+              setLoggingOut(true);
+              try {
+                await onLogout();
+              } finally {
+                setLoggingOut(false);
+              }
+            }}
+            className="group flex w-full items-center gap-3 rounded-lg p-2.5 text-left transition hover:bg-gray-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-red-400 disabled:cursor-wait disabled:opacity-70"
+          >
+            <LogOut aria-hidden="true" className="h-5 w-5 shrink-0 text-red-500 transition group-hover:scale-110" />
+            <span className="text-[13px] font-medium text-white">{loggingOut ? "Logging out..." : "Logout"}</span>
+          </button>
+        </div>
       </div>
     </>
   );

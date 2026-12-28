@@ -1,5 +1,15 @@
 # Changelog
 
+## [Fix] Admin sidebar Logout button
+
+28 December 2026. The admin sidebar had no Logout control. A Logout button with a red icon now sits in a fixed footer below the scrollable navigation for every admin role, on desktop and in the mobile drawer. It uses the existing `/admin/logout` session revocation handler, clears the local admin session and replaces the current history entry with the admin login page. Existing menu items, permissions, icons and styling are unchanged. The admin panel has no collapsed sidebar layout, so none was added.
+
+Files: saas-panel/src/App.jsx, saas-panel/src/components/Sidebar.jsx, saas-panel/src/lib/sidebarLogout.test.js, CHANGELOG.md.
+
+Tests: Admin tests 125/125 PASS, including 7 new sidebar logout tests. Focused backend authentication and admin tests 12/12 PASS on isolated MySQL. Admin lint 0 errors and 31 warnings, unchanged from baseline. Admin production build PASS. Isolated Super Admin, Staff and Technical Developer sessions were revoked on logout and then received 401 from protected APIs. Desktop and mobile browser checks confirmed the fixed footer, logout for each role and that browser Back stays on the login page.
+
+Remaining risks: none known beyond the existing release risks. No database migration or inventory change. Deployment status: not deployed; pending GitHub CI and owner approval.
+
 ## [Release] Final release closure for stock-save performance and authentication security
 
 28 December 2026. Release candidate on top of `404c4ae5c53652f704cfdf1be70a60cace1ef2b8`. The completed UOM, inventory, breadcrumb, catalog, image and authentication corrections are preserved.
