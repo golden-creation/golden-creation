@@ -10,6 +10,17 @@ import { SHIPPING_CHARGE_PATH } from "./delhivery-shipping-cost.js";
 import { PINCODE_PATH } from "./delhivery-serviceability.js";
 
 export const CHECKOUT_DELHIVERY_FETCH = Symbol("gc.checkout.delhivery.fetch");
+export const CHECKOUT_DELHIVERY_DEFAULT_TIMEOUT_MS = 10000;
+export const CHECKOUT_DELHIVERY_MIN_TIMEOUT_MS = 1000;
+export const CHECKOUT_DELHIVERY_MAX_TIMEOUT_MS = 30000;
+
+export function readCheckoutDelhiveryTimeoutMs(value, fallback = CHECKOUT_DELHIVERY_DEFAULT_TIMEOUT_MS) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed < CHECKOUT_DELHIVERY_MIN_TIMEOUT_MS || parsed > CHECKOUT_DELHIVERY_MAX_TIMEOUT_MS) {
+    return fallback;
+  }
+  return parsed;
+}
 
 const ALLOWED_ORIGINS = new Set([
   new URL(DELHIVERY_PRODUCTION_ORIGIN).origin,
@@ -74,21 +85,32 @@ export function createCheckoutDelhiveryFetch(options = {}) {
     throw failure("CHECKOUT_REQUEST_FETCH_FORBIDDEN", "Checkout transport cannot be taken from a request.");
   }
   const networkImpl = options.networkImpl;
+  const timeoutMs = readCheckoutDelhiveryTimeoutMs(
+    options.timeoutMs ?? options.env?.DELHIVERY_TIMEOUT_MS ?? process.env.DELHIVERY_TIMEOUT_MS
+  );
   async function checkoutDelhiveryFetch(url, init = {}) {
     const checked = assertCheckoutDelhiveryRequest(url, init);
     const impl = typeof networkImpl === "function" ? networkImpl : globalThis.fetch;
     if (typeof impl !== "function" || impl === checkoutDelhiveryFetch) {
       throw failure("CHECKOUT_FETCH_REQUIRED", "Checkout transport is missing its network primitive.");
     }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     let response;
     try {
       response = await impl(checked.url, {
         ...init,
         method: checked.method,
         redirect: "manual",
+        signal: init.signal || controller.signal,
       });
-    } catch {
+    } catch (error) {
+      if (error?.name === "AbortError" || controller.signal.aborted) {
+        throw failure("CHECKOUT_TRANSPORT_TIMEOUT", "Checkout transport request timed out.");
+      }
       throw failure("CHECKOUT_TRANSPORT_FAILED", "Checkout transport request failed.");
+    } finally {
+      clearTimeout(timer);
     }
     if (redirectStatus(response)) {
       throw failure("CHECKOUT_REDIRECT_FORBIDDEN", "Checkout transport refused a redirect.");

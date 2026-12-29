@@ -21,6 +21,11 @@ import {
   loadPackagingReadinessReport,
 } from "../services/packaging-readiness.js";
 import {
+  applyMeasurementWorkbookImport,
+  buildMeasurementWorkbookRows,
+  MEASUREMENT_WORKBOOK_HEADERS,
+} from "../services/packaging-measurement-workbook.js";
+import {
   assertCanManagePackaging,
   assertCanReadPackagingAdmin,
   assertCanVerifyPackaging,
@@ -500,6 +505,43 @@ export async function getPackagingReadinessReport(req, res) {
       backend: "mysql",
       checkoutActivation: false,
       bookingActivation: false,
+    });
+  } catch (error) {
+    return sendError(res, error);
+  }
+}
+
+export async function exportPackagingMeasurementWorkbook(req, res) {
+  try {
+    if (!mysqlEnabled(req)) return mysqlDisabledResponse(res);
+    assertCanReadPackagingAdmin(packagingActorFromRequest(req), "packaging.measurements.export");
+    const { query } = await mysqlServices(req);
+    const rows = await buildMeasurementWorkbookRows(query);
+    return res.json({
+      headers: MEASUREMENT_WORKBOOK_HEADERS,
+      rows,
+      inventedMeasurements: false,
+      backend: "mysql",
+    });
+  } catch (error) {
+    return sendError(res, error);
+  }
+}
+
+export async function importPackagingMeasurementWorkbook(req, res) {
+  try {
+    if (!mysqlEnabled(req)) return mysqlDisabledResponse(res);
+    assertCanManagePackaging(packagingActorFromRequest(req), "packaging.measurements.import");
+    const { query } = await mysqlServices(req);
+    const result = await applyMeasurementWorkbookImport({
+      rows: Array.isArray(req.body?.rows) ? req.body.rows : [],
+      confirm: req.body?.confirm === true,
+      query,
+    });
+    return res.json({
+      ...result,
+      backend: "mysql",
+      inventedMeasurements: false,
     });
   } catch (error) {
     return sendError(res, error);

@@ -92,12 +92,11 @@ export function createShipmentNotificationAdapters(deps = {}) {
       const configTemplateId = clean(
         deps.smsTemplateId
         || env.NIMBUS_SMS_SHIPMENT_TEMPLATE_ID
-        || env.NIMBUS_SMS_ORDER_TEMPLATE_ID
       );
       if (!configTemplateId) {
         return {
           skipped: true,
-          reason: "Nimbus shipment SMS template is not configured",
+          reason: "A dedicated approved Nimbus shipment DLT template is required",
           code: "NOTIFICATION_SMS_TEMPLATE_REQUIRED",
         };
       }
@@ -156,7 +155,7 @@ export function createShipmentNotificationAdapters(deps = {}) {
             "NIMBUS_SMS_PASSWORD",
             "NIMBUS_SMS_SENDER_ID",
             "NIMBUS_SMS_ENTITY_ID",
-            "NIMBUS_SMS_SHIPMENT_TEMPLATE_ID or NIMBUS_SMS_ORDER_TEMPLATE_ID",
+            "NIMBUS_SMS_SHIPMENT_TEMPLATE_ID",
           ],
           dltRequired: true,
           evidenceInRepo: true,

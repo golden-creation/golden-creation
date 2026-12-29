@@ -24,6 +24,7 @@ import { sendIncompletePaymentReminders } from "../services/payment-reminder.ser
 import { buildPaymentPlan } from "../services/payment-policy.js";
 import { normalizeCartItems } from "../services/commerce.service.js";
 import { placeRazorpayCheckout } from "../services/checkout-transaction.js";
+import { ordersHaveShipmentUpdatePermissionColumns } from "../services/shipment-update-permission.js";
 import {
   beginCheckoutAttempt,
   checkoutPayloadHash,
@@ -248,13 +249,15 @@ function publicQuote(quote) {
     chargeableWeightGrams: quote.chargeableWeightGrams ?? null,
     packagingId: quote.packagingId || null,
     measurementVersion: quote.measurementVersion ?? null,
+    shipmentUpdatePermissionAvailable: quote.shipmentUpdatePermissionAvailable === true,
   };
 }
 
 export async function createCheckoutQuote(req, res) {
   try {
     const quote = await buildCheckoutQuote(req.body || {}, null, checkoutQuoteOptions());
-    res.json({ quote: publicQuote(quote) });
+    const shipmentUpdatePermissionAvailable = await ordersHaveShipmentUpdatePermissionColumns(dbQuery);
+    res.json({ quote: publicQuote({ ...quote, shipmentUpdatePermissionAvailable }) });
   } catch (error) {
     res.status(error.statusCode || 400).json({
       message: error.message || "Unable to calculate checkout",

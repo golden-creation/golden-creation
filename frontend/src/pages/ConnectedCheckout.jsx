@@ -25,6 +25,10 @@ import {
 } from "../lib/checkoutTotals";
 import { SkeletonBlock } from "../components/Skeleton";
 import { checkoutContactError } from "../lib/checkoutContact";
+import {
+  readShipmentUpdatePermission,
+  shipmentUpdatePermissionAvailable,
+} from "../lib/shipmentUpdatePermission";
 
 function loadRazorpayCheckout() {
   if (window.Razorpay) return Promise.resolve(true);
@@ -63,6 +67,8 @@ function ConnectedCheckout() {
     phoneNumber: currentUser?.phone || "",
     paymentMethod: "Full COD",
     deliveryMethod: "Standard",
+    shipmentEmailUpdates: false,
+    shipmentSmsUpdates: false,
   });
   const [validationMessage, setValidationMessage] = useState("");
   const [placingOrder, setPlacingOrder] = useState(false);
@@ -359,6 +365,8 @@ function ConnectedCheckout() {
         phone: form.phoneNumber,
         zip: form.zipCode,
         discount: discountState.appliedDiscount?.code || "",
+        shipmentEmailUpdates: shipmentUpdatePermissionAvailable(quote) && form.shipmentEmailUpdates === true,
+        shipmentSmsUpdates: shipmentUpdatePermissionAvailable(quote) && form.shipmentSmsUpdates === true,
       };
       const attemptHash = JSON.stringify(attemptPayload);
       if (checkoutAttempt.current.hash !== attemptHash) {
@@ -384,12 +392,21 @@ function ConnectedCheckout() {
         },
       });
       let order;
+      const permissionAvailable = shipmentUpdatePermissionAvailable(quote);
+      const checkoutCustomer = { ...form };
+      delete checkoutCustomer.shipmentEmailUpdates;
+      delete checkoutCustomer.shipmentSmsUpdates;
+      Object.assign(checkoutCustomer, readShipmentUpdatePermission(form, permissionAvailable));
       if (form.paymentMethod === "Full COD") {
-        order = await placeOrder({ ...form, paymentMethod: "Full COD", idempotencyKey });
+        order = await placeOrder({
+          ...checkoutCustomer,
+          paymentMethod: "Full COD",
+          idempotencyKey,
+        });
       } else {
         const razorpayOrder = await createRazorpayCheckoutOrder({
           userId: currentUser?.id,
-          customer: form,
+          customer: checkoutCustomer,
           deliveryMethod: form.deliveryMethod,
           items: cartItems,
           discountCode: discountState.appliedDiscount?.code || "",
@@ -592,6 +609,31 @@ function ConnectedCheckout() {
               <Field label="Pin Code" value={form.zipCode} onChange={(value) => updateField("zipCode", value)} />
               <Field label="Phone Number" value={form.phoneNumber} onChange={(value) => updateField("phoneNumber", value)} />
             </div>
+
+            {shipmentUpdatePermissionAvailable(quote) ? (
+            <div className="mt-5 rounded-lg border border-gray-200 bg-white p-4">
+              <p className="text-xs text-gray-400">Shipment updates</p>
+              <p className="mt-1 text-xs text-gray-500">
+                Optional order tracking messages only. This is not marketing consent, and leaving these unchecked does not block checkout.
+              </p>
+              <label className="mt-3 flex items-start gap-2 text-sm text-gray-700">
+                <input
+                  type="checkbox"
+                  checked={form.shipmentEmailUpdates === true}
+                  onChange={(event) => updateField("shipmentEmailUpdates", event.target.checked)}
+                />
+                <span>Email me shipment updates for this order</span>
+              </label>
+              <label className="mt-2 flex items-start gap-2 text-sm text-gray-700">
+                <input
+                  type="checkbox"
+                  checked={form.shipmentSmsUpdates === true}
+                  onChange={(event) => updateField("shipmentSmsUpdates", event.target.checked)}
+                />
+                <span>SMS me shipment updates for this order</span>
+              </label>
+            </div>
+            ) : null}
 
             {validationMessage && (
               <div className="mt-4 rounded-lg border border-[#1B332F] bg-[#93C57287] px-4 py-3 text-sm text-[#1B332F]">

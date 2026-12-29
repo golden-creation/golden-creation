@@ -15,6 +15,7 @@ import {
   isNotificationWorkerEnabled,
 } from "./delhivery-notification-integration.js";
 import { createShipmentNotificationAdapters } from "./delhivery-notification-adapters.js";
+import { hydrateNotificationDispatchRows } from "./delhivery-notification-recipient.js";
 import {
   DELHIVERY_NOTIFICATION_DISPATCH_ENABLED,
   ISOLATED_FAKE_LIFECYCLE,
@@ -598,12 +599,21 @@ export async function runNotificationOutboxWorkerTick(deps = {}) {
       ? deps.requireDurableClaim === true
       : deps.requireDurableClaim !== false;
 
-    let loadPending = () => repository.loadPending({
-      limit: deps.limit,
-      owner: requireDurableClaim ? owner : undefined,
-      nowMs: deps.nowMs || Date.now(),
-      ttlMs: deps.ttlMs,
-    });
+    let loadPending = async () => {
+      const pending = await repository.loadPending({
+        limit: deps.limit,
+        owner: requireDurableClaim ? owner : undefined,
+        nowMs: deps.nowMs || Date.now(),
+        ttlMs: deps.ttlMs,
+      });
+      if (typeof deps.hydrateRows === "function") {
+        return deps.hydrateRows(pending);
+      }
+      if (typeof deps.query === "function") {
+        return hydrateNotificationDispatchRows(pending, { query: deps.query });
+      }
+      return pending;
+    };
 
     if (requireDurableClaim && typeof repository.getSchema === "function") {
       const meta = await repository.getSchema();
@@ -675,7 +685,11 @@ export async function runNotificationOutboxWorkerTick(deps = {}) {
       markDelivery: async (payload) => {
         const attempts = Number(payload.attemptCount || 0);
         let status = payload.deliveryStatus;
-        if (payload.errorCode === "MAILERCLOUD_QUOTA_EXCEEDED") {
+        if (payload.errorCode === "MAILERCLOUD_QUOTA_EXCEEDED"
+          || payload.errorCode === "NOTIFICATION_CONSENT_REQUIRED"
+          || payload.errorCode === "NOTIFICATION_SMS_TEMPLATE_REQUIRED"
+          || payload.errorCode === "NOTIFICATION_WHATSAPP_DISABLED"
+          || payload.errorCode === "NOTIFICATION_WHATSAPP_PROVIDER_UNVERIFIED") {
           status = "blocked";
         } else if (payload.errorCode === "NOTIFICATION_AMBIGUOUS" || payload.errorCode === "NOTIFICATION_CLAIM_LOST") {
           status = "reconciliation_required";

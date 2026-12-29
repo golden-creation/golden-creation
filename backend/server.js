@@ -12,6 +12,11 @@ import {
   stopDelhiveryTrackingScheduler,
 } from "./services/delhivery-tracking-scheduler-startup.js";
 import { isTrackingSchedulerEnabled } from "./services/delhivery-lifecycle.js";
+import { isNotificationWorkerEnabled } from "./services/delhivery-notification-integration.js";
+import {
+  startProductionNotificationWorker,
+  stopProductionNotificationWorker,
+} from "./services/delhivery-notification-worker-startup.js";
 import { probeProductCategoryMembership } from "./services/category-membership.service.js";
 import { readCatalogWriteFreezeState } from "./services/catalog-write-freeze.service.js";
 
@@ -75,8 +80,27 @@ if (startupJobsEnabled(process.env)) {
     // Expected when DELHIVERY_TRACKING_ENABLED is unset/false or kill-switch is closed.
   }
 
+  // Notification worker mount. Source enqueue/worker/email/SMS/WhatsApp gates stay
+  // false. Disabled path never imports the DB pool or sends customer messages.
+  let notificationQuery;
+  if (isNotificationWorkerEnabled(process.env)) {
+    const commerce = await import("./services/commerce.service.js");
+    notificationQuery = commerce.dbQuery;
+  }
+  const notificationWorker = startProductionNotificationWorker({
+    env: process.env,
+    query: notificationQuery,
+    onError: (error) => {
+      console.error("Delhivery notification worker tick failed:", error?.message || error);
+    },
+  });
+  if (notificationWorker.started !== true) {
+    // Expected while notification source gates remain closed.
+  }
+
   const shutdownTracking = () => {
     stopDelhiveryTrackingScheduler();
+    stopProductionNotificationWorker();
   };
   process.once("SIGINT", shutdownTracking);
   process.once("SIGTERM", shutdownTracking);

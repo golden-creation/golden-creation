@@ -36,6 +36,10 @@ import {
 import { resolveServerPackagingAssignment } from "./packaging-eligibility.js";
 import { createMysqlPackagingRepository } from "./packaging-master-repository.js";
 import { assertCheckoutCustomerContact } from "./checkout-contact.js";
+import {
+  ordersHaveShipmentUpdatePermissionColumns,
+  readCheckoutShipmentUpdatePermission,
+} from "./shipment-update-permission.js";
 
 export function dbQuery(sql, values = [], connection = db) {
   return new Promise((resolve, reject) => {
@@ -1096,6 +1100,24 @@ export async function insertQuotedOrder(
     ]
   );
   const orderId = Number(orderResult.insertId);
+  const permissionQuery = (sql, values = []) => connectionQuery(connection, sql, values);
+  if (await ordersHaveShipmentUpdatePermissionColumns(permissionQuery)) {
+    const permission = readCheckoutShipmentUpdatePermission(customer);
+    await connectionQuery(
+      connection,
+      `UPDATE orders
+          SET shipment_email_updates = ?,
+              shipment_sms_updates = ?,
+              shipment_updates_captured_at = IF(? = 1, CURRENT_TIMESTAMP, shipment_updates_captured_at)
+        WHERE id = ?`,
+      [
+        permission.shipmentEmailUpdates ? 1 : 0,
+        permission.shipmentSmsUpdates ? 1 : 0,
+        permission.asked ? 1 : 0,
+        orderId,
+      ]
+    );
+  }
 
   for (const item of quote.items) {
     await connectionQuery(

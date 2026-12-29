@@ -3114,6 +3114,17 @@ export async function getPackagingReadinessReport() {
   return apiRequest("/admin/packaging/reports/readiness");
 }
 
+export async function exportPackagingMeasurementWorkbook() {
+  return apiRequest("/admin/packaging/reports/measurements/export");
+}
+
+export async function importPackagingMeasurementWorkbook(payload) {
+  return apiRequest("/admin/packaging/reports/measurements/import", {
+    method: "POST",
+    body: JSON.stringify(payload || {}),
+  });
+}
+
 export async function bulkAssignPackagingEligibility(payload) {
   return apiRequest("/admin/packaging/eligibility/bulk", {
     method: "POST",

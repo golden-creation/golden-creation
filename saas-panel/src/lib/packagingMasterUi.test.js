@@ -199,6 +199,16 @@ test("submission guard blocks double submit until release", () => {
   guard.release();
 });
 
+test("packaging readiness panel exposes measurement workbook export and preview import", async () => {
+  const fs = await import("node:fs");
+  const source = fs.readFileSync(new URL("../components/packaging/PackagingReadinessPanel.jsx", import.meta.url), "utf8");
+  assert.match(source, /Export measurement workbook/);
+  assert.match(source, /Confirm staff measurement import/);
+  assert.match(source, /readSpreadsheetRows/);
+  assert.match(source, /downloadSampleWorkbook/);
+  assert.match(source, /confirm: false/);
+});
+
 test("verify-only staff can access Packaging Master page without shipping", () => {
   const verifierOnly = { id: 202, role: "Staff", permissions: ["packaging_verify"] };
   assert.equal(canAccessPackagingMasterPage(verifierOnly), true);

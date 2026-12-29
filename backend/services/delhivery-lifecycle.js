@@ -387,11 +387,19 @@ export async function dispatchPendingShipmentNotifications(deps = {}) {
       if (String(row.channel).toLowerCase() === "sms") {
         if (typeof deps.sendSms !== "function") throw Object.assign(new Error("SMS adapter missing"), { code: "SMS_ADAPTER_REQUIRED" });
         const smsResult = await deps.sendSms(row);
-        if (smsResult?.skipped) throw Object.assign(new Error(smsResult.reason || "SMS skipped"), { code: "SMS_SKIPPED" });
+        if (smsResult?.skipped) {
+          throw Object.assign(new Error(smsResult.reason || "SMS skipped"), {
+            code: smsResult.code || "SMS_SKIPPED",
+          });
+        }
       } else {
         if (typeof deps.sendEmail !== "function") throw Object.assign(new Error("Email adapter missing"), { code: "EMAIL_ADAPTER_REQUIRED" });
         const emailResult = await deps.sendEmail(row);
-        if (emailResult?.skipped) throw Object.assign(new Error(emailResult.reason || "Email skipped"), { code: "EMAIL_SKIPPED" });
+        if (emailResult?.skipped) {
+          throw Object.assign(new Error(emailResult.reason || "Email skipped"), {
+            code: emailResult.code || "EMAIL_SKIPPED",
+          });
+        }
       }
       await deps.markDelivery({
         id: row.id,

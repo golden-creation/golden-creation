@@ -1801,6 +1801,8 @@ import {
   deactivatePackagingMaster,
   getPackagingMaster,
   getPackagingReadinessReport,
+  exportPackagingMeasurementWorkbook,
+  importPackagingMeasurementWorkbook,
   listPackagingAuditLog,
   listPackagingEligibility,
   listPackagingMaster,
@@ -1818,6 +1820,8 @@ import {
 } from "../controllers/packaging-master.controller.js";
 
 router.get("/packaging/reports/readiness", requirePackagingReadAccess, getPackagingReadinessReport);
+router.get("/packaging/reports/measurements/export", requirePackagingReadAccess, exportPackagingMeasurementWorkbook);
+router.post("/packaging/reports/measurements/import", requirePackagingManageAccess, importPackagingMeasurementWorkbook);
 router.post("/packaging/eligibility/bulk", requirePackagingManageAccess, bulkAssignPackagingEligibility);
 router.get("/packaging", requirePackagingReadAccess, listPackagingMaster);
 router.get("/packaging/:id", requirePackagingReadAccess, getPackagingMaster);
