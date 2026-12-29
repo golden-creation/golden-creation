@@ -19,6 +19,9 @@ import {
   returnExpense,
   reverseEligibility,
   submitNdrAction,
+  buildReverseShipmentPayload,
+  DOCUMENTED_REVERSE_CONTRACT,
+  ndrStatusLookupPath,
 } from "./delhivery-returns.js";
 /** Live NDR provider execution. Default OFF. */
 export const DELHIVERY_NDR_EXECUTION_ENABLED = false;
@@ -46,8 +49,9 @@ export const DOCUMENTED_NDR_CONTRACT = Object.freeze({
   path: NDR_UPDATE_PATH,
   method: "POST",
   actions: Object.freeze([...NDR_ACTIONS]),
-  lookupApiAvailable: false,
-  notes: "Documented update actions only. No invented RTO action code on the NDR endpoint.",
+  lookupApiAvailable: true,
+  statusPathPrefix: "/api/cmu/get_bulk_upl/",
+  notes: "Current official NDR actions are RE-ATTEMPT and PICKUP_RESCHEDULE. Status is read from GET /api/cmu/get_bulk_upl/{UPL_ID}?verbose=true. No invented RTO action code on the NDR endpoint.",
 });
 
 export const DOCUMENTED_CANCELLATION_CONTRACT = Object.freeze({
@@ -198,6 +202,8 @@ export function previewNdrOperation(input = {}) {
     return {
       ok: true,
       payload,
+      act: payload.data?.[0]?.act || "",
+      statusLookupPath: ndrStatusLookupPath(input.uplId || input.requestId || ""),
       contract: DOCUMENTED_NDR_CONTRACT,
       executionEnabled: DELHIVERY_NDR_EXECUTION_ENABLED === true,
       providerRequest: false,
@@ -280,9 +286,20 @@ export function previewReversePickupOperation(input = {}) {
   }
   const eligibility = reverseEligibility(input);
   const cost = returnExpense(input.cost || {});
+  let reversePayload = null;
+  if (eligibility.eligible) {
+    try {
+      reversePayload = buildReverseShipmentPayload(input);
+    } catch {
+      reversePayload = null;
+    }
+  }
   return {
     ok: eligibility.eligible === true,
     eligibility,
+    reversePayload,
+    pickupRequestRequired: false,
+    reverseAwb: "",
     cost,
     forwardAwb: clean(input.forwardAwb || input.forward_awb || ""),
     reverseIdentitySeparate: true,
@@ -300,7 +317,8 @@ export function previewReversePickupOperation(input = {}) {
     refunded: false,
     changesForwardShipment: false,
     gates: describeReturnsLifecycleGates(),
-    contractNote: "Reverse booking contract not activated; preview-only until official reverse create contract is verified and gate approved.",
+    contractNote: "Official reverse create uses /api/cmu/create.json with payment_mode Pickup. Reverse pickup is scheduled automatically. Response/AWB contract remains unverified, so execution stays gated.",
+    contract: DOCUMENTED_REVERSE_CONTRACT,
   };
 }
 
@@ -411,7 +429,7 @@ export function consolidateReturnsPreview(body = {}) {
     contracts: {
       ndr: DOCUMENTED_NDR_CONTRACT,
       cancellation: DOCUMENTED_CANCELLATION_CONTRACT,
-      reverseBooking: { verified: false, executionEnabled: false },
+      reverseBooking: { ...DOCUMENTED_REVERSE_CONTRACT, verified: false, executionEnabled: false },
     },
     providerRequest: false,
     stockRestored: false,

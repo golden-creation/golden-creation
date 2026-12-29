@@ -75,7 +75,7 @@ test("F80 distinguishes unbooked order cancellation from booked shipment cancell
 });
 
 test("F80 NDR preview allows documented actions only and keeps execution off", async () => {
-  const preview = previewNdrOperation({ action: "RE-ATTEMPT", awb: "AWB-F80-1", statusCode: "EOD-74" });
+  const preview = previewNdrOperation({ action: "RE-ATTEMPT", awb: "AWB-F80-1", statusCode: "EOD-74", attemptCount: 1, shipmentStatus: "Pending" });
   assert.equal(preview.ok, true);
   assert.equal(preview.executionEnabled, false);
   assert.equal(preview.providerRequest, false);
@@ -84,16 +84,18 @@ test("F80 NDR preview allows documented actions only and keeps execution off", a
   assert.equal(unsupported.ok, false);
 
   const duplicate = previewNdrOperation({
-    action: "EDIT_DETAILS",
+    action: "PICKUP_RESCHEDULE",
     awb: "AWB-F80-1",
-    statusCode: "EOD-74",
+    statusCode: "EOD-21",
+    attemptCount: 1,
+    shipmentStatus: "Cancelled",
     pendingOpenAction: true,
   });
   assert.equal(duplicate.ok, false);
   assert.equal(duplicate.code, "NDR_DUPLICATE");
 
   const gated = await executeNdrOperationGuarded(
-    { action: "RE-ATTEMPT", awb: "AWB-F80-1", statusCode: "EOD-74" },
+    { action: "RE-ATTEMPT", awb: "AWB-F80-1", statusCode: "EOD-74", attemptCount: 1, shipmentStatus: "Pending" },
     { adminId: 9 }
   );
   assert.equal(gated.errorCode, "NDR_EXECUTION_DISABLED");
@@ -280,7 +282,7 @@ test("F80 protected production mutation guards", () => {
 
 test("F80 consolidated preview never enables financial or inventory writes", () => {
   const preview = consolidateReturnsPreview({
-    ndr: { action: "RE-ATTEMPT", awb: "AWB1", statusCode: "EOD-74" },
+    ndr: { action: "RE-ATTEMPT", awb: "AWB1", statusCode: "EOD-74", attemptCount: 1, shipmentStatus: "Pending" },
     tracking: { statusType: "RTO", returnedDate: "2026-12-17" },
     reverse: {
       order: { orderStatus: "delivered", deliveryMethod: "Standard" },

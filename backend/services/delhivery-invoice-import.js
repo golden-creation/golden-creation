@@ -88,7 +88,13 @@ export function previewInvoiceImport(rows = [], { knownInvoiceRefs = [] } = {}) 
       if (known.has(parsed.row.invoiceReference) && raw.allowExistingInvoice !== true) {
         // Invoice header may already exist; line uniqueness still enforced on persist.
       }
-      if (Number(parsed.row.estimated) > 0 && Number(parsed.row.amount) === Number(parsed.row.estimated) && raw.treatEstimateAsActual === true) {
+      if (raw.treatEstimateAsActual === true) {
+        errors.push("estimate_as_actual_forbidden");
+      } else if (
+        Number(parsed.row.estimated) > 0
+        && Number(parsed.row.amount) === Number(parsed.row.estimated)
+        && !parsed.row.invoiceReference
+      ) {
         errors.push("estimate_as_actual_forbidden");
       }
     }

@@ -120,6 +120,7 @@ test("F78 never treats estimate or observed wallet as actual for protected live 
     customerShipping: "99.00",
     awbNumber: "TESTAWB9001",
     orderNumber: "9001",
+    invoiceReference: "INV-9001",
   });
   assert.equal(ok.ok, true);
   assert.equal(ok.row.estimated, "89.21");

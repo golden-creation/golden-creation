@@ -8,6 +8,7 @@
 import {
   DELHIVERY_PICKUP_CONTRACT,
   DELHIVERY_PICKUP_EXECUTION_ENABLED,
+  DELHIVERY_AUTHORIZED_PICKUP_DATE,
   DELHIVERY_HELD_PICKUP_REQUEST_REFERENCE,
   DELHIVERY_PICKUP_CLAIM_SCOPE_COLUMN,
   DELHIVERY_PICKUP_CLAIM_SCOPE_INDEX,
@@ -311,6 +312,23 @@ export async function runAdminDelhiveryPickup(request = {}, deps = {}) {
         pickedUp: false,
         changesOrder: false,
         activated: DELHIVERY_PICKUP_EXECUTION_ENABLED === true,
+      },
+      counters,
+    };
+  }
+
+  if (pickupDate === DELHIVERY_AUTHORIZED_PICKUP_DATE) {
+    return {
+      httpStatus: 409,
+      body: {
+        ok: false,
+        code: "PICKUP_HISTORICAL_HOLD",
+        message: "Order 108 and pickup request PU-1797419946890-1 remain on HOLD for this facility and IST date. Do not retry, release, rebook, cancel, or reconcile that claim.",
+        providerRequest: false,
+        pickedUp: false,
+        dispatched: false,
+        changesOrder: false,
+        existingRequestReference: DELHIVERY_HELD_PICKUP_REQUEST_REFERENCE,
       },
       counters,
     };

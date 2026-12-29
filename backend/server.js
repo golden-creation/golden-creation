@@ -12,6 +12,8 @@ import {
   stopDelhiveryTrackingScheduler,
 } from "./services/delhivery-tracking-scheduler-startup.js";
 import { isTrackingSchedulerEnabled } from "./services/delhivery-lifecycle.js";
+import { startProductionDelhiveryPickupScheduler } from "./services/delhivery-pickup-scheduler.js";
+import { isAutomaticPickupEnabled } from "./services/delhivery-pickup.js";
 import { isNotificationWorkerEnabled } from "./services/delhivery-notification-integration.js";
 import {
   startProductionNotificationWorker,
@@ -78,6 +80,12 @@ if (startupJobsEnabled(process.env)) {
   });
   if (trackingScheduler.started !== true) {
     // Expected when DELHIVERY_TRACKING_ENABLED is unset/false or kill-switch is closed.
+  }
+
+  // Automatic pickup stays OFF. Disabled path never imports the DB pool or calls Delhivery.
+  const pickupScheduler = startProductionDelhiveryPickupScheduler({ env: process.env });
+  if (pickupScheduler.started !== true || isAutomaticPickupEnabled(process.env) !== true) {
+    // Expected while automatic pickup, later-date provider confirmation, or pickup execution remain closed.
   }
 
   // Notification worker mount. Source enqueue/worker/email/SMS/WhatsApp gates stay

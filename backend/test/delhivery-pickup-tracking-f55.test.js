@@ -14,6 +14,8 @@ import {
 import {
   DELHIVERY_PICKUP_EXECUTION_ENABLED,
   ISOLATED_FAKE_PICKUP,
+  addIstCalendarDays,
+  istPickupCalendarDate,
 } from "../services/delhivery-pickup.js";
 import {
   DELHIVERY_TRACKING_PERSIST_ENABLED,
@@ -36,7 +38,7 @@ import {
 
 const FACILITY = REGISTERED_DELHIVERY_PICKUP_FACILITY;
 const FUTURE_MANIFEST_REFERENCE = "GC-MF-FUTURE-055";
-const FUTURE_PICKUP_DATE = "2026-12-18";
+const FUTURE_PICKUP_DATE = addIstCalendarDays(istPickupCalendarDate(), 1);
 const FUTURE_PICKUP_TIME = "13:30:00";
 const FUTURE_SHIPMENT_ID = 55;
 const FUTURE_AWB = "48351010005555";

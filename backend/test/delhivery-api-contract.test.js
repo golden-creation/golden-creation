@@ -10,7 +10,7 @@ import {
 } from "../services/delhivery-booking.js";
 import { classifyMockBooking } from "../services/delhivery-booking-save.js";
 import { readDelhiveryConfig } from "../services/delhivery-client.js";
-import { createPickupRequest } from "../services/delhivery-pickup.js";
+import { addIstCalendarDays, createPickupRequest, istPickupCalendarDate } from "../services/delhivery-pickup.js";
 import { submitNdrAction } from "../services/delhivery-returns.js";
 import { quoteDelhiveryShipping } from "../services/delhivery-shipping-cost.js";
 import { checkoutEnabled } from "../services/delhivery-shipping-policy.js";
@@ -276,7 +276,7 @@ test("without an injected transport, live booking, pickup, and NDR stay blocked"
 
   const pickup = await createPickupRequest({
     pickupLocation: "Golden Creation",
-    pickupDate: "2026-12-11",
+    pickupDate: addIstCalendarDays(istPickupCalendarDate(), 1),
     pickupTime: "10:00:00",
     expectedPackageCount: 1,
     shipments: [{
@@ -297,6 +297,8 @@ test("without an injected transport, live booking, pickup, and NDR stay blocked"
     action: "RE-ATTEMPT",
     awb: "AWB1",
     statusCode: "EOD-74",
+    attemptCount: 1,
+    shipmentStatus: "Pending",
   }, { env: stagingEnv() });
   assert.equal(ndr.outcome, "not_sent");
   assert.equal(ndr.errorCode, "DELHIVERY_LIVE_BLOCKED");

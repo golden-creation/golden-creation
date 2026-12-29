@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createDelhiveryAdminHandlers, requireShippingAccess } from "../controllers/delhivery-admin.controller.js";
-import { buildPickupRequest, createPickupRequest } from "../services/delhivery-pickup.js";
+import { addIstCalendarDays, buildPickupRequest, createPickupRequest, istPickupCalendarDate } from "../services/delhivery-pickup.js";
 import { applyTrackingEvents, parseTrackingResponse, runTrackingCycle, shouldPoll, trackWaybills } from "../services/delhivery-tracking.js";
 
 const shipment = { awbNumber: "AWB1", bookingStatus: "booked", pickupLocation: "Warehouse" };
-const pickup = { pickupLocation: "Warehouse", pickupDate: "2026-12-04", pickupTime: "18:30:00", expectedPackageCount: 1, shipments: [shipment] };
+const pickup = { pickupLocation: "Warehouse", pickupDate: addIstCalendarDays(istPickupCalendarDate(), 1), pickupTime: "18:30:00", expectedPackageCount: 1, shipments: [shipment] };
 const env = { NODE_ENV: "test", DELHIVERY_ENABLED: "true", DELHIVERY_ENV: "staging", DELHIVERY_STAGING_API_TOKEN: "staging-secret", DELHIVERY_STAGING_BASE_URL: "https://staging-express.delhivery.com" };
 
 test("pickup requests use only documented fields and do not retry", async () => {

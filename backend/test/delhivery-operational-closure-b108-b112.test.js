@@ -9,6 +9,8 @@ import {
   createPickupRequest,
   DELHIVERY_PICKUP_EXECUTION_ENABLED,
   ISOLATED_FAKE_PICKUP,
+  addIstCalendarDays,
+  istPickupCalendarDate,
 } from "../services/delhivery-pickup.js";
 import {
   applyLifecycleStatusChange,
@@ -47,7 +49,7 @@ const PICKUP = REGISTERED_DELHIVERY_PICKUP_FACILITY;
 
 const pickupInput = {
   pickupLocation: PICKUP,
-  pickupDate: "2026-12-16",
+  pickupDate: addIstCalendarDays(istPickupCalendarDate(), 1),
   pickupTime: "10:00:00",
   expectedPackageCount: 1,
   shipments: [{

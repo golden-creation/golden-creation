@@ -32,7 +32,7 @@ import {
   runManualLiveTracking,
 } from "../services/delhivery-admin-tracking-flow.js";
 import { applyTrackingEvents, normalizeStatusType, runTrackingCycle, selectDueTrackingShipments } from "../services/delhivery-tracking.js";
-import { buildNdrAction, classifyRto, returnExpense, reverseEligibility } from "../services/delhivery-returns.js";
+import { classifyRto, returnExpense, reverseEligibility } from "../services/delhivery-returns.js";
 import {
   codReceivable,
   courierExpense,
@@ -232,6 +232,8 @@ function safeStatus(env = process.env) {
     bookingGateClosure: describeAllEligibleBookingGateClosure(),
     bookingGateClosedEnv: DELHIVERY_BOOKING_GATE_CLOSED_ENV,
     pickupExecutionEnabled: isPickupExecutionEnabled(env),
+    automaticPickupEnabled: false,
+    pickupLaterDateWhileUnresolvedVerified: false,
     pickupReconciliationWriteEnabled: DELHIVERY_PICKUP_RECONCILIATION_WRITE_ENABLED === true,
     pickupPortalReconciliationRequired: true,
     pickupClaimUniqueness: "facility_ist_date",
@@ -2872,13 +2874,19 @@ export function createDelhiveryAdminHandlers({
       try {
         // F80 consolidated preview — keeps legacy ndr/reverse/rto/cost keys while adding gates/sections.
         const consolidated = consolidateReturnsPreview(req.body || {});
-        const legacyNdr = req.body?.ndr ? buildNdrAction(req.body.ndr) : null;
+        const legacyNdr = consolidated.ndr?.ok
+          ? {
+            ...(consolidated.ndr.payload || {}),
+            act: consolidated.ndr.act,
+            waybill: consolidated.ndr.payload?.data?.[0]?.waybill || "",
+          }
+          : null;
         const legacyReverse = reverseEligibility(req.body?.reverse || {});
         const legacyRto = classifyRto(req.body?.tracking || {});
         const legacyCost = returnExpense(req.body?.cost || {});
         res.json({
           ...consolidated,
-          ndr: consolidated.ndr?.payload || legacyNdr,
+          ndr: legacyNdr,
           ndrPreview: consolidated.ndr,
           reverse: { ...legacyReverse, ...(consolidated.reverse || {}) },
           rto: consolidated.rto || legacyRto,

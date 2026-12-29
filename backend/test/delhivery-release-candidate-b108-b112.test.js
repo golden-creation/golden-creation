@@ -10,6 +10,8 @@ import {
   createPickupRequest,
   DELHIVERY_PICKUP_EXECUTION_ENABLED,
   prepareLocalPickupRequest,
+  addIstCalendarDays,
+  istPickupCalendarDate,
 } from "../services/delhivery-pickup.js";
 import {
   applyLifecycleStatusChange,
@@ -74,7 +76,7 @@ test("B108 dispatch prep and local pickup stay provider-safe", async () => {
   assert.equal(DELHIVERY_PICKUP_EXECUTION_ENABLED, false);
   const prepared = prepareLocalPickupRequest({
     pickupLocation: PICKUP,
-    pickupDate: "2026-12-16",
+    pickupDate: addIstCalendarDays(istPickupCalendarDate(), 1),
     pickupTime: "10:00:00",
     expectedPackageCount: 1,
     shipments: [{
@@ -91,7 +93,7 @@ test("B108 dispatch prep and local pickup stay provider-safe", async () => {
 
   const created = await createPickupRequest({
     pickupLocation: PICKUP,
-    pickupDate: "2026-12-16",
+    pickupDate: addIstCalendarDays(istPickupCalendarDate(), 1),
     pickupTime: "10:00:00",
     expectedPackageCount: 1,
     shipments: [{

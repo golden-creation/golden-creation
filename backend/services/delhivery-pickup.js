@@ -44,7 +44,18 @@ export const DELHIVERY_PICKUP_CONTRACT = Object.freeze({
   timezone: DELHIVERY_AUTHORIZED_PICKUP_TIMEZONE,
   uniqueness: "facility_ist_date",
   uniquenessFields: Object.freeze(["pickup_location", "pickup_date"]),
+  maxDaysAhead: 7,
 });
+
+/**
+ * Official FAQ and pickup-creation pages still disagree on whether a later-date
+ * pickup is accepted while an earlier warehouse request remains open.
+ * Keep automatic/future pickup gated until that provider rule is confirmed.
+ */
+export const DELHIVERY_PICKUP_LATER_DATE_WHILE_UNRESOLVED_VERIFIED = false;
+
+/** Automatic pickup scheduler. Default OFF. Also requires pickup execution. */
+export const DELHIVERY_AUTOMATIC_PICKUP_ENABLED = false;
 
 export const DELHIVERY_PICKUP_ACTIVE_CLAIM_STATUSES = Object.freeze([
   "requested",
@@ -70,6 +81,47 @@ function orderNumberFor(shipment = {}) {
 
 function awbFor(shipment = {}) {
   return clean(shipment.awbNumber || shipment.awb_number);
+}
+
+export function istPickupCalendarDate(now = new Date()) {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: DELHIVERY_AUTHORIZED_PICKUP_TIMEZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(now instanceof Date ? now : new Date(now));
+}
+
+export function addIstCalendarDays(isoDate, days) {
+  const date = normalizePickupClaimDate(isoDate);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return "";
+  const utc = Date.parse(`${date}T00:00:00Z`);
+  if (!Number.isFinite(utc)) return "";
+  return new Date(utc + Number(days) * 86400000).toISOString().slice(0, 10);
+}
+
+/**
+ * Official pickup FAQ: date cannot be in the past and cannot be more than
+ * 7 days from the creation date. Today in IST is allowed.
+ */
+export function assertPickupDateWindow(pickupDate, { now = new Date() } = {}) {
+  const date = normalizePickupClaimDate(pickupDate);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(`${date}T00:00:00Z`))) {
+    return { ok: false, code: "PICKUP_DATE_INVALID", message: "Pickup date must be YYYY-MM-DD." };
+  }
+  const today = istPickupCalendarDate(now);
+  if (date < today) {
+    return { ok: false, code: "PICKUP_DATE_PAST", message: "Pickup date cannot be in the past." };
+  }
+  const latest = addIstCalendarDays(today, DELHIVERY_PICKUP_CONTRACT.maxDaysAhead);
+  if (date > latest) {
+    return {
+      ok: false,
+      code: "PICKUP_DATE_TOO_FAR",
+      message: "Pickup date should not be more than 7 days from pickup creation date.",
+    };
+  }
+  return { ok: true, pickupDate: date, today, latest };
 }
 
 export function normalizePickupClaimDate(value) {
@@ -217,6 +269,12 @@ export function isPickupExecutionEnabled(env = process.env) {
   return DELHIVERY_PICKUP_EXECUTION_ENABLED === true;
 }
 
+export function isAutomaticPickupEnabled(env = process.env) {
+  if (DELHIVERY_AUTOMATIC_PICKUP_ENABLED !== true) return false;
+  if (DELHIVERY_PICKUP_LATER_DATE_WHILE_UNRESOLVED_VERIFIED !== true) return false;
+  return isPickupExecutionEnabled(env);
+}
+
 /** Immediate + durable closure procedure for operators after the single attempt. */
 export function describeControlledPickupGateClosure() {
   return {
@@ -238,6 +296,8 @@ export function buildPickupRequest(input = {}) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(`${date}T00:00:00Z`))) {
     throw Object.assign(new Error("Pickup date must be YYYY-MM-DD."), { code: "PICKUP_DATE_INVALID" });
   }
+  const window = assertPickupDateWindow(date, { now: input.now });
+  if (!window.ok) throw Object.assign(new Error(window.message), { code: window.code });
   if (!/^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(time)) {
     throw Object.assign(new Error("Pickup time must be HH:MM:SS."), { code: "PICKUP_TIME_INVALID" });
   }

@@ -31,6 +31,8 @@ import {
   describeControlledPickupGateClosure,
   formatPickupAttemptErrorCode,
   isPickupExecutionEnabled,
+  addIstCalendarDays,
+  istPickupCalendarDate,
 } from "../services/delhivery-pickup.js";
 import {
   DELHIVERY_TRACKING_PERSIST_ENABLED,
@@ -50,7 +52,7 @@ import {
 const FACILITY = REGISTERED_DELHIVERY_PICKUP_FACILITY;
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const FUTURE_MANIFEST_REFERENCE = "GC-MF-FUTURE-001";
-const FUTURE_PICKUP_DATE = "2026-12-18";
+const FUTURE_PICKUP_DATE = addIstCalendarDays(istPickupCalendarDate(), 1);
 const FUTURE_PICKUP_TIME = "13:30:00";
 const FUTURE_SHIPMENT_ID = 44;
 const FUTURE_ORDER_NUMBER = "122";
@@ -256,7 +258,7 @@ test("F66 pickup attempt error codes retain HTTP status without provider secrets
   let seenBody = null;
   const failed = await createPickupRequest({
     pickupLocation: FACILITY,
-    pickupDate: DELHIVERY_AUTHORIZED_PICKUP_DATE,
+    pickupDate: FUTURE_PICKUP_DATE,
     pickupTime: DELHIVERY_AUTHORIZED_PICKUP_TIME,
     expectedPackageCount: 1,
     shipments: [{

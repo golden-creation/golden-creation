@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { calculateDelhiveryWeight, checkDelhiveryPins, getDelhiveryAudit, getDelhiveryStatus, listDelhiveryShipments, previewDelhiveryBooking, bookDelhiveryShipment, bookMockDelhiveryShipment, cancelDelhiveryShipment, getAdminOrders, getAdminOrderDetail, getOrderPacking, saveOrderPacking, downloadDelhiveryLabel, openOfficialLabelBlob, listDelhiveryReconciliation, reviewDelhiveryReconciliation, previewDelhiveryLabels, previewDelhiveryManifest, previewDelhiveryPickup, submitDelhiveryPickup, listDelhiveryPickupRequests, previewDelhiveryPickupReconciliation, reconcileDelhiveryPickup, previewDelhiveryAccounts, previewDelhiveryLifecycle, listDelhiveryNotifications, retryDelhiveryNotification, previewDelhiveryPolicy, previewDelhiveryReturns, previewDelhiveryTracking, quoteDelhiveryAdminShipping, reportDelhiveryExpenses, listCourierExpenses, saveCourierExpense, updateCourierExpense, saveDelhiveryManifest, listDelhiveryManifests, previewDelhiveryWalletImport, listDelhiveryWalletTransactions, previewDelhiverySettlementImport, listDelhiveryCodReceivables, listDelhiverySettlementDiscrepancies, previewDelhiveryInvoiceImport } from "../lib/adminApi";
 import { API_BASE_URL, getAdminToken, getStoredAdmin } from "../lib/api";
+import { readSpreadsheetRows, SPREADSHEET_ACCEPT } from "../lib/spreadsheetImport";
 import {
   createDelhiveryPackingViewSession,
   describeAwbDisplay,
@@ -83,7 +84,7 @@ export default function DelhiveryManagement() {
   const [policyPreview, setPolicyPreview] = useState(null);
   const [expenseReport, setExpenseReport] = useState(null);
   const [expenseFilter, setExpenseFilter] = useState({ state: "", mode: "", awb: "", orderNumber: "" });
-  const [expenseForm, setExpenseForm] = useState({ id: "", state: "", mode: "surface", paymentMode: "prepaid", estimated: "0.00", actual: "", customerShipping: "0.00", codHandling: "0.00", weightAdjustment: "0.00", fuel: "0.00", rto: "0.00", reverse: "0.00", gst: "0.00", awbNumber: "", orderNumber: "", expenseDate: "" });
+  const [expenseForm, setExpenseForm] = useState({ id: "", state: "", mode: "surface", paymentMode: "prepaid", estimated: "0.00", actual: "", customerShipping: "0.00", codHandling: "0.00", weightAdjustment: "0.00", fuel: "0.00", rto: "0.00", reverse: "0.00", gst: "0.00", awbNumber: "", orderNumber: "", invoiceReference: "", expenseDate: "" });
   const [expenseRows, setExpenseRows] = useState([]);
   const [walletRows, setWalletRows] = useState([]);
   const [walletPreview, setWalletPreview] = useState(null);
@@ -352,6 +353,16 @@ export default function DelhiveryManagement() {
     link.click();
     URL.revokeObjectURL(url);
   }
+  async function downloadFinanceCsv(path, filename) {
+    const response = await fetch(`${API_BASE_URL}${path}`, { headers: { Authorization: `Bearer ${getAdminToken()}` } });
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
   async function downloadAudit() {
     const response = await fetch(`${API_BASE_URL}/admin/delhivery/audit?format=csv&q=${encodeURIComponent(filters.q)}&issue=${encodeURIComponent(filters.issue)}`, {
       headers: { Authorization: `Bearer ${getAdminToken()}` },
@@ -375,7 +386,17 @@ export default function DelhiveryManagement() {
       {message ? <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{message}</p> : null}
       {loading ? <p className="text-sm text-gray-500">{loading}</p> : null}
       {pending ? <p className="text-sm text-gray-500">Action in progress. Repeated submission is blocked.</p> : null}
-      <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">B107–B112 release candidate: manual Book Shipment is enabled for eligible genuine customer orders when the booking path is open. Tracking scheduler, order-status sync, customer notification dispatch, checkout Delhivery shipping, automatic booking, and cancellation execution stay disabled. Controlled pickup stays closed unless separately activated. Order 106 remains independently blocked until genuine packing is verified.</p>
+      <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">B107–B112 release candidate: manual Book Shipment is enabled for eligible genuine customer orders when the booking path is open. Automatic pickup, cancellation, NDR, reverse booking, finance persist, customer notifications, and live checkout shipping stay gated. Order 108 / pickup PU-1797419946890-1 remains on HOLD. Order 106 remains independently blocked.</p>
+      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4 text-sm">
+        <Value label="Pickup execution" value={status?.pickupExecutionEnabled ? "ON" : "OFF"} />
+        <Value label="Automatic pickup" value={status?.automaticPickupEnabled ? "ON" : "OFF"} />
+        <Value label="Tracking scheduler" value={status?.trackingEnabled ? "runtime ON" : "runtime OFF"} />
+        <Value label="Cancellation" value={status?.cancellationExecutionEnabled ? "ON" : "OFF"} />
+        <Value label="NDR" value={status?.ndrExecutionEnabled ? "ON" : "OFF"} />
+        <Value label="Reverse pickup" value={status?.reverseExecutionEnabled ? "ON" : "OFF"} />
+        <Value label="Checkout shipping" value={status?.checkoutShippingReadiness?.checkoutShippingLiveEnabled ? "ON" : "OFF"} />
+        <Value label="Notifications" value="HOLD / OFF" />
+      </div>
       <section className="space-y-3 rounded-xl border p-4">
         <h2 className="text-lg font-semibold">Shipment workflow</h2>
         <p className="text-sm text-gray-500">Manual booking uses the saved parcel measurements. Packaging Master assignment is not required. Checkout shipping, automatic booking, cancellation, and returns stay off.</p>
@@ -773,7 +794,7 @@ export default function DelhiveryManagement() {
           <button className="rounded-lg border px-4 py-2" type="button" onClick={() => run(async () => {
             const shipment = shipments.find((item) => selected.includes(item.id));
             setReturnsPreview(await previewDelhiveryReturns({
-              ndr: { action: "RE-ATTEMPT", awb: shipment?.awbNumber || "", statusCode: "EOD-74" },
+              ndr: { action: "RE-ATTEMPT", awb: shipment?.awbNumber || "TESTAWB1", statusCode: "EOD-74", attemptCount: 1, shipmentStatus: "Pending" },
               tracking: { statusType: "RTO", rawStatus: "RTO In Transit" },
               reverse: {
                 order: { orderStatus: "delivered", deliveryMethod: "Standard", orderNumber: shipment?.orderNumber || "" },
@@ -805,7 +826,7 @@ export default function DelhiveryManagement() {
         </ActionToolbar>
         {reconciliation.map((item) => <p className="text-sm" key={item.id}>Shipment {item.id} {item.orderNumber} {item.bookingStatus}. Attempts {item.attempts?.map((attempt) => `${attempt.attemptStatus} ${attempt.errorCode}`).join(", ") || item.latestAttempt || "none"}. <button type="button" className="underline" onClick={() => run(async () => { const reviewed = await reviewDelhiveryReconciliation(item.id); setActionResult(`Review ${reviewed.bookingStatus}. Retried: ${reviewed.retried ? "yes" : "no"}.`); setReconciliation((await listDelhiveryReconciliation()).rows || []); })}>Review reconciliation</button></p>)}
         {returnsPreview?.cancellation ? <p className="text-sm">Cancellation ({returnsPreview.cancellation.kind?.kind || "n/a"}): {returnsPreview.cancellation.ok ? "preview valid" : returnsPreview.cancellation.code}. Live: {returnsPreview.gates?.cancellationExecutionEnabled ? "ON" : "OFF"}. Refunded: no. Stock restored: no.</p> : null}
-        {returnsPreview?.ndrPreview || returnsPreview?.ndr ? <p className="text-sm">NDR preview action {returnsPreview.ndr?.act || returnsPreview.ndrPreview?.payload?.act || "n/a"}. Execution {returnsPreview.gates?.ndrExecutionEnabled ? "ON" : "OFF"}. Provider request: no.</p> : null}
+        {returnsPreview?.ndrPreview || returnsPreview?.ndr ? <p className="text-sm">NDR preview action {returnsPreview.ndr?.act || returnsPreview.ndrPreview?.act || "n/a"}. Official actions: RE-ATTEMPT, PICKUP_RESCHEDULE. Execution {returnsPreview.gates?.ndrExecutionEnabled ? "ON" : "OFF"}. Provider request: no.</p> : null}
         {returnsPreview?.rto ? <p className="text-sm">RTO: {describeRtoPhaseLabel(returnsPreview.rto.phase)}. Customer delivery: {returnsPreview.rto.customerDelivery ? "yes" : "no"}. Stock restored: no. Refunded: no.</p> : null}
         {returnsPreview?.reverse ? <p className="text-sm">Reverse eligible: {returnsPreview.reverse.eligible || returnsPreview.reverse.ok ? "yes/preview" : "no"}. Separate reverse identity: yes. Execution {returnsPreview.gates?.reverseExecutionEnabled ? "ON" : "OFF"}.</p> : null}
         {returnsPreview?.inspection ? <p className="text-sm">Inspection: {returnsPreview.inspection.ok ? returnsPreview.inspection.outcome : returnsPreview.inspection.code}. Refunded: no. Inventory write: off.</p> : null}
@@ -821,6 +842,38 @@ export default function DelhiveryManagement() {
           <button className="rounded-lg border px-4 py-2" type="button" disabled={!financeAccess} onClick={() => run(async () => setSettlementPreview(await previewDelhiverySettlementImport({ rows: [{ awb: "TESTAWB1", settlementReference: "SET-1", utr: "UTR1", remittance: "400.00", collected: "400.00", deduction: "0.00" }], knownAwbs: ["TESTAWB1"], ordersByAwb: { TESTAWB1: { id: 901, order_number: "901", payment_method: "Full COD", cod_due: "400.00" } } })))}>Settlement import preview</button>
           <button className="rounded-lg border px-4 py-2" type="button" disabled={!financeAccess} onClick={() => run(async () => { const listed = await listDelhiveryWalletTransactions({ matchStatus: "unmatched" }); setWalletRows(listed.rows || []); setWalletPreview(await previewDelhiveryWalletImport({ rows: [{ walletReference: "W-DEMO-1", transactionType: "deduction", amount: "-10.00" }] })); })}>Wallet unmatched</button>
           <button className="rounded-lg border px-4 py-2" type="button" disabled={!financeAccess} onClick={() => run(async () => setInvoicePreview(await previewDelhiveryInvoiceImport({ rows: [{ invoiceReference: "INV-DEMO", chargeType: "forward", amount: "120.00", gst: "18.00", awbNumber: "TESTAWB1", mode: "surface", paymentMode: "cod", expenseDate: new Date().toISOString().slice(0, 10), state: "Delhi" }] })))}>Invoice import preview</button>
+          <label className="rounded-lg border px-4 py-2 text-sm">
+            Wallet Excel preview
+            <input className="mt-1 block text-sm" type="file" accept={SPREADSHEET_ACCEPT} disabled={!financeAccess} onChange={(event) => run(async () => {
+              const file = event.target.files?.[0];
+              event.target.value = "";
+              if (!file) return;
+              const rows = await readSpreadsheetRows(file, { requiredAny: ["walletReference", "Wallet Reference", "reference"] });
+              setWalletPreview(await previewDelhiveryWalletImport({ rows }));
+            })} />
+          </label>
+          <label className="rounded-lg border px-4 py-2 text-sm">
+            Settlement Excel preview
+            <input className="mt-1 block text-sm" type="file" accept={SPREADSHEET_ACCEPT} disabled={!financeAccess} onChange={(event) => run(async () => {
+              const file = event.target.files?.[0];
+              event.target.value = "";
+              if (!file) return;
+              const rows = await readSpreadsheetRows(file, { requiredAny: ["awb", "AWB", "awbNumber"] });
+              setSettlementPreview(await previewDelhiverySettlementImport({ rows }));
+            })} />
+          </label>
+          <label className="rounded-lg border px-4 py-2 text-sm">
+            Invoice Excel preview
+            <input className="mt-1 block text-sm" type="file" accept={SPREADSHEET_ACCEPT} disabled={!financeAccess} onChange={(event) => run(async () => {
+              const file = event.target.files?.[0];
+              event.target.value = "";
+              if (!file) return;
+              const rows = await readSpreadsheetRows(file, { requiredAny: ["invoiceReference", "Invoice Reference", "invoice"] });
+              setInvoicePreview(await previewDelhiveryInvoiceImport({ rows }));
+            })} />
+          </label>
+          <button className="rounded-lg border px-4 py-2" type="button" disabled={!financeAccess} onClick={() => downloadFinanceCsv("/admin/delhivery/finance/wallet/export", "delhivery-wallet.csv")}>Wallet CSV export</button>
+          <button className="rounded-lg border px-4 py-2" type="button" disabled={!financeAccess} onClick={() => downloadFinanceCsv("/admin/delhivery/finance/cod-receivables/export", "delhivery-cod-receivables.csv")}>COD CSV export</button>
         </ActionToolbar>
 
         {accountsPreview?.cod ? <p className="text-sm">Mock COD due {accountsPreview.cod.storedCodDue}. Collection {accountsPreview.lifecycle?.collectionStatus}. Settlement {accountsPreview.lifecycle?.settlementStatus}. Bank verified {accountsPreview.cod.verifiedBankReceipt}. Paid: no. Posting {accountsPreview.gates?.accountsPostingEnabled ? "ON" : "OFF"}.</p> : null}
@@ -840,7 +893,12 @@ export default function DelhiveryManagement() {
         {walletPreview ? <p className="text-sm">Wallet preview accepted {walletPreview.accepted}, unmatched {walletPreview.unmatched}, automatic import {walletPreview.automaticImportEnabled ? "ON" : "OFF"}.</p> : null}
         {settlementPreview ? <p className="text-sm">Settlement preview accepted {settlementPreview.accepted}, unmatched {settlementPreview.unmatched}, discrepancies {settlementPreview.discrepancies}.</p> : null}
         {invoicePreview ? <p className="text-sm">Invoice preview accepted {invoicePreview.accepted}, rejected {invoicePreview.rejected}. Estimate is never treated as actual.</p> : null}
-        {discrepancyRows[0] ? <p className="text-sm text-amber-700">Discrepancy {discrepancyRows[0].awb_number || discrepancyRows[0].awbNumber}: {discrepancyRows[0].discrepancy_code || discrepancyRows[0].entry_status}</p> : null}
+        <div className="overflow-x-auto">
+          <table className="min-w-full text-sm">
+            <thead><tr className="text-left text-gray-500"><th className="p-2">AWB</th><th className="p-2">Status</th><th className="p-2">Discrepancy</th></tr></thead>
+            <tbody>{discrepancyRows.map((row) => <tr key={row.id || `${row.awb_number || row.awbNumber}-${row.discrepancy_code || row.entry_status}`} className="border-t"><td className="p-2">{row.awb_number || row.awbNumber || "—"}</td><td className="p-2">{row.entry_status || row.entryStatus || "—"}</td><td className="p-2">{row.discrepancy_code || row.discrepancyCode || "—"}</td></tr>)}</tbody>
+          </table>
+        </div>
       </section>
       <section className="space-y-3 rounded-xl border p-4">
         <h2 className="text-lg font-semibold">Order lifecycle and notifications</h2>
@@ -928,6 +986,8 @@ export default function DelhiveryManagement() {
           <input className="rounded border px-2 py-1" placeholder="Estimated (not actual)" value={expenseForm.estimated} onChange={(event) => setExpenseForm({ ...expenseForm, estimated: event.target.value })} />
           <input className="rounded border px-2 py-1" placeholder="Verified actual amount" value={expenseForm.actual} onChange={(event) => setExpenseForm({ ...expenseForm, actual: event.target.value })} />
           <input className="rounded border px-2 py-1" placeholder="AWB" value={expenseForm.awbNumber} onChange={(event) => setExpenseForm({ ...expenseForm, awbNumber: event.target.value })} />
+          <input className="rounded border px-2 py-1" placeholder="Invoice reference" value={expenseForm.invoiceReference || ""} onChange={(event) => setExpenseForm({ ...expenseForm, invoiceReference: event.target.value })} />
+          <input className="rounded border px-2 py-1" placeholder="Order number" value={expenseForm.orderNumber} onChange={(event) => setExpenseForm({ ...expenseForm, orderNumber: event.target.value })} />
           <input className="rounded border px-2 py-1" placeholder="COD fee" value={expenseForm.codHandling} onChange={(event) => setExpenseForm({ ...expenseForm, codHandling: event.target.value })} />
           <input className="rounded border px-2 py-1" placeholder="Weight adj" value={expenseForm.weightAdjustment} onChange={(event) => setExpenseForm({ ...expenseForm, weightAdjustment: event.target.value })} />
           <button className="rounded-lg border px-4 py-2" type="button" disabled={!financeAccess} onClick={() => run(async () => { const payload = { ...expenseForm, expenseDate: expenseForm.expenseDate || new Date().toISOString().slice(0, 10), verified: true }; if (expenseForm.id) await updateCourierExpense(expenseForm.id, payload); else await saveCourierExpense(payload); const listed = await listCourierExpenses(expenseFilter); setExpenseRows(listed.rows || []); setExpenseReport(listed.report ? { rows: listed.report } : listed); setExpenseForm({ ...expenseForm, id: "" }); })}>{expenseForm.id ? "Update expense" : "Save verified expense"}</button>

@@ -33,6 +33,8 @@ export const DELHIVERY_CANCELLATION_CONTRACT_VERIFIED = false;
 export const DELHIVERY_CANCELLATION_REQUEST_CONTRACT_VERIFIED = true;
 export const DELHIVERY_CANCELLATION_RESPONSE_CONTRACT_VERIFIED = false;
 export const DELHIVERY_CANCELLATION_EXECUTION_ENABLED = false;
+/** Official forward cancel statuses. In Transit/Pending become RT, so live cancel stays Manifested-only. */
+export const DELHIVERY_CANCELLATION_OFFICIAL_FORWARD_STATUSES = Object.freeze(["Manifested", "In Transit", "Pending"]);
 
 /**
  * Admin shipment steps. Execution gates stay closed. Packaging Master assignment

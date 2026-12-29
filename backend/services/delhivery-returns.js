@@ -1,12 +1,30 @@
 import { delhiveryRequest } from "./delhivery-client.js";
 
 export const NDR_UPDATE_PATH = "/api/p/update";
-export const NDR_ACTIONS = new Set(["DEFER_DLV", "EDIT_DETAILS", "RE-ATTEMPT"]);
-const REATTEMPT_CODES = new Set(["EOD-74", "EOD-15", "EOD-104", "EOD-43", "EOD-86", "EOD-11", "EOD-16", "EOD-69", "EOD-6", "ST-108"]);
-const DEFER_CODES = new Set(["EOD-74", "EOD-15", "EOD-11", "EOD-3", "EOD-16", "EOD-6", "ST-108"]);
+export const NDR_STATUS_PATH_PREFIX = "/api/cmu/get_bulk_upl/";
+/** Current official NDR API actions. DEFER_DLV and EDIT_DETAILS are not current NDR actions. */
+export const NDR_ACTIONS = new Set(["RE-ATTEMPT", "PICKUP_RESCHEDULE"]);
+const REATTEMPT_CODES = new Set(["EOD-74", "EOD-15", "EOD-104", "EOD-43", "EOD-86", "EOD-11", "EOD-69", "EOD-6"]);
+const RESCHEDULE_CODES = new Set(["EOD-777", "EOD-21"]);
+
+export const REVERSE_CREATE_PATH = "/api/cmu/create.json";
+export const DOCUMENTED_REVERSE_CONTRACT = Object.freeze({
+  path: REVERSE_CREATE_PATH,
+  method: "POST",
+  paymentMode: "Pickup",
+  pickupRequestRequired: false,
+  requestContractDocumented: true,
+  responseContractVerified: false,
+  executionEnabled: false,
+});
 
 function clean(value) {
   return String(value ?? "").trim();
+}
+
+function attemptCountAllowed(value) {
+  const count = Number(value);
+  return count === 1 || count === 2;
 }
 
 export function buildNdrAction(input = {}) {
@@ -16,21 +34,39 @@ export function buildNdrAction(input = {}) {
   if (!waybill) throw Object.assign(new Error("A confirmed AWB is required."), { code: "AWB_MISSING" });
   if (input.pendingOpenAction) throw Object.assign(new Error("An unresolved NDR action must be reconciled first."), { code: "NDR_DUPLICATE" });
   const code = clean(input.statusCode);
-  const payload = { waybill, act: action };
-  if (action === "DEFER_DLV") {
-    if (!DEFER_CODES.has(code)) throw Object.assign(new Error("This failure code does not allow a deferred date."), { code: "NDR_CODE_UNSUPPORTED" });
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(clean(input.deferredDate))) throw Object.assign(new Error("Deferred date must be YYYY-MM-DD."), { code: "NDR_DATE_INVALID" });
-    payload.deferred_date = clean(input.deferredDate);
-  } else if (action === "RE-ATTEMPT") {
-    if (!REATTEMPT_CODES.has(code)) throw Object.assign(new Error("This failure code does not allow a reattempt."), { code: "NDR_CODE_UNSUPPORTED" });
+  if (!attemptCountAllowed(input.attemptCount)) {
+    throw Object.assign(new Error("NDR attempt count must be 1 or 2."), { code: "NDR_ATTEMPT_COUNT_INVALID" });
   }
-  return payload;
+  if (action === "RE-ATTEMPT") {
+    if (!REATTEMPT_CODES.has(code)) throw Object.assign(new Error("This failure code does not allow a reattempt."), { code: "NDR_CODE_UNSUPPORTED" });
+    const status = clean(input.shipmentStatus).toLowerCase();
+    if (status && status !== "pending") {
+      throw Object.assign(new Error("RE-ATTEMPT requires the shipment to be Pending."), { code: "NDR_STATUS_UNSUPPORTED" });
+    }
+  }
+  if (action === "PICKUP_RESCHEDULE") {
+    if (!RESCHEDULE_CODES.has(code)) throw Object.assign(new Error("This failure code does not allow pickup reschedule."), { code: "NDR_CODE_UNSUPPORTED" });
+    const status = clean(input.shipmentStatus).toLowerCase();
+    if (status && status !== "cancelled" && status !== "canceled") {
+      throw Object.assign(new Error("PICKUP_RESCHEDULE requires a Cancelled shipment."), { code: "NDR_STATUS_UNSUPPORTED" });
+    }
+    if (input.otpCancelled === true) {
+      throw Object.assign(new Error("PICKUP_RESCHEDULE is not allowed for OTP-cancelled shipments."), { code: "NDR_OTP_CANCELLED" });
+    }
+  }
+  return { data: [{ waybill, act: action }] };
 }
 
 export function classifyNdrResponse(body) {
-  const upl = clean(body?.request_id || body?.upl_id);
+  const upl = clean(body?.request_id || body?.upl_id || body?.upl);
   if (upl) return { outcome: "acknowledged", providerReference: upl };
   return { outcome: "reconciliation_required", providerReference: "", errorCode: "NDR_RESPONSE_AMBIGUOUS" };
+}
+
+export function ndrStatusLookupPath(uplId) {
+  const id = clean(uplId);
+  if (!id) return "";
+  return `${NDR_STATUS_PATH_PREFIX}${encodeURIComponent(id)}?verbose=true`;
 }
 
 export async function submitNdrAction(input, options = {}) {
@@ -84,6 +120,53 @@ export function reverseEligibility(input = {}) {
     if (!Number.isInteger(requested) || requested < 1 || requested > delivered - reserved) blocks.push("Returned quantity cannot exceed the remaining delivered quantity.");
   }
   return { eligible: blocks.length === 0, blocks, authorizesBooking: false, changesForwardShipment: false, stockRestored: false };
+}
+
+/**
+ * Official reverse create uses the same manifestation API with payment_mode Pickup.
+ * Customer fields are the pickup address. return_* fields are the Golden Creation drop.
+ * Reverse pickup requests are scheduled automatically; do not call /fm/request/new/.
+ */
+export function buildReverseShipmentPayload(input = {}) {
+  const eligibility = reverseEligibility(input);
+  if (!eligibility.eligible) {
+    throw Object.assign(new Error(eligibility.blocks[0] || "Reverse pickup is not eligible."), { code: "REVERSE_INELIGIBLE" });
+  }
+  const order = input.order || {};
+  const pickupLocation = clean(input.returnLocation || input.pickupLocation);
+  const orderRef = clean(input.reverseOrderId || `RVP-${clean(order.orderNumber || order.order_number)}`);
+  if (!orderRef || orderRef === "RVP-") {
+    throw Object.assign(new Error("A unique reverse order reference is required."), { code: "REVERSE_ORDER_REQUIRED" });
+  }
+  return {
+    pickup_location: { name: pickupLocation },
+    shipments: [
+      {
+        name: clean(input.customerName || order.customerName || "Customer"),
+        add: clean(input.pickupAddress),
+        pin: clean(input.pickupPin || order.pin),
+        city: clean(input.pickupCity || order.city),
+        state: clean(input.pickupState || order.state),
+        country: "India",
+        phone: clean(input.pickupPhone || order.phone),
+        order: orderRef,
+        payment_mode: "Pickup",
+        pickup_location: pickupLocation,
+        return_name: clean(input.returnName || "Golden Creation"),
+        return_add: clean(input.returnAddress || input.returnLocation),
+        return_city: clean(input.returnCity),
+        return_state: clean(input.returnState),
+        return_pin: clean(input.returnPin),
+        return_phone: clean(input.returnPhone),
+        return_country: "India",
+        products_desc: clean(input.productsDesc || "Customer return"),
+        quantity: String((input.items || []).reduce((sum, item) => sum + Number(item.quantity || 0), 0) || 1),
+      },
+    ],
+    pickupRequestRequired: false,
+    reverseAwb: "",
+    authorizesBooking: false,
+  };
 }
 
 export function returnExpense({ forward = 0, rto = null, reverse = 0, rtoIncludesForward = false } = {}) {
