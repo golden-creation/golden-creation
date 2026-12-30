@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 
 import {
   DELHIVERY_AUTOMATIC_PICKUP_ENABLED,
+  DELHIVERY_AUTOMATIC_PICKUP_RUNTIME_ENABLED_ENV,
   DELHIVERY_HELD_PICKUP_REQUEST_REFERENCE,
   DELHIVERY_PICKUP_EXECUTION_ENABLED,
   DELHIVERY_PICKUP_GATE_CLOSED_ENV,
@@ -48,13 +49,17 @@ test("pickup source is prepared while runtime and automatic execution stay OFF",
   assert.equal(isPickupExecutionEnabled({}), false);
   assert.equal(isAutomaticPickupEnabled({}), false);
   assert.equal(isPickupExecutionEnabled({ [DELHIVERY_PICKUP_RUNTIME_ENABLED_ENV]: "true" }), true);
-  assert.equal(isAutomaticPickupEnabled({ [DELHIVERY_PICKUP_RUNTIME_ENABLED_ENV]: "true" }), true);
+  assert.equal(isAutomaticPickupEnabled({
+    [DELHIVERY_PICKUP_RUNTIME_ENABLED_ENV]: "true",
+    [DELHIVERY_AUTOMATIC_PICKUP_RUNTIME_ENABLED_ENV]: "true",
+  }), true);
   assert.equal(isPickupExecutionEnabled({
     [DELHIVERY_PICKUP_RUNTIME_ENABLED_ENV]: "true",
     [DELHIVERY_PICKUP_GATE_CLOSED_ENV]: "true",
   }), false);
   assert.equal(isAutomaticPickupEnabled({
     [DELHIVERY_PICKUP_RUNTIME_ENABLED_ENV]: "true",
+    [DELHIVERY_AUTOMATIC_PICKUP_RUNTIME_ENABLED_ENV]: "true",
     pickupExecutionEnabled: true,
   }), true);
 });

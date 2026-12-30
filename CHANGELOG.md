@@ -1,5 +1,47 @@
 # Changelog
 
+## [Fix] Pickup-only release: cancellation conflicts and pilot restriction
+
+31 December 2026. Pickup-only release based on production SHA `9134fd81ea1019a294da5d7e6ddc8af5e9af5e86`. Shipment cancellation and pre-dispatch order cancellation now refuse with `CANCELLATION_PICKUP_CLAIM_ACTIVE` (409) while a pickup claim is active, checked under the same row locks that pickup claiming takes. Nothing is written or sent. Dispatched and in-transit orders still need an explicit carrier interception or received return. Live pickup is limited in source to one shipment for the single order and IST date in `DELHIVERY_PICKUP_PILOT_ORDER_NUMBER` and `DELHIVERY_PICKUP_PILOT_DATE`. Missing or invalid values refuse every live pickup, and automatic submission is refused during the pilot. No migration is needed. Finance work is excluded.
+
+Files: `backend/services/delhivery-pickup-claim-guard.js`, `backend/services/delhivery-pickup-pilot-scope.js`, `backend/services/delhivery-admin-pickup-flow.js`, `backend/services/delhivery-pickup-scheduler.js`, `backend/services/delhivery-shipment-lifecycle.js`, `backend/services/order-cancellation-store.js`, `backend/test/delhivery-pickup-pilot-and-cancellation.test.js`, adapted pickup tests, mock support in `backend/test/delhivery-api-contract.test.js` and `backend/test/delhivery-cancellation-operational.test.js`, `CHANGELOG.md`.
+
+Tests: 160 targeted backend tests, 160 pass, 0 fail, 0 skip, including 10 new tests and isolated MySQL and MariaDB race checks. Admin pickup payload test 1/1 and lint 0 errors. The full local suites were not rerun; earlier results are recorded below and GitHub CI covers this commit.
+
+Prior behavior verified: cancellation without an active claim, historical holds, facility + IST date uniqueness, independent gates and kill-switch.
+
+Remaining risks: no eligible production order, provider acceptance of a later date is unconfirmed, and there is no in-app way to release an active claim while reconciliation writes stay OFF.
+
+Deployment status: committed for GitHub CI. Not deployed. Manual pickup, automatic pickup and finance gates OFF.
+
+## [Fix] Pickup operational safety closure
+
+30 December 2026. Provider duplicate responses now keep the facility and IST date claim in `reconciliation_required`. Pickup preview and submit load eligibility from database rows, ignore or refuse browser-supplied shipment details, and revalidate under transaction locks before creating a claim. The scheduler skips ineligible shipments, occupied dates and past same-day slots. No pickup migration is needed.
+
+Files: `backend/services/delhivery-pickup-eligibility.js`, `backend/services/delhivery-admin-pickup-flow.js`, `backend/services/delhivery-pickup.js`, `backend/services/delhivery-pickup-scheduler.js`, `backend/controllers/delhivery-admin.controller.js`, `backend/test/delhivery-pickup-safety-closure.test.js`, `backend/test/delhivery-pickup-safety-isolated.test.js`, `backend/test/delhivery-pickup-eligibility-fixtures.js`, four adapted pickup test files, `saas-panel/src/lib/delhiveryAdminUi.js`, `saas-panel/src/lib/delhiveryPickupPayload.test.js`, `saas-panel/src/pages/DelhiveryManagement.jsx`, `CHANGELOG.md`.
+
+Tests: focused pickup 102/102. MySQL 1635 tests, 1620 pass, 0 fail, 15 skip. MariaDB 1635 tests, 1622 pass, 0 fail, 13 skip. Admin 142/142, storefront 27/27, lint 0 errors, production builds pass, browser check on a local harness. Local backend build fails on the pre-existing missing `public/index.html`.
+
+Prior behavior verified: facility + IST date uniqueness, independent gates and kill-switch, protected orders 106 and 108, AWB `48351010003194` and `PU-1797419946890-1` and closed finance gates.
+
+Remaining risks: no eligible production order, unverified provider pickup status, reconciliation writes OFF. The cancellation gap recorded here is closed in the entry above.
+
+Deployment status: included in the pickup-only release. Not deployed. Production pickup runtime OFF.
+
+## [Fix] Independent automatic pickup runtime gate
+
+30 December 2026. Controlled production forward pickup readiness. In deployed SHA `9134fd81ea1019a294da5d7e6ddc8af5e9af5e86`, `DELHIVERY_PICKUP_RUNTIME_ENABLED` also starts automatic pickup, so production runtime stayed OFF. Added a separate default-OFF `DELHIVERY_AUTOMATIC_PICKUP_RUNTIME_ENABLED` flag. Automatic pickup now requires that flag plus effective pickup execution. No genuine order is eligible: the only AWBs belong to held order 108 and delivered orders 118, 119 and 121.
+
+Files: `backend/services/delhivery-pickup-execution-gate.js`, `backend/services/delhivery-pickup.js`, `backend/services/delhivery-pickup-scheduler.js`, `backend/test/delhivery-automatic-pickup-runtime-gate.test.js`, `backend/test/delhivery-pickup-runtime-activation.test.js`, `CHANGELOG.md`.
+
+Tests: 217 pickup-related tests across 27 files, 217 pass, 0 fail, 0 skip, including 10 new tests and isolated MySQL and MariaDB claim-scope tests. Two existing assertions now set the new flag. The full suite was not rerun for this change.
+
+Prior behavior verified: facility + IST date uniqueness, order 106 block, order 108 and `PU-1797419946890-1` hold, kill-switch, ambiguous-response reconciliation without retry, and independence of other gates.
+
+Remaining risks: a provider duplicate response still releases the claim; the manual path does not verify manifest membership, packing, payment, delivery state or another active claim for the shipment; the preview trusts browser-supplied shipments; provider pickup status is unverified.
+
+Deployment status: included in the pickup-only release. Not deployed. Production pickup runtime OFF. No production change.
+
 ## [Fix] WalletReport float-artifact parser and upload feedback
 
 30 December 2026. Fixed official Delhivery WalletReport XLSX parsing so provider Miles strings such as `86.05000000000001` normalize to two decimal places inside the WalletReport parser only. Global `moneyText` stays strict. Invalid amounts, unsafe precision, and genuine fractional-paise values such as `86.051` remain rejected. Live F38-G2 and F38-G3 checks used the original Downloads workbook `WalletReport-30_12_2026-20_48_05.xlsx` through `GC_WALLET_REPORT_XLSX`. The original workbook and transaction-level rows were not copied into the repository. Sanitized fixtures and the live file both reconcile 38 unique transactions, 36 duplicate rows skipped, deductions 1579.99, refunds 977.53, recharge 1000.00, opening -27.64, closing 369.90, and reconciliation/summary differences 0.00. Admin WalletReport upload now shows loading, filename, validation errors, reconciliation totals, and success below the upload control. Finance persist, accounts posting, automatic settlement, and provider-format activation stay OFF. Production gates and protected records were not changed. No deploy, migration, or production write.

@@ -521,6 +521,18 @@ export function normalizePickupTime(value) {
   return "";
 }
 
+/** Preview and submit send identifiers only. The server loads shipment facts itself. */
+export function buildPickupRequestPayload({ pickup = {}, selectedShipments = [] } = {}) {
+  const shipments = Array.isArray(selectedShipments) ? selectedShipments.filter(Boolean) : [];
+  return {
+    pickupLocation: shipments[0]?.pickupLocation || "",
+    pickupDate: String(pickup.pickupDate || "").trim(),
+    pickupTime: normalizePickupTime(pickup.pickupTime) || String(pickup.pickupTime || "").trim(),
+    manifestReference: String(pickup.manifestReference || "").trim(),
+    shipmentIds: shipments.map((item) => item.id),
+  };
+}
+
 /**
  * Submit Pickup UI gate. Preview never grants execution.
  * Server re-checks authorized scope, facility, duplicates, and kill-switch on POST.

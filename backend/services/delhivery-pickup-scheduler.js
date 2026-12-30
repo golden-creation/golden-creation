@@ -1,6 +1,7 @@
 /**
  * Automatic pickup scheduler for future eligible packed shipments.
- * Reuses the existing guarded pickup flow. Default OFF until pickup runtime is ON.
+ * Reuses the existing guarded pickup flow. Default OFF until both
+ * DELHIVERY_AUTOMATIC_PICKUP_RUNTIME_ENABLED and DELHIVERY_PICKUP_RUNTIME_ENABLED are ON.
  * Never retries, releases, or modifies held order 108 / request PU-1797419946890-1.
  * Order 106 stays blocked.
  */
@@ -14,12 +15,14 @@ import {
   addIstCalendarDays,
   assertPickupDateWindow,
   isAutomaticPickupEnabled,
+  isAutomaticPickupRuntimeEnabled,
   istPickupCalendarDate,
 } from "./delhivery-pickup.js";
 import {
   buildProductionPickupRequestDeps,
   runAdminDelhiveryPickup,
 } from "./delhivery-admin-pickup-flow.js";
+import { loadPickupEligibility } from "./delhivery-pickup-eligibility.js";
 
 function clean(value) {
   return String(value ?? "").trim();
@@ -31,6 +34,7 @@ export const DELHIVERY_AUTOMATIC_PICKUP_TIME = "13:00:00";
 export function describeAutomaticPickupGate(env = process.env) {
   return Object.freeze({
     automaticPickupSourceEnabled: DELHIVERY_AUTOMATIC_PICKUP_ENABLED === true,
+    automaticPickupRuntimeEnabled: isAutomaticPickupRuntimeEnabled(env) === true,
     automaticPickupEnabled: isAutomaticPickupEnabled(env) === true,
     laterDateWhileUnresolvedVerified: DELHIVERY_PICKUP_LATER_DATE_WHILE_UNRESOLVED_VERIFIED === true,
     executionRequired: true,
@@ -50,10 +54,26 @@ export function isEligibleAutomaticPickupShipment(shipment = {}) {
   return true;
 }
 
-export function nextAutomaticPickupDate({ now = new Date(), occupiedDates = [] } = {}) {
+// mysql2 returns DATE columns as local-midnight Date objects.
+function occupiedDate(value) {
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    const pad = (part) => String(part).padStart(2, "0");
+    return `${value.getFullYear()}-${pad(value.getMonth() + 1)}-${pad(value.getDate())}`;
+  }
+  return clean(value).slice(0, 10);
+}
+
+function istClock(now) {
+  return new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+  }).format(now instanceof Date ? now : new Date(now));
+}
+
+export function nextAutomaticPickupDate({ now = new Date(), occupiedDates = [], pickupTime = DELHIVERY_AUTOMATIC_PICKUP_TIME } = {}) {
   const today = istPickupCalendarDate(now);
-  const occupied = new Set((Array.isArray(occupiedDates) ? occupiedDates : []).map(clean));
-  for (let offset = 0; offset <= 7; offset += 1) {
+  const occupied = new Set((Array.isArray(occupiedDates) ? occupiedDates : []).map(occupiedDate));
+  const firstOffset = istClock(now) >= pickupTime ? 1 : 0;
+  for (let offset = firstOffset; offset <= 7; offset += 1) {
     const candidate = addIstCalendarDays(today, offset);
     const window = assertPickupDateWindow(candidate, { now });
     if (window.ok && !occupied.has(candidate)) return candidate;
@@ -71,14 +91,14 @@ export async function loadOccupiedPickupDates(query, pickupLocation) {
     [clean(pickupLocation)]
   );
   return (Array.isArray(rows) ? rows : [])
-    .map((row) => clean(row.pickupDate || row.pickup_date).slice(0, 10))
+    .map((row) => occupiedDate(row.pickupDate || row.pickup_date))
     .filter(Boolean);
 }
 
-export async function loadEligibleAutomaticPickupShipments(query) {
+export async function loadEligibleAutomaticPickupShipments(query, { verifyEligibility = false } = {}) {
   if (typeof query !== "function") return [];
   const rows = await query(
-    `SELECT s.id, s.order_number AS orderNumber, s.awb_number AS awbNumber,
+    `SELECT s.id, s.order_id AS orderId, s.order_number AS orderNumber, s.awb_number AS awbNumber,
             s.booking_status AS bookingStatus, s.pickup_location AS pickupLocation,
             s.packed_weight_grams AS packedWeightGrams
        FROM delhivery_shipments s
@@ -110,7 +130,13 @@ export async function loadEligibleAutomaticPickupShipments(query) {
     );
     const manifestReference = clean(manifests?.[0]?.manifestReference || row.manifestReference);
     const shipment = { ...row, manifestReference, packingSaved: Number(row.packedWeightGrams) > 0 };
-    if (isEligibleAutomaticPickupShipment(shipment)) linked.push(shipment);
+    if (!isEligibleAutomaticPickupShipment(shipment)) continue;
+    if (verifyEligibility) {
+      // One ineligible shipment must not stall the whole batch.
+      const decision = await loadPickupEligibility(query, { shipments: [shipment], manifestReference, pickupLocation: shipment.pickupLocation });
+      if (!decision.ok) continue;
+    }
+    linked.push(shipment);
   }
   return linked;
 }
@@ -168,6 +194,7 @@ export async function runAutomaticPickupCycle(deps = {}) {
   const pickupDate = nextAutomaticPickupDate({
     now: deps.now,
     occupiedDates,
+    pickupTime: clean(deps.pickupTime) || DELHIVERY_AUTOMATIC_PICKUP_TIME,
   });
   if (!pickupDate) {
     return {
@@ -181,7 +208,7 @@ export async function runAutomaticPickupCycle(deps = {}) {
 
   const sameDate = eligible.filter((row) => clean(row.manifestReference || row.manifest_reference));
   const manifestReference = clean(sameDate[0]?.manifestReference || sameDate[0]?.manifest_reference);
-  const batch = sameDate.filter((row) => clean(row.manifestReference || row.manifest_reference) === manifestReference);
+  const batch = sameDate.filter((row) => clean(row.manifestReference || row.manifest_reference) === manifestReference).slice(0, 50);
   const result = await deps.requestPickup({
     pickupDate,
     pickupTime: clean(deps.pickupTime) || DELHIVERY_AUTOMATIC_PICKUP_TIME,
@@ -230,7 +257,7 @@ export function startProductionDelhiveryPickupScheduler(deps = {}) {
         now: typeof deps.now === "function" ? deps.now() : deps.now,
         pickupLocation,
         pickupTime: deps.pickupTime,
-        loadEligibleShipments: () => loadEligibleAutomaticPickupShipments(deps.query),
+        loadEligibleShipments: () => loadEligibleAutomaticPickupShipments(deps.query, { verifyEligibility: true }),
         loadOccupiedDates: () => loadOccupiedPickupDates(deps.query, pickupLocation),
         requestPickup: async (body) => {
           const pickupDeps = buildProductionPickupRequestDeps({
@@ -240,6 +267,7 @@ export function startProductionDelhiveryPickupScheduler(deps = {}) {
             providerTransport: deps.providerTransport,
             readConfig: deps.readConfig || (() => ({ pickupLocation })),
             isolatedFakePickup: deps.isolatedFakePickup,
+            automaticPickup: true,
           });
           return runAdminDelhiveryPickup({
             admin: deps.admin || { id: 1, role: "operations", permissions: ["shipping"] },

@@ -254,6 +254,10 @@ test("runtime-enabled authorized cancellation still treats acknowledgement as no
             cb(null, [{ raw_status: "Manifested" }]);
             return;
           }
+          if (text.includes("FROM delhivery_pickup_shipments")) {
+            cb(null, []);
+            return;
+          }
           if (text.includes("FROM delhivery_booking_attempts")) {
             cb(null, []);
             return;
@@ -331,6 +335,10 @@ function reservationFake(row) {
           }
           if (text.includes("FROM delhivery_tracking_events")) {
             cb(null, [{ raw_status: "Manifested" }]);
+            return;
+          }
+          if (text.includes("FROM delhivery_pickup_shipments")) {
+            cb(null, []);
             return;
           }
           if (text.includes("FROM delhivery_booking_attempts")) {

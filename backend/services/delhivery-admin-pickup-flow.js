@@ -2,7 +2,8 @@
  * STEP 29-F55 / F61 — Guarded admin pickup request flow.
  * Pickup source stays execution-gated; validation is reusable for future eligible shipments.
  * Never marks a shipment picked up or dispatched from a request alone.
- * Ambiguous provider responses persist as reconciliation_required without retries.
+ * Duplicate and ambiguous provider responses persist as reconciliation_required without retries.
+ * Eligibility comes only from database rows and is rechecked under locks before the claim.
  */
 
 import {
@@ -25,6 +26,9 @@ import {
 } from "./delhivery-pickup.js";
 import { sanitizeProviderDetail } from "./delhivery-client.js";
 import { REGISTERED_DELHIVERY_PICKUP_FACILITY } from "./delhivery-serviceability.js";
+import { evaluateAdminShippingAccess } from "./delhivery-admin-booking-flow.js";
+import { loadPickupEligibility } from "./delhivery-pickup-eligibility.js";
+import { ISOLATED_UNRESTRICTED_PICKUP, evaluatePickupPilotScope } from "./delhivery-pickup-pilot-scope.js";
 
 function clean(value) {
   return String(value ?? "").trim();
@@ -56,6 +60,7 @@ export function buildProductionPickupRequestDeps({
   readConfig,
   pickupExecutionEnabled = isPickupExecutionEnabled(env),
   isolatedFakePickup,
+  automaticPickup = false,
   now = () => Date.now(),
 } = {}) {
   return {
@@ -66,6 +71,7 @@ export function buildProductionPickupRequestDeps({
     readConfig,
     pickupExecutionEnabled: pickupExecutionEnabled === true,
     isolatedFakePickup,
+    automaticPickup: automaticPickup === true,
     now,
     contract: DELHIVERY_PICKUP_CONTRACT,
   };
@@ -133,6 +139,43 @@ async function loadActivePickupForFacilityDate(query, pickupLocation, pickupDate
   return Array.isArray(rows) && rows[0] ? rows[0] : null;
 }
 
+function refusal(httpStatus, code, message, counters, extra = {}) {
+  return {
+    httpStatus,
+    body: { ok: false, code, message, providerRequest: false, submitted: false, pickedUp: false, changesOrder: false, ...extra },
+    counters,
+  };
+}
+
+function eligibilityRefusal(decision, counters) {
+  return refusal(decision.httpStatus || 422, decision.code, decision.message, counters, {
+    shipmentId: decision.shipmentId ?? null,
+    existingRequestReference: decision.existingRequestReference || null,
+  });
+}
+
+/** Browser-supplied details are never used. Conflicting identity is refused. */
+function clientConflict(body, shipments) {
+  const supplied = Array.isArray(body.shipments) ? body.shipments : [];
+  const count = body.expectedPackageCount ?? body.expected_package_count;
+  if (count != null && count !== "" && Number(count) !== shipments.length) {
+    return { code: "PICKUP_COUNT_MISMATCH", message: "Expected package count must match the selected shipments." };
+  }
+  const differs = (value, actual) => value != null && clean(value) !== "" && clean(value) !== clean(actual);
+  const conflict = { code: "PICKUP_CLIENT_DATA_CONFLICT", message: "Submitted shipment details do not match the stored shipment." };
+  if (supplied.length && supplied.length !== shipments.length) return conflict;
+  for (const item of supplied) {
+    const row = shipments.find((candidate) => candidate.id === Number(item?.id));
+    if (!row
+      || differs(item.awbNumber ?? item.awb_number ?? item.awb, row.awbNumber)
+      || differs(item.orderNumber ?? item.order_number, row.orderNumber)
+      || differs(item.orderId ?? item.order_id, row.orderId)) return conflict;
+  }
+  const topAwb = body.awbNumber ?? body.awb_number ?? body.awb;
+  if (topAwb != null && clean(topAwb) !== "" && !shipments.some((row) => row.awbNumber === clean(topAwb))) return conflict;
+  return null;
+}
+
 async function loadSavedManifest(query, manifestReference) {
   if (typeof query !== "function" || !clean(manifestReference)) return null;
   const rows = await query(
@@ -159,14 +202,23 @@ async function loadBookedShipments(query, ids = []) {
   );
 }
 
+/** Read-only preview using the same database checks as submission. */
+export function previewAdminDelhiveryPickup(request = {}, deps = {}) {
+  return runPickupFlow(request, deps, true);
+}
+
 /**
- * Guarded pickup request. Requires shipping authorization at the route layer.
+ * Guarded pickup request. Requires shipping authorization.
  * Fake-only tests may inject ISOLATED_FAKE_PICKUP + transport.
  */
-export async function runAdminDelhiveryPickup(request = {}, deps = {}) {
+export function runAdminDelhiveryPickup(request = {}, deps = {}) {
+  return runPickupFlow(request, deps, false);
+}
+
+async function runPickupFlow(request, deps, previewOnly) {
   const counters = { providerDispatchCalls: 0, persistCalls: 0 };
   const admin = request.admin || {};
-  if (!(Number(admin.id) > 0)) {
+  if (!(Number(admin.id) > 0) || !evaluateAdminShippingAccess(admin).ok) {
     return {
       httpStatus: 403,
       body: {
@@ -187,9 +239,11 @@ export async function runAdminDelhiveryPickup(request = {}, deps = {}) {
   const pickupDate = clean(body.pickupDate);
   const pickupTime = clean(body.pickupTime);
   const manifestReference = clean(body.manifestReference);
-  const ids = Array.isArray(body.shipmentIds)
-    ? body.shipmentIds.map(Number).filter((id) => Number.isInteger(id) && id > 0)
-    : [];
+  const rawIds = Array.isArray(body.shipmentIds) ? body.shipmentIds : [];
+  const ids = rawIds.map((id) => (typeof id === "number" || typeof id === "string" ? Number(id) : NaN));
+  if (ids.some((id) => !Number.isSafeInteger(id) || id <= 0)) {
+    return refusal(403, "PICKUP_SHIPMENT_NOT_AUTHORIZED", "Select one or more unique booked shipments for pickup.", counters);
+  }
 
   if (!registeredPickupFacilityMatches(pickupLocation)) {
     return {
@@ -364,6 +418,76 @@ export async function runAdminDelhiveryPickup(request = {}, deps = {}) {
     };
   }
 
+  let eligibility;
+  try {
+    if (previewOnly) {
+      const open = await loadActivePickupForFacilityDate(deps.query, pickupLocation, pickupDate);
+      if (open) {
+        return refusal(409, "PICKUP_DUPLICATE", "An open pickup request must be resolved first.", counters, {
+          existingRequestReference: open.requestReference || null,
+        });
+      }
+    }
+    eligibility = await loadPickupEligibility(deps.query, { shipments, manifestReference, pickupLocation });
+  } catch (_error) {
+    return refusal(503, "PICKUP_ELIGIBILITY_UNAVAILABLE", "Pickup eligibility could not be verified.", counters);
+  }
+  if (!eligibility.ok) {
+    // A same-day repeat keeps reporting the facility and date conflict.
+    if (eligibility.code === "PICKUP_SHIPMENT_ALREADY_CLAIMED") {
+      const open = await loadActivePickupForFacilityDate(deps.query, pickupLocation, pickupDate).catch(() => null);
+      if (open) {
+        return refusal(409, "PICKUP_DUPLICATE", "An open pickup request must be resolved first.", counters, {
+          dispatched: false,
+          existingRequestReference: open.requestReference || null,
+        });
+      }
+    }
+    return eligibilityRefusal(eligibility, counters);
+  }
+  const conflict = clientConflict(body, eligibility.shipments);
+  if (conflict) return refusal(422, conflict.code, conflict.message, counters);
+
+  const pilotExempt = deps.isolatedFakePickup === ISOLATED_FAKE_PICKUP
+    || deps.isolatedUnrestrictedPickup === ISOLATED_UNRESTRICTED_PICKUP;
+  const pilotScope = (verified) => (pilotExempt ? { ok: true } : evaluatePickupPilotScope({
+    env: deps.env || process.env,
+    shipments: verified,
+    pickupDate,
+    automatic: deps.automaticPickup === true,
+  }));
+  const pilot = pilotScope(eligibility.shipments);
+
+  if (previewOnly) {
+    // Read-only preview stays available until a pilot is configured.
+    if (!pilot.ok && pilot.configured !== false) return refusal(pilot.httpStatus, pilot.code, pilot.message, counters);
+    const gateOpen = isPickupExecutionEnabled(deps.env || process.env);
+    const executionEnabled = gateOpen && pilot.ok;
+    return {
+      httpStatus: 200,
+      body: {
+        ...payload,
+        ok: true,
+        eligible: true,
+        manifestReference: eligibility.manifestReference,
+        shipments: eligibility.shipments,
+        timezone: DELHIVERY_PICKUP_CONTRACT.timezone,
+        executionEnabled,
+        code: executionEnabled ? "" : (gateOpen ? pilot.code : "PICKUP_EXECUTION_DISABLED"),
+        ...(pilotExempt ? {} : {
+          pilotScope: pilot.ok
+            ? { authorized: true, orderNumber: pilot.orderNumber, pickupDate: pilot.pickupDate }
+            : { authorized: false, code: pilot.code, message: pilot.message },
+        }),
+        providerRequest: false,
+        submitted: false,
+        pickedUp: false,
+        changesOrder: false,
+      },
+      counters,
+    };
+  }
+
   const executionAuthorized = deps.pickupExecutionEnabled === true
     || deps.isolatedFakePickup === ISOLATED_FAKE_PICKUP;
   if (!executionAuthorized) {
@@ -391,6 +515,8 @@ export async function runAdminDelhiveryPickup(request = {}, deps = {}) {
       counters,
     };
   }
+
+  if (!pilot.ok) return refusal(pilot.httpStatus, pilot.code, pilot.message, counters);
 
   if (typeof deps.runTransaction !== "function") {
     return {
@@ -431,6 +557,8 @@ export async function runAdminDelhiveryPickup(request = {}, deps = {}) {
   try {
     claim = await deps.runTransaction(async (query) => {
       counters.persistCalls += 1;
+      // Lock and revalidate first, before any consistent read opens a snapshot.
+      const locked = await loadPickupEligibility(query, { shipments, manifestReference, pickupLocation, lock: true });
       const schema = await inspectPickupClaimScopeSchema(query);
       if (!schema.ready) {
         const error = new Error(schema.message);
@@ -448,6 +576,15 @@ export async function runAdminDelhiveryPickup(request = {}, deps = {}) {
         error.existingRequestReference = duplicate.requestReference || null;
         throw error;
       }
+      const changed = locked.ok && locked.shipments.some((row, index) => JSON.stringify(row) !== JSON.stringify(eligibility.shipments[index]));
+      if (!locked.ok || changed) {
+        const decision = changed
+          ? { httpStatus: 409, code: "PICKUP_STATE_CHANGED", message: "The shipment changed while the pickup was being prepared." }
+          : locked;
+        throw Object.assign(new Error(decision.message), { code: decision.code, decision });
+      }
+      const lockedPilot = pilotScope(locked.shipments);
+      if (!lockedPilot.ok) throw Object.assign(new Error(lockedPilot.message), { code: lockedPilot.code, decision: lockedPilot });
       const inserted = await query(
         `INSERT INTO delhivery_pickup_requests
           (request_reference, pickup_location, pickup_date, pickup_time, expected_package_count,
@@ -458,8 +595,8 @@ export async function runAdminDelhiveryPickup(request = {}, deps = {}) {
           pickupLocation,
           pickupDate,
           pickupTime,
-          shipments.length,
-          manifestReference,
+          locked.shipments.length,
+          locked.manifestReference,
           null,
           "reconciliation_required",
           Number(admin.id),
@@ -471,7 +608,7 @@ export async function runAdminDelhiveryPickup(request = {}, deps = {}) {
         error.code = "PICKUP_PERSIST_FAILED";
         throw error;
       }
-      for (const shipment of shipments) {
+      for (const shipment of locked.shipments) {
         await query(
           "INSERT INTO delhivery_pickup_shipments (pickup_request_id, shipment_id) VALUES (?, ?)",
           [pickupRequestId, Number(shipment.id)]
@@ -481,9 +618,13 @@ export async function runAdminDelhiveryPickup(request = {}, deps = {}) {
         "INSERT INTO delhivery_pickup_attempts (pickup_request_id, attempt_status, error_code, created_by) VALUES (?, ?, ?, ?)",
         [pickupRequestId, "dispatch_pending", "", Number(admin.id)]
       );
-      return { pickupRequestId, requestReference };
+      return { pickupRequestId, requestReference, shipments: locked.shipments };
     });
   } catch (error) {
+    if (error?.decision) return eligibilityRefusal(error.decision, counters);
+    if (["ER_LOCK_DEADLOCK", "ER_LOCK_WAIT_TIMEOUT", "ER_CHECKREAD"].includes(clean(error?.code))) {
+      return refusal(409, "PICKUP_CLAIM_CONFLICT", "Another pickup request is being processed. Check pickup history before trying again.", counters, { retried: false });
+    }
     return {
       httpStatus: isDuplicateKeyError(error)
         || ["PICKUP_DUPLICATE", "PICKUP_ACTIVE_CLAIM_MIGRATION_REQUIRED", "PICKUP_HISTORICAL_HOLD"].includes(clean(error?.code))
@@ -503,67 +644,36 @@ export async function runAdminDelhiveryPickup(request = {}, deps = {}) {
     };
   }
 
-  const created = await createPickupRequest({
-    pickupLocation,
-    pickupDate,
-    pickupTime,
-    expectedPackageCount: shipments.length,
-    shipments: shipments.map((row) => ({
-      ...row,
-      bookingStatus: row.bookingStatus,
-      awbNumber: row.awbNumber,
-      pickupLocation: row.pickupLocation || pickupLocation,
-    })),
-    activeRequest: false,
-  }, {
-    env: deps.env,
-    fetchImpl: deps.providerTransport,
-    isolatedFakePickup: deps.isolatedFakePickup,
-  });
+  let created;
+  try {
+    created = await createPickupRequest({
+      pickupLocation,
+      pickupDate,
+      pickupTime,
+      expectedPackageCount: claim.shipments.length,
+      shipments: claim.shipments,
+      activeRequest: false,
+    }, {
+      env: deps.env,
+      fetchImpl: deps.providerTransport,
+      isolatedFakePickup: deps.isolatedFakePickup,
+    });
+  } catch (error) {
+    // createPickupRequest only throws from validation, before any dispatch.
+    const code = clean(error?.code);
+    created = code.startsWith("PICKUP_")
+      ? { outcome: "not_sent", errorCode: code, providerRequest: false }
+      : { outcome: "reconciliation_required", errorCode: "PICKUP_RESPONSE_AMBIGUOUS", providerRequest: true };
+  }
 
   if (created.providerRequest === true) counters.providerDispatchCalls += 1;
 
-  if (created.outcome === "duplicate") {
-    try {
-      await deps.runTransaction(async (query) => {
-        await query(
-          `UPDATE delhivery_pickup_requests
-              SET request_status = 'failed', provider_reference = NULL, updated_at = CURRENT_TIMESTAMP
-            WHERE id = ? AND request_status = 'reconciliation_required' AND (provider_reference IS NULL OR provider_reference = '')`,
-          [claim.pickupRequestId]
-        );
-        await query(
-          "INSERT INTO delhivery_pickup_attempts (pickup_request_id, attempt_status, error_code, created_by) VALUES (?, ?, ?, ?)",
-          [claim.pickupRequestId, "failed", "PICKUP_DUPLICATE", Number(admin.id)]
-        );
-      });
-    } catch (_duplicatePersistError) {
-      // Duplicate is already definitive; operator reconciles the open facility claim.
-    }
-    return {
-      httpStatus: 409,
-      body: {
-        ok: false,
-        code: "PICKUP_DUPLICATE",
-        message: "A pickup request already exists for this facility and date.",
-        pickupRequestId: claim.pickupRequestId,
-        requestReference: claim.requestReference,
-        providerReference: null,
-        existingPickupId: created.existingPickupId || "",
-        requestStatus: "failed",
-        providerRequest: created.providerRequest === true,
-        submitted: created.providerRequest === true,
-        retried: false,
-        pickedUp: false,
-        dispatched: false,
-        changesOrder: false,
-        created: false,
-        contract: DELHIVERY_PICKUP_CONTRACT,
-        closeGateAfterAttempt: true,
-      },
-      counters,
-    };
-  }
+  // A provider duplicate proves a pickup exists for this facility and date.
+  // The claim stays in reconciliation_required and the reported id is not adopted.
+  const providerDuplicate = created.outcome === "duplicate";
+  const existingPickupId = providerDuplicate && /^[A-Za-z0-9_-]{1,60}$/.test(clean(created.existingPickupId))
+    ? clean(created.existingPickupId)
+    : "";
 
   if (created.outcome === "not_sent") {
     try {
@@ -571,7 +681,8 @@ export async function runAdminDelhiveryPickup(request = {}, deps = {}) {
         await query(
           `UPDATE delhivery_pickup_requests
               SET request_status = 'failed', provider_reference = NULL, updated_at = CURRENT_TIMESTAMP
-            WHERE id = ? AND request_status = 'reconciliation_required' AND (provider_reference IS NULL OR provider_reference = '')`,
+            WHERE id = ? AND request_status = 'reconciliation_required' AND (provider_reference IS NULL OR provider_reference = '')
+              AND request_reference <> '${DELHIVERY_HELD_PICKUP_REQUEST_REFERENCE}'`,
           [claim.pickupRequestId]
         );
         await query(
@@ -614,7 +725,8 @@ export async function runAdminDelhiveryPickup(request = {}, deps = {}) {
             SET request_status = ?, provider_reference = ?, updated_at = CURRENT_TIMESTAMP
           WHERE id = ?
             AND request_status = 'reconciliation_required'
-            AND (provider_reference IS NULL OR provider_reference = '')`,
+            AND (provider_reference IS NULL OR provider_reference = '')
+            AND request_reference <> '${DELHIVERY_HELD_PICKUP_REQUEST_REFERENCE}'`,
         [requestStatus, confirmedProviderReference, claim.pickupRequestId]
       );
       const affected = Number(updated?.affectedRows ?? updated?.affected_rows ?? 0);
@@ -625,7 +737,7 @@ export async function runAdminDelhiveryPickup(request = {}, deps = {}) {
       }
       await query(
         "INSERT INTO delhivery_pickup_attempts (pickup_request_id, attempt_status, error_code, created_by) VALUES (?, ?, ?, ?)",
-        [claim.pickupRequestId, requestStatus, created.errorCode || "", Number(admin.id)]
+        [claim.pickupRequestId, requestStatus, existingPickupId ? `PICKUP_DUPLICATE:${existingPickupId}` : (created.errorCode || ""), Number(admin.id)]
       );
       return {
         pickupRequestId: claim.pickupRequestId,
@@ -656,6 +768,15 @@ export async function runAdminDelhiveryPickup(request = {}, deps = {}) {
       body: {
         ok: requestStatus === "requested",
         code: requestStatus === "requested" ? "" : (created.errorCode || "PICKUP_RESPONSE_AMBIGUOUS"),
+        ...(providerDuplicate ? {
+          message: "Delhivery reports an existing pickup for this facility. The claim is held for reconciliation and will not be retried. Close the pickup gate.",
+          existingPickupId,
+          created: false,
+        } : {}),
+        ...(requestStatus === "requested" ? {} : { reconciliationRequired: true }),
+        ...(requestStatus === "requested" || providerDuplicate ? {} : {
+          message: "Delhivery did not confirm this pickup. The claim is held for reconciliation and will not be retried. Close the pickup gate.",
+        }),
         pickupRequestId: persisted.pickupRequestId,
         requestReference: persisted.requestReference,
         providerReference: confirmedProviderReference,
@@ -669,7 +790,7 @@ export async function runAdminDelhiveryPickup(request = {}, deps = {}) {
         dispatched: false,
         changesOrder: false,
         manifestReference,
-        expectedPackageCount: shipments.length,
+        expectedPackageCount: claim.shipments.length,
         timezone: DELHIVERY_PICKUP_CONTRACT.timezone,
         contract: DELHIVERY_PICKUP_CONTRACT,
         classified: classifyPickupResponse(
@@ -686,6 +807,10 @@ export async function runAdminDelhiveryPickup(request = {}, deps = {}) {
         ok: false,
         code: clean(error?.code) || "PICKUP_PERSIST_FAILED",
         message: clean(error?.message) || "Pickup persistence failed.",
+        pickupRequestId: claim.pickupRequestId,
+        requestReference: claim.requestReference,
+        requestStatus: "reconciliation_required",
+        reconciliationRequired: true,
         providerRequest: created.providerRequest === true,
         retried: false,
         pickedUp: false,

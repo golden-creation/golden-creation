@@ -11,6 +11,12 @@ export const DELHIVERY_PICKUP_EXECUTION_ENABLED = true;
 /** Runtime pickup gate. Default OFF until owner approval sets it true. */
 export const DELHIVERY_PICKUP_RUNTIME_ENABLED_ENV = "DELHIVERY_PICKUP_RUNTIME_ENABLED";
 
+/**
+ * Independent runtime gate for the automatic pickup scheduler. Default OFF.
+ * The manual pickup runtime flag above never opens this gate.
+ */
+export const DELHIVERY_AUTOMATIC_PICKUP_RUNTIME_ENABLED_ENV = "DELHIVERY_AUTOMATIC_PICKUP_RUNTIME_ENABLED";
+
 /** Emergency kill-switch. When true/1/yes/on, pickup stays closed without a redeploy. */
 export const DELHIVERY_PICKUP_GATE_CLOSED_ENV = "DELHIVERY_PICKUP_GATE_CLOSED";
 
@@ -21,6 +27,10 @@ function envFlagTrue(value) {
 
 export function isPickupRuntimeEnabled(env = process.env) {
   return envFlagTrue(env?.[DELHIVERY_PICKUP_RUNTIME_ENABLED_ENV]);
+}
+
+export function isAutomaticPickupRuntimeEnabled(env = process.env) {
+  return envFlagTrue(env?.[DELHIVERY_AUTOMATIC_PICKUP_RUNTIME_ENABLED_ENV]);
 }
 
 export function isPickupGateClosed(env = process.env) {

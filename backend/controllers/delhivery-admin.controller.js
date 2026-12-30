@@ -10,7 +10,6 @@ import { shipmentEligibility } from "../services/shipment-eligibility.js";
 import { buildInternalManifest, renderTestLabel } from "../services/delhivery-label.js";
 import {
   buildPickupRequest,
-  prepareLocalPickupRequest,
   DELHIVERY_AUTOMATIC_PICKUP_ENABLED,
   DELHIVERY_PICKUP_EXECUTION_ENABLED,
   DELHIVERY_PICKUP_LATER_DATE_WHILE_UNRESOLVED_VERIFIED,
@@ -23,6 +22,7 @@ import {
 } from "../services/delhivery-pickup.js";
 import {
   buildProductionPickupRequestDeps,
+  previewAdminDelhiveryPickup,
   runAdminDelhiveryPickup,
 } from "../services/delhivery-admin-pickup-flow.js";
 import {
@@ -3169,24 +3169,15 @@ export function createDelhiveryAdminHandlers({
     },
     async pickupPreview(req, res) {
       if (rejectInjectedUrl(req.body)) return res.status(400).json({ message: "A provider URL is not accepted" });
+      // Read-only. Shipment facts come from the database, never from the request body.
       try {
-        const prepared = prepareLocalPickupRequest({
-          ...req.body,
-          pickupLocation: req.body?.pickupLocation || readDelhiveryConfig(env).pickupLocation,
-          activeRequest: false,
-        }, { env });
-        res.json({
-          ...prepared.payload,
-          manifestReference: req.body?.manifestReference || "",
-          executionEnabled: isPickupExecutionEnabled(env),
-          code: prepared.code,
-          providerRequest: false,
-          submitted: false,
-          pickedUp: false,
-          changesOrder: false,
-        });
-      } catch (error) {
-        res.status(422).json({ message: error.message, code: error.code, providerRequest: false, pickedUp: false, changesOrder: false });
+        const result = await previewAdminDelhiveryPickup({
+          admin: req.admin,
+          body: req.body || {},
+        }, { env, query, readConfig: () => readDelhiveryConfig(env) });
+        return res.status(result.httpStatus || 500).json(result.body);
+      } catch (_error) {
+        return res.status(503).json({ ok: false, message: "Pickup eligibility could not be verified.", code: "PICKUP_ELIGIBILITY_UNAVAILABLE", providerRequest: false, pickedUp: false, changesOrder: false });
       }
     },
     async pickupRequest(req, res) {

@@ -23,6 +23,7 @@ import {
   emptyPackingForm,
   evaluateBookShipmentUi,
   evaluatePickupReconciliationUi,
+  buildPickupRequestPayload,
   evaluateSubmitPickupUi,
   executeBookShipmentHandler,
   filterNotificationRows,
@@ -330,6 +331,7 @@ export default function DelhiveryManagement() {
       const text = error.code ? `${error.code}: ${error.message || "Request failed"}` : (error.message || "Request failed");
       if (key === "book") setBookingFeedback(text);
       else setMessage(text);
+      if (key === "preview-pickup" || key === "submit-pickup") setPickupPreview({ pickupError: text });
     } finally {
       if (key) setPending("");
       else setLoading("");
@@ -662,7 +664,10 @@ export default function DelhiveryManagement() {
           <input aria-label="Manifest reference" className="rounded-lg border p-2" placeholder="Internal manifest reference" value={pickup.manifestReference} onChange={(event) => setPickup({ ...pickup, manifestReference: event.target.value })} />
         </div>
         <ActionToolbar>
-          <button className="rounded-lg border px-4 py-2" type="button" onClick={() => run(async () => setPickupPreview(await previewDelhiveryPickup({ ...pickup, pickupLocation: shipments.find((item) => selected.includes(item.id))?.pickupLocation || "", expectedPackageCount: selected.length, shipments: shipments.filter((item) => selected.includes(item.id)).map((item) => ({ ...item, bookingStatus: item.bookingStatus, awbNumber: item.awbNumber, pickupLocation: item.pickupLocation })) })))}>Pickup preview</button>
+          <button className="rounded-lg border px-4 py-2" type="button" onClick={() => run(async () => {
+            setPickupPreview(null);
+            setPickupPreview(await previewDelhiveryPickup(buildPickupRequestPayload({ pickup, selectedShipments: selectedPickupShipments })));
+          }, "preview-pickup")}>Pickup preview</button>
           <button className="rounded-lg border px-4 py-2" type="button" onClick={() => run(async () => { setTracking(null); setTrackingPreview(await previewDelhiveryTracking([{ awb: shipments.find((item) => selected.includes(item.id))?.awbNumber || "TEST", statusType: "UD", rawStatus: "In Transit", scannedAt: "2026-12-03T10:00:00", location: "Delhi hub" }])); })}>Mock tracking preview</button>
           <button className="rounded-lg border px-4 py-2" type="button" disabled={Boolean(pending) || !selected[0] || !String(shipments.find((item) => item.id === selected[0])?.awbNumber || "") || String(shipments.find((item) => item.id === selected[0])?.awbNumber || "").startsWith("MOCK-")} title={trackingReason || "Fetch live provider tracking for the selected real AWB"} onClick={() => run(async () => {
             const id = selected[0];
@@ -685,13 +690,8 @@ export default function DelhiveryManagement() {
               if (submitPickupUi.disabled) throw Object.assign(new Error(submitPickupUi.reason || "Pickup submit is blocked."), { code: submitPickupUi.code });
               if (!selectedPickupShipments.length) throw new Error("Select one or more booked shipments.");
               if (selectedHold?.held) throw Object.assign(new Error(selectedHold.reason), { code: selectedHold.code });
-              const payload = {
-                pickupLocation: selectedPickupShipments[0].pickupLocation || "",
-                pickupDate: String(pickup.pickupDate || "").trim(),
-                pickupTime: submitPickupUi.normalizedPickupTime || pickup.pickupTime,
-                manifestReference: String(pickup.manifestReference || "").trim(),
-                shipmentIds: selectedPickupShipments.map((item) => item.id),
-              };
+              const payload = buildPickupRequestPayload({ pickup, selectedShipments: selectedPickupShipments });
+              setPickupPreview(null);
               const result = await submitDelhiveryPickup(payload);
               setPickupPreview(result);
               if (result?.ok === false || result?.pickedUp === true) {
@@ -713,7 +713,9 @@ export default function DelhiveryManagement() {
             ? (submitPickupUi.reason || "Submit pickup is disabled.")
             : "Ready to submit. Server will re-check authorized scope and duplicates."}
         </p>
+        {pickupPreview?.pickupError ? <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700" role="alert">{pickupPreview.pickupError}</p> : null}
         {pickupPreview?.pickup_date ? <p className="text-sm">Pickup {pickupPreview.pickup_date} {pickupPreview.pickup_time}. Packages {pickupPreview.expected_package_count}. Requested pickup is not picked up.</p> : null}
+        {pickupPreview?.eligible === true && Array.isArray(pickupPreview.shipments) ? <p className="text-sm">Verified on the server for manifest {pickupPreview.manifestReference}: {pickupPreview.shipments.map((item) => `Order ${item.orderNumber} (AWB ${item.awbNumber})`).join(", ")}.</p> : null}
         {pickupPreview?.requestStatus ? <p className="text-sm">Last pickup request status: {pickupPreview.requestStatus}. Provider reference: {pickupPreview.providerReference || "none"}. Picked up: {pickupPreview.pickedUp ? "yes" : "no"}.</p> : null}
         {trackingPreview?.current ? <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm"><p className="font-medium">Mock tracking preview only</p><p>Mock status {trackingPreview.current.rawStatus || trackingPreview.current.statusType} at {formatIstTimestamp(trackingPreview.current.scannedAt) || trackingPreview.current.scannedAt}. Scheduler {trackingPreview.scheduler?.reason || "not running"}. This is not a provider scan.</p></div> : null}
         <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3">

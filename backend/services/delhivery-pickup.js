@@ -1,11 +1,13 @@
 import { delhiveryRequest, sanitizeProviderDetail } from "./delhivery-client.js";
 import { labelEligibility } from "./delhivery-label.js";
 import {
+  DELHIVERY_AUTOMATIC_PICKUP_RUNTIME_ENABLED_ENV,
   DELHIVERY_PICKUP_EXECUTION_ENABLED,
   DELHIVERY_PICKUP_GATE_CLOSED_ENV,
   DELHIVERY_PICKUP_RUNTIME_ENABLED_ENV,
   describeControlledPickupGateClosure,
   evaluatePickupExecutionGates,
+  isAutomaticPickupRuntimeEnabled,
   isPickupExecutionEnabled,
   isPickupGateClosed,
   isPickupRuntimeEnabled,
@@ -14,11 +16,13 @@ import {
 export const PICKUP_REQUEST_PATH = "/fm/request/new/";
 
 export {
+  DELHIVERY_AUTOMATIC_PICKUP_RUNTIME_ENABLED_ENV,
   DELHIVERY_PICKUP_EXECUTION_ENABLED,
   DELHIVERY_PICKUP_GATE_CLOSED_ENV,
   DELHIVERY_PICKUP_RUNTIME_ENABLED_ENV,
   describeControlledPickupGateClosure,
   evaluatePickupExecutionGates,
+  isAutomaticPickupRuntimeEnabled,
   isPickupExecutionEnabled,
   isPickupGateClosed,
   isPickupRuntimeEnabled,
@@ -66,7 +70,10 @@ export const DELHIVERY_PICKUP_CONTRACT = Object.freeze({
  */
 export const DELHIVERY_PICKUP_LATER_DATE_WHILE_UNRESOLVED_VERIFIED = true;
 
-/** Automatic pickup scheduler source. Prepared for later activation. Also requires effective pickup execution. */
+/**
+ * Automatic pickup scheduler source. Prepared for later activation.
+ * Also requires its own runtime flag and effective pickup execution.
+ */
 export const DELHIVERY_AUTOMATIC_PICKUP_ENABLED = true;
 
 export const DELHIVERY_PICKUP_ACTIVE_CLAIM_STATUSES = Object.freeze([
@@ -274,6 +281,7 @@ export function assertControlledPickupActivationScope(input = {}) {
 export function isAutomaticPickupEnabled(env = process.env) {
   if (DELHIVERY_AUTOMATIC_PICKUP_ENABLED !== true) return false;
   if (DELHIVERY_PICKUP_LATER_DATE_WHILE_UNRESOLVED_VERIFIED !== true) return false;
+  if (isAutomaticPickupRuntimeEnabled(env) !== true) return false;
   return isPickupExecutionEnabled(env);
 }
 
@@ -309,15 +317,22 @@ export function buildPickupRequest(input = {}) {
 }
 
 function pickupDuplicateMessage(body) {
-  return clean(body?.error?.message || body?.message || body?.remark).toLowerCase();
+  return [body?.error?.message, typeof body?.error === "string" ? body.error : "", body?.message, body?.remark, body?.rmk]
+    .map(clean).join(" ").toLowerCase();
 }
+
+const flagIs = (value, expected) => value === expected || clean(value).toLowerCase() === String(expected);
 
 export function isDuplicatePickupResponse(body) {
   if (!body || typeof body !== "object" || Array.isArray(body)) return false;
-  if (body.pr_exist === true) return true;
+  if (flagIs(body.pr_exist, true)) return true;
   if (Number(body?.error?.code) === 669) return true;
-  if (pickupDuplicateMessage(body).includes("pickup request already exist")) return true;
-  return body.success === false && Boolean(clean(body.pickup_id));
+  if (/pickup request (?:already|for .* already) exist/.test(pickupDuplicateMessage(body))) return true;
+  return flagIs(body.success, false) && Boolean(clean(body.pickup_id));
+}
+
+function isDuplicatePickupDetail(detail) {
+  return /pickup request (?:already|for .* already) exist|"pr_exist"\s*:\s*"?true/i.test(clean(detail));
 }
 
 export function classifyPickupResponse(body) {
@@ -330,8 +345,10 @@ export function classifyPickupResponse(body) {
       errorCode: "PICKUP_DUPLICATE",
     };
   }
-  const reference = clean(body?.pickup_id);
-  if (body && typeof body === "object" && reference && body.success !== false && body.pr_exist !== true) {
+  const scalar = typeof body?.pickup_id === "string" || typeof body?.pickup_id === "number";
+  const reference = scalar ? clean(body.pickup_id) : "";
+  if (body && typeof body === "object" && /^[A-Za-z0-9_-]{1,80}$/.test(reference) && reference !== "0"
+    && !flagIs(body.success, false) && !flagIs(body.status, false) && !body.error) {
     return { outcome: "requested", providerReference: reference, created: true };
   }
   return { outcome: "reconciliation_required", providerReference: "", errorCode: "PICKUP_RESPONSE_AMBIGUOUS" };
@@ -390,6 +407,7 @@ export async function createPickupRequest(input, options = {}) {
     };
   }
   let calls = 0;
+  let dispatched = false;
   try {
     // Documented contract: JSON POST /fm/request/new/ with the four pickup fields.
     const response = await delhiveryRequest({
@@ -401,6 +419,7 @@ export async function createPickupRequest(input, options = {}) {
       fetchImpl: async (...args) => {
         calls += 1;
         if (!options.fetchImpl) throw Object.assign(new Error("Live pickup creation is not available."), { code: "DELHIVERY_LIVE_BLOCKED" });
+        dispatched = true;
         return options.fetchImpl(...args);
       },
     });
@@ -421,7 +440,8 @@ export async function createPickupRequest(input, options = {}) {
     const code = error?.code || "DELHIVERY_REQUEST_FAILED";
     const errorCode = formatPickupAttemptErrorCode(error);
     const providerDetail = sanitizeProviderDetail(error?.providerDetail, [], 240);
-    if (["DELHIVERY_DISABLED", "DELHIVERY_TOKEN_MISSING", "DELHIVERY_LIVE_BLOCKED", "PICKUP_EXECUTION_DISABLED"].includes(code)) {
+    // Once the transport has been invoked the outcome is unknown, so the claim is kept.
+    if (!dispatched && ["DELHIVERY_DISABLED", "DELHIVERY_TOKEN_MISSING", "DELHIVERY_LIVE_BLOCKED", "PICKUP_EXECUTION_DISABLED"].includes(code)) {
       return {
         outcome: "not_sent",
         requests: calls,
@@ -437,10 +457,10 @@ export async function createPickupRequest(input, options = {}) {
       };
     }
     return {
-      outcome: "reconciliation_required",
+      outcome: isDuplicatePickupDetail(providerDetail) ? "duplicate" : "reconciliation_required",
       requests: calls,
       payload: prepared.payload,
-      errorCode,
+      errorCode: isDuplicatePickupDetail(providerDetail) ? "PICKUP_DUPLICATE" : errorCode,
       httpStatus: Number(error?.statusCode) || 0,
       providerDetail,
       changesOrder: false,

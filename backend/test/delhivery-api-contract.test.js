@@ -576,6 +576,10 @@ function createCancellationFake(script = {}) {
         callback(null, script.trackingRawStatus ? [{ raw_status: script.trackingRawStatus }] : []);
         return;
       }
+      if (text.includes("FROM delhivery_pickup_shipments")) {
+        callback(null, []);
+        return;
+      }
       if (text.startsWith("SELECT id, attempt_status FROM delhivery_booking_attempts")) {
         callback(null, attempts.filter((row) => Number(row.shipment_id) === Number(params[0])).map((row) => ({ ...row })));
         return;

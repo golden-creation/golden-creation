@@ -49,6 +49,7 @@ import {
   buildProductionPickupRequestDeps,
   runAdminDelhiveryPickup,
 } from "../services/delhivery-admin-pickup-flow.js";
+import { legacyEligibilityRows } from "./delhivery-pickup-eligibility-fixtures.js";
 
 const FACILITY = REGISTERED_DELHIVERY_PICKUP_FACILITY;
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -113,6 +114,8 @@ function createPickupHarness(overrides = {}) {
 
   async function query(sql, params = []) {
     const text = String(sql);
+    const eligibility = legacyEligibilityRows(state, text, params);
+    if (eligibility) return eligibility;
     if (text.includes("FROM delhivery_manifests")) {
       return state.manifests.filter((row) => String(row.manifest_reference) === String(params[0]));
     }

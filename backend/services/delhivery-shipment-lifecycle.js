@@ -28,6 +28,7 @@ import {
 } from "./delhivery-tracking-classification.js";
 import { assertHistoricalOrderHold } from "./delhivery-finance-guards.js";
 import { isCancellationExecutionEnabled } from "./delhivery-cancellation-execution-gate.js";
+import { CANCELLATION_PICKUP_CONFLICT_CODE, findActiveShipmentPickupClaim, pickupConflictMessage } from "./delhivery-pickup-claim-guard.js";
 export {
   DELHIVERY_CANCELLATION_EXECUTION_ENABLED,
   DELHIVERY_CANCELLATION_GATE_CLOSED_ENV,
@@ -1052,6 +1053,14 @@ export async function reserveDurableCancellation(shipment, request = {}, persist
         conflict.existingOperation = publicOperation(existing[0], ownerAdminId);
         throw conflict;
       }
+      // The shipment lock above serializes this check with pickup claiming.
+      const pickupClaim = await findActiveShipmentPickupClaim((sql, params) => query(connection, sql, params), authoritative.id);
+      if (pickupClaim) {
+        const conflict = new Error(pickupConflictMessage(pickupClaim));
+        conflict.code = CANCELLATION_PICKUP_CONFLICT_CODE;
+        conflict.pickupClaim = pickupClaim;
+        throw conflict;
+      }
       let inserted;
       try {
         inserted = await query(
@@ -1122,6 +1131,7 @@ export async function reserveDurableCancellation(shipment, request = {}, persist
       return {
         ok: false,
         code: error.code,
+        ...(error.code === CANCELLATION_PICKUP_CONFLICT_CODE ? { message: error.message, pickupClaim: error.pickupClaim, retried: false } : {}),
         reservationWritten: false,
         providerRequest: false,
         cancelled: false,
