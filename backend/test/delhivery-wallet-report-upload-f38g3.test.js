@@ -203,16 +203,29 @@ test("F38-G3 live Downloads workbook preview upload path when present", async (t
     return;
   }
   const buffer = fs.readFileSync(livePath);
+  const liveName = path.basename(livePath);
+  const isCurrentReport = /WalletReport-30_12_2026/i.test(liveName);
   const preview = await previewOfficialWalletReportUpload({
-    originalname: path.basename(livePath),
+    originalname: liveName,
     mimetype: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     size: buffer.length,
     buffer,
-  }, { expectedClosingBalance: "162.21" });
+  }, isCurrentReport ? {} : { expectedClosingBalance: "162.21" });
   assert.equal(preview.ok, true);
   assert.equal(preview.persistEnabled, false);
   assert.equal(preview.providerFormatVerified, false);
+  assert.equal(preview.posted, false);
   assert.equal(preview.reconciliation.reconciliationDifference, "0.00");
-  assert.equal(preview.uniqueTransactions, 13);
-  assert.equal(preview.duplicateCount, 12);
+  assert.equal(preview.reconciliation.summarySheetDifference, "0.00");
+  if (isCurrentReport) {
+    assert.equal(preview.uniqueTransactions, 38);
+    assert.equal(preview.duplicateCount, 36);
+    assert.equal(preview.reconciliation.closingBalance, "369.90");
+    assert.equal(preview.reconciliation.deductions, "1579.99");
+    assert.equal(preview.reconciliation.refunds, "977.53");
+    assert.equal(preview.reconciliation.recharge, "1000.00");
+  } else {
+    assert.equal(preview.uniqueTransactions, 13);
+    assert.equal(preview.duplicateCount, 12);
+  }
 });

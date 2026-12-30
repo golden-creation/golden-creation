@@ -1,5 +1,35 @@
 # Changelog
 
+## [Fix] WalletReport float-artifact parser and upload feedback
+
+30 December 2026. Fixed official Delhivery WalletReport XLSX parsing so provider Miles strings such as `86.05000000000001` normalize to two decimal places inside the WalletReport parser only. Global `moneyText` stays strict. Invalid amounts, unsafe precision, and genuine fractional-paise values such as `86.051` remain rejected. Live F38-G2 and F38-G3 checks used the original Downloads workbook `WalletReport-30_12_2026-20_48_05.xlsx` through `GC_WALLET_REPORT_XLSX`. The original workbook and transaction-level rows were not copied into the repository. Sanitized fixtures and the live file both reconcile 38 unique transactions, 36 duplicate rows skipped, deductions 1579.99, refunds 977.53, recharge 1000.00, opening -27.64, closing 369.90, and reconciliation/summary differences 0.00. Admin WalletReport upload now shows loading, filename, validation errors, reconciliation totals, and success below the upload control. Finance persist, accounts posting, automatic settlement, and provider-format activation stay OFF. Production gates and protected records were not changed. No deploy, migration, or production write.
+
+Files: `backend/services/delhivery-wallet-reconciliation.js`, `backend/test/delhivery-wallet-report-precision.test.js`, `backend/test/delhivery-wallet-report-format-f38g2.test.js`, `backend/test/delhivery-wallet-report-upload-f38g3.test.js`, `saas-panel/src/pages/DelhiveryManagement.jsx`, `saas-panel/src/lib/delhiveryAdminUi.js`, `saas-panel/src/lib/delhiveryAdminUi.test.js`, `saas-panel/src/lib/api.js`, `CHANGELOG.md`.
+
+Tests: live F38-G2 PASS and live F38-G3 PASS against the original workbook. Isolated MySQL 8.0.46 `gc_ci` on `127.0.0.1:3308`: 1583 tests, 1568 PASS, 0 FAIL, 15 SKIP. Isolated MariaDB 10.11.14 `gc_ci` on `127.0.0.1:3312`: 1583 tests, 1570 PASS, 0 FAIL, 13 SKIP. Storefront tests 27/27 PASS. Admin helper tests 136/136 PASS. Storefront lint 0 errors, 1 existing warning. Admin lint 0 errors, 31 existing warnings. Storefront and admin production builds PASS. Production bundles contain no `localhost:5000` or `127.0.0.1:5000` API URL.
+
+Skipped locally: MySQL skipped F77 MariaDB client, locked import confirmation, isolated sequence allocation, isolated print fixture, isolated payment fixture, MariaDB migration client, VPS-style port 5001, isolated Godown staging, STEP49-F4, STEP49-F7 (3), STEP51, and STEP52 (2). MariaDB skipped the same set except the two STEP52 cases, which ran. GitHub CI does not receive the original workbook, so live G2/G3 checks SKIP there and the sanitized 38-transaction fixture remains the CI coverage.
+
+Prior behavior verified: persist, posting, automatic settlement, and provider-format verification remain OFF; manual wallet preview still rejects `1.999` and `86.05000000000001`; G2 synthetic 13-transaction reconciliation still PASSes; finance persist remains OFF.
+
+Remaining risks: authenticated admin click-through still needs an owner session. Production still runs `5de1c342c42508c5d5051eb9cc6da6c1f7415520` until a later approved deploy. Provider format verification stays false, so persist stays closed.
+
+Deployment status: not deployed. Finance persist OFF. Provider format verified false. Accounts posting OFF. Automatic settlement OFF.
+
+## [Deploy] Courier finance and COD settlement code deployment
+
+30 December 2026. Owner-approved SHA-direct production deployment of `5de1c342c42508c5d5051eb9cc6da6c1f7415520` using the existing `/opt/goldencreation/deploy.sh` workflow. PR #8 was not merged. No production migration, finance persist, accounts posting, automatic settlement, wallet transaction, provider mutation, pickup, NDR, notification, or live checkout shipping action was executed. Finance persist, provider format verification, accounts posting, and automatic settlement stay OFF. Pickup runtime and NDR runtime stay OFF. Cancellation, reverse pickup, return stock-restoration, return refund, and all eight inventory gates stay ON. Orders 106 and 108 and return request 8 were not modified.
+
+Files: `CHANGELOG.md`, `outputs/delhivery-finance/FINANCE-COD-SETTLEMENT-CODE-DEPLOY-REPORT.md`.
+
+Tests: GitHub CI run `52771282249` SUCCESS on the deployed SHA. Production `deploy.sh` isolated tests 1578, pass 1507, fail 0, skipped 71. Pre-deploy backup `/opt/goldencreation/backups/db/goldencreation_db-20261230T144153Z-pre-5de1c34.sql` SHA-256 `90e61221f05f4814cf01d3cfde28ba4f69589701361c0804d7d6d16aadbc49a6`. Deploy backup `/opt/goldencreation/backups/db/goldencreation_db-20261230T144209Z.sql` SHA-256 `35e2c93c9c3efbf10aed17e7a7811797639d15dd31cc596803a1184b0b376851`. Post-deploy health, rollback release, gate matrix, finance preview/import 401, reports permission mapping, and unchanged operational fingerprints.
+
+Prior behavior verified: website, admin, and API health; cancellation runtime ON; reverse runtime ON; refund runtime ON; stock-restoration runtime ON; eight inventory gates ON; tracking events 99; forward AWBs 108/118/119/121 unchanged; orders fingerprint 119 / 9163 / 178197.00; payment transactions 230 / 38985; order 108 Dispatched; order 106 Processing; return request 8 Replacement / Requested; finance wallet/COD/invoice/settlement rows 0.
+
+Remaining risks: official invoice, COD remittance, and current WalletReport samples are unavailable, so provider format verification stays false and persist stays closed. Authenticated admin click-through still needs an owner session.
+
+Deployment status: deployed as `5de1c342c42508c5d5051eb9cc6da6c1f7415520` at `/opt/goldencreation/releases/20261230T144209Z`. Rollback release `/opt/goldencreation/releases/20261230T140530Z` SHA `4bd472702ea6605d79c462a30c214794f68d38a9`. Finance persist OFF. Provider format verified false. Accounts posting OFF. Automatic settlement OFF. Pickup runtime unset. NDR runtime unset.
+
 ## [Release] Courier finance and COD settlement operational completion
 
 30 December 2026. Completed courier finance and COD settlement operational wiring on production SHA `4bd472702ea6605d79c462a30c214794f68d38a9`. Reused existing finance, invoice, wallet, and COD modules. Actual expenses stay shipment-wise and AWB-wise and never copy estimates. Forward, reverse, and RTO charges stay separate. Official WalletReport XLSX preview is available. Invoice preview validates GST breakdown. COD is not marked settled without verified bank-credit evidence. Partial COD keeps the Razorpay advance separate from courier receivable. Dashboard, filters, discrepancy sweep, bank-credit match preview, and Excel export are available to reports staff. Finance persist, provider format verification, accounts posting, and automatic settlement stay OFF. Pickup runtime, NDR runtime, notifications, and live checkout shipping stay OFF. Currently active cancellation, reverse, return stock-restoration, return refund, and inventory gates were not changed. No production deploy, migration, finance posting, wallet transaction, or settlement write.

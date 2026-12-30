@@ -23,6 +23,7 @@ import {
   evaluateReverseBookingUi,
   describeHistoricalHold,
   canReconcileCourierAccounts,
+  describeWalletReportUploadFeedback,
   executeGuardedPackingLoad,
   formatCapabilityStatus,
   isBookShipmentUiDisabled,
@@ -1552,6 +1553,60 @@ test("F9 fake booking surfaces server rejection and network failure beside contr
   const failed = await networkSession.attemptBook(eligibleBookInput());
   assert.equal(failed.posted, false);
   assert.match(networkSession.feedback.at(-1).reason, /Failed to fetch/);
+});
+
+test("WalletReport upload feedback shows loading, filename, errors, and reconciliation totals", () => {
+  const loading = describeWalletReportUploadFeedback({
+    loading: true,
+    filename: "WalletReport-30_12_2026-20_48_05.xlsx",
+  });
+  assert.equal(loading.loading, true);
+  assert.match(loading.loadingText, /WalletReport-30_12_2026-20_48_05\.xlsx/);
+  assert.equal(loading.filename, "WalletReport-30_12_2026-20_48_05.xlsx");
+  assert.equal(loading.success, false);
+
+  const failed = describeWalletReportUploadFeedback({
+    filename: "bad.xlsx",
+    error: {
+      code: "ROW_PARSE",
+      message: "Request failed",
+      validationErrors: [{ code: "ROW_PARSE", message: "Sheet Deductions row 2: miles_invalid" }],
+    },
+  });
+  assert.deepEqual(failed.validationErrors, ["Sheet Deductions row 2: miles_invalid"]);
+  assert.equal(failed.success, false);
+
+  const success = describeWalletReportUploadFeedback({
+    filename: "WalletReport-30_12_2026-20_48_05.xlsx",
+    preview: {
+      ok: true,
+      sourceFilename: "WalletReport-30_12_2026-20_48_05.xlsx",
+      uniqueTransactions: 38,
+      duplicateCount: 36,
+      persistEnabled: false,
+      providerFormatVerified: false,
+      reconciliation: {
+        deductions: "1579.99",
+        refunds: "977.53",
+        recharge: "1000.00",
+        closingBalance: "369.90",
+        reconciliationDifference: "0.00",
+        summarySheetDifference: "0.00",
+      },
+    },
+  });
+  assert.equal(success.success, true);
+  assert.match(success.successText, /Persist remains OFF/);
+  assert.equal(success.uniqueTransactions, 38);
+  assert.equal(success.duplicateCount, 36);
+  assert.equal(success.deductions, "1579.99");
+  assert.equal(success.refunds, "977.53");
+  assert.equal(success.recharge, "1000.00");
+  assert.equal(success.closingBalance, "369.90");
+  assert.equal(success.reconciliationDifference, "0.00");
+  assert.equal(success.summarySheetDifference, "0.00");
+  assert.equal(success.persistEnabled, false);
+  assert.equal(success.providerFormatVerified, false);
 });
 
 test("F9 preview.bookingAuthorized false never grants execution authorization", () => {

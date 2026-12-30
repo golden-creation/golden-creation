@@ -1181,3 +1181,46 @@ export function describeNotificationCapabilities(status = null) {
     whatsapp: formatCapabilityStatus(gates.whatsappEffective ?? gates.notificationWhatsappEnabled),
   };
 }
+
+export function describeWalletReportUploadFeedback({
+  loading = false,
+  filename = "",
+  error = null,
+  preview = null,
+} = {}) {
+  const validationErrors = [];
+  const rawErrors = Array.isArray(error?.validationErrors)
+    ? error.validationErrors
+    : (Array.isArray(preview?.validationErrors) ? preview.validationErrors : []);
+  for (const item of rawErrors) {
+    if (!item) continue;
+    if (typeof item === "string") validationErrors.push(item);
+    else validationErrors.push(item.message || item.code || "WalletReport validation failed.");
+  }
+  if (error && !validationErrors.length) {
+    validationErrors.push(error.code ? `${error.code}: ${error.message || "WalletReport preview failed."}` : (error.message || "WalletReport preview failed."));
+  }
+  const reconciliation = preview?.reconciliation || preview?.report?.reconciliation || null;
+  return {
+    loading: loading === true,
+    filename: String(filename || preview?.sourceFilename || "").trim(),
+    loadingText: loading === true
+      ? `Reading ${String(filename || "WalletReport").trim() || "WalletReport"}…`
+      : "",
+    validationErrors,
+    success: preview?.ok === true && loading !== true && !error,
+    successText: preview?.ok === true
+      ? `WalletReport preview succeeded for ${preview.sourceFilename || filename || "uploaded workbook"}. Persist remains OFF.`
+      : "",
+    uniqueTransactions: preview?.uniqueTransactions ?? reconciliation?.uniqueTransactions ?? null,
+    duplicateCount: preview?.duplicateCount ?? null,
+    deductions: reconciliation?.deductions ?? null,
+    refunds: reconciliation?.refunds ?? null,
+    recharge: reconciliation?.recharge ?? null,
+    closingBalance: reconciliation?.closingBalance ?? preview?.summary?.closingBalance ?? null,
+    reconciliationDifference: reconciliation?.reconciliationDifference ?? null,
+    summarySheetDifference: reconciliation?.summarySheetDifference ?? null,
+    persistEnabled: preview?.persistEnabled === true,
+    providerFormatVerified: preview?.providerFormatVerified === true,
+  };
+}

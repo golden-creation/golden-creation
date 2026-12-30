@@ -50,6 +50,57 @@ function roundMoney2(value) {
   return (Math.round(n * 100) / 100).toFixed(2);
 }
 
+/** IEEE residue is far below a tenth of a paisa; genuine fractional paise stay rejected. */
+const WALLET_REPORT_FLOAT_NOISE = 1e-8;
+const WALLET_REPORT_MAX_ABS_RUPEES = 1e10;
+const WALLET_REPORT_MAX_DIGIT_COUNT = 20;
+
+function formatWalletReportMoney(n) {
+  const rounded = Math.round(n * 100) / 100;
+  const text = rounded.toFixed(2);
+  return text === "-0.00" ? "0.00" : text;
+}
+
+function normalizeWalletReportNumber(n) {
+  if (!Number.isFinite(n)) return null;
+  if (Math.abs(n) > WALLET_REPORT_MAX_ABS_RUPEES) return null;
+  const rounded = Math.round(n * 100) / 100;
+  const diff = Math.abs(n - rounded);
+  if (diff === 0 || diff <= WALLET_REPORT_FLOAT_NOISE) {
+    return formatWalletReportMoney(n);
+  }
+  return null;
+}
+
+/**
+ * WalletReport-only money parse.
+ * Accepts exact 2-decimal amounts and genuine provider IEEE/Excel float artifacts
+ * such as 86.05000000000001. Rejects invalid text, unsafe magnitude/precision,
+ * and genuine fractional-paise values. Does not change global moneyText.
+ */
+export function normalizeWalletReportMoney(value) {
+  if (value == null || value === "") return null;
+  if (typeof value === "object") {
+    if (value.result != null) return normalizeWalletReportMoney(value.result);
+    if (typeof value.value === "number") return normalizeWalletReportNumber(value.value);
+    if (value.value != null && value.value !== "") return normalizeWalletReportMoney(value.value);
+    if ("text" in value || "value" in value) {
+      const text = cellAsProviderString(value);
+      return text ? normalizeWalletReportMoney(text) : null;
+    }
+  }
+  if (typeof value === "number") return normalizeWalletReportNumber(value);
+
+  const text = clean(String(value)).replace(/,/g, "");
+  if (!text) return null;
+  const exact = moneyText(text, { allowNegative: true });
+  if (exact != null) return exact;
+  if (!/^-?\d+\.\d+$/.test(text)) return null;
+  const digits = text.replace("-", "").replace(".", "");
+  if (digits.length > WALLET_REPORT_MAX_DIGIT_COUNT) return null;
+  return normalizeWalletReportNumber(Number(text));
+}
+
 /**
  * Prefer Excel displayed text so Txn ID / AWB / bank refs stay strings
  * (avoids float precision loss on large numeric cells).
@@ -83,15 +134,7 @@ export function cellAsProviderString(cell) {
 }
 
 export function moneyFromWalletCell(value) {
-  if (typeof value === "number" && Number.isFinite(value)) {
-    return roundMoney2(value);
-  }
-  if (value && typeof value === "object" && value.result != null) {
-    return moneyFromWalletCell(value.result);
-  }
-  const text = cellAsProviderString(value);
-  if (!text) return null;
-  return moneyText(text.replace(/,/g, ""), { allowNegative: true });
+  return normalizeWalletReportMoney(value);
 }
 
 /**
@@ -293,7 +336,8 @@ function normalizeTxnSheetRow({
   sourceSheetRole,
 }) {
   const dateRaw = cellAsProviderString(pick(headerMap, cells, ["date & time", "date", "datetime"]));
-  const miles = moneyFromWalletCell(pick(headerMap, cells, ["miles"])?.value ?? pick(headerMap, cells, ["miles"]));
+  const milesCell = pick(headerMap, cells, ["miles"]);
+  const miles = moneyFromWalletCell(milesCell);
   const awbOrRef = cellAsProviderString(pick(headerMap, cells, ["awb"]));
   const txnId = cellAsProviderString(pick(headerMap, cells, ["txn id", "txnid", "transaction id"]));
   const bankTxnId = cellAsProviderString(pick(headerMap, cells, ["bank txn id", "bank txnid"]));
@@ -303,7 +347,7 @@ function normalizeTxnSheetRow({
   const shipmentStatus = cellAsProviderString(pick(headerMap, cells, ["shipment status"]));
   const walletId = cellAsProviderString(pick(headerMap, cells, ["wallet id"]));
 
-  if (!txnId && miles == null) return null;
+  if (!txnId && miles == null && !clean(cellAsProviderString(milesCell))) return null;
 
   const descParsed = parseWalletDescriptionJson(descriptionRaw);
   const timestamp = parseWalletTimestamp(dateRaw);
@@ -320,7 +364,10 @@ function normalizeTxnSheetRow({
 
   // Amount authority is Miles only — never Description.rs (DTO rs can differ).
   let amount = miles;
-  if (amount == null) return { ok: false, problems: ["miles_required"], txnId };
+  if (amount == null) {
+    const milesPresent = Boolean(clean(cellAsProviderString(milesCell)));
+    return { ok: false, problems: [milesPresent ? "miles_invalid" : "miles_required"], txnId };
+  }
   if (transactionType === "deduction" && !String(amount).startsWith("-")) {
     amount = `-${amount}`;
   }

@@ -98,6 +98,7 @@ export async function apiRequest(path, options = {}) {
     error.status = response.status;
     error.code = data?.code || null;
     if (Array.isArray(data?.problems)) error.problems = data.problems;
+    if (Array.isArray(data?.validationErrors)) error.validationErrors = data.validationErrors;
     throw error;
   }
 

@@ -43,6 +43,33 @@ const defaultLivePath = path.join(
 );
 const livePath = process.env.GC_WALLET_REPORT_XLSX || defaultLivePath;
 
+function liveWalletReportExpectations(filePath) {
+  const name = path.basename(filePath || "");
+  if (/WalletReport-30_12_2026/i.test(name)) {
+    return {
+      uniqueTransactions: 38,
+      duplicateCount: 36,
+      openingBalance: "-27.64",
+      recharge: "1000.00",
+      refunds: "977.53",
+      deductions: "1579.99",
+      closingBalance: "369.90",
+      requireOrder108: false,
+    };
+  }
+  return {
+    uniqueTransactions: 13,
+    duplicateCount: 12,
+    openingBalance: "142.82",
+    recharge: "500.00",
+    refunds: "170.98",
+    deductions: "651.59",
+    closingBalance: "162.21",
+    requireOrder108: true,
+    expectedClosingBalance: "162.21",
+  };
+}
+
 const DEDUCTION_HEADERS = [
   "Date & Time", "Miles", "AWB", "Txn ID", "Type", "Description", "Status",
   "Client", "Mode", "Zone", "Chargeable weight", "Shipment status", "Closure date",
@@ -288,47 +315,55 @@ test("F38-G2 live official WalletReport file reconciles when present locally", a
     t.skip(`official workbook not found at ${livePath}`);
     return;
   }
-  const parsed = await parseDelhiveryWalletReportXlsx(livePath, { expectedClosingBalance: "162.21" });
-  assert.equal(parsed.summary.openingBalance, "142.82");
-  assert.equal(parsed.reconciliation.recharge, "500.00");
-  assert.equal(parsed.reconciliation.refunds, "170.98");
-  assert.equal(parsed.reconciliation.deductions, "651.59");
-  assert.equal(parsed.reconciliation.closingBalance, "162.21");
-  assert.equal(parsed.reconciliation.uniqueTransactions, 13);
+  const expected = liveWalletReportExpectations(livePath);
+  const parseOptions = expected.expectedClosingBalance
+    ? { expectedClosingBalance: expected.expectedClosingBalance }
+    : {};
+  const parsed = await parseDelhiveryWalletReportXlsx(livePath, parseOptions);
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.summary.openingBalance, expected.openingBalance);
+  assert.equal(parsed.reconciliation.recharge, expected.recharge);
+  assert.equal(parsed.reconciliation.refunds, expected.refunds);
+  assert.equal(parsed.reconciliation.deductions, expected.deductions);
+  assert.equal(parsed.reconciliation.closingBalance, expected.closingBalance);
+  assert.equal(parsed.reconciliation.uniqueTransactions, expected.uniqueTransactions);
+  assert.equal(parsed.discardedDuplicates.length, expected.duplicateCount);
   assert.equal(parsed.reconciliation.reconciliationDifference, "0.00");
+  assert.equal(parsed.reconciliation.summarySheetDifference, "0.00");
 
-  const order108 = parsed.transactions.find((row) => row.awbNumber === DELHIVERY_PROTECTED_LIVE_AWB);
-  assert.ok(order108);
-  assert.equal(order108.miles, "99.25");
-  assert.equal(order108.observedCod, "2425.00");
-  assert.equal(order108.isFinalCourierExpense, false);
+  if (expected.requireOrder108) {
+    const order108 = parsed.transactions.find((row) => row.awbNumber === DELHIVERY_PROTECTED_LIVE_AWB);
+    assert.ok(order108);
+    assert.equal(order108.miles, "99.25");
+    assert.equal(order108.observedCod, "2425.00");
+    assert.equal(order108.isFinalCourierExpense, false);
 
-  const dto = parsed.transactions.find((row) => row.chargeClass === "dto_deduction");
-  assert.ok(dto);
-  assert.equal(dto.miles, "294.56");
-  assert.notEqual(dto.miles, dto.descriptionRs);
+    const dto = parsed.transactions.find((row) => row.chargeClass === "dto_deduction");
+    assert.ok(dto);
+    assert.equal(dto.miles, "294.56");
+    assert.notEqual(dto.miles, dto.descriptionRs);
+  }
 
-  const preview = await previewOfficialWalletReport(livePath, { expectedClosingBalance: "162.21" });
-  assert.equal(preview.accepted, 13);
+  const preview = await previewOfficialWalletReport(livePath, parseOptions);
+  assert.equal(preview.accepted, expected.uniqueTransactions);
   assert.equal(preview.providerFormatVerified, false);
   assert.equal(preview.gates.financeImportPersistEnabled, false);
 
-  // Sanitized artifact only — no raw workbook copy, no bank txn dump.
+  // Sanitized artifact only — no raw workbook copy, no bank txn dump, no AWB/COD rows.
   const outDir = path.join(root, "..", "outputs", "step38g2-wallet-format");
   fs.mkdirSync(outDir, { recursive: true });
   fs.writeFileSync(path.join(outDir, "reconciliation-summary.json"), `${JSON.stringify({
     sourceFilename: path.basename(livePath),
-    reconciliation: parsed.reconciliation,
-    summary: parsed.summary,
-    sheetStats: parsed.sheetStats,
+    uniqueTransactions: parsed.reconciliation.uniqueTransactions,
     discardedDuplicateCount: parsed.discardedDuplicates.length,
-    order108: {
-      awb: order108.awbNumber,
-      walletDeduction: order108.miles,
-      observedCod: order108.observedCod,
-      isFinalCourierExpense: false,
-    },
-    gates: preview.gates,
+    deductions: parsed.reconciliation.deductions,
+    refunds: parsed.reconciliation.refunds,
+    recharge: parsed.reconciliation.recharge,
+    openingBalance: parsed.reconciliation.openingBalance,
+    closingBalance: parsed.reconciliation.closingBalance,
+    reconciliationDifference: parsed.reconciliation.reconciliationDifference,
+    summarySheetDifference: parsed.reconciliation.summarySheetDifference,
+    persistEnabled: false,
     providerFormatVerified: false,
   }, null, 2)}\n`);
 });

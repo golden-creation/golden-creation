@@ -8,6 +8,7 @@ import {
   describeBookingAuthorization,
   describeBookingStatus,
   canReconcileCourierAccounts,
+  describeWalletReportUploadFeedback,
   describeBusyActionFeedback,
   describeHistoricalHold,
   describeNotificationCapabilities,
@@ -90,6 +91,7 @@ export default function DelhiveryManagement() {
   const [expenseRows, setExpenseRows] = useState([]);
   const [walletRows, setWalletRows] = useState([]);
   const [walletPreview, setWalletPreview] = useState(null);
+  const [walletReportUpload, setWalletReportUpload] = useState({ loading: false, filename: "", error: null, preview: null });
   const [codReceivableRows, setCodReceivableRows] = useState([]);
   const [settlementPreview, setSettlementPreview] = useState(null);
   const [discrepancyRows, setDiscrepancyRows] = useState([]);
@@ -242,6 +244,7 @@ export default function DelhiveryManagement() {
     confirm: ndrForm.confirm,
   });
   const financeAccess = canReconcileCourierAccounts(getStoredAdmin());
+  const walletReportFeedback = describeWalletReportUploadFeedback(walletReportUpload);
   const selectedHold = selectedPickupShipments.map((item) => describeHistoricalHold(item)).find((item) => item.held);
   const pickupReconcileUi = evaluatePickupReconciliationUi({
     pending: Boolean(pending),
@@ -1006,15 +1009,6 @@ export default function DelhiveryManagement() {
           <button className="rounded-lg border px-4 py-2" type="button" disabled={!financeAccess} onClick={() => run(async () => { const listed = await listDelhiveryWalletTransactions({ matchStatus: "unmatched" }); setWalletRows(listed.rows || []); setWalletPreview(await previewDelhiveryWalletImport({ rows: [{ walletReference: "W-DEMO-1", transactionType: "deduction", amount: "-10.00" }] })); })}>Wallet unmatched</button>
           <button className="rounded-lg border px-4 py-2" type="button" disabled={!financeAccess} onClick={() => run(async () => setInvoicePreview(await previewDelhiveryInvoiceImport({ rows: [{ invoiceReference: "INV-DEMO", chargeType: "forward", amount: "120.00", gst: "18.00", awbNumber: "TESTAWB1", mode: "surface", paymentMode: "cod", expenseDate: new Date().toISOString().slice(0, 10), state: "Delhi" }] })))}>Invoice import preview</button>
           <label className="rounded-lg border px-4 py-2 text-sm">
-            Official WalletReport preview
-            <input className="mt-1 block text-sm" type="file" accept=".xlsx" disabled={!financeAccess} onChange={(event) => run(async () => {
-              const file = event.target.files?.[0];
-              event.target.value = "";
-              if (!file) return;
-              setWalletPreview(await previewDelhiveryWalletReportUpload(file));
-            })} />
-          </label>
-          <label className="rounded-lg border px-4 py-2 text-sm">
             Wallet Excel preview
             <input className="mt-1 block text-sm" type="file" accept={SPREADSHEET_ACCEPT} disabled={!financeAccess} onChange={(event) => run(async () => {
               const file = event.target.files?.[0];
@@ -1047,6 +1041,44 @@ export default function DelhiveryManagement() {
           <button className="rounded-lg border px-4 py-2" type="button" disabled={!financeAccess} onClick={() => downloadFinanceCsv("/admin/delhivery/finance/wallet/export", "delhivery-wallet.csv")}>Wallet CSV export</button>
           <button className="rounded-lg border px-4 py-2" type="button" disabled={!financeAccess} onClick={() => downloadFinanceCsv("/admin/delhivery/finance/cod-receivables/export", "delhivery-cod-receivables.csv")}>COD CSV export</button>
         </ActionToolbar>
+
+        <div className="space-y-2 rounded-lg border p-3">
+          <label className="block text-sm">
+            Official WalletReport preview
+            <input
+              className="mt-1 block text-sm"
+              type="file"
+              accept=".xlsx"
+              disabled={!financeAccess || walletReportUpload.loading}
+              onChange={async (event) => {
+                const file = event.target.files?.[0];
+                event.target.value = "";
+                if (!file) return;
+                setWalletReportUpload({ loading: true, filename: file.name, error: null, preview: null });
+                try {
+                  const preview = await previewDelhiveryWalletReportUpload(file);
+                  setWalletPreview(preview);
+                  setWalletReportUpload({ loading: false, filename: file.name, error: null, preview });
+                } catch (error) {
+                  setWalletReportUpload({ loading: false, filename: file.name, error, preview: null });
+                }
+              }}
+            />
+          </label>
+          {walletReportFeedback.loading ? <p className="text-sm text-gray-600">{walletReportFeedback.loadingText}</p> : null}
+          {walletReportFeedback.filename ? <p className="text-sm">File: {walletReportFeedback.filename}</p> : null}
+          {walletReportFeedback.validationErrors.length ? (
+            <ul className="list-disc pl-5 text-sm text-amber-800">
+              {walletReportFeedback.validationErrors.map((item) => <li key={item}>{item}</li>)}
+            </ul>
+          ) : null}
+          {walletReportFeedback.success ? (
+            <div className="space-y-1 text-sm text-emerald-800">
+              <p>{walletReportFeedback.successText}</p>
+              <p>Unique transactions {walletReportFeedback.uniqueTransactions}. Duplicate rows skipped {walletReportFeedback.duplicateCount}. Deductions {walletReportFeedback.deductions}. Refunds {walletReportFeedback.refunds}. Recharge {walletReportFeedback.recharge}. Closing {walletReportFeedback.closingBalance}. Reconciliation difference {walletReportFeedback.reconciliationDifference}. Summary difference {walletReportFeedback.summarySheetDifference}.</p>
+            </div>
+          ) : null}
+        </div>
 
         {financeDashboard?.cod ? <p className="text-sm">COD expected {financeDashboard.cod.expectedCollection}. Collected {financeDashboard.cod.confirmedCollection}. Settled {financeDashboard.cod.settledAmount}. Outstanding {financeDashboard.cod.outstanding}. Razorpay advance {financeDashboard.cod.razorpayAdvance}. Actual courier expense {financeDashboard.expenses?.actual}. Forward {financeDashboard.expenses?.forward}. Reverse {financeDashboard.expenses?.reverse}. RTO {financeDashboard.expenses?.rto}. GST {financeDashboard.expenses?.gst}. Wallet unmatched {financeDashboard.wallet?.unmatched}. Persist {financeDashboard.gates?.financeImportPersistEnabled ? "ON" : "OFF"}.</p> : null}
         {accountsPreview?.cod ? <p className="text-sm">Mock COD due {accountsPreview.cod.storedCodDue}. Collection {accountsPreview.lifecycle?.collectionStatus}. Settlement {accountsPreview.lifecycle?.settlementStatus}. Bank verified {accountsPreview.cod.verifiedBankReceipt}. Paid: no. Posting {accountsPreview.gates?.accountsPostingEnabled ? "ON" : "OFF"}.</p> : null}
