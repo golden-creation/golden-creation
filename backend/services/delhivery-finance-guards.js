@@ -143,6 +143,17 @@ export function assertFinanceImportPersistAllowed(deps = {}) {
       providerFormatVerified: false,
     };
   }
+  const env = deps.env || process.env;
+  const runtimeEnabled = ["1", "true", "yes", "on"].includes(String(env.DELHIVERY_FINANCE_IMPORT_RUNTIME_ENABLED || "").trim().toLowerCase());
+  const killSwitchClosed = ["1", "true", "yes", "on"].includes(String(env.DELHIVERY_FINANCE_IMPORT_GATE_CLOSED || "").trim().toLowerCase());
+  if (killSwitchClosed && deps.isolatedFake !== true) {
+    return {
+      ok: false,
+      code: "FINANCE_IMPORT_GATE_CLOSED",
+      message: "Finance import kill-switch is closed.",
+      persistEnabled: false,
+    };
+  }
   if (DELHIVERY_FINANCE_IMPORT_PERSIST_ENABLED !== true && deps.isolatedFake !== true) {
     return {
       ok: false,
@@ -151,10 +162,19 @@ export function assertFinanceImportPersistAllowed(deps = {}) {
       persistEnabled: false,
     };
   }
+  if (!runtimeEnabled && deps.isolatedFake !== true) {
+    return {
+      ok: false,
+      code: "FINANCE_IMPORT_RUNTIME_DISABLED",
+      message: "Finance import runtime gate is closed.",
+      persistEnabled: false,
+    };
+  }
   return {
     ok: true,
     providerFormatVerified: true,
-    persistEnabled: DELHIVERY_FINANCE_IMPORT_PERSIST_ENABLED === true || deps.isolatedFake === true,
+    persistEnabled: (DELHIVERY_FINANCE_IMPORT_PERSIST_ENABLED === true && runtimeEnabled && !killSwitchClosed)
+      || deps.isolatedFake === true,
   };
 }
 
@@ -202,9 +222,17 @@ export function toCsv(headers, rows) {
   return `${lines.join("\n")}\n`;
 }
 
-export function describeFinanceImportGates() {
+export function describeFinanceImportGates(env = process.env) {
+  const runtimeEnabled = ["1", "true", "yes", "on"].includes(String(env.DELHIVERY_FINANCE_IMPORT_RUNTIME_ENABLED || "").trim().toLowerCase());
+  const killSwitchClosed = ["1", "true", "yes", "on"].includes(String(env.DELHIVERY_FINANCE_IMPORT_GATE_CLOSED || "").trim().toLowerCase());
   return Object.freeze({
-    financeImportPersistEnabled: DELHIVERY_FINANCE_IMPORT_PERSIST_ENABLED === true,
+    financeImportPersistEnabled: DELHIVERY_FINANCE_IMPORT_PERSIST_ENABLED === true
+      && runtimeEnabled
+      && !killSwitchClosed
+      && DELHIVERY_FINANCE_PROVIDER_FORMAT_VERIFIED === true,
+    financeImportSourceEnabled: DELHIVERY_FINANCE_IMPORT_PERSIST_ENABLED === true,
+    financeImportRuntimeEnabled: runtimeEnabled,
+    financeImportGateClosed: killSwitchClosed,
     automaticSettlementImportEnabled: DELHIVERY_AUTOMATIC_SETTLEMENT_IMPORT_ENABLED === true,
     providerFormatVerified: DELHIVERY_FINANCE_PROVIDER_FORMAT_VERIFIED === true,
     accountsPostingSeparate: true,

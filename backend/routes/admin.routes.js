@@ -1773,6 +1773,8 @@ import {
   putCourierExpense,
   exportCourierExpenses,
   previewDelhiveryWalletImport,
+  previewDelhiveryWalletReportUpload,
+  walletReportUploadMiddleware,
   postDelhiveryWalletImport,
   getDelhiveryWalletTransactions,
   exportDelhiveryWalletTransactions,
@@ -1783,6 +1785,9 @@ import {
   getDelhiverySettlementDiscrepancies,
   previewDelhiveryInvoiceImport,
   postDelhiveryInvoiceImport,
+  getDelhiveryFinanceDashboard,
+  exportDelhiveryFinanceDashboard,
+  previewDelhiveryBankCreditMatch,
   postInternalManifest,
   postBookShipment,
   postCancelShipment,
@@ -1886,6 +1891,24 @@ router.post("/delhivery/expenses", requireFinanceAccess, postCourierExpense);
 router.put("/delhivery/expenses/:id", requireFinanceAccess, putCourierExpense);
 router.get("/delhivery/expenses/export", requireFinanceAccess, exportCourierExpenses);
 router.post("/delhivery/finance/wallet/preview", requireFinanceAccess, previewDelhiveryWalletImport);
+router.post(
+  "/delhivery/finance/wallet/preview-xlsx",
+  requireFinanceAccess,
+  (req, res, next) => {
+    walletReportUploadMiddleware(req, res, (error) => {
+      if (!error) return next();
+      const code = error.code === "LIMIT_FILE_SIZE" ? "FILE_TOO_LARGE" : (error.code || "FILE_TYPE");
+      return res.status(422).json({
+        ok: false,
+        code,
+        persistEnabled: false,
+        providerFormatVerified: false,
+        posted: false,
+      });
+    });
+  },
+  previewDelhiveryWalletReportUpload
+);
 router.post("/delhivery/finance/wallet/import", requireFinanceAccess, postDelhiveryWalletImport);
 router.get("/delhivery/finance/wallet", requireFinanceAccess, getDelhiveryWalletTransactions);
 router.get("/delhivery/finance/wallet/export", requireFinanceAccess, exportDelhiveryWalletTransactions);
@@ -1896,6 +1919,9 @@ router.get("/delhivery/finance/cod-receivables/export", requireFinanceAccess, ex
 router.get("/delhivery/finance/discrepancies", requireFinanceAccess, getDelhiverySettlementDiscrepancies);
 router.post("/delhivery/finance/invoices/preview", requireFinanceAccess, previewDelhiveryInvoiceImport);
 router.post("/delhivery/finance/invoices/import", requireFinanceAccess, postDelhiveryInvoiceImport);
+router.get("/delhivery/finance/dashboard", requireFinanceAccess, getDelhiveryFinanceDashboard);
+router.get("/delhivery/finance/dashboard/export", requireFinanceAccess, exportDelhiveryFinanceDashboard);
+router.post("/delhivery/finance/bank-credits/preview", requireFinanceAccess, previewDelhiveryBankCreditMatch);
 router.post("/delhivery/bookings", requireShippingAccess, postBookShipment);
 router.post("/delhivery/shipments/:id/cancel", requireShippingAccess, postCancelShipment);
 router.get("/delhivery/cancellations", requireShippingAccess, listDelhiveryCancellations);

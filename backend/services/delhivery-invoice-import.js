@@ -36,10 +36,21 @@ export function normalizeInvoiceRow(row = {}) {
   const amount = moneyText(row.amount || row.actual || "0");
   const awbNumber = normalizeInvoiceChargeAwb(row.awb || row.awbNumber || row.awb_number);
   const gst = moneyText(row.gst || "0");
+  const cgst = moneyText(row.cgst || row.cgst_amount || "0");
+  const sgst = moneyText(row.sgst || row.sgst_amount || "0");
+  const igst = moneyText(row.igst || row.igst_amount || "0");
   const problems = [];
   if (!invoiceReference) problems.push("invoice_reference_required");
   if (amount == null) problems.push("amount");
   if (gst == null) problems.push("gst");
+  if (cgst == null || sgst == null || igst == null) problems.push("gst_breakdown");
+  const breakdownPresent = [row.cgst, row.sgst, row.igst, row.cgst_amount, row.sgst_amount, row.igst_amount]
+    .some((value) => value != null && String(value).trim() !== "");
+  if (breakdownPresent && gst != null && cgst != null && sgst != null && igst != null) {
+    const breakdown = (Number(cgst) + Number(sgst) + Number(igst)).toFixed(2);
+    if (breakdown !== gst) problems.push("gst_breakdown_mismatch");
+    if (Number(igst) > 0 && (Number(cgst) > 0 || Number(sgst) > 0)) problems.push("gst_breakdown_mixed");
+  }
   const currency = assertSupportedCurrency(row);
   if (!currency.ok) problems.push(currency.code);
   const protectedCheck = assertNotProtectedLiveBackfill({
@@ -57,6 +68,10 @@ export function normalizeInvoiceRow(row = {}) {
       chargeType,
       amount,
       gst,
+      cgst: cgst || "0.00",
+      sgst: sgst || "0.00",
+      igst: igst || "0.00",
+      gstBreakdownVerified: breakdownPresent,
       // Empty string (not null) so UNIQUE(invoice_id, charge_type, awb_number) dedupes missing-AWB lines.
       awbNumber,
       orderNumber: clean(row.orderNumber || row.order_number),
@@ -284,7 +299,7 @@ export async function persistInvoiceImport(query, rows = [], deps = {}) {
 
 export function exportInvoicePreviewCsv(rows = []) {
   return toCsv(
-    ["invoiceReference", "chargeType", "amount", "gst", "awbNumber", "orderNumber", "mode", "paymentMode", "expenseDate"],
+    ["invoiceReference", "chargeType", "amount", "gst", "cgst", "sgst", "igst", "awbNumber", "orderNumber", "mode", "paymentMode", "expenseDate"],
     rows.map((row) => row.normalized || row)
   );
 }

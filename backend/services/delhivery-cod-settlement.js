@@ -74,6 +74,8 @@ export function deriveCodLifecycle({
     confirmedCollection: rupees(collected),
     settledAmount: rupees(settled),
     pendingSettlement: rupees(Math.max(0, collected - settled)),
+    outstanding: rupees(Math.max(0, collected - settled)),
+    settledRequiresBankEvidence: true,
   };
 }
 
@@ -113,11 +115,13 @@ export function buildCodReceivableRecord(order = {}, extras = {}) {
     storedCodDue: receivable.storedCodDue,
     expectedCollection: receivable.expectedCollection,
     confirmedCollection: lifecycle.confirmedCollection,
-    settledAmount: lifecycle.settledAmount,
+    settledAmount: extras.bankVerified === true ? lifecycle.settledAmount : "0.00",
+    outstanding: extras.bankVerified === true ? lifecycle.outstanding : lifecycle.confirmedCollection,
+    razorpayAdvance: moneyText(order.amountPaid ?? order.amount_paid ?? order.advance ?? "0") || "0.00",
     deductionTotal: moneyText(extras.deductionTotal ?? "0.00"),
     deliveryStatus: lifecycle.deliveryStatus,
     collectionStatus: lifecycle.collectionStatus,
-    settlementStatus: lifecycle.settlementStatus,
+    settlementStatus: extras.bankVerified === true ? lifecycle.settlementStatus : (lifecycle.confirmedCollection !== "0.00" ? "unsettled" : lifecycle.settlementStatus),
     status: receivable.status,
     lastSettlementReference: clean(extras.settlementReference || ""),
     lastSettlementDate: clean(extras.settlementDate || "") || null,
@@ -179,9 +183,12 @@ export function evaluateSettlementEntry(row = {}, orderByAwb = new Map()) {
   const remittance = moneyText(row.remittance || row.remittance_amount || "0");
   const collected = moneyText(row.collected || row.collected_amount || remittance || "0");
   const deduction = moneyText(row.deduction || row.deduction_amount || "0");
+  const utrReference = clean(row.utr || row.utr_reference || row.bankReference || "") || null;
+  const bankVerified = row.bankVerified === true && Boolean(utrReference);
   const errors = [];
   if (!awb) errors.push("missing_awb");
   if (!settlementReference) errors.push("missing_settlement");
+  if (!utrReference) errors.push("missing_utr");
   if (remittance == null || collected == null || deduction == null) errors.push("amount");
   const currency = assertSupportedCurrency(row);
   if (!currency.ok) errors.push(currency.code);
@@ -207,7 +214,7 @@ export function evaluateSettlementEntry(row = {}, orderByAwb = new Map()) {
     ok: errors.filter((code) => code !== "unknown_awb" && code !== "partial_settlement" && code !== "amount_mismatch").length === 0
       || (errors.length === 1 && (errors[0] === "unknown_awb" || errors[0] === "partial_settlement" || errors[0] === "amount_mismatch")),
     softErrors: errors,
-    hardReject: errors.some((code) => ["missing_awb", "missing_settlement", "amount", "PROTECTED_LIVE_SETTLEMENT_FORBIDDEN"].includes(code)),
+    hardReject: errors.some((code) => ["missing_awb", "missing_settlement", "missing_utr", "amount", "PROTECTED_LIVE_SETTLEMENT_FORBIDDEN"].includes(code)),
     entry: {
       awbNumber: awb,
       orderId: order?.id || order?.orderId || null,
@@ -216,9 +223,10 @@ export function evaluateSettlementEntry(row = {}, orderByAwb = new Map()) {
       remittanceAmount: remittance,
       collectedAmount: collected,
       deductionAmount: deduction,
-      utrReference: clean(row.utr || row.utr_reference || "") || null,
-      entryStatus,
-      discrepancyCode: discrepancyCode || null,
+      utrReference,
+      bankVerified,
+      entryStatus: bankVerified ? entryStatus : (entryStatus === "matched" ? "bank_verification_pending" : entryStatus),
+      discrepancyCode: discrepancyCode || (bankVerified ? null : "bank_verification_pending"),
       settlementReference,
       settlementDate: clean(row.settlementDate || row.settlement_date || "") || null,
     },
@@ -320,7 +328,7 @@ export async function persistCodSettlementImport(query, rows = [], deps = {}) {
           `INSERT INTO delhivery_settlement_entries
             (batch_id, awb_number, order_id, order_number, expected_cod_due, remittance_amount,
              collected_amount, deduction_amount, utr_reference, bank_verified, entry_status, discrepancy_code)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             settlementBatchId,
             entry.awbNumber,
@@ -331,6 +339,7 @@ export async function persistCodSettlementImport(query, rows = [], deps = {}) {
             entry.collectedAmount,
             entry.deductionAmount,
             entry.utrReference,
+            entry.bankVerified === true ? 1 : 0,
             entry.entryStatus,
             entry.discrepancyCode,
           ]
@@ -345,7 +354,9 @@ export async function persistCodSettlementImport(query, rows = [], deps = {}) {
           }, {
             awb: entry.awbNumber,
             confirmedCollection: entry.collectedAmount,
-            settledAmount: entry.remittanceAmount,
+            settledAmount: entry.bankVerified === true ? entry.remittanceAmount : "0.00",
+            bankVerified: entry.bankVerified === true,
+            bankReceipt: entry.bankVerified === true ? entry.remittanceAmount : "0.00",
             deductionTotal: entry.deductionAmount,
             settlementReference,
             settlementDate: entry.settlementDate,
@@ -380,26 +391,55 @@ export async function persistCodSettlementImport(query, rows = [], deps = {}) {
 }
 
 export async function listCodReceivables(query, filter = {}) {
-  const rows = await query(
-    `SELECT id, order_id, order_number, payment_mode, stored_cod_due, expected_collection, confirmed_collection,
-            settled_amount, deduction_total, delivery_status, collection_status, settlement_status, status,
-            last_settlement_reference, last_settlement_date, awb_number, created_at, updated_at
-       FROM delhivery_cod_receivables
-      WHERE (? = '' OR settlement_status = ?)
-        AND (? = '' OR collection_status = ?)
-        AND (? = '' OR awb_number = ?)
-      ORDER BY id DESC
-      LIMIT ?`,
-    [
-      clean(filter.settlementStatus),
-      clean(filter.settlementStatus),
-      clean(filter.collectionStatus),
-      clean(filter.collectionStatus),
-      clean(filter.awb),
-      clean(filter.awb),
-      Math.min(500, Math.max(1, Number(filter.limit) || 200)),
-    ]
-  );
+  const limit = Math.min(500, Math.max(1, Number(filter.limit) || 200));
+  const params = [
+    clean(filter.settlementStatus),
+    clean(filter.settlementStatus),
+    clean(filter.collectionStatus),
+    clean(filter.collectionStatus),
+    clean(filter.awb),
+    clean(filter.awb),
+    clean(filter.paymentMode),
+    clean(filter.paymentMode),
+    clean(filter.orderNumber),
+    clean(filter.orderNumber),
+    limit,
+  ];
+  let rows;
+  try {
+    rows = await query(
+      `SELECT r.id, r.order_id, r.order_number, r.payment_mode, r.stored_cod_due, r.expected_collection, r.confirmed_collection,
+              r.settled_amount, r.deduction_total, r.delivery_status, r.collection_status, r.settlement_status, r.status,
+              r.last_settlement_reference, r.last_settlement_date, r.awb_number, r.created_at, r.updated_at,
+              o.amount_paid AS razorpay_advance, o.total_amount, o.payment_method
+         FROM delhivery_cod_receivables r
+         LEFT JOIN orders o ON o.id = r.order_id
+        WHERE (? = '' OR r.settlement_status = ?)
+          AND (? = '' OR r.collection_status = ?)
+          AND (? = '' OR r.awb_number = ?)
+          AND (? = '' OR r.payment_mode = ?)
+          AND (? = '' OR r.order_number = ?)
+        ORDER BY r.id DESC
+        LIMIT ?`,
+      params
+    );
+  } catch (error) {
+    if (error?.code !== "ER_BAD_FIELD_ERROR" && error?.code !== "ER_NO_SUCH_TABLE") throw error;
+    rows = await query(
+      `SELECT id, order_id, order_number, payment_mode, stored_cod_due, expected_collection, confirmed_collection,
+              settled_amount, deduction_total, delivery_status, collection_status, settlement_status, status,
+              last_settlement_reference, last_settlement_date, awb_number, created_at, updated_at
+         FROM delhivery_cod_receivables
+        WHERE (? = '' OR settlement_status = ?)
+          AND (? = '' OR collection_status = ?)
+          AND (? = '' OR awb_number = ?)
+          AND (? = '' OR payment_mode = ?)
+          AND (? = '' OR order_number = ?)
+        ORDER BY id DESC
+        LIMIT ?`,
+      params
+    );
+  }
   return (Array.isArray(rows) ? rows : []).map((row) => ({
     id: row.id,
     orderId: row.order_id,
@@ -417,6 +457,10 @@ export async function listCodReceivables(query, filter = {}) {
     lastSettlementReference: row.last_settlement_reference || "",
     lastSettlementDate: row.last_settlement_date,
     awbNumber: row.awb_number || "",
+    razorpayAdvance: moneyText(row.razorpay_advance ?? "0") || "0.00",
+    orderTotal: moneyText(row.total_amount ?? "0") || "0.00",
+    outstanding: rupees(Math.max(0, moneyPaise(row.confirmed_collection || "0") - moneyPaise(row.settled_amount || "0"))),
+    razorpayAdvanceIsNotCourierReceivable: true,
     discrepancy: row.settlement_status === "discrepancy" || row.status === "reconciliation_required",
   }));
 }
@@ -424,10 +468,10 @@ export async function listCodReceivables(query, filter = {}) {
 export async function listSettlementDiscrepancies(query) {
   const rows = await query(
     `SELECT e.id, e.batch_id, e.awb_number, e.order_number, e.expected_cod_due, e.remittance_amount,
-            e.collected_amount, e.deduction_amount, e.entry_status, e.discrepancy_code, b.settlement_reference
+            e.collected_amount, e.deduction_amount, e.utr_reference, e.bank_verified, e.entry_status, e.discrepancy_code, b.settlement_reference
        FROM delhivery_settlement_entries e
        JOIN delhivery_settlement_batches b ON b.id = e.batch_id
-      WHERE e.entry_status IN ('unmatched', 'partial', 'discrepancy')
+      WHERE e.entry_status IN ('unmatched', 'partial', 'discrepancy', 'bank_verification_pending')
          OR e.discrepancy_code IS NOT NULL
       ORDER BY e.id DESC
       LIMIT 500`
@@ -437,7 +481,7 @@ export async function listSettlementDiscrepancies(query) {
 
 export function exportCodReceivablesCsv(rows = []) {
   return toCsv(
-    ["orderNumber", "awbNumber", "paymentMode", "storedCodDue", "expectedCollection", "confirmedCollection", "settledAmount", "deductionTotal", "deliveryStatus", "collectionStatus", "settlementStatus", "status"],
+    ["orderNumber", "awbNumber", "paymentMode", "storedCodDue", "expectedCollection", "confirmedCollection", "settledAmount", "outstanding", "deductionTotal", "deliveryStatus", "collectionStatus", "settlementStatus", "status"],
     rows
   );
 }

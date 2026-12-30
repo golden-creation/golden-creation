@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { calculateDelhiveryWeight, checkDelhiveryPins, getDelhiveryAudit, getDelhiveryStatus, listDelhiveryShipments, previewDelhiveryBooking, bookDelhiveryShipment, bookMockDelhiveryShipment, cancelDelhiveryShipment, listDelhiveryCancellations, listDelhiveryNdrActions, submitDelhiveryNdrAction, reconcileDelhiveryNdrAction, listReturnOperations, reconcileDelhiveryRto, recordRtoPhysicalReceipt, getAdminOrders, getAdminOrderDetail, getOrderPacking, saveOrderPacking, downloadDelhiveryLabel, openOfficialLabelBlob, listDelhiveryReconciliation, reviewDelhiveryReconciliation, previewDelhiveryLabels, previewDelhiveryManifest, previewDelhiveryPickup, submitDelhiveryPickup, listDelhiveryPickupRequests, previewDelhiveryPickupReconciliation, reconcileDelhiveryPickup, previewDelhiveryAccounts, previewDelhiveryLifecycle, listDelhiveryNotifications, retryDelhiveryNotification, previewDelhiveryPolicy, previewDelhiveryReturns, previewDelhiveryReverseBooking, bookDelhiveryReversePickup, previewDelhiveryTracking, quoteDelhiveryAdminShipping, reportDelhiveryExpenses, listCourierExpenses, saveCourierExpense, updateCourierExpense, saveDelhiveryManifest, listDelhiveryManifests, previewDelhiveryWalletImport, listDelhiveryWalletTransactions, previewDelhiverySettlementImport, listDelhiveryCodReceivables, listDelhiverySettlementDiscrepancies, previewDelhiveryInvoiceImport } from "../lib/adminApi";
+import { calculateDelhiveryWeight, checkDelhiveryPins, getDelhiveryAudit, getDelhiveryStatus, listDelhiveryShipments, previewDelhiveryBooking, bookDelhiveryShipment, bookMockDelhiveryShipment, cancelDelhiveryShipment, listDelhiveryCancellations, listDelhiveryNdrActions, submitDelhiveryNdrAction, reconcileDelhiveryNdrAction, listReturnOperations, reconcileDelhiveryRto, recordRtoPhysicalReceipt, getAdminOrders, getAdminOrderDetail, getOrderPacking, saveOrderPacking, downloadDelhiveryLabel, openOfficialLabelBlob, listDelhiveryReconciliation, reviewDelhiveryReconciliation, previewDelhiveryLabels, previewDelhiveryManifest, previewDelhiveryPickup, submitDelhiveryPickup, listDelhiveryPickupRequests, previewDelhiveryPickupReconciliation, reconcileDelhiveryPickup, previewDelhiveryAccounts, previewDelhiveryLifecycle, listDelhiveryNotifications, retryDelhiveryNotification, previewDelhiveryPolicy, previewDelhiveryReturns, previewDelhiveryReverseBooking, bookDelhiveryReversePickup, previewDelhiveryTracking, quoteDelhiveryAdminShipping, reportDelhiveryExpenses, listCourierExpenses, saveCourierExpense, updateCourierExpense, saveDelhiveryManifest, listDelhiveryManifests, previewDelhiveryWalletImport, previewDelhiveryWalletReportUpload, listDelhiveryWalletTransactions, previewDelhiverySettlementImport, listDelhiveryCodReceivables, listDelhiverySettlementDiscrepancies, previewDelhiveryInvoiceImport, getDelhiveryFinanceDashboard, previewDelhiveryBankCreditMatch } from "../lib/adminApi";
 import { API_BASE_URL, getAdminToken, getStoredAdmin } from "../lib/api";
 import { readSpreadsheetRows, SPREADSHEET_ACCEPT } from "../lib/spreadsheetImport";
 import {
@@ -94,6 +94,9 @@ export default function DelhiveryManagement() {
   const [settlementPreview, setSettlementPreview] = useState(null);
   const [discrepancyRows, setDiscrepancyRows] = useState([]);
   const [invoicePreview, setInvoicePreview] = useState(null);
+  const [financeDashboard, setFinanceDashboard] = useState(null);
+  const [financeFilter, setFinanceFilter] = useState({ settlementStatus: "", collectionStatus: "", paymentMode: "", awb: "", orderNumber: "" });
+  const [bankMatchPreview, setBankMatchPreview] = useState(null);
   const [reconciliation, setReconciliation] = useState([]);
   const [pickupRequests, setPickupRequests] = useState([]);
   const [pickupPortalWorkflow, setPickupPortalWorkflow] = useState(null);
@@ -969,14 +972,48 @@ export default function DelhiveryManagement() {
       </section>
       <section className="space-y-3 rounded-xl border p-4">
         <h2 className="text-lg font-semibold">COD settlement and courier accounts</h2>
-        <p className="text-sm text-gray-500">Delivered ≠ COD collected ≠ COD settled. Accounts posting and automatic settlement import stay OFF. Order 108 / AWB 48351010003194 estimate ₹89.21 and observed wallet ₹114 are not verified final expense.</p>
+        <p className="text-sm text-gray-500">Delivered ≠ COD collected ≠ COD settled. Accounts posting and automatic settlement import stay OFF. Order 108 / AWB 48351010003194 estimate ₹89.21 and observed wallet ₹114 are not verified final expense. Estimated charges are never recorded as actual expenses. COD is marked settled only after verified bank-credit evidence.</p>
+        <p className="text-sm">Finance persist {status?.financeImportExecutionEnabled ? "ON" : "OFF"}. Runtime {status?.financeImportRuntimeEnabled ? "ON" : "OFF"}. Kill-switch {status?.financeImportGateClosed ? "CLOSED" : "open"}. Provider format verified {status?.financeProviderFormatVerified ? "yes" : "no"}.</p>
         <ActionToolbar>
+          <button className="rounded-lg border px-4 py-2" type="button" disabled={!financeAccess} onClick={() => run(async () => setFinanceDashboard(await getDelhiveryFinanceDashboard(financeFilter)))}>Finance dashboard</button>
+          <button className="rounded-lg border px-4 py-2" type="button" disabled={!financeAccess} onClick={() => downloadFinanceCsv(`/admin/delhivery/finance/dashboard/export?${new URLSearchParams(financeFilter)}`, "delhivery-finance-dashboard.xlsx")}>Finance Excel export</button>
+          <select className="rounded border px-2 py-1" value={financeFilter.settlementStatus} onChange={(event) => setFinanceFilter({ ...financeFilter, settlementStatus: event.target.value })} aria-label="Filter settlement status">
+            <option value="">Any settlement</option>
+            <option value="unsettled">Unsettled</option>
+            <option value="partially_settled">Partially settled</option>
+            <option value="settled">Settled</option>
+            <option value="discrepancy">Discrepancy</option>
+          </select>
+          <select className="rounded border px-2 py-1" value={financeFilter.collectionStatus} onChange={(event) => setFinanceFilter({ ...financeFilter, collectionStatus: event.target.value })} aria-label="Filter collection status">
+            <option value="">Any collection</option>
+            <option value="not_collected">Not collected</option>
+            <option value="partially_collected">Partially collected</option>
+            <option value="collected">Collected</option>
+          </select>
+          <select className="rounded border px-2 py-1" value={financeFilter.paymentMode} onChange={(event) => setFinanceFilter({ ...financeFilter, paymentMode: event.target.value })} aria-label="Filter payment mode">
+            <option value="">Any payment</option>
+            <option value="cod">COD</option>
+            <option value="partial-cod">Partial COD</option>
+            <option value="prepaid">Prepaid</option>
+          </select>
+          <input className="rounded border px-2 py-1" placeholder="AWB filter" value={financeFilter.awb} onChange={(event) => setFinanceFilter({ ...financeFilter, awb: event.target.value })} />
+          <input className="rounded border px-2 py-1" placeholder="Order filter" value={financeFilter.orderNumber} onChange={(event) => setFinanceFilter({ ...financeFilter, orderNumber: event.target.value })} />
           <button className="rounded-lg border px-4 py-2" type="button" disabled={!financeAccess} onClick={() => run(async () => setAccountsPreview(await previewDelhiveryAccounts({ cod: { paymentMode: "partial-cod", orderTotal: "500.00", advance: "100.00", codDue: "400.00", collected: "400.00", providerRemittance: "400.00", bankReceipt: "0.00" }, expense: { forward: "99.00", rto: "40.00", gst: "18.00", walletRecharge: "500.00", customerShipping: "99.00", rtoIncludesForward: true }, rows: [], knownAwbs: [] })))}>Accounts preview</button>
-          <button className="rounded-lg border px-4 py-2" type="button" disabled={!financeAccess} onClick={() => run(async () => { const listed = await listDelhiveryCodReceivables({}); setCodReceivableRows(listed.rows || []); })}>COD receivables</button>
+          <button className="rounded-lg border px-4 py-2" type="button" disabled={!financeAccess} onClick={() => run(async () => { const listed = await listDelhiveryCodReceivables(financeFilter); setCodReceivableRows(listed.rows || []); })}>COD receivables</button>
           <button className="rounded-lg border px-4 py-2" type="button" disabled={!financeAccess} onClick={() => run(async () => { const listed = await listDelhiverySettlementDiscrepancies(); setDiscrepancyRows(listed.rows || []); })}>Discrepancies</button>
+          <button className="rounded-lg border px-4 py-2" type="button" disabled={!financeAccess} onClick={() => run(async () => setBankMatchPreview(await previewDelhiveryBankCreditMatch({ settlements: [{ utr: "UTR1", remittance: "400.00" }], bankCredits: [{ bankReference: "UTR1", amount: "400.00", bankVerified: true }] })))}>Bank credit match preview</button>
           <button className="rounded-lg border px-4 py-2" type="button" disabled={!financeAccess} onClick={() => run(async () => setSettlementPreview(await previewDelhiverySettlementImport({ rows: [{ awb: "TESTAWB1", settlementReference: "SET-1", utr: "UTR1", remittance: "400.00", collected: "400.00", deduction: "0.00" }], knownAwbs: ["TESTAWB1"], ordersByAwb: { TESTAWB1: { id: 901, order_number: "901", payment_method: "Full COD", cod_due: "400.00" } } })))}>Settlement import preview</button>
           <button className="rounded-lg border px-4 py-2" type="button" disabled={!financeAccess} onClick={() => run(async () => { const listed = await listDelhiveryWalletTransactions({ matchStatus: "unmatched" }); setWalletRows(listed.rows || []); setWalletPreview(await previewDelhiveryWalletImport({ rows: [{ walletReference: "W-DEMO-1", transactionType: "deduction", amount: "-10.00" }] })); })}>Wallet unmatched</button>
           <button className="rounded-lg border px-4 py-2" type="button" disabled={!financeAccess} onClick={() => run(async () => setInvoicePreview(await previewDelhiveryInvoiceImport({ rows: [{ invoiceReference: "INV-DEMO", chargeType: "forward", amount: "120.00", gst: "18.00", awbNumber: "TESTAWB1", mode: "surface", paymentMode: "cod", expenseDate: new Date().toISOString().slice(0, 10), state: "Delhi" }] })))}>Invoice import preview</button>
+          <label className="rounded-lg border px-4 py-2 text-sm">
+            Official WalletReport preview
+            <input className="mt-1 block text-sm" type="file" accept=".xlsx" disabled={!financeAccess} onChange={(event) => run(async () => {
+              const file = event.target.files?.[0];
+              event.target.value = "";
+              if (!file) return;
+              setWalletPreview(await previewDelhiveryWalletReportUpload(file));
+            })} />
+          </label>
           <label className="rounded-lg border px-4 py-2 text-sm">
             Wallet Excel preview
             <input className="mt-1 block text-sm" type="file" accept={SPREADSHEET_ACCEPT} disabled={!financeAccess} onChange={(event) => run(async () => {
@@ -1011,12 +1048,14 @@ export default function DelhiveryManagement() {
           <button className="rounded-lg border px-4 py-2" type="button" disabled={!financeAccess} onClick={() => downloadFinanceCsv("/admin/delhivery/finance/cod-receivables/export", "delhivery-cod-receivables.csv")}>COD CSV export</button>
         </ActionToolbar>
 
+        {financeDashboard?.cod ? <p className="text-sm">COD expected {financeDashboard.cod.expectedCollection}. Collected {financeDashboard.cod.confirmedCollection}. Settled {financeDashboard.cod.settledAmount}. Outstanding {financeDashboard.cod.outstanding}. Razorpay advance {financeDashboard.cod.razorpayAdvance}. Actual courier expense {financeDashboard.expenses?.actual}. Forward {financeDashboard.expenses?.forward}. Reverse {financeDashboard.expenses?.reverse}. RTO {financeDashboard.expenses?.rto}. GST {financeDashboard.expenses?.gst}. Wallet unmatched {financeDashboard.wallet?.unmatched}. Persist {financeDashboard.gates?.financeImportPersistEnabled ? "ON" : "OFF"}.</p> : null}
         {accountsPreview?.cod ? <p className="text-sm">Mock COD due {accountsPreview.cod.storedCodDue}. Collection {accountsPreview.lifecycle?.collectionStatus}. Settlement {accountsPreview.lifecycle?.settlementStatus}. Bank verified {accountsPreview.cod.verifiedBankReceipt}. Paid: no. Posting {accountsPreview.gates?.accountsPostingEnabled ? "ON" : "OFF"}.</p> : null}
         {accountsPreview?.message ? <p className="text-sm text-amber-700">{accountsPreview.message}</p> : null}
+        {bankMatchPreview ? <p className="text-sm">Bank match preview matched {bankMatchPreview.matched}, unmatched settlements {bankMatchPreview.unmatchedSettlements}. Settled without evidence: no.</p> : null}
         <div className="overflow-x-auto">
           <table className="min-w-full text-sm">
-            <thead><tr className="text-left text-gray-500"><th className="p-2">Order</th><th className="p-2">AWB</th><th className="p-2">Expected</th><th className="p-2">Collected</th><th className="p-2">Settled</th><th className="p-2">Delivery</th><th className="p-2">Collection</th><th className="p-2">Settlement</th></tr></thead>
-            <tbody>{codReceivableRows.map((row) => <tr key={row.id} className="border-t"><td className="p-2">{row.orderNumber}</td><td className="p-2">{row.awbNumber}</td><td className="p-2">{row.expectedCollection}</td><td className="p-2">{row.confirmedCollection}</td><td className="p-2">{row.settledAmount}</td><td className="p-2">{row.deliveryStatus}</td><td className="p-2">{row.collectionStatus}</td><td className="p-2">{row.settlementStatus}</td></tr>)}</tbody>
+            <thead><tr className="text-left text-gray-500"><th className="p-2">Order</th><th className="p-2">AWB</th><th className="p-2">Mode</th><th className="p-2">Expected</th><th className="p-2">Collected</th><th className="p-2">Settled</th><th className="p-2">Outstanding</th><th className="p-2">Razorpay advance</th><th className="p-2">Delivery</th><th className="p-2">Collection</th><th className="p-2">Settlement</th></tr></thead>
+            <tbody>{codReceivableRows.map((row) => <tr key={row.id} className="border-t"><td className="p-2">{row.orderNumber}</td><td className="p-2">{row.awbNumber}</td><td className="p-2">{row.paymentMode}</td><td className="p-2">{row.expectedCollection}</td><td className="p-2">{row.confirmedCollection}</td><td className="p-2">{row.settledAmount}</td><td className="p-2">{row.outstanding}</td><td className="p-2">{row.razorpayAdvance || "0.00"}</td><td className="p-2">{row.deliveryStatus}</td><td className="p-2">{row.collectionStatus}</td><td className="p-2">{row.settlementStatus}</td></tr>)}</tbody>
           </table>
         </div>
         <div className="overflow-x-auto">
@@ -1027,11 +1066,11 @@ export default function DelhiveryManagement() {
         </div>
         {walletPreview ? <p className="text-sm">Wallet preview accepted {walletPreview.accepted}, unmatched {walletPreview.unmatched}, automatic import {walletPreview.automaticImportEnabled ? "ON" : "OFF"}.</p> : null}
         {settlementPreview ? <p className="text-sm">Settlement preview accepted {settlementPreview.accepted}, unmatched {settlementPreview.unmatched}, discrepancies {settlementPreview.discrepancies}.</p> : null}
-        {invoicePreview ? <p className="text-sm">Invoice preview accepted {invoicePreview.accepted}, rejected {invoicePreview.rejected}. Estimate is never treated as actual.</p> : null}
+        {invoicePreview ? <p className="text-sm">Invoice preview accepted {invoicePreview.accepted}, rejected {invoicePreview.rejected}. Estimate is never treated as actual. GST breakdown is validated when CGST, SGST, or IGST is supplied.</p> : null}
         <div className="overflow-x-auto">
           <table className="min-w-full text-sm">
-            <thead><tr className="text-left text-gray-500"><th className="p-2">AWB</th><th className="p-2">Status</th><th className="p-2">Discrepancy</th></tr></thead>
-            <tbody>{discrepancyRows.map((row) => <tr key={row.id || `${row.awb_number || row.awbNumber}-${row.discrepancy_code || row.entry_status}`} className="border-t"><td className="p-2">{row.awb_number || row.awbNumber || "—"}</td><td className="p-2">{row.entry_status || row.entryStatus || "—"}</td><td className="p-2">{row.discrepancy_code || row.discrepancyCode || "—"}</td></tr>)}</tbody>
+            <thead><tr className="text-left text-gray-500"><th className="p-2">AWB</th><th className="p-2">Kind</th><th className="p-2">Status</th><th className="p-2">Discrepancy</th></tr></thead>
+            <tbody>{discrepancyRows.map((row) => <tr key={row.id || `${row.kind || ""}-${row.awb_number || row.awbNumber}-${row.discrepancy_code || row.code || row.entry_status}`} className="border-t"><td className="p-2">{row.awb_number || row.awbNumber || "—"}</td><td className="p-2">{row.kind || "settlement"}</td><td className="p-2">{row.entry_status || row.entryStatus || "—"}</td><td className="p-2">{row.discrepancy_code || row.discrepancyCode || row.code || "—"}</td></tr>)}</tbody>
           </table>
         </div>
       </section>
@@ -1130,8 +1169,8 @@ export default function DelhiveryManagement() {
         {policyPreview ? <p className="text-sm">Mode {policyPreview.selectedMode}. Standard {policyPreview.standardCharge}. Express extra {policyPreview.expressSurcharge || "0.00"}. Customer charge {policyPreview.customerCharge}. Checkout enabled: {policyPreview.checkoutEnabled ? "yes" : "no"}.</p> : null}
         <div className="overflow-x-auto">
           <table className="min-w-full text-sm">
-            <thead><tr className="text-left text-gray-500"><th className="p-2">State</th><th className="p-2">Mode</th><th className="p-2">Estimated</th><th className="p-2">Actual</th><th className="p-2">AWB</th><th className="p-2">COD fee</th><th className="p-2">Customer ship</th><th className="p-2"></th></tr></thead>
-            <tbody>{expenseRows.map((row) => <tr key={row.id} className="border-t"><td className="p-2">{row.state}</td><td className="p-2">{row.mode}</td><td className="p-2">{row.estimated}</td><td className="p-2">{row.actual}</td><td className="p-2">{row.awbNumber || "—"}</td><td className="p-2">{row.codHandling}</td><td className="p-2">{row.customerShipping}</td><td className="p-2"><button type="button" className="underline" onClick={() => setExpenseForm({ id: row.id, state: row.state, mode: row.mode, paymentMode: row.paymentMode, estimated: row.estimated, actual: row.actual, customerShipping: row.customerShipping, codHandling: row.codHandling, weightAdjustment: row.weightAdjustment || "0.00", fuel: row.fuel || "0.00", rto: row.rto || "0.00", reverse: row.reverse || "0.00", gst: row.gst || "0.00", awbNumber: row.awbNumber || "", orderNumber: row.orderNumber || "", expenseDate: row.expenseDate })}>Edit</button></td></tr>)}</tbody>
+            <thead><tr className="text-left text-gray-500"><th className="p-2">State</th><th className="p-2">Mode</th><th className="p-2">Estimated</th><th className="p-2">Actual</th><th className="p-2">AWB</th><th className="p-2">Order</th><th className="p-2">Reverse</th><th className="p-2">RTO</th><th className="p-2">GST</th><th className="p-2">COD fee</th><th className="p-2">Customer ship</th><th className="p-2"></th></tr></thead>
+            <tbody>{expenseRows.map((row) => <tr key={row.id} className="border-t"><td className="p-2">{row.state}</td><td className="p-2">{row.mode}</td><td className="p-2">{row.estimated}</td><td className="p-2">{row.actual}</td><td className="p-2">{row.awbNumber || "—"}</td><td className="p-2">{row.orderNumber || "—"}</td><td className="p-2">{row.reverse || "0.00"}</td><td className="p-2">{row.rto || "0.00"}</td><td className="p-2">{row.gst || "0.00"}</td><td className="p-2">{row.codHandling}</td><td className="p-2">{row.customerShipping}</td><td className="p-2"><button type="button" className="underline" onClick={() => setExpenseForm({ id: row.id, state: row.state, mode: row.mode, paymentMode: row.paymentMode, estimated: row.estimated, actual: row.actual, customerShipping: row.customerShipping, codHandling: row.codHandling, weightAdjustment: row.weightAdjustment || "0.00", fuel: row.fuel || "0.00", rto: row.rto || "0.00", reverse: row.reverse || "0.00", gst: row.gst || "0.00", awbNumber: row.awbNumber || "", orderNumber: row.orderNumber || "", expenseDate: row.expenseDate })}>Edit</button></td></tr>)}</tbody>
           </table>
         </div>
         {expenseReport?.rows?.[0] ? <p className="text-sm">Report {expenseReport.rows[0].state} {expenseReport.rows[0].pin}. Actual {expenseReport.rows[0].actual}. Net borne {expenseReport.rows[0].netBorne}. Estimate difference is reporting only.</p> : null}

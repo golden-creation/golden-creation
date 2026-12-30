@@ -1519,6 +1519,21 @@ export async function previewDelhiveryWalletImport(payload) {
   return apiRequest("/admin/delhivery/finance/wallet/preview", { method: "POST", body: JSON.stringify(payload) });
 }
 
+export async function previewDelhiveryWalletReportUpload(file) {
+  const body = new FormData();
+  body.append("file", file);
+  return apiRequest("/admin/delhivery/finance/wallet/preview-xlsx", { method: "POST", body });
+}
+
+export async function getDelhiveryFinanceDashboard(filter = {}) {
+  const query = new URLSearchParams(filter);
+  return apiRequest(`/admin/delhivery/finance/dashboard?${query}`);
+}
+
+export async function previewDelhiveryBankCreditMatch(payload) {
+  return apiRequest("/admin/delhivery/finance/bank-credits/preview", { method: "POST", body: JSON.stringify(payload) });
+}
+
 export async function importDelhiveryWallet(payload) {
   return apiRequest("/admin/delhivery/finance/wallet/import", { method: "POST", body: JSON.stringify(payload) });
 }

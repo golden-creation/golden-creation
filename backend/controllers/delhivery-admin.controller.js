@@ -1,4 +1,5 @@
 import db from "../config/db.js";
+import multer from "multer";
 import { beginTransaction, commit, connectionQuery, rollback } from "../services/commerce.service.js";
 import { approvedDelhiveryUrl, DELHIVERY_PRODUCTION_ORIGIN, DELHIVERY_STAGING_ORIGIN, describeDelhiveryConfig, readDelhiveryConfig } from "../services/delhivery-client.js";
 import { checkDelhiveryServiceability, clearDelhiveryServiceabilityCache, registeredPickupFacilityMatches } from "../services/delhivery-serviceability.js";
@@ -89,6 +90,8 @@ import {
   listWalletTransactions,
   persistWalletImport,
   previewWalletImport,
+  previewOfficialWalletReportUpload,
+  WALLET_REPORT_MAX_BYTES,
 } from "../services/delhivery-wallet-reconciliation.js";
 import {
   exportCodReceivablesCsv,
@@ -105,7 +108,17 @@ import {
 import {
   DELHIVERY_PROTECTED_LIVE_AWB,
   DELHIVERY_PROTECTED_LIVE_ORDER_NUMBER,
+  describeFinanceImportGates,
 } from "../services/delhivery-finance-guards.js";
+import {
+  describeControlledFinanceImportGateClosure,
+  evaluateFinanceImportExecutionGates,
+} from "../services/delhivery-finance-execution-gate.js";
+import {
+  buildFinanceDashboard,
+  previewBankCreditMatch,
+  sweepFinanceDiscrepancies,
+} from "../services/delhivery-finance-dashboard.js";
 import { enqueueShipmentNotification, lifecyclePreview, notificationPreview } from "../services/delhivery-lifecycle.js";
 import {
   describeNotificationEffectiveGates,
@@ -330,6 +343,13 @@ function safeStatus(env = process.env) {
     stockRuntimeEnabled: describeReturnsLifecycleGates(env).stockRuntimeEnabled,
     stockGateClosed: describeReturnsLifecycleGates(env).stockGateClosed,
     returnsLifecycleGates: describeReturnsLifecycleGates(env),
+    financeImportGates: describeFinanceImportGates(env),
+    financeImportExecutionEnabled: evaluateFinanceImportExecutionGates({ env }).financeImportPersistEnabled,
+    financeImportSourceEnabled: evaluateFinanceImportExecutionGates({ env }).sourceEnabled,
+    financeImportRuntimeEnabled: evaluateFinanceImportExecutionGates({ env }).runtimeEnabled,
+    financeImportGateClosed: evaluateFinanceImportExecutionGates({ env }).killSwitchClosed,
+    financeImportGateClosure: describeControlledFinanceImportGateClosure(),
+    financeProviderFormatVerified: describeFinanceImportGates(env).providerFormatVerified,
     notificationGates: describeNotificationEffectiveGates(env),
     notificationGateClosure: describeNotificationGateClosure(),
     notificationAdapterReadiness: createShipmentNotificationAdapters({ env }).describeReadiness(),
@@ -2618,8 +2638,14 @@ export async function exportDelhiveryCodReceivables(req, res) {
 
 export async function getDelhiverySettlementDiscrepancies(req, res) {
   try {
-    const rows = await listSettlementDiscrepancies(defaultQuery);
-    res.json({ rows, providerRequest: false });
+    const [settlements, receivables, wallet, invoices] = await Promise.all([
+      listSettlementDiscrepancies(defaultQuery),
+      listCodReceivables(defaultQuery, req.query || {}),
+      listWalletTransactions(defaultQuery, req.query || {}),
+      loadInvoiceChargeLines(),
+    ]);
+    const sweep = sweepFinanceDiscrepancies({ receivables, settlements, wallet, invoices });
+    res.json({ rows: [...settlements, ...sweep.rows], sweep, providerRequest: false });
   } catch (error) {
     return financeError(res, error, "Unable to load settlement discrepancies");
   }
@@ -2650,6 +2676,151 @@ export async function postDelhiveryInvoiceImport(req, res) {
     res.status(result.ok ? 200 : 409).json(result);
   } catch (error) {
     return financeError(res, error, "Unable to import courier invoices");
+  }
+}
+
+export const walletReportUploadMiddleware = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: WALLET_REPORT_MAX_BYTES, files: 1 },
+  fileFilter: (_req, file, callback) => {
+    const name = String(file?.originalname || "").toLowerCase();
+    if (!name.endsWith(".xlsx")) {
+      return callback(Object.assign(new Error("Only .xlsx WalletReport files are accepted."), { code: "FILE_TYPE" }));
+    }
+    return callback(null, true);
+  },
+}).single("file");
+
+export async function previewDelhiveryWalletReportUpload(req, res) {
+  try {
+    if (!req.file) {
+      return res.status(422).json({
+        ok: false,
+        code: "FILE_REQUIRED",
+        persistEnabled: false,
+        providerFormatVerified: false,
+        posted: false,
+      });
+    }
+    const preview = await previewOfficialWalletReportUpload(req.file, {
+      knownAwbs: req.body?.knownAwbs || [],
+      knownWalletRefs: req.body?.knownWalletRefs || [],
+      adminId: req.admin?.id,
+    });
+    return res.status(preview.ok ? 200 : 422).json({
+      ...preview,
+      providerRequest: false,
+      providerFormatVerified: false,
+      persistEnabled: false,
+      posted: false,
+    });
+  } catch (error) {
+    return res.status(422).json({
+      ok: false,
+      code: error?.code || "WALLET_REPORT_PARSE_FAILED",
+      message: error.message,
+      persistEnabled: false,
+      providerFormatVerified: false,
+      posted: false,
+    });
+  }
+}
+
+async function loadInvoiceChargeLines() {
+  try {
+    const rows = await defaultQuery(
+      `SELECT l.id, l.charge_type, l.amount, l.awb_number, i.invoice_reference, i.gst_amount
+         FROM delhivery_invoice_charge_lines l
+         JOIN delhivery_courier_invoices i ON i.id = l.invoice_id
+        ORDER BY l.id DESC
+        LIMIT 500`
+    );
+    return (Array.isArray(rows) ? rows : []).map((row) => ({
+      invoiceReference: row.invoice_reference || "",
+      chargeType: row.charge_type || "",
+      amount: row.amount,
+      gst: row.gst_amount,
+      awbNumber: row.awb_number || "",
+    }));
+  } catch (error) {
+    if (error?.code === "ER_NO_SUCH_TABLE" || error?.code === "ER_BAD_FIELD_ERROR") return [];
+    throw error;
+  }
+}
+
+async function loadFinanceDashboardData(filter = {}) {
+  const [receivables, expenses, wallet, settlements, invoices] = await Promise.all([
+    listCodReceivables(defaultQuery, filter),
+    loadCourierExpenses(filter),
+    listWalletTransactions(defaultQuery, filter),
+    listSettlementDiscrepancies(defaultQuery),
+    loadInvoiceChargeLines(),
+  ]);
+  return { receivables, expenses, wallet, settlements, invoices };
+}
+
+export async function getDelhiveryFinanceDashboard(req, res) {
+  try {
+    const data = await loadFinanceDashboardData(req.query || {});
+    const dashboard = buildFinanceDashboard({ ...data, env: process.env });
+    const discrepancies = sweepFinanceDiscrepancies(data);
+    res.json({
+      ...dashboard,
+      discrepancies,
+      receivables: data.receivables,
+      expensesRows: data.expenses,
+      walletRows: data.wallet,
+      providerRequest: false,
+      marksPaid: false,
+    });
+  } catch (error) {
+    return financeError(res, error, "Unable to load finance dashboard");
+  }
+}
+
+export async function exportDelhiveryFinanceDashboard(req, res) {
+  try {
+    const data = await loadFinanceDashboardData(req.query || {});
+    const dashboard = buildFinanceDashboard({ ...data, env: process.env });
+    const workbook = new ExcelJS.Workbook();
+    const summary = workbook.addWorksheet("Summary");
+    summary.addRow(["COD expected", dashboard.cod.expectedCollection]);
+    summary.addRow(["COD collected", dashboard.cod.confirmedCollection]);
+    summary.addRow(["COD settled", dashboard.cod.settledAmount]);
+    summary.addRow(["COD outstanding", dashboard.cod.outstanding]);
+    summary.addRow(["Actual courier expense", dashboard.expenses.actual]);
+    summary.addRow(["Forward", dashboard.expenses.forward]);
+    summary.addRow(["Reverse", dashboard.expenses.reverse]);
+    summary.addRow(["RTO", dashboard.expenses.rto]);
+    summary.addRow(["GST", dashboard.expenses.gst]);
+    const cod = workbook.addWorksheet("COD");
+    cod.addRow(["Order", "AWB", "Mode", "Expected", "Collected", "Settled", "Outstanding", "Collection", "Settlement"]);
+    for (const row of data.receivables) {
+      cod.addRow([row.orderNumber, row.awbNumber, row.paymentMode, row.expectedCollection, row.confirmedCollection, row.settledAmount, row.outstanding, row.collectionStatus, row.settlementStatus]);
+    }
+    const expenseSheet = workbook.addWorksheet("Expenses");
+    expenseSheet.addRow(["AWB", "Order", "Estimated", "Actual", "RTO", "Reverse", "GST", "Invoice"]);
+    for (const row of data.expenses) {
+      expenseSheet.addRow([row.awbNumber, row.orderNumber, row.estimated, row.actual, row.rto, row.reverse, row.gst, row.invoiceReference]);
+    }
+    res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    res.setHeader("Content-Disposition", "attachment; filename=delhivery-finance-dashboard.xlsx");
+    await workbook.xlsx.write(res);
+    res.end();
+  } catch (error) {
+    return financeError(res, error, "Unable to export finance dashboard");
+  }
+}
+
+export async function previewDelhiveryBankCreditMatch(req, res) {
+  try {
+    const preview = previewBankCreditMatch({
+      settlements: req.body?.settlements || req.body?.rows || [],
+      bankCredits: req.body?.bankCredits || [],
+    });
+    res.json({ ...preview, providerRequest: false, marksPaid: false });
+  } catch (error) {
+    res.status(422).json({ message: error.message, code: error.code });
   }
 }
 
@@ -3062,7 +3233,7 @@ export function createDelhiveryAdminHandlers({
         const lifecycle = deriveCodLifecycle({
           deliveryStatus: req.body?.deliveryStatus || "Delivered",
           confirmedCollection: req.body?.cod?.collected || "0.00",
-          settledAmount: req.body?.cod?.providerRemittance || "0.00",
+          settledAmount: req.body?.cod?.bankVerified === true ? (req.body?.cod?.bankReceipt || "0.00") : "0.00",
           expectedCollection: cod.expectedCollection,
           markCollectedFromDelivery: req.body?.markCollectedFromDelivery === true,
         });
