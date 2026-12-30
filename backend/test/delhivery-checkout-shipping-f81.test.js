@@ -106,7 +106,7 @@ test("F81 preserves other Delhivery safety gates", () => {
   assert.equal(DELHIVERY_PICKUP_EXECUTION_ENABLED, true);
   assert.equal(DELHIVERY_PICKUP_RECONCILIATION_WRITE_ENABLED, false);
   assert.equal(DELHIVERY_CANCELLATION_EXECUTION_ENABLED, true);
-  assert.equal(DELHIVERY_NDR_EXECUTION_ENABLED, false);
+  assert.equal(DELHIVERY_NDR_EXECUTION_ENABLED, true);
   assert.equal(DELHIVERY_REVERSE_EXECUTION_ENABLED, true);
   assert.equal(isReverseExecutionEnabled({}), false);
   assert.equal(DELHIVERY_RETURNS_FINANCIAL_WRITES_ENABLED, false);

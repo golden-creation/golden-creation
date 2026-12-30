@@ -33,14 +33,24 @@ import {
   previewPickupReconciliation,
 } from "../services/delhivery-pickup-reconciliation.js";
 import {
-  DELHIVERY_NDR_EXECUTION_ENABLED,
   consolidateReturnsPreview,
+  describeControlledNdrGateClosure,
   describeControlledReverseGateClosure,
   describeReturnsLifecycleGates,
+  evaluateNdrExecutionGates,
+  isNdrExecutionEnabled,
+  isNdrGateClosed,
+  isNdrRuntimeEnabled,
   isReverseExecutionEnabled,
   isReverseGateClosed,
   isReverseRuntimeEnabled,
 } from "../services/delhivery-returns-operations-f80.js";
+import {
+  executeAuthorizedNdrAction,
+  listNdrAuditHistory,
+  loadNdrShipment,
+  reconcileAuthorizedNdrAction,
+} from "../services/delhivery-ndr-operations.js";
 import {
   executeAuthorizedReverseBooking,
   previewAuthorizedReverseBooking,
@@ -190,7 +200,7 @@ function describeFutureModuleStatuses(env = process.env) {
     { name: "PIN serviceability", status: "manual_ready" },
     { name: "Shipment tracking", status: DELHIVERY_TRACKING_EXECUTION_ENABLED === true ? "manual_ready" : "implemented_gated" },
     { name: "Customer notifications", status: "implemented_gated" },
-    { name: "NDR and RTO", status: "preview_only" },
+    { name: "NDR and RTO", status: isNdrExecutionEnabled(env) ? "active" : "implemented_gated" },
     { name: "COD settlement", status: "preview_gated" },
   ];
 }
@@ -288,7 +298,12 @@ function safeStatus(env = process.env) {
     cancellationRuntimeEnabled: isCancellationRuntimeEnabled(env),
     cancellationGateClosed: isCancellationGateClosed(env),
     cancellationGateClosure: describeControlledCancellationGateClosure(),
-    ndrExecutionEnabled: DELHIVERY_NDR_EXECUTION_ENABLED === true,
+    ndrExecutionEnabled: isNdrExecutionEnabled(env),
+    ndrSourceGateEnabled: evaluateNdrExecutionGates({ env }).sourceEnabled,
+    ndrRuntimeEnabled: isNdrRuntimeEnabled(env),
+    ndrGateClosed: isNdrGateClosed(env),
+    ndrGateClosure: describeControlledNdrGateClosure(),
+    ndrAcknowledgementIsNotFinalSuccess: true,
     reverseExecutionEnabled: isReverseExecutionEnabled(env),
     reverseSourceGateEnabled: describeReturnsLifecycleGates(env).reverseSourceGateEnabled,
     reverseRuntimeEnabled: isReverseRuntimeEnabled(env),
@@ -1837,6 +1852,80 @@ export async function postCancelShipment(req, res) {
     });
   } catch (error) {
     res.status(500).json({ message: "Unable to cancel the shipment", providerRequest: false });
+  }
+}
+
+function ndrStatusCode(result) {
+  if (result?.ok === true) return 200;
+  if (result?.code === "SHIPMENT_NOT_FOUND" || result?.code === "NDR_ACTION_NOT_FOUND") return 404;
+  if (result?.code === "NDR_SCHEMA_MISSING") return 503;
+  if (result?.code === "NDR_EXECUTION_DISABLED" || result?.code === "ADMIN_UNAUTHORIZED") return 403;
+  if (result?.code === "NDR_DUPLICATE") return 409;
+  return 422;
+}
+
+export async function postDelhiveryNdrAction(req, res) {
+  try {
+    if (rejectInjectedUrl(req.body) || req.body?.awb || req.body?.url) {
+      return res.status(400).json({ message: "A client AWB or provider URL is not accepted.", code: "CLIENT_AWB_REJECTED", providerRequest: false });
+    }
+    const shipment = await loadNdrShipment(defaultQuery, Number(req.params.id));
+    const result = await executeAuthorizedNdrAction(shipment, {
+      action: req.body?.action,
+      confirm: req.body?.confirm === true,
+      adminId: req.admin?.id,
+    }, {
+      env: process.env,
+      query: defaultQuery,
+    });
+    return res.status(ndrStatusCode(result)).json({
+      ...result,
+      finalSuccess: false,
+      refunded: false,
+      stockRestored: false,
+      acknowledgementIsNotFinalSuccess: true,
+    });
+  } catch (error) {
+    res.status(500).json({ message: "Unable to submit the NDR action", providerRequest: false, finalSuccess: false });
+  }
+}
+
+export async function postDelhiveryNdrReconciliation(req, res) {
+  try {
+    if (rejectInjectedUrl(req.body)) {
+      return res.status(400).json({ message: "A provider URL is not accepted.", code: "PROVIDER_URL_REJECTED", providerRequest: false });
+    }
+    const result = await reconcileAuthorizedNdrAction(Number(req.params.id), {
+      env: process.env,
+      query: defaultQuery,
+      adminId: req.admin?.id,
+    });
+    return res.status(ndrStatusCode(result)).json({
+      ...result,
+      refunded: false,
+      stockRestored: false,
+      acknowledgementIsNotFinalSuccess: true,
+    });
+  } catch (error) {
+    res.status(500).json({ message: "Unable to reconcile the NDR action", providerRequest: false, finalSuccess: false });
+  }
+}
+
+export async function listDelhiveryNdrActions(req, res) {
+  try {
+    const history = await listNdrAuditHistory(defaultQuery, {
+      shipmentId: req.query?.shipmentId,
+      limit: req.query?.limit,
+    });
+    const status = history.schemaReady === false ? 503 : 200;
+    return res.status(status).json({
+      ...history,
+      acknowledgementIsNotFinalSuccess: true,
+      refunded: false,
+      stockRestored: false,
+    });
+  } catch (error) {
+    res.status(500).json({ message: "Unable to load NDR history", providerRequest: false });
   }
 }
 

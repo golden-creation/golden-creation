@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { calculateDelhiveryWeight, checkDelhiveryPins, getDelhiveryAudit, getDelhiveryStatus, listDelhiveryShipments, previewDelhiveryBooking, bookDelhiveryShipment, bookMockDelhiveryShipment, cancelDelhiveryShipment, listDelhiveryCancellations, getAdminOrders, getAdminOrderDetail, getOrderPacking, saveOrderPacking, downloadDelhiveryLabel, openOfficialLabelBlob, listDelhiveryReconciliation, reviewDelhiveryReconciliation, previewDelhiveryLabels, previewDelhiveryManifest, previewDelhiveryPickup, submitDelhiveryPickup, listDelhiveryPickupRequests, previewDelhiveryPickupReconciliation, reconcileDelhiveryPickup, previewDelhiveryAccounts, previewDelhiveryLifecycle, listDelhiveryNotifications, retryDelhiveryNotification, previewDelhiveryPolicy, previewDelhiveryReturns, previewDelhiveryReverseBooking, bookDelhiveryReversePickup, previewDelhiveryTracking, quoteDelhiveryAdminShipping, reportDelhiveryExpenses, listCourierExpenses, saveCourierExpense, updateCourierExpense, saveDelhiveryManifest, listDelhiveryManifests, previewDelhiveryWalletImport, listDelhiveryWalletTransactions, previewDelhiverySettlementImport, listDelhiveryCodReceivables, listDelhiverySettlementDiscrepancies, previewDelhiveryInvoiceImport } from "../lib/adminApi";
+import { calculateDelhiveryWeight, checkDelhiveryPins, getDelhiveryAudit, getDelhiveryStatus, listDelhiveryShipments, previewDelhiveryBooking, bookDelhiveryShipment, bookMockDelhiveryShipment, cancelDelhiveryShipment, listDelhiveryCancellations, listDelhiveryNdrActions, submitDelhiveryNdrAction, reconcileDelhiveryNdrAction, getAdminOrders, getAdminOrderDetail, getOrderPacking, saveOrderPacking, downloadDelhiveryLabel, openOfficialLabelBlob, listDelhiveryReconciliation, reviewDelhiveryReconciliation, previewDelhiveryLabels, previewDelhiveryManifest, previewDelhiveryPickup, submitDelhiveryPickup, listDelhiveryPickupRequests, previewDelhiveryPickupReconciliation, reconcileDelhiveryPickup, previewDelhiveryAccounts, previewDelhiveryLifecycle, listDelhiveryNotifications, retryDelhiveryNotification, previewDelhiveryPolicy, previewDelhiveryReturns, previewDelhiveryReverseBooking, bookDelhiveryReversePickup, previewDelhiveryTracking, quoteDelhiveryAdminShipping, reportDelhiveryExpenses, listCourierExpenses, saveCourierExpense, updateCourierExpense, saveDelhiveryManifest, listDelhiveryManifests, previewDelhiveryWalletImport, listDelhiveryWalletTransactions, previewDelhiverySettlementImport, listDelhiveryCodReceivables, listDelhiverySettlementDiscrepancies, previewDelhiveryInvoiceImport } from "../lib/adminApi";
 import { API_BASE_URL, getAdminToken, getStoredAdmin } from "../lib/api";
 import { readSpreadsheetRows, SPREADSHEET_ACCEPT } from "../lib/spreadsheetImport";
 import {
@@ -17,6 +17,7 @@ import {
   describeShippingEligibility,
   describeTrackingCapabilities,
   evaluateCancelShipmentUi,
+  evaluateNdrActionUi,
   evaluateReverseBookingUi,
   emptyPackingForm,
   evaluateBookShipmentUi,
@@ -108,6 +109,8 @@ export default function DelhiveryManagement() {
   const [reverseForm, setReverseForm] = useState({ returnRequestId: "", orderNumber: "", orderItemId: "", quantity: "1", reason: "", confirm: false });
   const [reversePreview, setReversePreview] = useState(null);
   const [cancellationHistory, setCancellationHistory] = useState({ rows: [], schemaReady: false });
+  const [ndrHistory, setNdrHistory] = useState({ rows: [], schemaReady: false });
+  const [ndrForm, setNdrForm] = useState({ action: "RE-ATTEMPT", confirm: false, reconcileId: "" });
   const [actionResult, setActionResult] = useState("");
   const [bookingFeedback, setBookingFeedback] = useState("");
   const [pending, setPending] = useState("");
@@ -227,6 +230,13 @@ export default function DelhiveryManagement() {
     shipment: selectedShipment,
     cancellationExecutionEnabled: status?.cancellationExecutionEnabled === true,
   });
+  const ndrActionUi = evaluateNdrActionUi({
+    pending: Boolean(pending),
+    shipment: selectedShipment,
+    ndrExecutionEnabled: status?.ndrExecutionEnabled === true,
+    action: ndrForm.action,
+    confirm: ndrForm.confirm,
+  });
   const financeAccess = canReconcileCourierAccounts(getStoredAdmin());
   const selectedHold = selectedPickupShipments.map((item) => describeHistoricalHold(item)).find((item) => item.held);
   const pickupReconcileUi = evaluatePickupReconciliationUi({
@@ -270,6 +280,7 @@ export default function DelhiveryManagement() {
   useEffect(() => {
     getDelhiveryStatus().then(setStatus).catch((error) => setMessage(error.message));
     listDelhiveryCancellations().then(setCancellationHistory).catch(() => setCancellationHistory({ rows: [], schemaReady: false }));
+    listDelhiveryNdrActions().then(setNdrHistory).catch(() => setNdrHistory({ rows: [], schemaReady: false }));
     getDelhiveryAudit({ page: 1, limit: 25 }).then(setAudit).catch((error) => setMessage(error.message));
   }, []);
 
@@ -408,6 +419,9 @@ export default function DelhiveryManagement() {
         <Value label="Cancellation runtime" value={status?.cancellationRuntimeEnabled ? "ON" : "OFF"} />
         <Value label="Cancellation kill-switch" value={status?.cancellationGateClosed ? "CLOSED" : "clear"} />
         <Value label="NDR" value={status?.ndrExecutionEnabled ? "ON" : "OFF"} />
+        <Value label="NDR source" value={status?.ndrSourceGateEnabled ? "ON" : "OFF"} />
+        <Value label="NDR runtime" value={status?.ndrRuntimeEnabled ? "ON" : "OFF"} />
+        <Value label="NDR kill-switch" value={status?.ndrGateClosed ? "CLOSED" : "clear"} />
         <Value label="Reverse pickup" value={status?.reverseExecutionEnabled ? "ON" : "OFF"} />
         <Value label="Reverse runtime" value={status?.reverseRuntimeEnabled ? "ON" : "OFF"} />
         <Value label="Reverse kill-switch" value={status?.reverseGateClosed ? "CLOSED" : "clear"} />
@@ -851,6 +865,40 @@ export default function DelhiveryManagement() {
           ))}
         </div>
         {returnsPreview?.ndrPreview || returnsPreview?.ndr ? <p className="text-sm">NDR preview action {returnsPreview.ndr?.act || returnsPreview.ndrPreview?.act || "n/a"}. Official actions: RE-ATTEMPT, PICKUP_RESCHEDULE. Execution {returnsPreview.gates?.ndrExecutionEnabled ? "ON" : "OFF"}. Provider request: no.</p> : null}
+        <div className="space-y-2 rounded border bg-slate-50 p-3">
+          <p className="font-medium">Authorized NDR actions</p>
+          <p className="text-sm text-gray-500">Effective NDR is {status?.ndrExecutionEnabled ? "ON" : "OFF"} (source {status?.ndrSourceGateEnabled ? "ON" : "OFF"}, runtime {status?.ndrRuntimeEnabled ? "ON" : "OFF"}, kill-switch {status?.ndrGateClosed ? "CLOSED" : "clear"}). RE-ATTEMPT and PICKUP_RESCHEDULE use the selected shipment AWB from the database. Submission acknowledgement is not final success. UPL reconciliation is required. History storage {ndrHistory?.schemaReady === true ? "ready" : "not installed"}.</p>
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            <select aria-label="NDR action" className="rounded-lg border p-2" value={ndrForm.action} onChange={(event) => setNdrForm({ ...ndrForm, action: event.target.value })}>
+              <option value="RE-ATTEMPT">RE-ATTEMPT</option>
+              <option value="PICKUP_RESCHEDULE">PICKUP_RESCHEDULE</option>
+            </select>
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={ndrForm.confirm} onChange={(event) => setNdrForm({ ...ndrForm, confirm: event.target.checked })} /> Confirm NDR action</label>
+            <input aria-label="NDR action id" className="rounded-lg border p-2" placeholder="NDR action id" value={ndrForm.reconcileId} onChange={(event) => setNdrForm({ ...ndrForm, reconcileId: event.target.value })} />
+          </div>
+          <ActionToolbar>
+            <button className={`rounded-lg border px-4 py-2 ${ndrActionUi.disabled ? "text-gray-400" : ""}`} type="button" disabled={ndrActionUi.disabled} title={ndrActionUi.reason || ""} onClick={() => run(async () => {
+              if (ndrActionUi.disabled) throw Object.assign(new Error(ndrActionUi.reason || "NDR action is blocked."), { code: ndrActionUi.code });
+              const id = selected[0];
+              if (!id) throw new Error("Select a booked shipment.");
+              const result = await submitDelhiveryNdrAction(id, { action: ndrForm.action, confirm: true });
+              setNdrHistory(await listDelhiveryNdrActions());
+              setActionResult(result?.acknowledged
+                ? `NDR acknowledged. UPL ${result.providerReference || "none"}. Final success: no.`
+                : (result?.message || result?.code || "NDR action was not accepted."));
+            })}>Submit NDR action</button>
+            <button className="rounded-lg border px-4 py-2" type="button" disabled={Boolean(pending) || !ndrForm.reconcileId} onClick={() => run(async () => {
+              const result = await reconcileDelhiveryNdrAction(ndrForm.reconcileId);
+              setNdrHistory(await listDelhiveryNdrActions());
+              setActionResult(`NDR ${result.actionId || ndrForm.reconcileId} status ${result.actionStatus || result.code}. Final success: ${result.finalSuccess ? "yes" : "no"}.`);
+            })}>Reconcile NDR UPL</button>
+            <button className="rounded-lg border px-4 py-2" type="button" onClick={() => run(async () => setNdrHistory(await listDelhiveryNdrActions()))}>Load NDR history</button>
+          </ActionToolbar>
+          <p className="text-sm text-amber-800">{ndrActionUi.reason}</p>
+          {(ndrHistory?.rows || []).length === 0 ? <p className="text-sm text-gray-500">No NDR actions recorded.</p> : (ndrHistory.rows || []).map((row) => (
+            <p className="text-sm" key={row.actionId}>Action {row.actionId} shipment {row.shipmentId} AWB {row.awbNumber || "n/a"} · {row.action} · {row.actionStatus} · UPL {row.providerReference || "none"} · acknowledged {row.acknowledged ? "yes" : "no"} · final success {row.finalSuccess ? "yes" : "no"}</p>
+          ))}
+        </div>
         {returnsPreview?.rto ? <p className="text-sm">RTO: {describeRtoPhaseLabel(returnsPreview.rto.phase)}. Customer delivery: {returnsPreview.rto.customerDelivery ? "yes" : "no"}. Stock restored: no. Refunded: no.</p> : null}
         {returnsPreview?.reverse ? <p className="text-sm">Reverse eligible: {returnsPreview.reverse.eligible || returnsPreview.reverse.ok ? "yes/preview" : "no"}. Separate reverse identity: yes. Execution {returnsPreview.gates?.reverseExecutionEnabled ? "ON" : "OFF"}.</p> : null}
         {returnsPreview?.inspection ? <p className="text-sm">Inspection: {returnsPreview.inspection.ok ? returnsPreview.inspection.outcome : returnsPreview.inspection.code}. Refunded: no. Inventory write: off.</p> : null}

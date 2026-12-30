@@ -19,6 +19,7 @@ import {
   evaluatePickupReconciliationUi,
   evaluateSubmitPickupUi,
   evaluateCancelShipmentUi,
+  evaluateNdrActionUi,
   evaluateReverseBookingUi,
   describeHistoricalHold,
   canReconcileCourierAccounts,
@@ -340,6 +341,27 @@ test("submit pickup UI stays disabled when execution gate is off and enables for
   });
   assert.equal(held.disabled, true);
   assert.equal(held.code, "PROTECTED_LIVE_SHIPMENT");
+});
+
+test("NDR UI stays closed without the effective gate and blocks historical holds", () => {
+  assert.equal(evaluateNdrActionUi({
+    shipment: { orderNumber: "108", awbNumber: "48351010003194", bookingStatus: "booked" },
+    action: "RE-ATTEMPT",
+    confirm: true,
+  }).disabled, true);
+  assert.equal(evaluateNdrActionUi({
+    shipment: { id: 9, orderNumber: "9001", awbNumber: "LIVEAWB9001", bookingStatus: "booked" },
+    action: "RE-ATTEMPT",
+    confirm: true,
+  }).code, "NDR_EXECUTION_DISABLED");
+  const ready = evaluateNdrActionUi({
+    ndrExecutionEnabled: true,
+    shipment: { id: 9, orderNumber: "9001", awbNumber: "LIVEAWB9001", bookingStatus: "booked" },
+    action: "PICKUP_RESCHEDULE",
+    confirm: true,
+  });
+  assert.equal(ready.disabled, false);
+  assert.match(ready.reason, /not final success/);
 });
 
 test("cancel UI stays closed without the effective gate and blocks historical holds", () => {

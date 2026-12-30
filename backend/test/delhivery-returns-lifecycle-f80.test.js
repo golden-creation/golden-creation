@@ -23,6 +23,7 @@ import { lifecyclePreview } from "../services/delhivery-lifecycle.js";
 import {
   DELHIVERY_NDR_EXECUTION_ENABLED,
   DELHIVERY_REVERSE_EXECUTION_ENABLED,
+  isNdrExecutionEnabled,
   isReverseExecutionEnabled,
   DELHIVERY_RETURNS_FINANCIAL_WRITES_ENABLED,
   DELHIVERY_RETURNS_INVENTORY_WRITES_ENABLED,
@@ -39,7 +40,8 @@ import {
 
 test("F80 gates stay closed for cancel/NDR/reverse/finance/notifications/pickup", () => {
   assert.equal(DELHIVERY_CANCELLATION_EXECUTION_ENABLED, true);
-  assert.equal(DELHIVERY_NDR_EXECUTION_ENABLED, false);
+  assert.equal(DELHIVERY_NDR_EXECUTION_ENABLED, true);
+  assert.equal(isNdrExecutionEnabled({}), false);
   assert.equal(DELHIVERY_REVERSE_EXECUTION_ENABLED, true);
   assert.equal(isReverseExecutionEnabled({}), false);
   assert.equal(DELHIVERY_RETURNS_FINANCIAL_WRITES_ENABLED, false);

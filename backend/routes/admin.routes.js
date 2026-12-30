@@ -1787,6 +1787,9 @@ import {
   postBookShipment,
   postCancelShipment,
   listDelhiveryCancellations,
+  postDelhiveryNdrAction,
+  postDelhiveryNdrReconciliation,
+  listDelhiveryNdrActions,
   postMockTracking,
   getMockTracking,
   getReconciliation,
@@ -1886,6 +1889,9 @@ router.post("/delhivery/finance/invoices/import", requireFinanceAccess, postDelh
 router.post("/delhivery/bookings", requireShippingAccess, postBookShipment);
 router.post("/delhivery/shipments/:id/cancel", requireShippingAccess, postCancelShipment);
 router.get("/delhivery/cancellations", requireShippingAccess, listDelhiveryCancellations);
+router.post("/delhivery/shipments/:id/ndr", requireShippingAccess, postDelhiveryNdrAction);
+router.post("/delhivery/ndr/:id/reconcile", requireShippingAccess, postDelhiveryNdrReconciliation);
+router.get("/delhivery/ndr", requireShippingAccess, listDelhiveryNdrActions);
 router.post("/delhivery/shipments/:id/tracking", requireShippingAccess, postMockTracking);
 router.get("/delhivery/shipments/:id/tracking", requireShippingAccess, getMockTracking);
 router.get("/delhivery/reconciliation", requireShippingAccess, getReconciliation);

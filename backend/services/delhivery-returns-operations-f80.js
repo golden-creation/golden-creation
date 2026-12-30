@@ -33,6 +33,14 @@ import {
   evaluateCancellationExecutionGates,
   isCancellationExecutionEnabled,
 } from "./delhivery-cancellation-execution-gate.js";
+import {
+  DELHIVERY_NDR_EXECUTION_ENABLED,
+  describeControlledNdrGateClosure,
+  evaluateNdrExecutionGates,
+  isNdrExecutionEnabled,
+  isNdrGateClosed,
+  isNdrRuntimeEnabled,
+} from "./delhivery-ndr-execution-gate.js";
 
 export {
   DELHIVERY_REVERSE_EXECUTION_ENABLED,
@@ -45,8 +53,16 @@ export {
   isReverseRuntimeEnabled,
 } from "./delhivery-reverse-execution-gate.js";
 
-/** Live NDR provider execution. Default OFF. */
-export const DELHIVERY_NDR_EXECUTION_ENABLED = false;
+export {
+  DELHIVERY_NDR_EXECUTION_ENABLED,
+  DELHIVERY_NDR_GATE_CLOSED_ENV,
+  DELHIVERY_NDR_RUNTIME_ENABLED_ENV,
+  describeControlledNdrGateClosure,
+  evaluateNdrExecutionGates,
+  isNdrExecutionEnabled,
+  isNdrGateClosed,
+  isNdrRuntimeEnabled,
+} from "./delhivery-ndr-execution-gate.js";
 
 /** Automatic refund / stock restoration / financial posting from returns. Always OFF here. */
 export const DELHIVERY_RETURNS_FINANCIAL_WRITES_ENABLED = false;
@@ -87,12 +103,16 @@ function clean(value) {
 export function describeReturnsLifecycleGates(env = process.env) {
   const reverseGates = evaluateReverseExecutionGates({ env });
   const cancellationGates = evaluateCancellationExecutionGates({ env });
+  const ndrGates = evaluateNdrExecutionGates({ env });
   return Object.freeze({
     cancellationExecutionEnabled: cancellationGates.cancellationExecutionEnabled,
     cancellationSourceGateEnabled: cancellationGates.sourceEnabled,
     cancellationRuntimeEnabled: cancellationGates.runtimeEnabled,
     cancellationGateClosed: cancellationGates.killSwitchClosed,
-    ndrExecutionEnabled: DELHIVERY_NDR_EXECUTION_ENABLED === true,
+    ndrExecutionEnabled: ndrGates.ndrExecutionEnabled,
+    ndrSourceGateEnabled: ndrGates.sourceEnabled,
+    ndrRuntimeEnabled: ndrGates.runtimeEnabled,
+    ndrGateClosed: ndrGates.killSwitchClosed,
     reverseExecutionEnabled: reverseGates.reverseExecutionEnabled,
     reverseSourceGateEnabled: reverseGates.sourceEnabled,
     reverseRuntimeEnabled: reverseGates.runtimeEnabled,
@@ -232,7 +252,7 @@ export function previewNdrOperation(input = {}) {
       act: payload.data?.[0]?.act || "",
       statusLookupPath: ndrStatusLookupPath(input.uplId || input.requestId || ""),
       contract: DOCUMENTED_NDR_CONTRACT,
-      executionEnabled: DELHIVERY_NDR_EXECUTION_ENABLED === true,
+      executionEnabled: isNdrExecutionEnabled(input.env || process.env),
       providerRequest: false,
       notifiesCustomer: false,
       changesOrder: false,
@@ -252,14 +272,14 @@ export function previewNdrOperation(input = {}) {
 }
 
 export async function executeNdrOperationGuarded(input = {}, deps = {}) {
-  if (DELHIVERY_NDR_EXECUTION_ENABLED !== true && deps.isolatedFake !== true) {
+  if (!isNdrExecutionEnabled(deps.env || process.env) && deps.isolatedFake !== true) {
     return {
       outcome: "not_sent",
       errorCode: "NDR_EXECUTION_DISABLED",
       providerRequest: false,
       notifiesCustomer: false,
       changesOrder: false,
-      gates: describeReturnsLifecycleGates(),
+      gates: describeReturnsLifecycleGates(deps.env || process.env),
     };
   }
   if (deps.isolatedFake === true && deps.ndrExecutionOverride !== true) {
@@ -408,7 +428,7 @@ export function describeF80AdminSections() {
       id: "ndr",
       title: "NDR cases and actions",
       liveEnabled: gates.ndrExecutionEnabled,
-      disabledReason: gates.ndrExecutionEnabled ? "" : "NDR execution gate is closed. Documented actions available as preview only.",
+      disabledReason: gates.ndrExecutionEnabled ? "" : "NDR execution gate is closed. Documented actions available as preview only. Submission acknowledgement is not final success.",
     },
     {
       id: "rto",

@@ -793,7 +793,9 @@ test("B107 admin status, workflow, and UI pages stay consistent with backend gat
   assert.equal(res.body.pickupExecutionEnabled, false);
   assert.equal(byName["Pickup scheduling"], "implemented_gated");
   assert.equal(byName["Shipment tracking"], "manual_ready");
-  assert.equal(byName["NDR and RTO"], "preview_only");
+  assert.equal(byName["NDR and RTO"], "implemented_gated");
+  assert.equal(res.body.ndrExecutionEnabled, false);
+  assert.equal(res.body.ndrSourceGateEnabled, true);
   assert.equal(byName["COD settlement"], "preview_gated");
 
   const closedHandlers = createDelhiveryAdminHandlers({

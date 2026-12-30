@@ -28,6 +28,7 @@ import { classifyProviderTrackingStatus } from "../services/delhivery-tracking-c
 import {
   DELHIVERY_NDR_EXECUTION_ENABLED,
   DELHIVERY_REVERSE_EXECUTION_ENABLED,
+  isNdrExecutionEnabled,
   isReverseExecutionEnabled,
 } from "../services/delhivery-returns-operations-f80.js";
 
@@ -164,7 +165,8 @@ test("NDR submission is acknowledgement only and final failure is not success", 
   assert.equal(failed.finalSuccess, false);
   assert.equal(failed.eligibleSuccessVerified, false);
   assert.equal(failed.errorCode, "NDR_FINAL_FAILURE");
-  assert.equal(DELHIVERY_NDR_EXECUTION_ENABLED, false);
+  assert.equal(DELHIVERY_NDR_EXECUTION_ENABLED, true);
+  assert.equal(isNdrExecutionEnabled({}), false);
 
   const blocked = await lookupNdrStatus("UPL-FIXTURE-1", {
     env: { NODE_ENV: "test", DELHIVERY_ENABLED: "false" },

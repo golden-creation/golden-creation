@@ -1289,6 +1289,28 @@ export async function bookMockDelhiveryShipment(orderNumber, mode) {
   }));
 }
 
+export async function listDelhiveryNdrActions(filters = {}) {
+  const params = new URLSearchParams();
+  if (filters.shipmentId) params.set("shipmentId", String(filters.shipmentId));
+  if (filters.limit) params.set("limit", String(filters.limit));
+  const query = params.toString();
+  return apiRequest(`/admin/delhivery/ndr${query ? `?${query}` : ""}`);
+}
+
+export async function submitDelhiveryNdrAction(id, { action = "", confirm = false } = {}) {
+  return withDelhiveryMutation(`ndr:${id}:${action}`, () => apiRequest(`/admin/delhivery/shipments/${id}/ndr`, {
+    method: "POST",
+    body: JSON.stringify({ action, confirm: confirm === true }),
+  }));
+}
+
+export async function reconcileDelhiveryNdrAction(id) {
+  return withDelhiveryMutation(`ndr-reconcile:${id}`, () => apiRequest(`/admin/delhivery/ndr/${id}/reconcile`, {
+    method: "POST",
+    body: JSON.stringify({ confirm: true }),
+  }));
+}
+
 export async function listDelhiveryCancellations(filters = {}) {
   const params = new URLSearchParams();
   if (filters.shipmentId) params.set("shipmentId", String(filters.shipmentId));

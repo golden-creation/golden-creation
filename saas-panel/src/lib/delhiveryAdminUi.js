@@ -72,6 +72,8 @@ export function describeTrackingCapabilities(status = null) {
     cancellationRuntime: formatCapabilityStatus(status?.cancellationRuntimeEnabled === true),
     cancellationKillSwitch: status?.cancellationGateClosed === true ? "Closed" : "Clear",
     ndrExecution: formatCapabilityStatus(status?.ndrExecutionEnabled === true),
+    ndrRuntime: formatCapabilityStatus(status?.ndrRuntimeEnabled === true),
+    ndrKillSwitch: status?.ndrGateClosed === true ? "Closed" : "Clear",
     reverseExecution: formatCapabilityStatus(status?.reverseExecutionEnabled === true),
     reverseRuntime: formatCapabilityStatus(status?.reverseRuntimeEnabled === true),
     reverseKillSwitch: status?.reverseGateClosed === true ? "Closed" : "Clear",
@@ -620,6 +622,56 @@ export function describeHistoricalHold(shipment = {}) {
     };
   }
   return { held: false, code: "", reason: "" };
+}
+
+export function evaluateNdrActionUi({
+  pending = false,
+  shipment = null,
+  ndrExecutionEnabled = false,
+  action = "",
+  confirm = false,
+} = {}) {
+  if (pending) {
+    return { disabled: true, code: "PENDING", reason: "A pickup or related action is already in progress. Repeated submission is blocked." };
+  }
+  if (!shipment) {
+    return { disabled: true, code: "SHIPMENT_SELECTION_REQUIRED", reason: "Select a booked shipment before requesting an NDR action." };
+  }
+  const hold = describeHistoricalHold(shipment);
+  if (hold.held) {
+    return { disabled: true, code: hold.code, reason: hold.reason };
+  }
+  if (String(shipment.orderNumber || "").trim() === "106") {
+    return { disabled: true, code: "ORDER_106_BLOCKED", reason: "Order 106 remains independently blocked." };
+  }
+  const awb = String(shipment.awbNumber || "").trim();
+  if (!awb) {
+    return { disabled: true, code: "AWB_REQUIRED", reason: "NDR requires a persisted AWB." };
+  }
+  if (awb.startsWith("MOCK-")) {
+    return { disabled: true, code: "MOCK_AWB", reason: "NDR actions are not available for TEST ONLY AWBs." };
+  }
+  if (String(shipment.bookingStatus || "").trim() !== "booked") {
+    return { disabled: true, code: "BOOKING_REQUIRED", reason: "NDR requires a booked shipment." };
+  }
+  if (!["RE-ATTEMPT", "PICKUP_RESCHEDULE"].includes(String(action || "").trim())) {
+    return { disabled: true, code: "NDR_ACTION_UNSUPPORTED", reason: "Choose RE-ATTEMPT or PICKUP_RESCHEDULE." };
+  }
+  if (confirm !== true) {
+    return { disabled: true, code: "NDR_CONFIRMATION_REQUIRED", reason: "Confirm the NDR action before submission." };
+  }
+  if (ndrExecutionEnabled !== true) {
+    return {
+      disabled: true,
+      code: "NDR_EXECUTION_DISABLED",
+      reason: "NDR execution stays closed until the runtime gate is enabled. Submission acknowledgement is not final success.",
+    };
+  }
+  return {
+    disabled: false,
+    code: "",
+    reason: "Submission acknowledgement is not final success. UPL status reconciliation is required.",
+  };
 }
 
 export function evaluateCancelShipmentUi({
