@@ -41,6 +41,8 @@ import {
   isNdrGateClosed,
   isNdrRuntimeEnabled,
 } from "./delhivery-ndr-execution-gate.js";
+import { evaluateReturnRefundExecutionGates } from "./delhivery-return-refund-execution-gate.js";
+import { evaluateReturnStockExecutionGates } from "./delhivery-return-stock-execution-gate.js";
 
 export {
   DELHIVERY_REVERSE_EXECUTION_ENABLED,
@@ -104,6 +106,8 @@ export function describeReturnsLifecycleGates(env = process.env) {
   const reverseGates = evaluateReverseExecutionGates({ env });
   const cancellationGates = evaluateCancellationExecutionGates({ env });
   const ndrGates = evaluateNdrExecutionGates({ env });
+  const refundGates = evaluateReturnRefundExecutionGates({ env });
+  const stockGates = evaluateReturnStockExecutionGates({ env });
   return Object.freeze({
     cancellationExecutionEnabled: cancellationGates.cancellationExecutionEnabled,
     cancellationSourceGateEnabled: cancellationGates.sourceEnabled,
@@ -117,6 +121,14 @@ export function describeReturnsLifecycleGates(env = process.env) {
     reverseSourceGateEnabled: reverseGates.sourceEnabled,
     reverseRuntimeEnabled: reverseGates.runtimeEnabled,
     reverseGateClosed: reverseGates.killSwitchClosed,
+    refundSourceGateEnabled: refundGates.sourceEnabled,
+    refundRuntimeEnabled: refundGates.runtimeEnabled,
+    refundGateClosed: refundGates.killSwitchClosed,
+    refundExecutionEnabled: refundGates.refundExecutionEnabled,
+    stockSourceGateEnabled: stockGates.sourceEnabled,
+    stockRuntimeEnabled: stockGates.runtimeEnabled,
+    stockGateClosed: stockGates.killSwitchClosed,
+    stockExecutionEnabled: stockGates.stockExecutionEnabled,
     returnsFinancialWritesEnabled: DELHIVERY_RETURNS_FINANCIAL_WRITES_ENABLED === true,
     returnsInventoryWritesEnabled: DELHIVERY_RETURNS_INVENTORY_WRITES_ENABLED === true,
     automaticRefundEnabled: false,
@@ -452,7 +464,19 @@ export function describeF80AdminSections() {
       id: "inspection",
       title: "Return inspection",
       liveEnabled: false,
-      disabledReason: "Inspection outcomes are preview-only; inventory and refund writes stay off.",
+      disabledReason: "Physical receipt and item-wise inspection are recorded separately. Refund and stock restoration stay independently gated.",
+    },
+    {
+      id: "refund",
+      title: "Return refunds",
+      liveEnabled: gates.refundExecutionEnabled,
+      disabledReason: gates.refundExecutionEnabled ? "" : "Refund runtime stays OFF until separately approved. Razorpay acknowledgement is not a completed refund until reconciliation.",
+    },
+    {
+      id: "stock",
+      title: "Stock restoration",
+      liveEnabled: gates.stockExecutionEnabled,
+      disabledReason: gates.stockExecutionEnabled ? "" : "Stock restoration runtime stays OFF. RTO or delivery status does not restore stock.",
     },
   ]);
 }

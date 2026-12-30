@@ -91,6 +91,8 @@ export function describeReturnsLifecycleSection(section = {}, status = null) {
     rto: false,
     returns: false,
     inspection: false,
+    refund: status?.refundExecutionEnabled === true || gates.refundExecutionEnabled === true,
+    stock: status?.stockExecutionEnabled === true || gates.stockExecutionEnabled === true,
   };
   const liveEnabled = liveMap[id] === true;
   return {

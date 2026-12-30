@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { calculateDelhiveryWeight, checkDelhiveryPins, getDelhiveryAudit, getDelhiveryStatus, listDelhiveryShipments, previewDelhiveryBooking, bookDelhiveryShipment, bookMockDelhiveryShipment, cancelDelhiveryShipment, listDelhiveryCancellations, listDelhiveryNdrActions, submitDelhiveryNdrAction, reconcileDelhiveryNdrAction, getAdminOrders, getAdminOrderDetail, getOrderPacking, saveOrderPacking, downloadDelhiveryLabel, openOfficialLabelBlob, listDelhiveryReconciliation, reviewDelhiveryReconciliation, previewDelhiveryLabels, previewDelhiveryManifest, previewDelhiveryPickup, submitDelhiveryPickup, listDelhiveryPickupRequests, previewDelhiveryPickupReconciliation, reconcileDelhiveryPickup, previewDelhiveryAccounts, previewDelhiveryLifecycle, listDelhiveryNotifications, retryDelhiveryNotification, previewDelhiveryPolicy, previewDelhiveryReturns, previewDelhiveryReverseBooking, bookDelhiveryReversePickup, previewDelhiveryTracking, quoteDelhiveryAdminShipping, reportDelhiveryExpenses, listCourierExpenses, saveCourierExpense, updateCourierExpense, saveDelhiveryManifest, listDelhiveryManifests, previewDelhiveryWalletImport, listDelhiveryWalletTransactions, previewDelhiverySettlementImport, listDelhiveryCodReceivables, listDelhiverySettlementDiscrepancies, previewDelhiveryInvoiceImport } from "../lib/adminApi";
+import { calculateDelhiveryWeight, checkDelhiveryPins, getDelhiveryAudit, getDelhiveryStatus, listDelhiveryShipments, previewDelhiveryBooking, bookDelhiveryShipment, bookMockDelhiveryShipment, cancelDelhiveryShipment, listDelhiveryCancellations, listDelhiveryNdrActions, submitDelhiveryNdrAction, reconcileDelhiveryNdrAction, listReturnOperations, reconcileDelhiveryRto, getAdminOrders, getAdminOrderDetail, getOrderPacking, saveOrderPacking, downloadDelhiveryLabel, openOfficialLabelBlob, listDelhiveryReconciliation, reviewDelhiveryReconciliation, previewDelhiveryLabels, previewDelhiveryManifest, previewDelhiveryPickup, submitDelhiveryPickup, listDelhiveryPickupRequests, previewDelhiveryPickupReconciliation, reconcileDelhiveryPickup, previewDelhiveryAccounts, previewDelhiveryLifecycle, listDelhiveryNotifications, retryDelhiveryNotification, previewDelhiveryPolicy, previewDelhiveryReturns, previewDelhiveryReverseBooking, bookDelhiveryReversePickup, previewDelhiveryTracking, quoteDelhiveryAdminShipping, reportDelhiveryExpenses, listCourierExpenses, saveCourierExpense, updateCourierExpense, saveDelhiveryManifest, listDelhiveryManifests, previewDelhiveryWalletImport, listDelhiveryWalletTransactions, previewDelhiverySettlementImport, listDelhiveryCodReceivables, listDelhiverySettlementDiscrepancies, previewDelhiveryInvoiceImport } from "../lib/adminApi";
 import { API_BASE_URL, getAdminToken, getStoredAdmin } from "../lib/api";
 import { readSpreadsheetRows, SPREADSHEET_ACCEPT } from "../lib/spreadsheetImport";
 import {
@@ -110,6 +110,7 @@ export default function DelhiveryManagement() {
   const [reversePreview, setReversePreview] = useState(null);
   const [cancellationHistory, setCancellationHistory] = useState({ rows: [], schemaReady: false });
   const [ndrHistory, setNdrHistory] = useState({ rows: [], schemaReady: false });
+  const [returnOperations, setReturnOperations] = useState({ schemaReady: false, rto: [] });
   const [ndrForm, setNdrForm] = useState({ action: "RE-ATTEMPT", confirm: false, reconcileId: "" });
   const [actionResult, setActionResult] = useState("");
   const [bookingFeedback, setBookingFeedback] = useState("");
@@ -281,6 +282,7 @@ export default function DelhiveryManagement() {
     getDelhiveryStatus().then(setStatus).catch((error) => setMessage(error.message));
     listDelhiveryCancellations().then(setCancellationHistory).catch(() => setCancellationHistory({ rows: [], schemaReady: false }));
     listDelhiveryNdrActions().then(setNdrHistory).catch(() => setNdrHistory({ rows: [], schemaReady: false }));
+    listReturnOperations().then(setReturnOperations).catch(() => setReturnOperations({ schemaReady: false, rto: [] }));
     getDelhiveryAudit({ page: 1, limit: 25 }).then(setAudit).catch((error) => setMessage(error.message));
   }, []);
 
@@ -808,7 +810,9 @@ export default function DelhiveryManagement() {
             { id: "rto", title: "RTO shipments", disabledReason: "RTO tracking-derived; inspection required before stock." },
             { id: "returns", title: "Customer return requests", disabledReason: "Preview only." },
             { id: "reverse", title: "Reverse pickup", disabledReason: "Reverse execution gate is closed." },
-            { id: "inspection", title: "Return inspection", disabledReason: "Inspection writes stay off." },
+            { id: "inspection", title: "Return inspection", disabledReason: "Physical receipt and inspection are required before refund or stock restoration." },
+            { id: "refund", title: "Return refunds", disabledReason: "Refund runtime stays OFF." },
+            { id: "stock", title: "Stock restoration", disabledReason: "Stock restoration runtime stays OFF." },
           ]).map((section) => {
             const view = describeReturnsLifecycleSection(section, status);
             return (
@@ -900,6 +904,13 @@ export default function DelhiveryManagement() {
           ))}
         </div>
         {returnsPreview?.rto ? <p className="text-sm">RTO: {describeRtoPhaseLabel(returnsPreview.rto.phase)}. Customer delivery: {returnsPreview.rto.customerDelivery ? "yes" : "no"}. Stock restored: no. Refunded: no.</p> : null}
+        <div className="space-y-2 rounded border bg-slate-50 p-3">
+          <p className="font-medium">RTO, refund and stock restoration</p>
+          <p className="text-sm text-gray-500">RTO is reconciled from stored tracking and does not restore stock or issue a refund. Refund runtime is {status?.refundExecutionEnabled ? "ON" : "OFF"}. Stock restoration runtime is {status?.stockExecutionEnabled ? "ON" : "OFF"}. Operation storage {returnOperations?.schemaReady === true ? "ready" : "not installed"}.</p>
+          <button className="rounded-lg border px-4 py-2" type="button" onClick={() => run(async () => setReturnOperations(await listReturnOperations()))}>Load return operations</button>
+          <button className="ml-2 rounded-lg border px-4 py-2" type="button" disabled={!selectedShipment?.id} onClick={() => run(async () => { await reconcileDelhiveryRto(selectedShipment.id); setReturnOperations(await listReturnOperations()); })}>Reconcile selected RTO</button>
+          {(returnOperations.rto || []).length === 0 ? <p className="text-sm text-gray-500">No RTO records.</p> : returnOperations.rto.map((row) => <p className="text-sm" key={row.id}>AWB {row.awb_number} · {describeRtoPhaseLabel(row.phase)} · {row.reconciliation_status} · inspection {row.inspection_required ? "required" : "not required"}</p>)}
+        </div>
         {returnsPreview?.reverse ? <p className="text-sm">Reverse eligible: {returnsPreview.reverse.eligible || returnsPreview.reverse.ok ? "yes/preview" : "no"}. Separate reverse identity: yes. Execution {returnsPreview.gates?.reverseExecutionEnabled ? "ON" : "OFF"}.</p> : null}
         {returnsPreview?.inspection ? <p className="text-sm">Inspection: {returnsPreview.inspection.ok ? returnsPreview.inspection.outcome : returnsPreview.inspection.code}. Refunded: no. Inventory write: off.</p> : null}
         {returnsPreview?.message ? <p className="text-sm text-amber-700">{returnsPreview.message}</p> : null}

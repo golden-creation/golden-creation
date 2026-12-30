@@ -34,6 +34,7 @@ import { expectedPreviewRow, lockProductImportState, signImportPreview, writeGua
 import { cancelStoredOrder } from "../services/order-cancellation-store.js";
 import { statusTransitionAllowed } from "../services/order-cancellation.js";
 import { detectInventorySchema, SCHEMA_KIND } from "../services/inventory-schema-compat.js";
+import { assertProtectedReturnMutation } from "../services/delhivery-return-operations.js";
 
 const TASK_STATUSES = ["Pending", "Ongoing", "Done", "Not Completed", "Abandoned"];
 const ATTENDANCE_STATUSES = ["Present", "Absent", "Half Day", "Leave"];
@@ -2193,12 +2194,35 @@ export async function getAdminReturns(_req, res) {
 export async function updateReturnRequest(req, res) {
   const id = number(req.params.id);
   try {
-    const rows = await dbQuery("SELECT * FROM return_requests WHERE id=? LIMIT 1", [id]);
+    const rows = await dbQuery("SELECT rr.*, o.order_number FROM return_requests rr JOIN orders o ON o.id=rr.order_id WHERE rr.id=? LIMIT 1", [id]);
     const request = rows[0];
     if (!request) return res.status(404).json({ message: "Request not found" });
+    const protectedCheck = assertProtectedReturnMutation({
+      orderNumber: request.order_number,
+      returnRequestId: request.id,
+    });
+    if (!protectedCheck.ok) return res.status(409).json({ message: protectedCheck.message, code: protectedCheck.code, refunded: false, stockRestored: false });
     const status = clean(req.body?.status);
     const allowed = request.request_type === "Replacement" ? REPLACEMENT_STATUSES : RETURN_STATUSES;
     if (!allowed.includes(status)) return res.status(400).json({ message: "Valid request status is required" });
+    if (status === "Received") {
+      const receipts = await dbQuery(
+        "SELECT id FROM delhivery_return_inspections WHERE return_request_id=? AND physical_received=1 LIMIT 1",
+        [id]
+      ).catch((error) => (error?.code === "ER_NO_SUCH_TABLE" || error?.code === "ER_BAD_FIELD_ERROR" ? [] : Promise.reject(error)));
+      if (!receipts.length) {
+        return res.status(422).json({ message: "Physical return receipt is required before marking the request received.", code: "PHYSICAL_RECEIPT_REQUIRED", refunded: false, stockRestored: false });
+      }
+    }
+    if (status === "Refund Done") {
+      const refunds = await dbQuery(
+        "SELECT id FROM delhivery_return_refund_operations WHERE return_request_id=? AND operation_status='succeeded' LIMIT 1",
+        [id]
+      ).catch((error) => (error?.code === "ER_NO_SUCH_TABLE" || error?.code === "ER_BAD_FIELD_ERROR" ? [] : Promise.reject(error)));
+      if (!refunds.length) {
+        return res.status(422).json({ message: "A reconciled refund is required before marking the request refunded.", code: "REFUND_REQUIRED", refunded: false, stockRestored: false });
+      }
+    }
     await dbQuery("UPDATE return_requests SET status=?, internal_remarks=? WHERE id=?", [status, clean(req.body?.internalRemarks) || null, id]);
     await dbQuery("INSERT INTO return_request_history (request_id,status,internal_remarks,changed_by) VALUES (?,?,?,?)", [id, status, clean(req.body?.internalRemarks) || null, req.admin?.email || "Admin"]);
     if (["Refund Done", "Received", "Replacement Delivered"].includes(status)) {

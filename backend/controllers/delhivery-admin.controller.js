@@ -52,6 +52,16 @@ import {
   reconcileAuthorizedNdrAction,
 } from "../services/delhivery-ndr-operations.js";
 import {
+  approveReturnOrReplacement,
+  executeAuthorizedReturnRefund,
+  listReturnOperationHistory,
+  persistItemWiseInspection,
+  reconcileAuthorizedReturnRefund,
+  reconcileRtoFromStoredTracking,
+  recordPhysicalReturnReceipt,
+  restoreInspectedSellableStock,
+} from "../services/delhivery-return-operations.js";
+import {
   executeAuthorizedReverseBooking,
   previewAuthorizedReverseBooking,
 } from "../services/delhivery-reverse-booking.js";
@@ -309,6 +319,14 @@ function safeStatus(env = process.env) {
     reverseRuntimeEnabled: isReverseRuntimeEnabled(env),
     reverseGateClosed: isReverseGateClosed(env),
     reverseGateClosure: describeControlledReverseGateClosure(),
+    refundExecutionEnabled: describeReturnsLifecycleGates(env).refundExecutionEnabled,
+    refundSourceGateEnabled: describeReturnsLifecycleGates(env).refundSourceGateEnabled,
+    refundRuntimeEnabled: describeReturnsLifecycleGates(env).refundRuntimeEnabled,
+    refundGateClosed: describeReturnsLifecycleGates(env).refundGateClosed,
+    stockExecutionEnabled: describeReturnsLifecycleGates(env).stockExecutionEnabled,
+    stockSourceGateEnabled: describeReturnsLifecycleGates(env).stockSourceGateEnabled,
+    stockRuntimeEnabled: describeReturnsLifecycleGates(env).stockRuntimeEnabled,
+    stockGateClosed: describeReturnsLifecycleGates(env).stockGateClosed,
     returnsLifecycleGates: describeReturnsLifecycleGates(env),
     notificationGates: describeNotificationEffectiveGates(env),
     notificationGateClosure: describeNotificationGateClosure(),
@@ -1908,6 +1926,122 @@ export async function postDelhiveryNdrReconciliation(req, res) {
     });
   } catch (error) {
     res.status(500).json({ message: "Unable to reconcile the NDR action", providerRequest: false, finalSuccess: false });
+  }
+}
+
+function returnOperationStatusCode(result) {
+  if (result?.ok === true) return 200;
+  if (result?.code === "RETURN_NOT_FOUND" || result?.code === "INSPECTION_NOT_FOUND" || result?.code === "SHIPMENT_NOT_FOUND" || result?.code === "REFUND_NOT_FOUND" || result?.code === "ORDER_NOT_FOUND") return 404;
+  if (result?.code === "RTO_SCHEMA_MISSING" || result?.code === "INSPECTION_SCHEMA_MISSING" || result?.code === "REFUND_SCHEMA_MISSING" || result?.code === "STOCK_SCHEMA_MISSING") return 503;
+  if (result?.code === "ADMIN_UNAUTHORIZED" || result?.code === "REFUND_EXECUTION_DISABLED" || result?.code === "STOCK_RESTORE_EXECUTION_DISABLED" || result?.code === "STOCK_WRITE_GATE_CLOSED") return 403;
+  if (result?.code === "RECEIPT_DUPLICATE" || result?.code === "INSPECTION_DUPLICATE" || result?.code === "REFUND_DUPLICATE" || result?.code === "STOCK_RESTORE_DUPLICATE") return 409;
+  return 422;
+}
+
+export async function postDelhiveryRtoReconciliation(req, res) {
+  try {
+    const result = await reconcileRtoFromStoredTracking({ shipmentId: Number(req.params.id) }, {
+      query: defaultQuery,
+      adminId: req.admin?.id,
+    });
+    return res.status(returnOperationStatusCode(result)).json({ ...result, stockRestored: false, refunded: false });
+  } catch {
+    res.status(500).json({ message: "Unable to reconcile RTO tracking", stockRestored: false, refunded: false });
+  }
+}
+
+export async function postReturnApproval(req, res) {
+  try {
+    const result = await approveReturnOrReplacement({
+      returnRequestId: Number(req.params.id),
+      confirm: req.body?.confirm === true,
+      reason: req.body?.reason,
+    }, { query: defaultQuery, adminId: req.admin?.id, adminEmail: req.admin?.email });
+    return res.status(returnOperationStatusCode(result)).json(result);
+  } catch {
+    res.status(500).json({ message: "Unable to approve the return request", refunded: false, stockRestored: false });
+  }
+}
+
+export async function postReturnPhysicalReceipt(req, res) {
+  try {
+    const result = await recordPhysicalReturnReceipt({
+      returnRequestId: Number(req.params.id),
+      confirm: req.body?.confirm === true,
+      physicalReceived: req.body?.physicalReceived === true,
+      restoreLocation: req.body?.restoreLocation,
+      rtoRecordId: req.body?.rtoRecordId,
+    }, { query: defaultQuery, adminId: req.admin?.id });
+    return res.status(returnOperationStatusCode(result)).json(result);
+  } catch {
+    res.status(500).json({ message: "Unable to record physical receipt", refunded: false, stockRestored: false });
+  }
+}
+
+export async function postReturnInspection(req, res) {
+  try {
+    const result = await persistItemWiseInspection({
+      inspectionId: Number(req.params.id),
+      confirm: req.body?.confirm === true,
+      items: req.body?.items,
+    }, { query: defaultQuery, adminId: req.admin?.id });
+    return res.status(returnOperationStatusCode(result)).json(result);
+  } catch {
+    res.status(500).json({ message: "Unable to save the inspection", refunded: false, stockRestored: false });
+  }
+}
+
+export async function postReturnStockRestoration(req, res) {
+  try {
+    const result = await restoreInspectedSellableStock({
+      inspectionId: Number(req.params.id),
+      confirm: req.body?.confirm === true,
+      restoreLocation: req.body?.restoreLocation,
+    }, { query: defaultQuery, env: process.env, adminId: req.admin?.id, adminEmail: req.admin?.email });
+    return res.status(returnOperationStatusCode(result)).json({ ...result, refunded: false });
+  } catch {
+    res.status(500).json({ message: "Unable to restore inspected stock", refunded: false, stockRestored: false });
+  }
+}
+
+export async function postReturnRefund(req, res) {
+  try {
+    const result = await executeAuthorizedReturnRefund({
+      inspectionId: Number(req.params.id),
+      confirm: req.body?.confirm === true,
+    }, { query: defaultQuery, env: process.env, adminId: req.admin?.id });
+    return res.status(returnOperationStatusCode(result)).json({ ...result, stockRestored: false });
+  } catch {
+    res.status(500).json({ message: "Unable to start the refund", refunded: false, stockRestored: false });
+  }
+}
+
+export async function postReturnRefundReconciliation(req, res) {
+  try {
+    const result = await reconcileAuthorizedReturnRefund(Number(req.params.id), {
+      query: defaultQuery,
+      env: process.env,
+      adminId: req.admin?.id,
+    });
+    return res.status(returnOperationStatusCode(result)).json({ ...result, stockRestored: false });
+  } catch {
+    res.status(500).json({ message: "Unable to reconcile the refund", refunded: false, stockRestored: false });
+  }
+}
+
+export async function listReturnOperations(_req, res) {
+  try {
+    const history = await listReturnOperationHistory(defaultQuery, { limit: _req.query?.limit });
+    const status = history.schemaReady === false ? 503 : 200;
+    return res.status(status).json({
+      ...history,
+      refunded: false,
+      stockRestored: false,
+      automaticRefundEnabled: false,
+      automaticStockRestorationEnabled: false,
+    });
+  } catch {
+    res.status(500).json({ message: "Unable to load return operations", refunded: false, stockRestored: false });
   }
 }
 

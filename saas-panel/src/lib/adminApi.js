@@ -2847,6 +2847,38 @@ export async function getAdminReturns() {
   return apiRequest("/admin/returns");
 }
 
+export async function listReturnOperations() {
+  return apiRequest("/admin/returns/operations");
+}
+
+export async function approveAdminReturn(id, payload = {}) {
+  return apiRequest(`/admin/returns/${id}/approve`, { method: "POST", body: JSON.stringify({ confirm: true, ...payload }) });
+}
+
+export async function recordReturnReceipt(id, payload = {}) {
+  return apiRequest(`/admin/returns/${id}/receipt`, { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function saveReturnInspection(id, payload = {}) {
+  return apiRequest(`/admin/returns/inspections/${id}`, { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function restoreReturnStock(id, payload = {}) {
+  return apiRequest(`/admin/returns/inspections/${id}/restore`, { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function refundReturnInspection(id, payload = {}) {
+  return apiRequest(`/admin/returns/inspections/${id}/refund`, { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function reconcileReturnRefund(id) {
+  return apiRequest(`/admin/returns/refunds/${id}/reconcile`, { method: "POST", body: JSON.stringify({}) });
+}
+
+export async function reconcileDelhiveryRto(id) {
+  return apiRequest(`/admin/delhivery/shipments/${id}/rto/reconcile`, { method: "POST", body: JSON.stringify({}) });
+}
+
 export async function updateAdminReturn(id, payload) {
   return apiRequest(`/admin/returns/${id}`, { method: "PUT", body: JSON.stringify(payload) });
 }

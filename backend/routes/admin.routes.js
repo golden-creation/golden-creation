@@ -1790,6 +1790,14 @@ import {
   postDelhiveryNdrAction,
   postDelhiveryNdrReconciliation,
   listDelhiveryNdrActions,
+  postDelhiveryRtoReconciliation,
+  postReturnApproval,
+  postReturnPhysicalReceipt,
+  postReturnInspection,
+  postReturnStockRestoration,
+  postReturnRefund,
+  postReturnRefundReconciliation,
+  listReturnOperations,
   postMockTracking,
   getMockTracking,
   getReconciliation,
@@ -1892,6 +1900,14 @@ router.get("/delhivery/cancellations", requireShippingAccess, listDelhiveryCance
 router.post("/delhivery/shipments/:id/ndr", requireShippingAccess, postDelhiveryNdrAction);
 router.post("/delhivery/ndr/:id/reconcile", requireShippingAccess, postDelhiveryNdrReconciliation);
 router.get("/delhivery/ndr", requireShippingAccess, listDelhiveryNdrActions);
+router.post("/delhivery/shipments/:id/rto/reconcile", requireShippingAccess, postDelhiveryRtoReconciliation);
+router.post("/returns/:id/approve", postReturnApproval);
+router.post("/returns/:id/receipt", postReturnPhysicalReceipt);
+router.post("/returns/inspections/:id", postReturnInspection);
+router.post("/returns/inspections/:id/restore", postReturnStockRestoration);
+router.post("/returns/inspections/:id/refund", postReturnRefund);
+router.post("/returns/refunds/:id/reconcile", postReturnRefundReconciliation);
+router.get("/returns/operations", listReturnOperations);
 router.post("/delhivery/shipments/:id/tracking", requireShippingAccess, postMockTracking);
 router.get("/delhivery/shipments/:id/tracking", requireShippingAccess, getMockTracking);
 router.get("/delhivery/reconciliation", requireShippingAccess, getReconciliation);

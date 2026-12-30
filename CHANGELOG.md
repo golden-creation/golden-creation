@@ -1,5 +1,63 @@
 # Changelog
 
+## [Release] RTO, returns, inspection, refund and stock restoration operational completion
+
+30 December 2026. Completed RTO reconciliation, return and replacement approval, physical receipt, item-wise inspection, sellable/damaged/missing classification, authorized Shop or Warehouse stock restoration, and Full Online / COD / Partial COD refund calculation on base SHA `922901d6258bf3a2bc089196808d00a9807a07d6`. Existing return, reverse, F80, Razorpay transport, and inventory ledger modules were reused. RTO or delivery status does not restore stock or issue a refund. Physical receipt and inspection are required first. Refund source and stock-restoration source are prepared. Effective refunds require `DELHIVERY_RETURN_REFUND_RUNTIME_ENABLED` and a clear `DELHIVERY_RETURN_REFUND_GATE_CLOSED` kill-switch. Effective stock restoration requires `DELHIVERY_RETURN_STOCK_RUNTIME_ENABLED` and a clear `DELHIVERY_RETURN_STOCK_GATE_CLOSED` kill-switch. Both runtime flags stay unset. Razorpay acknowledgement is not a completed refund until reconciliation. Duplicate receipt, inspection, refund, and restoration operations are blocked. Orders 106 and 108 and return request 8 stay protected. Cancellation runtime, reverse pickup runtime, and all eight inventory gates stay ON. Pickup and NDR runtime stay OFF. The additive migration was applied twice on isolated MariaDB 10.11.14 (`127.0.0.1:3312`) and MySQL 8.0.46 (`127.0.0.1:3308`) and was not applied to production. No deploy, production refund, or production stock write.
+
+Files: `backend/services/delhivery-return-refund-execution-gate.js`, `backend/services/delhivery-return-stock-execution-gate.js`, `backend/services/delhivery-return-operations.js`, `backend/services/delhivery-returns-operations-f80.js`, `backend/controllers/delhivery-admin.controller.js`, `backend/controllers/expansion.controller.js`, `backend/routes/admin.routes.js`, `backend/scripts/delhivery-return-operations-migration.sql`, `backend/test/delhivery-return-operations.test.js`, `backend/test/delhivery-return-operations-isolated.test.js`, `saas-panel/src/lib/adminApi.js`, `saas-panel/src/lib/delhiveryAdminUi.js`, `saas-panel/src/pages/DelhiveryManagement.jsx`, `saas-panel/src/pages/ReturnsManagement.jsx`, `CHANGELOG.md`, `outputs/delhivery-returns/RTO-RETURNS-REFUND-STOCK-READINESS-REPORT.md`.
+
+Tests: focused return operations PASS. Isolated MariaDB and MySQL dual-apply PASS. F80, NDR, cancellation, reverse, sandbox, logistics, returns, and order-cancellation tests PASS. Admin helper tests 135/135 PASS. Storefront tests 54/54 PASS. Admin lint 0 errors, 31 existing warnings. Storefront lint 0 errors, 1 existing warning. Storefront and admin production builds PASS. Bundles contain no loopback API URL. Full backend MySQL/MariaDB regression is GitHub CI after push.
+
+Prior behavior verified: automatic refund and stock restoration stay false; RTO delivered still requires inspection; cancellation runtime ON in production posture; reverse runtime ON in production posture; pickup and NDR remain effectively OFF; order 106 blocked; order 108 HOLD; return request 8 unmodified.
+
+Remaining risks: refund and stock-restoration runtime stay OFF until separate owner approval; production migration is unapplied; authenticated admin click-through still needs an owner session.
+
+Deployment status: prepared for CI. Production remains `922901d6258bf3a2bc089196808d00a9807a07d6`. Return-operations migration unapplied. Refund runtime unset. Stock-restoration runtime unset.
+
+## [Verify] Final pickup and NDR provider verification
+
+
+30 December 2026. Completed final pickup and NDR provider verification on production SHA `922901d6258bf3a2bc089196808d00a9807a07d6`. No migration, deployment, development, live pickup, live NDR, cancellation, refund, or stock write was executed. Orders 106 and 108 were not used for testing. Pickup runtime remains unset and NDR runtime remains unset. Cancellation runtime remains ON. Reverse pickup runtime remains ON. All eight inventory gates remain ON. Pickup request `PU-1797419946890-1` remains held. Production-account future-date pickup confirmation was not obtained. Authenticated sandbox NDR evidence remains submission acknowledgement plus final UPL Failure / Zero waybills affected. Eligible NDR success remains unverified. Separate decisions: pickup NO-GO; NDR NO-GO.
+
+Files: `CHANGELOG.md`, `outputs/delhivery-ndr/FINAL-PICKUP-NDR-PROVIDER-VERIFICATION-REPORT.md`.
+
+Tests: production read-only SHA, health, gates, schema uniqueness, held pickup claim, order fingerprints, stored tracking statuses, and unauthenticated NDR routes. Official pickup-creation, FAQ, and NDR docs rechecked. Existing authenticated sandbox pickup and NDR evidence reused. Delhivery One execute redirected to login. No live provider call.
+
+Prior behavior verified: live SHA unchanged; website, admin, and API health; tracking events 99; forward AWBs 108/118/119/121 unchanged; orders fingerprint 119 / 9163 / 178197.00; order 108 Dispatched; order 106 Processing; NDR rows 0.
+
+Remaining risks: pickup runtime activation stays blocked until the production account confirms a future-date pickup while request 1 is held; NDR runtime activation stays blocked until eligible sandbox success is reconciled from final UPL status; Delhivery One owner login is required for those remaining provider checks.
+
+Deployment status: production remains `922901d6258bf3a2bc089196808d00a9807a07d6` at `/opt/goldencreation/releases/20261230T104403Z`. Pickup runtime unset. NDR runtime unset. Cancellation runtime ON. Reverse pickup runtime ON.
+
+## [Migrate] Pickup and NDR database schema preparation
+
+
+30 December 2026. Owner-approved production apply of `backend/scripts/delhivery-ndr-migration-production-candidate.sql` and `backend/scripts/delhivery-pickup-claim-scope-migration.sql` on live SHA `922901d6258bf3a2bc089196808d00a9807a07d6`. No redeploy. Pickup runtime remains unset and NDR runtime remains unset. Cancellation runtime remains ON. Reverse pickup runtime remains ON. All eight inventory gates remain ON. Existing NDR tables stayed at 0 rows. Pickup request `PU-1797419946890-1` remained `reconciliation_required`. Orders 106 and 108 were not modified. No provider action, refund, or stock write was executed. PR #8 was not merged.
+
+Files: `CHANGELOG.md`, `outputs/delhivery-ndr/PICKUP-NDR-SCHEMA-PREPARATION-REPORT.md`.
+
+Tests: production preflight, backup checksum, NDR generated `active_awb_key` and unique `uq_delhivery_ndr_open_awb`, pickup generated `active_facility_date_key` and unique `uq_delhivery_pickup_active_facility_date` verified before dropping `uq_delhivery_pickup_active_location`. Health, gates, order fingerprints, tracking events, and held pickup claim rechecked after apply.
+
+Prior behavior verified: live SHA unchanged; website, admin, and API health; tracking events 99; forward AWBs 108/118/119/121 unchanged; orders fingerprint 119 / 9163 / 178197.00; order 108 Dispatched; order 106 Processing.
+
+Remaining risks: pickup and NDR runtime stay OFF until separate owner approval; production-account later-date pickup while request 1 is held remains unverified; eligible NDR success remains unverified; restoring facility-only pickup uniqueness after a later-date claim exists must not be forced.
+
+Deployment status: code remains `922901d6258bf3a2bc089196808d00a9807a07d6` at `/opt/goldencreation/releases/20261230T104403Z`. Pickup claim-scope migration applied. NDR candidate migration applied. Pickup runtime unset. NDR runtime unset.
+
+## [Deploy] Combined automatic pickup and NDR code deployment
+
+30 December 2026. Owner-approved SHA-direct production deployment of `922901d6258bf3a2bc089196808d00a9807a07d6` using the existing `/opt/goldencreation/deploy.sh` workflow. PR #8 was not merged. Pickup claim-scope and NDR candidate migrations were not applied. Pickup runtime remains unset and NDR runtime remains unset, so effective pickup and NDR stay OFF. Cancellation runtime remains ON. Reverse pickup runtime remains ON. All eight inventory gates remain ON. Order 108 remains on HOLD, order 106 remains blocked, and notifications, measurements, checkout shipping, and Android remain on HOLD. Existing forward shipments and tracking were unchanged. No live pickup, NDR, cancellation, refund, stock restoration, payment, or provider call was executed.
+
+Files: `CHANGELOG.md`, `outputs/delhivery-ndr/PICKUP-NDR-CODE-DEPLOY-REPORT.md`.
+
+Tests: GitHub CI run `52731456053` SUCCESS on the deployed SHA. Production `deploy.sh` isolated tests 1538, pass 1473, fail 0, skipped 65. Pre-deploy backup `/opt/goldencreation/backups/db/goldencreation_db-20261230T104331Z-pre-922901d.sql` SHA-256 `32d140b83c9bff2559f3cbec45501760fefbadcbd9629c1af64d41ee79a0f49a`. Deploy backup `/opt/goldencreation/backups/db/goldencreation_db-20261230T104403Z.sql` SHA-256 `389ed86867fbf35b3303fc86526cd2d93e4aadc94e9e97b1518dcc30c0c50c13`.
+
+Prior behavior verified: website, admin, and API health; cancellation runtime ON; reverse runtime ON; eight inventory gates ON; tracking events 99; forward AWBs 108/118/119/121 unchanged; pickup uniqueness still `uq_delhivery_pickup_active_location`; NDR open-AWB index still absent.
+
+Remaining risks: production pickup and NDR stay OFF until separate owner approval applies the reviewed migrations and sets the runtime flags; production-account later-date pickup while request 1 is held remains unverified; eligible NDR success remains unverified; authenticated Delhivery Management click-through still needs an owner session.
+
+Deployment status: deployed as `922901d6258bf3a2bc089196808d00a9807a07d6` at `/opt/goldencreation/releases/20261230T104403Z`. Rollback release `/opt/goldencreation/releases/20261230T093122Z` SHA `d88c5bce7e5eefa2e8a35ffc30a700656c160c24`. Pickup runtime unset. NDR runtime unset. Cancellation runtime ON. Reverse pickup runtime ON.
+
 ## [Release] Delhivery NDR operational completion with automatic pickup readiness
 
 30 December 2026. Prepared a single activation-ready release on base SHA `7088af2d2558a02c90f65958e19646c389040935` that keeps automatic pickup readiness and adds NDR operational completion. Existing NDR contract code and authenticated sandbox evidence were reused: POST `/api/p/update` with `{data:[{waybill, act}]}`, actions `RE-ATTEMPT` and `PICKUP_RESCHEDULE`, submission acknowledgement `{message:"Request submitted successfully!", request_id}` that is not final success, and UPL status GET `/api/cmu/get_bulk_upl/{UPL_ID}?verbose=true`. `DELHIVERY_NDR_EXECUTION_ENABLED` is now `true`. Effective NDR still requires `DELHIVERY_NDR_RUNTIME_ENABLED` and a clear `DELHIVERY_NDR_GATE_CLOSED` kill-switch. Pickup runtime stays OFF. NDR runtime stays OFF. Authorized admin submit, reconcile, and history routes require shipping access and use the persisted shipment AWB. Eligibility uses current tracking status and documented EOD codes. Durable reservation and `uq_delhivery_ndr_open_awb` block duplicate open actions. UPL request IDs are persisted and reconciled separately from acknowledgement. Order 106 remains blocked. Order 108 / AWB `48351010003194` remains on HOLD. The NDR production-candidate migration was applied twice on isolated MariaDB 10.11.14 (`127.0.0.1:3312`) and MySQL 8.0.46 (`127.0.0.1:3308`) and was not applied to production. Cancellation runtime, reverse pickup runtime, and all eight inventory gates stay ON. No production NDR, pickup, cancellation, refund, stock restoration, migration, or deployment.
