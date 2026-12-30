@@ -68,6 +68,8 @@ export function describeTrackingCapabilities(status = null) {
     cancellationExecution: formatCapabilityStatus(status?.cancellationExecutionEnabled ?? gates.cancellationExecutionEnabled),
     ndrExecution: formatCapabilityStatus(status?.ndrExecutionEnabled === true),
     reverseExecution: formatCapabilityStatus(status?.reverseExecutionEnabled === true),
+    reverseRuntime: formatCapabilityStatus(status?.reverseRuntimeEnabled === true),
+    reverseKillSwitch: status?.reverseGateClosed === true ? "Closed" : "Clear",
   };
 }
 

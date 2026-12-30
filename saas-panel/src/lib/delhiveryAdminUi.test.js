@@ -127,7 +127,31 @@ test("manual tracking enabled while scheduler disabled", () => {
   assert.equal(caps.cancellationExecution, "Disabled");
   assert.equal(caps.ndrExecution, "Disabled");
   assert.equal(caps.reverseExecution, "Disabled");
+  assert.equal(caps.reverseRuntime, "Disabled");
+  assert.equal(caps.reverseKillSwitch, "Clear");
   assert.equal(caps.labelExecution, "Enabled");
+});
+
+test("admin reverse capability follows the effective runtime gate", () => {
+  const closed = describeTrackingCapabilities({
+    reverseExecutionEnabled: false,
+    reverseRuntimeEnabled: true,
+    reverseGateClosed: false,
+  });
+  assert.equal(closed.reverseExecution, "Disabled");
+  assert.equal(closed.reverseRuntime, "Enabled");
+  const killed = describeTrackingCapabilities({
+    reverseExecutionEnabled: false,
+    reverseRuntimeEnabled: true,
+    reverseGateClosed: true,
+  });
+  assert.equal(killed.reverseKillSwitch, "Closed");
+  const open = describeTrackingCapabilities({
+    reverseExecutionEnabled: true,
+    reverseRuntimeEnabled: true,
+    reverseGateClosed: false,
+  });
+  assert.equal(open.reverseExecution, "Enabled");
 });
 
 test("reverse booking UI stays closed without gate, confirmation, and reason", () => {

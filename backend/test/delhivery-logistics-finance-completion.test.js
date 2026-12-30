@@ -36,6 +36,7 @@ import {
 import {
   DELHIVERY_NDR_EXECUTION_ENABLED,
   DELHIVERY_REVERSE_EXECUTION_ENABLED,
+  isReverseExecutionEnabled,
   previewReturnInspection,
   previewReversePickupOperation,
 } from "../services/delhivery-returns-operations-f80.js";
@@ -180,7 +181,8 @@ test("NDR uses current official actions and reverse create stays gated", () => {
   assert.equal(reschedule.data[0].act, "PICKUP_RESCHEDULE");
   assert.equal(ndrStatusLookupPath("UPL123"), "/api/cmu/get_bulk_upl/UPL123?verbose=true");
   assert.equal(DELHIVERY_NDR_EXECUTION_ENABLED, false);
-  assert.equal(DELHIVERY_REVERSE_EXECUTION_ENABLED, false);
+  assert.equal(DELHIVERY_REVERSE_EXECUTION_ENABLED, true);
+  assert.equal(isReverseExecutionEnabled({}), false);
   assert.equal(DOCUMENTED_REVERSE_CONTRACT.paymentMode, "Pickup");
   assert.equal(DOCUMENTED_REVERSE_CONTRACT.pickupRequestRequired, false);
   assert.equal(DOCUMENTED_REVERSE_CONTRACT.responseContractVerified, true);

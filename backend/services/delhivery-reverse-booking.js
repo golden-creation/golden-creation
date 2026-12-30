@@ -1,7 +1,7 @@
 /**
  * Controlled reverse pickup booking.
  * Reuses reverse eligibility, payload builder, and the verified sandbox classifier.
- * Execution stays OFF unless an isolated fake is injected for tests.
+ * Execution stays OFF unless the effective runtime gate is open, or an isolated fake is injected for tests.
  * Physical receipt, refunds, and stock restoration stay separate and OFF.
  * Reverse pickup is scheduled by the create API; this flow never calls /fm/request/new/.
  */
@@ -14,10 +14,10 @@ import {
   reverseEligibility,
 } from "./delhivery-returns.js";
 import {
-  DELHIVERY_REVERSE_EXECUTION_ENABLED,
   DELHIVERY_RETURNS_FINANCIAL_WRITES_ENABLED,
   DELHIVERY_RETURNS_INVENTORY_WRITES_ENABLED,
   assertNotProtectedProductionMutation,
+  isReverseExecutionEnabled,
 } from "./delhivery-returns-operations-f80.js";
 import { readDelhiveryConfig } from "./delhivery-client.js";
 
@@ -44,7 +44,7 @@ function isDuplicateKey(error) {
 
 export function isReverseExecutionAuthorized(options = {}) {
   if (options.isolatedFakeReverse === ISOLATED_FAKE_REVERSE) return true;
-  return DELHIVERY_REVERSE_EXECUTION_ENABLED === true;
+  return isReverseExecutionEnabled(options.env || process.env);
 }
 
 export function reverseBookingSafetyFlags() {
@@ -247,7 +247,7 @@ export async function previewAuthorizedReverseBooking(input = {}, deps = {}) {
     forwardAwb: loaded.forward.awb_number,
     items: itemsResult.items,
     reverseIdentitySeparate: true,
-    executionEnabled: DELHIVERY_REVERSE_EXECUTION_ENABLED === true,
+    executionEnabled: isReverseExecutionEnabled(deps.env || process.env),
     providerRequest: false,
     authorizesBooking: false,
     ...reverseBookingSafetyFlags(),
@@ -427,6 +427,7 @@ export async function executeAuthorizedReverseBooking(input = {}, deps = {}) {
     classified = await createReverseShipment(createInput, {
       env: deps.env || process.env,
       fetchImpl: deps.providerTransport,
+      isolatedFakeReverse: deps.isolatedFakeReverse,
     });
   }
 

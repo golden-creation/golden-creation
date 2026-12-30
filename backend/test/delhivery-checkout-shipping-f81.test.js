@@ -43,6 +43,7 @@ import { DELHIVERY_CANCELLATION_EXECUTION_ENABLED } from "../services/delhivery-
 import {
   DELHIVERY_NDR_EXECUTION_ENABLED,
   DELHIVERY_REVERSE_EXECUTION_ENABLED,
+  isReverseExecutionEnabled,
   DELHIVERY_RETURNS_FINANCIAL_WRITES_ENABLED,
   DELHIVERY_RETURNS_INVENTORY_WRITES_ENABLED,
 } from "../services/delhivery-returns-operations-f80.js";
@@ -106,7 +107,8 @@ test("F81 preserves other Delhivery safety gates", () => {
   assert.equal(DELHIVERY_PICKUP_RECONCILIATION_WRITE_ENABLED, false);
   assert.equal(DELHIVERY_CANCELLATION_EXECUTION_ENABLED, false);
   assert.equal(DELHIVERY_NDR_EXECUTION_ENABLED, false);
-  assert.equal(DELHIVERY_REVERSE_EXECUTION_ENABLED, false);
+  assert.equal(DELHIVERY_REVERSE_EXECUTION_ENABLED, true);
+  assert.equal(isReverseExecutionEnabled({}), false);
   assert.equal(DELHIVERY_RETURNS_FINANCIAL_WRITES_ENABLED, false);
   assert.equal(DELHIVERY_RETURNS_INVENTORY_WRITES_ENABLED, false);
   assert.equal(DELHIVERY_NOTIFICATION_ENQUEUE_ENABLED, false);

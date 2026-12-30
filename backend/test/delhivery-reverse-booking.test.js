@@ -12,6 +12,7 @@ import {
 } from "../services/delhivery-returns.js";
 import {
   DELHIVERY_REVERSE_EXECUTION_ENABLED,
+  isReverseExecutionEnabled,
 } from "../services/delhivery-returns-operations-f80.js";
 import {
   executeAuthorizedReverseBooking,
@@ -225,7 +226,8 @@ const bookingInput = {
 };
 
 test("reverse execution stays closed by default and tracking due rows keep shipment type", () => {
-  assert.equal(DELHIVERY_REVERSE_EXECUTION_ENABLED, false);
+  assert.equal(DELHIVERY_REVERSE_EXECUTION_ENABLED, true);
+  assert.equal(isReverseExecutionEnabled({}), false);
   assert.match(TRACKING_REPOSITORY_SQL.dueShipments, /s\.shipment_type/);
 });
 
@@ -335,6 +337,27 @@ test("timeout or ambiguous reverse responses require reconciliation and are not 
   assert.equal(calls, 0);
 });
 
+test("createReverseShipment stays closed without the runtime gate", async () => {
+  let calls = 0;
+  const blocked = await createReverseShipment({
+    order: { orderStatus: "delivered", deliveryMethod: "Standard", orderNumber: "9001", customerName: "Asha", phone: "9999999999", pin: "110001", city: "Delhi", state: "DL" },
+    adminApproved: true,
+    pickupAddress: "12 Market Road",
+    returnLocation: "Golden Creation Warehouse",
+    items: [{ quantity: 1, deliveredQuantity: 1 }],
+    reverseOrderId: "RVP-9001-7",
+  }, {
+    env: { NODE_ENV: "test", DELHIVERY_ENABLED: "true", DELHIVERY_ENV: "staging", DELHIVERY_STAGING_API_TOKEN: "staging-secret", DELHIVERY_STAGING_BASE_URL: "https://staging-express.delhivery.com" },
+    fetchImpl: async () => {
+      calls += 1;
+      return { ok: true, status: 200, json: async () => reverseSuccess, text: async () => JSON.stringify(reverseSuccess) };
+    },
+  });
+  assert.equal(blocked.outcome, "not_sent");
+  assert.equal(blocked.errorCode, "REVERSE_EXECUTION_DISABLED");
+  assert.equal(calls, 0);
+});
+
 test("createReverseShipment posts only the reverse create path and never retries", async () => {
   const urls = [];
   const classified = await createReverseShipment({
@@ -345,7 +368,7 @@ test("createReverseShipment posts only the reverse create path and never retries
     items: [{ quantity: 1, deliveredQuantity: 1 }],
     reverseOrderId: "RVP-9001-7",
   }, {
-    env: { NODE_ENV: "test", DELHIVERY_ENABLED: "true", DELHIVERY_ENV: "staging", DELHIVERY_STAGING_API_TOKEN: "staging-secret", DELHIVERY_STAGING_BASE_URL: "https://staging-express.delhivery.com" },
+    env: { NODE_ENV: "test", DELHIVERY_ENABLED: "true", DELHIVERY_ENV: "staging", DELHIVERY_STAGING_API_TOKEN: "staging-secret", DELHIVERY_STAGING_BASE_URL: "https://staging-express.delhivery.com", DELHIVERY_REVERSE_RUNTIME_ENABLED: "true" },
     fetchImpl: async (url) => {
       urls.push(String(url));
       return {

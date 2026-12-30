@@ -397,6 +397,8 @@ export default function DelhiveryManagement() {
         <Value label="Cancellation" value={status?.cancellationExecutionEnabled ? "ON" : "OFF"} />
         <Value label="NDR" value={status?.ndrExecutionEnabled ? "ON" : "OFF"} />
         <Value label="Reverse pickup" value={status?.reverseExecutionEnabled ? "ON" : "OFF"} />
+        <Value label="Reverse runtime" value={status?.reverseRuntimeEnabled ? "ON" : "OFF"} />
+        <Value label="Reverse kill-switch" value={status?.reverseGateClosed ? "CLOSED" : "clear"} />
         <Value label="Checkout shipping" value={status?.checkoutShippingReadiness?.checkoutShippingLiveEnabled ? "ON" : "OFF"} />
         <Value label="Notifications" value="HOLD / OFF" />
       </div>
@@ -836,7 +838,7 @@ export default function DelhiveryManagement() {
         {returnsPreview?.message ? <p className="text-sm text-amber-700">{returnsPreview.message}</p> : null}
         <div className="space-y-2 rounded border bg-slate-50 p-3">
           <p className="font-medium">Authorized reverse pickup</p>
-          <p className="text-sm text-gray-500">Loads the approved return and delivered order from the database. Confirmation is required. Reverse pickup is scheduled by booking. Do not request a second pickup. Physical receipt, refunds, and stock restoration stay separate and OFF. Execution remains closed until separately approved.</p>
+          <p className="text-sm text-gray-500">Loads the approved return and delivered order from the database. Confirmation is required. Reverse pickup is scheduled by booking. Do not request a second pickup. Physical receipt, refunds, and stock restoration stay separate and OFF. Effective reverse execution is {status?.reverseExecutionEnabled ? "ON" : "OFF"} (source {status?.reverseSourceGateEnabled ? "ON" : "OFF"}, runtime {status?.reverseRuntimeEnabled ? "ON" : "OFF"}, kill-switch {status?.reverseGateClosed ? "CLOSED" : "clear"}). Execution remains closed until separately approved.</p>
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
             <input aria-label="Approved return request id" className="rounded-lg border p-2" placeholder="Approved return request id" value={reverseForm.returnRequestId} onChange={(event) => setReverseForm({ ...reverseForm, returnRequestId: event.target.value })} />
             <input aria-label="Reverse order number" className="rounded-lg border p-2" placeholder="Order number" value={reverseForm.orderNumber} onChange={(event) => setReverseForm({ ...reverseForm, orderNumber: event.target.value })} />

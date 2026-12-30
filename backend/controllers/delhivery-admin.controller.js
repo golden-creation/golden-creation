@@ -22,9 +22,12 @@ import {
 } from "../services/delhivery-pickup-reconciliation.js";
 import {
   DELHIVERY_NDR_EXECUTION_ENABLED,
-  DELHIVERY_REVERSE_EXECUTION_ENABLED,
   consolidateReturnsPreview,
+  describeControlledReverseGateClosure,
   describeReturnsLifecycleGates,
+  isReverseExecutionEnabled,
+  isReverseGateClosed,
+  isReverseRuntimeEnabled,
 } from "../services/delhivery-returns-operations-f80.js";
 import {
   executeAuthorizedReverseBooking,
@@ -254,8 +257,12 @@ function safeStatus(env = process.env) {
     cancellationResponseContractVerified: DELHIVERY_CANCELLATION_RESPONSE_CONTRACT_VERIFIED === true,
     cancellationExecutionEnabled: DELHIVERY_CANCELLATION_EXECUTION_ENABLED === true,
     ndrExecutionEnabled: DELHIVERY_NDR_EXECUTION_ENABLED === true,
-    reverseExecutionEnabled: DELHIVERY_REVERSE_EXECUTION_ENABLED === true,
-    returnsLifecycleGates: describeReturnsLifecycleGates(),
+    reverseExecutionEnabled: isReverseExecutionEnabled(env),
+    reverseSourceGateEnabled: describeReturnsLifecycleGates(env).reverseSourceGateEnabled,
+    reverseRuntimeEnabled: isReverseRuntimeEnabled(env),
+    reverseGateClosed: isReverseGateClosed(env),
+    reverseGateClosure: describeControlledReverseGateClosure(),
+    returnsLifecycleGates: describeReturnsLifecycleGates(env),
     notificationGates: describeNotificationEffectiveGates(env),
     notificationGateClosure: describeNotificationGateClosure(),
     notificationAdapterReadiness: createShipmentNotificationAdapters({ env }).describeReadiness(),

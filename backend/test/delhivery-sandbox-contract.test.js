@@ -28,6 +28,7 @@ import { classifyProviderTrackingStatus } from "../services/delhivery-tracking-c
 import {
   DELHIVERY_NDR_EXECUTION_ENABLED,
   DELHIVERY_REVERSE_EXECUTION_ENABLED,
+  isReverseExecutionEnabled,
 } from "../services/delhivery-returns-operations-f80.js";
 
 const pickupSuccess = {
@@ -184,7 +185,8 @@ test("reverse booking acknowledgement keeps AWB even when serviceable is false",
   assert.equal(reverse.refunded, false);
   assert.equal(reverse.stockRestored, false);
   assert.equal(reverse.retrySameAwb, false);
-  assert.equal(DELHIVERY_REVERSE_EXECUTION_ENABLED, false);
+  assert.equal(DELHIVERY_REVERSE_EXECUTION_ENABLED, true);
+  assert.equal(isReverseExecutionEnabled({}), false);
 
   assert.equal(classifyProviderTrackingStatus("PP", "Open").classification, "booked");
   assert.equal(classifyProviderTrackingStatus("PP", "Yet to Pickup").classification, "booked");

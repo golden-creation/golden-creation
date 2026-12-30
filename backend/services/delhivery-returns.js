@@ -1,4 +1,5 @@
 import { delhiveryRequest } from "./delhivery-client.js";
+import { isReverseExecutionEnabled } from "./delhivery-reverse-execution-gate.js";
 
 export const NDR_UPDATE_PATH = "/api/p/update";
 export const NDR_STATUS_PATH_PREFIX = "/api/cmu/get_bulk_upl/";
@@ -116,6 +117,22 @@ export function reverseProviderPayload(built = {}) {
 }
 
 export async function createReverseShipment(input, options = {}) {
+  const isolated = options.isolatedFakeReverse === ISOLATED_FAKE_REVERSE;
+  if (!isolated && !isReverseExecutionEnabled(options.env || process.env)) {
+    return {
+      outcome: "not_sent",
+      awbs: [],
+      errorCode: "REVERSE_EXECUTION_DISABLED",
+      requests: 0,
+      payload: null,
+      pickupRequestRequired: false,
+      pickupRequested: false,
+      physicalReceiptVerified: false,
+      refunded: false,
+      stockRestored: false,
+      retrySameAwb: false,
+    };
+  }
   const built = buildReverseShipmentPayload(input);
   const payload = reverseProviderPayload(built);
   const formBody = `format=json&data=${encodeURIComponent(JSON.stringify(payload))}`;

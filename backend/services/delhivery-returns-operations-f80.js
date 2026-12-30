@@ -26,11 +26,24 @@ import {
   DOCUMENTED_REVERSE_CONTRACT,
   ndrStatusLookupPath,
 } from "./delhivery-returns.js";
+import {
+  evaluateReverseExecutionGates,
+  isReverseExecutionEnabled,
+} from "./delhivery-reverse-execution-gate.js";
+
+export {
+  DELHIVERY_REVERSE_EXECUTION_ENABLED,
+  DELHIVERY_REVERSE_GATE_CLOSED_ENV,
+  DELHIVERY_REVERSE_RUNTIME_ENABLED_ENV,
+  describeControlledReverseGateClosure,
+  evaluateReverseExecutionGates,
+  isReverseExecutionEnabled,
+  isReverseGateClosed,
+  isReverseRuntimeEnabled,
+} from "./delhivery-reverse-execution-gate.js";
+
 /** Live NDR provider execution. Default OFF. */
 export const DELHIVERY_NDR_EXECUTION_ENABLED = false;
-
-/** Live reverse pickup / returns provider booking. Default OFF. */
-export const DELHIVERY_REVERSE_EXECUTION_ENABLED = false;
 
 /** Automatic refund / stock restoration / financial posting from returns. Always OFF here. */
 export const DELHIVERY_RETURNS_FINANCIAL_WRITES_ENABLED = false;
@@ -68,11 +81,15 @@ function clean(value) {
   return String(value ?? "").trim();
 }
 
-export function describeReturnsLifecycleGates() {
+export function describeReturnsLifecycleGates(env = process.env) {
+  const reverseGates = evaluateReverseExecutionGates({ env });
   return Object.freeze({
     cancellationExecutionEnabled: DELHIVERY_CANCELLATION_EXECUTION_ENABLED === true,
     ndrExecutionEnabled: DELHIVERY_NDR_EXECUTION_ENABLED === true,
-    reverseExecutionEnabled: DELHIVERY_REVERSE_EXECUTION_ENABLED === true,
+    reverseExecutionEnabled: reverseGates.reverseExecutionEnabled,
+    reverseSourceGateEnabled: reverseGates.sourceEnabled,
+    reverseRuntimeEnabled: reverseGates.runtimeEnabled,
+    reverseGateClosed: reverseGates.killSwitchClosed,
     returnsFinancialWritesEnabled: DELHIVERY_RETURNS_FINANCIAL_WRITES_ENABLED === true,
     returnsInventoryWritesEnabled: DELHIVERY_RETURNS_INVENTORY_WRITES_ENABLED === true,
     automaticRefundEnabled: false,
@@ -313,7 +330,7 @@ export function previewReversePickupOperation(input = {}) {
       heightCm: Number(input.heightCm || 0) || null,
     },
     duplicateBlocked: input.activeReverseRequest === true,
-    executionEnabled: DELHIVERY_REVERSE_EXECUTION_ENABLED === true,
+    executionEnabled: isReverseExecutionEnabled(input.env || process.env),
     providerRequest: false,
     authorizesBooking: false,
     stockRestored: false,

@@ -1,5 +1,47 @@
 # Changelog
 
+## [Release] Reverse pickup activation-ready source gate
+
+30 December 2026. Prepared the reverse booking source gate for later activation while keeping production booking effectively OFF. `DELHIVERY_REVERSE_EXECUTION_ENABLED` is now `true` in `backend/services/delhivery-reverse-execution-gate.js`. Effective booking still requires `DELHIVERY_REVERSE_RUNTIME_ENABLED` and a clear `DELHIVERY_REVERSE_GATE_CLOSED` kill-switch. The runtime flag stays unset. Request bodies cannot open the gate. `createReverseShipment`, authorized reverse booking, F80 preview, and admin status all use the effective runtime gate, not the source flag alone. Isolated fake reverse remains test-only. Refunds, stock restoration, and physical receipt stay independent and OFF. Return request 8, a Replacement still in Requested status, is not booked. Order 108 HOLD, order 106 block, the eight inventory gates, and notification, measurement, checkout shipping, and Android HOLDs are unchanged. No production call, deployment, runtime-flag change, or migration.
+
+Files: `backend/services/delhivery-reverse-execution-gate.js`, `backend/services/delhivery-returns.js`, `backend/services/delhivery-returns-operations-f80.js`, `backend/services/delhivery-reverse-booking.js`, `backend/controllers/delhivery-admin.controller.js`, `backend/test/delhivery-controlled-reverse-activation.test.js`, `backend/test/delhivery-reverse-booking.test.js`, `backend/test/delhivery-returns-lifecycle-f80.test.js`, `backend/test/delhivery-sandbox-contract.test.js`, `backend/test/delhivery-logistics-finance-completion.test.js`, `backend/test/delhivery-checkout-shipping-f81.test.js`, `saas-panel/src/lib/delhiveryAdminUi.js`, `saas-panel/src/lib/delhiveryAdminUi.test.js`, `saas-panel/src/pages/DelhiveryManagement.jsx`, `CHANGELOG.md`, `outputs/delhivery-reverse-pickup/REVERSE-ACTIVATION-PLAN.md`.
+
+Tests: focused reverse activation, reverse booking, F80, sandbox contract, logistics, checkout, and isolated MariaDB/MySQL reverse tests 55/55 PASS. Admin helper tests 56/56 PASS. Storefront tests 54/54 PASS. Admin lint 0 errors, 31 existing warnings. Storefront lint 0 errors, 1 existing warning. Storefront and admin production builds PASS. Bundles contain no loopback API URL. Full backend MySQL/MariaDB regression is GitHub CI.
+
+Prior behavior verified: reverse execution remains closed with source prepared and runtime unset; kill-switch overrides runtime; isolated reverse booking still keeps refunds, stock, receipt, and a second pickup OFF.
+
+Remaining risks: production execution stays OFF until a separate owner approval sets the runtime flag; authenticated admin click-through still needs an owner session.
+
+Deployment status: prepared for commit and CI. Not deployed. Production remains `bac7b31ddc6eea0577b603f8869f81e1074c85d1`. `DELHIVERY_REVERSE_RUNTIME_ENABLED` remains unset. Reverse booking migration already applied. Pickup claim-scope migration not applied.
+
+## [Migrate] Reverse booking production storage
+
+30 December 2026. Owner-approved production apply of `backend/scripts/delhivery-reverse-booking-migration.sql` only, on deployed SHA `bac7b31ddc6eea0577b603f8869f81e1074c85d1`. The pickup claim-scope migration was not applied. Reverse execution, refunds, and stock restoration remain OFF. No production test return or reverse AWB was created. Order 108 remains on HOLD, order 106 remains blocked, all eight inventory gates remain ON, and notifications, measurements, checkout shipping, and Android remain on HOLD. Existing returns, orders, payments, forward shipments, and stock were unchanged. Reverse booking preview queries now succeed against the additive storage; booking remains gated OFF.
+
+Files: `CHANGELOG.md`, `outputs/delhivery-reverse-pickup/REVERSE-BOOKING-MIGRATION-REPORT.md`.
+
+Tests: isolated MariaDB and MySQL rehearsals were already complete and were not repeated. Production identity, LF SQL SHA-256 `19cc7d08607bdb5ba17e039a36b21ef94ea519b88cca91ae0088d9a417a6b111`, pre-migration backup, bounded lock wait apply, and post-migration fingerprints were verified. Full regression suites were not rerun.
+
+Prior behavior verified: reverse execution const false; tracking events 99; forward AWBs unchanged; pickup uniqueness still `uq_delhivery_pickup_active_location`; website/admin/API health ok.
+
+Remaining risks: reverse execution remains OFF; authenticated Delhivery Management click-through not completed without an owner session; physical receipt unverified.
+
+Deployment status: code remains `bac7b31ddc6eea0577b603f8869f81e1074c85d1`. Reverse booking migration applied. Pickup claim-scope migration not applied.
+
+## [Deploy] Reverse pickup code deployment
+
+30 December 2026. Owner-approved SHA-direct production deployment of `bac7b31ddc6eea0577b603f8869f81e1074c85d1` using the existing `/opt/goldencreation/deploy.sh` workflow. PR #8 was not merged. The reverse booking migration and the pickup claim-scope migration were not applied. Reverse execution, refunds, and stock restoration remain OFF. No production test return or reverse AWB was created. Order 108 remains on HOLD, order 106 remains blocked, all eight inventory gates remain ON, and notifications, measurements, checkout shipping, and Android remain on HOLD. Existing forward shipments and tracking were unchanged.
+
+Files: `CHANGELOG.md`, `outputs/delhivery-reverse-pickup/REVERSE-PICKUP-DEPLOY-REPORT.md`.
+
+Tests: GitHub CI run `52699155238` SUCCESS on the deployed SHA. Production `deploy.sh` isolated tests 1493, pass 1438, fail 0, skipped 55. Pre-deploy backup `/opt/goldencreation/backups/db/goldencreation_db-20261230T071627Z-pre-bac7b31.sql` SHA-256 `34d8491d89320a747d403e1b75880913fe738bbfb65e81334735777048635120`. Deploy backup `/opt/goldencreation/backups/db/goldencreation_db-20261230T073010Z.sql` SHA-256 `b170ada5bd132edf2e69be200b0f66b88905d3e473c88fee48ff4f6f63dc21e5`.
+
+Prior behavior verified: website, admin login, and API health; reverse preview and book routes present and unauthenticated 401; reverse execution const false; tracking events 99; forward AWBs 108/118/119/121 unchanged; pickup uniqueness still `uq_delhivery_pickup_active_location`.
+
+Remaining risks: additive reverse booking migration unapplied, so authenticated reverse booking preview fails closed until that migration is approved; authenticated Delhivery Management click-through not completed without an owner session; reverse execution remains OFF.
+
+Deployment status: deployed as `bac7b31ddc6eea0577b603f8869f81e1074c85d1` at `/opt/goldencreation/releases/20261230T073010Z`. Rollback release `/opt/goldencreation/releases/20261230T061040Z` SHA `1ee2efa222c621bcb9e1ebf34a2a1368d06ef2d9`. Production reverse booking migration not applied.
+
 ## [Release] Controlled reverse pickup preparation
 
 30 December 2026. Prepared the authorized reverse pickup source for commit and GitHub CI. Review found that concurrent return bookings could over-reserve quantity if validation ran before the reservation lock; booking now locks the return request, order, and order items first, then revalidates remaining delivered quantity. Isolated MariaDB 10.11.14 and MySQL 8.0.46 rehearsals applied `delhivery-reverse-booking-migration.sql` twice, preserved existing reverse rows, rejected duplicate reverse AWBs and open return claims, failed closed when reverse storage was absent, and kept concurrent return quantities within delivered stock. Reverse execution remains default OFF. No production deployment, migration, provider execution, refund, stock restoration, or test production return was performed. Order 108 remains on HOLD, order 106 remains blocked, all eight inventory gates remain ON, and notifications, measurements, checkout shipping, and Android remain on HOLD.
