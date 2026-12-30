@@ -174,7 +174,7 @@ test("production checkout config requires the registered pickup facility and gat
   assert.equal(DELHIVERY_PRODUCTION_PILOT_ENABLED, false);
   assert.equal(DELHIVERY_LABEL_EXECUTION_ENABLED, true);
   assert.equal(DELHIVERY_TRACKING_EXECUTION_ENABLED, true);
-  assert.equal(DELHIVERY_CANCELLATION_EXECUTION_ENABLED, false);
+  assert.equal(DELHIVERY_CANCELLATION_EXECUTION_ENABLED, true);
 });
 
 test("legacy checkout payment stays available while flags are off", () => {

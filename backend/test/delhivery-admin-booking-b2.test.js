@@ -5408,8 +5408,8 @@ test("B2-B34G controller keeps cancellation closed before reservation or transpo
   const routes = read("../routes/admin.routes.js");
   const controller = read("../controllers/delhivery-admin.controller.js");
   assert.match(routes, /router\.post\("\/delhivery\/shipments\/:id\/cancel", requireShippingAccess, postCancelShipment\)/);
-  assert.equal(controller.includes("runDurableProviderCancellation"), true);
-  assert.equal(controller.includes("cancellationExecutionEnabled: false"), true);
+  assert.equal(controller.includes("executeAuthorizedShipmentCancellation"), true);
+  assert.equal(controller.includes("isCancellationExecutionEnabled"), true);
   const { createDelhiveryAdminHandlers } = await import("../controllers/delhivery-admin.controller.js");
   const shipment = {
     id: 5,
@@ -5488,6 +5488,10 @@ test("B2-B34G injected controller cancellation maps durable conflict states", as
             cb(null, [{ id: 9, order_id: 4, awb_number: "LIVEAWB1", booking_reference: "GC-1", booking_status: "booked", provider_status: "Manifested", shipment_type: "forward" }]);
             return;
           }
+          if (text.includes("FROM delhivery_tracking_events")) {
+            cb(null, [{ raw_status: "Manifested" }]);
+            return;
+          }
           if (text.includes("FROM delhivery_booking_attempts")) {
             cb(null, []);
             return;
@@ -5546,6 +5550,8 @@ test("B2-B24H loadShipmentIdentity maps DB shipment_type and keeps cancellation 
   let seenSql = "";
   const mysqlLikeQuery = async (sql) => {
     seenSql = String(sql);
+    if (/delhivery_tracking_events/i.test(seenSql)) return [{ rawStatus: "Manifested" }];
+    if (/delhivery_cancellation_operations/i.test(seenSql)) return [];
     assert.match(seenSql, /s\.shipment_type\s+AS\s+shipmentType/i);
     const aliasesShipmentType = /s\.shipment_type\s+AS\s+shipmentType/i.test(seenSql);
     return [{

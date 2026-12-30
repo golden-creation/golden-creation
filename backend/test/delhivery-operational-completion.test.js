@@ -31,7 +31,7 @@ test("historical holds stay on cancel and new manifests while labels remain a se
   assert.equal(evaluateCancellationPrerequisites({ ...booked, orderNumber: "106" }, { confirm: true }).code, "ORDER_106_BLOCKED");
   assert.equal(evaluateCancellationPrerequisites({ ...booked, orderNumber: "108", awbNumber: "48351010003194" }, { confirm: true }).code, "PROTECTED_LIVE_SHIPMENT");
   assert.equal(evaluateCancellationPrerequisites(booked, { confirm: true }).ok, true);
-  assert.equal(DELHIVERY_CANCELLATION_EXECUTION_ENABLED, false);
+  assert.equal(DELHIVERY_CANCELLATION_EXECUTION_ENABLED, true);
   assert.throws(() => buildInternalManifest([{ ...booked, orderNumber: "106" }]), { code: "ORDER_106_BLOCKED" });
   assert.throws(() => buildInternalManifest([{ ...booked, orderNumber: "108", awbNumber: "48351010003194" }]), { code: "PROTECTED_LIVE_SHIPMENT" });
   const manifest = buildInternalManifest([booked, { ...booked, id: 22, orderNumber: "9002", awbNumber: "LIVEAWB9002" }], { reference: "GC-MF-OPS" });

@@ -152,5 +152,5 @@ test("missing and incompatible order shipping columns are reported together", ()
   assert.equal(DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER, "108");
   assert.equal(DELHIVERY_LABEL_EXECUTION_ENABLED, true);
   assert.equal(DELHIVERY_TRACKING_EXECUTION_ENABLED, true);
-  assert.equal(DELHIVERY_CANCELLATION_EXECUTION_ENABLED, false);
+  assert.equal(DELHIVERY_CANCELLATION_EXECUTION_ENABLED, true);
 });

@@ -66,6 +66,8 @@ export function describeTrackingCapabilities(status = null) {
     pickupExecution: formatCapabilityStatus(status?.pickupExecutionEnabled ?? gates.pickupExecutionEnabled),
     pickupReconciliationWrite: formatCapabilityStatus(status?.pickupReconciliationWriteEnabled === true),
     cancellationExecution: formatCapabilityStatus(status?.cancellationExecutionEnabled ?? gates.cancellationExecutionEnabled),
+    cancellationRuntime: formatCapabilityStatus(status?.cancellationRuntimeEnabled === true),
+    cancellationKillSwitch: status?.cancellationGateClosed === true ? "Closed" : "Clear",
     ndrExecution: formatCapabilityStatus(status?.ndrExecutionEnabled === true),
     reverseExecution: formatCapabilityStatus(status?.reverseExecutionEnabled === true),
     reverseRuntime: formatCapabilityStatus(status?.reverseRuntimeEnabled === true),
@@ -620,6 +622,7 @@ export function describeHistoricalHold(shipment = {}) {
 export function evaluateCancelShipmentUi({
   pending = false,
   shipment = null,
+  cancellationExecutionEnabled = false,
 } = {}) {
   if (pending) {
     return { disabled: true, code: "PENDING", reason: "A pickup or related action is already in progress. Repeated submission is blocked." };
@@ -641,10 +644,21 @@ export function evaluateCancelShipmentUi({
   if (String(shipment.bookingStatus || "").trim() !== "booked") {
     return { disabled: true, code: "BOOKING_REQUIRED", reason: "Cancellation requires a booked shipment." };
   }
+  const rawStatus = String(shipment.rawStatus || "").trim();
+  if (rawStatus && rawStatus.toLowerCase() !== "manifested") {
+    return { disabled: true, code: "CANCELLATION_STATE_UNSUPPORTED", reason: "Live cancellation is limited to Manifested shipments." };
+  }
+  if (cancellationExecutionEnabled !== true) {
+    return {
+      disabled: true,
+      code: "CANCELLATION_EXECUTION_DISABLED",
+      reason: "Cancellation execution stays closed until the runtime gate is enabled. Acknowledgement is not terminal cancellation. Refunds and stock restoration stay OFF.",
+    };
+  }
   return {
     disabled: false,
     code: "",
-    reason: "Cancellation execution stays closed until the provider response contract is verified. The server will refuse the live cancel.",
+    reason: "Provider acknowledgement is not terminal cancellation. Tracking reconciliation is required. Refunds and stock restoration stay OFF.",
   };
 }
 

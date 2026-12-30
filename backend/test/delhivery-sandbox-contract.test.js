@@ -130,7 +130,7 @@ test("cancellation acknowledgement is distinct from terminal tracking and does n
   assert.equal(interpreted.refundsPayment, false);
   assert.equal(interpreted.restoresStock, false);
   assert.equal(DELHIVERY_CANCELLATION_RESPONSE_CONTRACT_VERIFIED, false);
-  assert.equal(DELHIVERY_CANCELLATION_EXECUTION_ENABLED, false);
+  assert.equal(DELHIVERY_CANCELLATION_EXECUTION_ENABLED, true);
 
   const tracking = classifyProviderTrackingStatus("UD", "Manifested");
   assert.notEqual(tracking.classification, "cancelled");

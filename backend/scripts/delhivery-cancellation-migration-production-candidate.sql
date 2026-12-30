@@ -16,7 +16,8 @@
 --   delhivery_shipments.awb_number VARCHAR(40), booking_reference VARCHAR(80).
 --   Prefer applying delhivery-shipment-type-migration.sql first so cancellation
 --   SELECTs that read shipment_type do not fail.
---   Cancellation execution gate remains false until a later activation approval.
+--   Effective cancellation remains OFF until a later runtime-flag approval.
+--   Source readiness alone does not authorize production cancellation.
 --
 -- Preflight:
 --   SELECT COUNT(*) FROM information_schema.TABLES
@@ -74,5 +75,5 @@ CREATE TABLE IF NOT EXISTS delhivery_cancellation_operations (
 -- A confirmed cancellation keeps the active key and blocks a second cancellation.
 -- Reserved and reconciliation_required also keep the key.
 -- Rejected releases the generated key. Application release still requires a
--- definitive verified rejection. Cancellation execution stays disabled until
--- a separate activation approval.
+-- definitive verified rejection. Effective cancellation stays OFF until a
+-- separate runtime activation approval.

@@ -1289,6 +1289,14 @@ export async function bookMockDelhiveryShipment(orderNumber, mode) {
   }));
 }
 
+export async function listDelhiveryCancellations(filters = {}) {
+  const params = new URLSearchParams();
+  if (filters.shipmentId) params.set("shipmentId", String(filters.shipmentId));
+  if (filters.limit) params.set("limit", String(filters.limit));
+  const query = params.toString();
+  return apiRequest(`/admin/delhivery/cancellations${query ? `?${query}` : ""}`);
+}
+
 export async function cancelDelhiveryShipment(id, { confirm = false } = {}) {
   return withDelhiveryMutation(`cancel:${id}`, async () => {
     const result = await apiRequest(`/admin/delhivery/shipments/${id}/cancel`, {

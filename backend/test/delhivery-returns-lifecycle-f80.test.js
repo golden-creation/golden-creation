@@ -38,7 +38,7 @@ import {
 } from "../services/delhivery-returns-operations-f80.js";
 
 test("F80 gates stay closed for cancel/NDR/reverse/finance/notifications/pickup", () => {
-  assert.equal(DELHIVERY_CANCELLATION_EXECUTION_ENABLED, false);
+  assert.equal(DELHIVERY_CANCELLATION_EXECUTION_ENABLED, true);
   assert.equal(DELHIVERY_NDR_EXECUTION_ENABLED, false);
   assert.equal(DELHIVERY_REVERSE_EXECUTION_ENABLED, true);
   assert.equal(isReverseExecutionEnabled({}), false);

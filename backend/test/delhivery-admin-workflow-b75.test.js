@@ -283,11 +283,11 @@ test("B75 execution gates and admin reasons stay disabled", () => {
   assert.equal(DELHIVERY_AUTHORIZED_BOOKING_ORDER_NUMBER, "108");
   assert.equal(DELHIVERY_LABEL_EXECUTION_ENABLED, true);
   assert.equal(DELHIVERY_TRACKING_EXECUTION_ENABLED, true);
-  assert.equal(DELHIVERY_CANCELLATION_EXECUTION_ENABLED, false);
+  assert.equal(DELHIVERY_CANCELLATION_EXECUTION_ENABLED, true);
   assert.match(lifecycleSource, /export const DELHIVERY_LABEL_EXECUTION_ENABLED = true/);
   assert.match(lifecycleSource, /export const DELHIVERY_TRACKING_EXECUTION_ENABLED = true/);
-  assert.match(lifecycleSource, /export const DELHIVERY_CANCELLATION_EXECUTION_ENABLED = false/);
-  assert.match(controllerSource, /adminWorkflow: describeAdminShipmentWorkflow\(\)/);
+  assert.match(lifecycleSource, /DELHIVERY_CANCELLATION_EXECUTION_ENABLED/);
+  assert.match(controllerSource, /adminWorkflow: describeAdminShipmentWorkflow\(\{ env \}\)/);
   assert.match(controllerSource, /"download", "preview", "print", "reprint", "mock"/);
   assert.match(controllerSource, /Label size must be A4 or Thermal 4R/);
   assert.match(managementSource, /Preview Thermal Label – 4R/);

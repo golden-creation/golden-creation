@@ -68,7 +68,7 @@ test("F72 activation gates: persist+scheduler+sync source open; booking and othe
   assert.equal(DELHIVERY_INVENTORY_ON_AWB_ENABLED, false);
   assert.equal(DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED, false);
   assert.equal(checkoutEnabled({}), false);
-  assert.equal(DELHIVERY_CANCELLATION_EXECUTION_ENABLED, false);
+  assert.equal(DELHIVERY_CANCELLATION_EXECUTION_ENABLED, true);
 
   const closure = describeTrackingAutomationGateClosure();
   assert.match(closure.immediate, /DELHIVERY_TRACKING_AUTOMATION_GATE_CLOSED/);

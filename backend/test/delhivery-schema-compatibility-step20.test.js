@@ -76,7 +76,7 @@ test("STEP20 cancellation fails closed for unclassified shipment_type", () => {
   assert.equal(evaluateCancellationPrerequisites(base, { confirm: true }).code, "CANCELLATION_SHIPMENT_TYPE_UNRESOLVED");
   assert.equal(evaluateCancellationPrerequisites({ ...base, shipmentType: "reverse" }, { confirm: true }).code, "CANCELLATION_SHIPMENT_TYPE_UNSUPPORTED");
   assert.equal(evaluateCancellationPrerequisites({ ...base, shipmentType: "forward" }, { confirm: true }).ok, true);
-  assert.equal(DELHIVERY_CANCELLATION_EXECUTION_ENABLED, false);
+  assert.equal(DELHIVERY_CANCELLATION_EXECUTION_ENABLED, true);
 });
 
 test("STEP20 production booking paths stay closed with independent order 106 block", () => {

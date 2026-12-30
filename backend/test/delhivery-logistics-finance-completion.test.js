@@ -134,7 +134,7 @@ test("tracking classifies delivered, NDR, and RTO without reversing delivered or
 test("cancellation request stays verified, response stays unverified, and execution stays off", () => {
   assert.deepEqual([...DELHIVERY_CANCELLATION_OFFICIAL_FORWARD_STATUSES], ["Manifested", "In Transit", "Pending"]);
   assert.equal(DELHIVERY_CANCELLATION_RESPONSE_CONTRACT_VERIFIED, false);
-  assert.equal(DELHIVERY_CANCELLATION_EXECUTION_ENABLED, false);
+  assert.equal(DELHIVERY_CANCELLATION_EXECUTION_ENABLED, true);
   const manifested = evaluateCancellationPrerequisites({
     id: 9,
     orderId: 4,

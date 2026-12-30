@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { calculateDelhiveryWeight, checkDelhiveryPins, getDelhiveryAudit, getDelhiveryStatus, listDelhiveryShipments, previewDelhiveryBooking, bookDelhiveryShipment, bookMockDelhiveryShipment, cancelDelhiveryShipment, getAdminOrders, getAdminOrderDetail, getOrderPacking, saveOrderPacking, downloadDelhiveryLabel, openOfficialLabelBlob, listDelhiveryReconciliation, reviewDelhiveryReconciliation, previewDelhiveryLabels, previewDelhiveryManifest, previewDelhiveryPickup, submitDelhiveryPickup, listDelhiveryPickupRequests, previewDelhiveryPickupReconciliation, reconcileDelhiveryPickup, previewDelhiveryAccounts, previewDelhiveryLifecycle, listDelhiveryNotifications, retryDelhiveryNotification, previewDelhiveryPolicy, previewDelhiveryReturns, previewDelhiveryReverseBooking, bookDelhiveryReversePickup, previewDelhiveryTracking, quoteDelhiveryAdminShipping, reportDelhiveryExpenses, listCourierExpenses, saveCourierExpense, updateCourierExpense, saveDelhiveryManifest, listDelhiveryManifests, previewDelhiveryWalletImport, listDelhiveryWalletTransactions, previewDelhiverySettlementImport, listDelhiveryCodReceivables, listDelhiverySettlementDiscrepancies, previewDelhiveryInvoiceImport } from "../lib/adminApi";
+import { calculateDelhiveryWeight, checkDelhiveryPins, getDelhiveryAudit, getDelhiveryStatus, listDelhiveryShipments, previewDelhiveryBooking, bookDelhiveryShipment, bookMockDelhiveryShipment, cancelDelhiveryShipment, listDelhiveryCancellations, getAdminOrders, getAdminOrderDetail, getOrderPacking, saveOrderPacking, downloadDelhiveryLabel, openOfficialLabelBlob, listDelhiveryReconciliation, reviewDelhiveryReconciliation, previewDelhiveryLabels, previewDelhiveryManifest, previewDelhiveryPickup, submitDelhiveryPickup, listDelhiveryPickupRequests, previewDelhiveryPickupReconciliation, reconcileDelhiveryPickup, previewDelhiveryAccounts, previewDelhiveryLifecycle, listDelhiveryNotifications, retryDelhiveryNotification, previewDelhiveryPolicy, previewDelhiveryReturns, previewDelhiveryReverseBooking, bookDelhiveryReversePickup, previewDelhiveryTracking, quoteDelhiveryAdminShipping, reportDelhiveryExpenses, listCourierExpenses, saveCourierExpense, updateCourierExpense, saveDelhiveryManifest, listDelhiveryManifests, previewDelhiveryWalletImport, listDelhiveryWalletTransactions, previewDelhiverySettlementImport, listDelhiveryCodReceivables, listDelhiverySettlementDiscrepancies, previewDelhiveryInvoiceImport } from "../lib/adminApi";
 import { API_BASE_URL, getAdminToken, getStoredAdmin } from "../lib/api";
 import { readSpreadsheetRows, SPREADSHEET_ACCEPT } from "../lib/spreadsheetImport";
 import {
@@ -107,6 +107,7 @@ export default function DelhiveryManagement() {
   const [pickupReconcilePreview, setPickupReconcilePreview] = useState(null);
   const [reverseForm, setReverseForm] = useState({ returnRequestId: "", orderNumber: "", orderItemId: "", quantity: "1", reason: "", confirm: false });
   const [reversePreview, setReversePreview] = useState(null);
+  const [cancellationHistory, setCancellationHistory] = useState({ rows: [], schemaReady: false });
   const [actionResult, setActionResult] = useState("");
   const [bookingFeedback, setBookingFeedback] = useState("");
   const [pending, setPending] = useState("");
@@ -221,7 +222,11 @@ export default function DelhiveryManagement() {
     selectedShipments: selectedPickupShipments,
   });
   const submitPickupDisabled = submitPickupUi.disabled === true;
-  const cancelShipmentUi = evaluateCancelShipmentUi({ pending: Boolean(pending), shipment: selectedShipment });
+  const cancelShipmentUi = evaluateCancelShipmentUi({
+    pending: Boolean(pending),
+    shipment: selectedShipment,
+    cancellationExecutionEnabled: status?.cancellationExecutionEnabled === true,
+  });
   const financeAccess = canReconcileCourierAccounts(getStoredAdmin());
   const selectedHold = selectedPickupShipments.map((item) => describeHistoricalHold(item)).find((item) => item.held);
   const pickupReconcileUi = evaluatePickupReconciliationUi({
@@ -264,6 +269,7 @@ export default function DelhiveryManagement() {
 
   useEffect(() => {
     getDelhiveryStatus().then(setStatus).catch((error) => setMessage(error.message));
+    listDelhiveryCancellations().then(setCancellationHistory).catch(() => setCancellationHistory({ rows: [], schemaReady: false }));
     getDelhiveryAudit({ page: 1, limit: 25 }).then(setAudit).catch((error) => setMessage(error.message));
   }, []);
 
@@ -395,6 +401,9 @@ export default function DelhiveryManagement() {
         <Value label="Automatic pickup" value={status?.automaticPickupEnabled ? "ON" : "OFF"} />
         <Value label="Tracking scheduler" value={status?.trackingEnabled ? "runtime ON" : "runtime OFF"} />
         <Value label="Cancellation" value={status?.cancellationExecutionEnabled ? "ON" : "OFF"} />
+        <Value label="Cancellation source" value={status?.cancellationSourceGateEnabled ? "ON" : "OFF"} />
+        <Value label="Cancellation runtime" value={status?.cancellationRuntimeEnabled ? "ON" : "OFF"} />
+        <Value label="Cancellation kill-switch" value={status?.cancellationGateClosed ? "CLOSED" : "clear"} />
         <Value label="NDR" value={status?.ndrExecutionEnabled ? "ON" : "OFF"} />
         <Value label="Reverse pickup" value={status?.reverseExecutionEnabled ? "ON" : "OFF"} />
         <Value label="Reverse runtime" value={status?.reverseRuntimeEnabled ? "ON" : "OFF"} />
@@ -831,6 +840,13 @@ export default function DelhiveryManagement() {
         </ActionToolbar>
         {reconciliation.map((item) => <p className="text-sm" key={item.id}>Shipment {item.id} {item.orderNumber} {item.bookingStatus}. Attempts {item.attempts?.map((attempt) => `${attempt.attemptStatus} ${attempt.errorCode}`).join(", ") || item.latestAttempt || "none"}. <button type="button" className="underline" onClick={() => run(async () => { const reviewed = await reviewDelhiveryReconciliation(item.id); setActionResult(`Review ${reviewed.bookingStatus}. Retried: ${reviewed.retried ? "yes" : "no"}.`); setReconciliation((await listDelhiveryReconciliation()).rows || []); })}>Review reconciliation</button></p>)}
         {returnsPreview?.cancellation ? <p className="text-sm">Cancellation ({returnsPreview.cancellation.kind?.kind || "n/a"}): {returnsPreview.cancellation.ok ? "preview valid" : returnsPreview.cancellation.code}. Live: {returnsPreview.gates?.cancellationExecutionEnabled ? "ON" : "OFF"}. Refunded: no. Stock restored: no.</p> : null}
+        <div className="space-y-2 rounded border bg-slate-50 p-3">
+          <p className="font-medium">Cancellation status and audit history</p>
+          <p className="text-sm text-gray-500">Effective cancellation is {status?.cancellationExecutionEnabled ? "ON" : "OFF"} (source {status?.cancellationSourceGateEnabled ? "ON" : "OFF"}, runtime {status?.cancellationRuntimeEnabled ? "ON" : "OFF"}, kill-switch {status?.cancellationGateClosed ? "CLOSED" : "clear"}). Provider acknowledgement is not terminal cancellation. Refunds and stock restoration stay OFF. History storage {cancellationHistory?.schemaReady === true ? "ready" : "not installed"}.</p>
+          {(cancellationHistory?.rows || []).length === 0 ? <p className="text-sm text-gray-500">No cancellation attempts recorded.</p> : (cancellationHistory.rows || []).map((row) => (
+            <p className="text-sm" key={row.operationId}>Shipment {row.shipmentId} AWB {row.awbNumber || "n/a"} · {row.operationStatus} · outcome {row.providerOutcome || "pending"} · cancelled no · refund no · stock no</p>
+          ))}
+        </div>
         {returnsPreview?.ndrPreview || returnsPreview?.ndr ? <p className="text-sm">NDR preview action {returnsPreview.ndr?.act || returnsPreview.ndrPreview?.act || "n/a"}. Official actions: RE-ATTEMPT, PICKUP_RESCHEDULE. Execution {returnsPreview.gates?.ndrExecutionEnabled ? "ON" : "OFF"}. Provider request: no.</p> : null}
         {returnsPreview?.rto ? <p className="text-sm">RTO: {describeRtoPhaseLabel(returnsPreview.rto.phase)}. Customer delivery: {returnsPreview.rto.customerDelivery ? "yes" : "no"}. Stock restored: no. Refunded: no.</p> : null}
         {returnsPreview?.reverse ? <p className="text-sm">Reverse eligible: {returnsPreview.reverse.eligible || returnsPreview.reverse.ok ? "yes/preview" : "no"}. Separate reverse identity: yes. Execution {returnsPreview.gates?.reverseExecutionEnabled ? "ON" : "OFF"}.</p> : null}

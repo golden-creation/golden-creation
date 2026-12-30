@@ -327,7 +327,7 @@ test("B107-F69 single-order closed; all-eligible source open; body cannot bypass
   assert.equal(isProductionBookingOrderBlocked("106"), true);
   assert.equal(DELHIVERY_STAGING_BOOKING_ENABLED, false);
   assert.equal(DELHIVERY_PRODUCTION_PILOT_ENABLED, false);
-  assert.equal(DELHIVERY_CANCELLATION_EXECUTION_ENABLED, false);
+  assert.equal(DELHIVERY_CANCELLATION_EXECUTION_ENABLED, true);
   assert.equal(DELHIVERY_LABEL_EXECUTION_ENABLED, true);
   assert.equal(DELHIVERY_TRACKING_EXECUTION_ENABLED, true);
   assert.equal(checkoutEnabled({}), false);

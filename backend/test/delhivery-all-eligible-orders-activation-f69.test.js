@@ -57,7 +57,7 @@ test("F69 activation gates: ALL=true SINGLE=false BLOCKED=[106] pickup and autom
   assert.equal(DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED, false);
   assert.equal(DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED, false);
   assert.equal(checkoutEnabled({}), false);
-  assert.equal(DELHIVERY_CANCELLATION_EXECUTION_ENABLED, false);
+  assert.equal(DELHIVERY_CANCELLATION_EXECUTION_ENABLED, true);
 
   const closure = describeAllEligibleBookingGateClosure();
   assert.match(closure.immediate, new RegExp(DELHIVERY_BOOKING_GATE_CLOSED_ENV));

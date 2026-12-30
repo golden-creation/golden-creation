@@ -662,7 +662,7 @@ test("checkout and the other live gates stay closed", () => {
   assert.equal(DELHIVERY_PRODUCTION_PILOT_ENABLED, false);
   assert.equal(DELHIVERY_LABEL_EXECUTION_ENABLED, true);
   assert.equal(DELHIVERY_TRACKING_EXECUTION_ENABLED, true);
-  assert.equal(DELHIVERY_CANCELLATION_EXECUTION_ENABLED, false);
+  assert.equal(DELHIVERY_CANCELLATION_EXECUTION_ENABLED, true);
   assert.equal(assertProductionOnlyDelhiveryConfig(productionEnv()).ok, true);
   assert.equal(assertProductionOnlyDelhiveryConfig(productionEnv()).origin, "https://track.delhivery.com");
 });

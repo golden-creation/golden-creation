@@ -239,7 +239,7 @@ test("F61-01 controlled pickup source gate is closed after F66; authorized IST s
   assert.equal(DELHIVERY_NOTIFICATION_DISPATCH_ENABLED, false);
   assert.equal(DELHIVERY_ACCOUNTS_POSTING_ENABLED, false);
   assert.equal(DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED, false);
-  assert.equal(DELHIVERY_CANCELLATION_EXECUTION_ENABLED, false);
+  assert.equal(DELHIVERY_CANCELLATION_EXECUTION_ENABLED, true);
 
   const closure = describeControlledPickupGateClosure();
   assert.match(closure.immediate, /DELHIVERY_PICKUP_GATE_CLOSED/);

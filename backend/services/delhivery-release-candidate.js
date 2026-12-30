@@ -16,10 +16,10 @@ import {
   isProductionBookingPathOpen,
 } from "./delhivery-live-booking-adapter.js";
 import {
-  DELHIVERY_CANCELLATION_EXECUTION_ENABLED,
   DELHIVERY_LABEL_EXECUTION_ENABLED,
   DELHIVERY_TRACKING_EXECUTION_ENABLED,
 } from "./delhivery-shipment-lifecycle.js";
+import { isCancellationExecutionEnabled } from "./delhivery-cancellation-execution-gate.js";
 import {
   DELHIVERY_NOTIFICATION_DISPATCH_ENABLED,
   DELHIVERY_ORDER_STATUS_SYNC_ENABLED,
@@ -80,7 +80,7 @@ export function describeReleaseCandidateGates(env = {}) {
     trackingExecutionEnabled: flag(DELHIVERY_TRACKING_EXECUTION_ENABLED),
     // Effective pickup gate: source activation AND emergency kill-switch clear.
     pickupExecutionEnabled: isPickupExecutionEnabled(env) === true,
-    cancellationExecutionEnabled: flag(DELHIVERY_CANCELLATION_EXECUTION_ENABLED),
+    cancellationExecutionEnabled: isCancellationExecutionEnabled(env) === true,
     trackingPersistEnabled: isTrackingPersistEnabled(env),
     trackingSchedulerEnabled: isTrackingSchedulerEnabled(env),
     sourceTrackingPersistEnabled: flag(DELHIVERY_TRACKING_PERSIST_ENABLED),

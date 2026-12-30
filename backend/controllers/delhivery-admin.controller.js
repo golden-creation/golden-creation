@@ -128,16 +128,27 @@ import {
   requestProviderTracking,
   evaluateCancellationPrerequisites,
   requestProviderCancellation,
-  runDurableProviderCancellation,
   DELHIVERY_LABEL_EXECUTION_ENABLED,
   DELHIVERY_TRACKING_EXECUTION_ENABLED,
   DELHIVERY_CANCELLATION_CONTRACT_VERIFIED,
   DELHIVERY_CANCELLATION_REQUEST_CONTRACT_VERIFIED,
   DELHIVERY_CANCELLATION_RESPONSE_CONTRACT_VERIFIED,
-  DELHIVERY_CANCELLATION_EXECUTION_ENABLED,
   describeDocumentedTrackingStatus,
   describeAdminShipmentWorkflow,
 } from "../services/delhivery-shipment-lifecycle.js";
+import {
+  describeControlledCancellationGateClosure,
+  evaluateCancellationExecutionGates,
+  isCancellationExecutionEnabled,
+  isCancellationGateClosed,
+  isCancellationRuntimeEnabled,
+} from "../services/delhivery-cancellation-execution-gate.js";
+import {
+  createCancellationPersistence,
+  executeAuthorizedShipmentCancellation,
+  listCancellationAuditHistory,
+  loadCancellationShipment,
+} from "../services/delhivery-cancellation-operations.js";
 import { mapOfficialLabelSize, renderMockLabelPdf, safeOfficialLabelFilename } from "../services/delhivery-label.js";
 import { readOrderPacking, saveOrderPacking } from "../services/order-packing.js";
 import { listManifests, manifestDocument, renderManifestPdf, saveInternalManifest } from "../services/delhivery-manifest.js";
@@ -255,7 +266,11 @@ function safeStatus(env = process.env) {
     cancellationContractVerified: DELHIVERY_CANCELLATION_CONTRACT_VERIFIED === true,
     cancellationRequestContractVerified: DELHIVERY_CANCELLATION_REQUEST_CONTRACT_VERIFIED === true,
     cancellationResponseContractVerified: DELHIVERY_CANCELLATION_RESPONSE_CONTRACT_VERIFIED === true,
-    cancellationExecutionEnabled: DELHIVERY_CANCELLATION_EXECUTION_ENABLED === true,
+    cancellationExecutionEnabled: isCancellationExecutionEnabled(env),
+    cancellationSourceGateEnabled: evaluateCancellationExecutionGates({ env }).sourceEnabled,
+    cancellationRuntimeEnabled: isCancellationRuntimeEnabled(env),
+    cancellationGateClosed: isCancellationGateClosed(env),
+    cancellationGateClosure: describeControlledCancellationGateClosure(),
     ndrExecutionEnabled: DELHIVERY_NDR_EXECUTION_ENABLED === true,
     reverseExecutionEnabled: isReverseExecutionEnabled(env),
     reverseSourceGateEnabled: describeReturnsLifecycleGates(env).reverseSourceGateEnabled,
@@ -272,7 +287,7 @@ function safeStatus(env = process.env) {
     productionBookingClosed: DELHIVERY_LIVE_BOOKING_ENABLED !== true && DELHIVERY_PRODUCTION_PILOT_ENABLED !== true,
     mockControlsVisible: String(env.NODE_ENV || "").trim().toLowerCase() !== "production"
       && String(env.DELHIVERY_ENV || "").trim().toLowerCase() !== "production",
-    adminWorkflow: describeAdminShipmentWorkflow(),
+    adminWorkflow: describeAdminShipmentWorkflow({ env }),
     estimate: false,
     futureModules: describeFutureModuleStatuses(env),
   };
@@ -300,12 +315,16 @@ async function loadShipmentIdentity(query, shipmentId) {
   return rows[0] || null;
 }
 
-function cancellationClosedResponse(result) {
+function cancellationClosedResponse(result, env = process.env) {
+  const gates = evaluateCancellationExecutionGates({ env });
   return {
     ...result,
     cancellationRequestContractVerified: DELHIVERY_CANCELLATION_REQUEST_CONTRACT_VERIFIED === true,
     cancellationResponseContractVerified: false,
-    cancellationExecutionEnabled: false,
+    cancellationExecutionEnabled: gates.cancellationExecutionEnabled,
+    cancellationSourceGateEnabled: gates.sourceEnabled,
+    cancellationRuntimeEnabled: gates.runtimeEnabled,
+    cancellationGateClosed: gates.killSwitchClosed,
     reservationWritten: result?.reservationWritten === true,
     credentialResolved: false,
     providerRequest: result?.providerRequest === true,
@@ -321,6 +340,7 @@ function cancellationClosedResponse(result) {
 
 function cancellationStatusCode(result) {
   if (result?.code === "CANCELLATION_EXECUTION_DISABLED") return 409;
+  if (result?.code === "CANCELLATION_SCHEMA_MISSING") return 503;
   if (result?.code === "CANCELLATION_RESERVATION_CONFLICT" || result?.code === "CANCELLATION_OPERATION_EXISTS") return 409;
   if (result?.code === "CANCELLATION_RECONCILIATION_REQUIRED" || result?.code === "CANCELLATION_RESPONSE_CONTRACT_UNVERIFIED") return 409;
   if (result?.code === "CANCELLATION_PERSISTENCE_INDETERMINATE") return 503;
@@ -1742,39 +1762,83 @@ export async function postBookShipment(req, res) {
   }
 }
 
+async function handleAuthorizedCancellation(req, res, {
+  query,
+  env = process.env,
+  fetchImpl,
+  cancellationPersistence,
+  cancellationTestExecution = false,
+  mockPolicy = "standalone",
+} = {}) {
+  if (rejectInjectedUrl(req.body)) return res.status(400).json({ message: "A provider URL is not accepted", code: "PROVIDER_URL_REJECTED", providerRequest: false });
+  const shipment = await loadCancellationShipment(query, Number(req.params.id));
+  const prerequisites = evaluateCancellationPrerequisites(shipment, { confirm: req.body?.confirm === true, orderId: req.body?.orderId });
+  if (!prerequisites.ok) {
+    const status = prerequisites.code === "SHIPMENT_NOT_FOUND"
+      ? 404
+      : (mockPolicy === "standalone" && prerequisites.code === "CANCELLATION_DUPLICATE" ? 409 : 422);
+    return res.status(status).json({ message: "Cancellation is unavailable for this shipment.", ...prerequisites, providerRequest: false, cancelled: false, retried: false, refundsPayment: false, restoresStock: false });
+  }
+  if (req.body?.mock && typeof req.body.mock === "object") {
+    if (mockPolicy === "factory") {
+      return res.status(403).json({ code: "MOCK_CANCELLATION_TEST_ONLY", providerRequest: false, cancelled: false, message: "Mock cancellation stays on the existing test-only route." });
+    }
+    if (String(env.NODE_ENV || "").toLowerCase() === "production") {
+      return res.status(403).json({ message: "Mock cancellation is disabled in production.", code: "MOCK_CANCELLATION_DISABLED", providerRequest: false, cancelled: false });
+    }
+    const result = await cancelShipment(Number(req.params.id), req.body.mock, req.admin?.id);
+    return res.status(result.status).json({ ...result, mock: true, testOnly: true });
+  }
+  if (!isCancellationExecutionEnabled(env) && cancellationTestExecution !== true) {
+    const blocked = await requestProviderCancellation(shipment, { confirm: true, orderId: req.body?.orderId, env });
+    return res.status(409).json({
+      message: "Cancellation execution is disabled. Confirmation remains unavailable while the success response contract is unverified.",
+      ...cancellationClosedResponse(blocked, env),
+    });
+  }
+  const persistence = cancellationPersistence || createCancellationPersistence(db);
+  const durable = await executeAuthorizedShipmentCancellation(shipment, {
+    confirm: true,
+    orderId: req.body?.orderId,
+    adminId: req.admin?.id,
+    syntheticTrustedResult: cancellationTestExecution === true ? req.body?.syntheticTrustedResult : undefined,
+  }, {
+    env,
+    fetchImpl,
+    persistence,
+    injectedTestExecution: cancellationTestExecution === true,
+  });
+  return res.status(cancellationStatusCode(durable)).json(cancellationClosedResponse(durable, env));
+}
+
 export async function postCancelShipment(req, res) {
   try {
-    if (rejectInjectedUrl(req.body)) return res.status(400).json({ message: "A provider URL is not accepted", code: "PROVIDER_URL_REJECTED", providerRequest: false });
-    const shipment = await loadShipmentIdentity(defaultQuery, Number(req.params.id));
-    const prerequisites = evaluateCancellationPrerequisites(shipment, { confirm: req.body?.confirm === true, orderId: req.body?.orderId });
-    if (!prerequisites.ok) {
-      const status = prerequisites.code === "SHIPMENT_NOT_FOUND" ? 404 : prerequisites.code === "CANCELLATION_DUPLICATE" ? 409 : 422;
-      return res.status(status).json({ message: "Cancellation is unavailable for this shipment.", ...prerequisites, providerRequest: false, cancelled: false, retried: false });
-    }
-    if (req.body?.mock && typeof req.body.mock === "object") {
-      if (String(process.env.NODE_ENV || "").toLowerCase() === "production") {
-        return res.status(403).json({ message: "Mock cancellation is disabled in production.", code: "MOCK_CANCELLATION_DISABLED", providerRequest: false, cancelled: false });
-      }
-      const result = await cancelShipment(Number(req.params.id), req.body.mock, req.admin?.id);
-      return res.status(result.status).json({ ...result, mock: true, testOnly: true });
-    }
-    if (DELHIVERY_CANCELLATION_EXECUTION_ENABLED !== true) {
-      const blocked = await requestProviderCancellation(shipment, { confirm: true, orderId: req.body?.orderId });
-      return res.status(409).json({
-        message: "Cancellation execution is disabled. Confirmation remains unavailable while the success response contract is unverified.",
-        ...cancellationClosedResponse(blocked),
-      });
-    }
-    if (String(process.env.NODE_ENV || "").toLowerCase() === "production" || String(process.env.DELHIVERY_ENV || "").toLowerCase() === "production") {
-      return res.status(403).json(cancellationClosedResponse({
-        code: "CANCELLATION_EXECUTION_DISABLED",
-        message: "Cancellation remains closed by the production hard-block.",
-      }));
-    }
-    const blocked = await requestProviderCancellation(shipment, { confirm: true, orderId: req.body?.orderId });
-    return res.status(cancellationStatusCode(blocked)).json(cancellationClosedResponse(blocked));
+    return await handleAuthorizedCancellation(req, res, {
+      query: defaultQuery,
+      env: process.env,
+      cancellationPersistence: createCancellationPersistence(db),
+    });
   } catch (error) {
     res.status(500).json({ message: "Unable to cancel the shipment", providerRequest: false });
+  }
+}
+
+export async function listDelhiveryCancellations(req, res) {
+  try {
+    const history = await listCancellationAuditHistory(defaultQuery, {
+      shipmentId: req.query?.shipmentId,
+      limit: req.query?.limit,
+    });
+    const status = history.schemaReady === false ? 503 : 200;
+    return res.status(status).json({
+      ...history,
+      cancelled: false,
+      refundsPayment: false,
+      restoresStock: false,
+      acknowledgementIsNotTerminal: true,
+    });
+  } catch (error) {
+    res.status(500).json({ message: "Unable to load cancellation history", providerRequest: false });
   }
 }
 
@@ -2848,37 +2912,32 @@ export function createDelhiveryAdminHandlers({
       });
     },
     async cancel(req, res) {
-      if (rejectInjectedUrl(req.body)) return res.status(400).json({ message: "A provider URL is not accepted", code: "PROVIDER_URL_REJECTED", providerRequest: false });
-      const shipment = await loadShipmentIdentity(query, Number(req.params.id));
-      const prerequisites = evaluateCancellationPrerequisites(shipment, { confirm: req.body?.confirm === true, orderId: req.body?.orderId });
-      if (!prerequisites.ok) return res.status(prerequisites.code === "SHIPMENT_NOT_FOUND" ? 404 : 422).json({ ...prerequisites, providerRequest: false, cancelled: false, retried: false });
-      if (req.body?.mock && typeof req.body.mock === "object") {
-        return res.status(403).json({ code: "MOCK_CANCELLATION_TEST_ONLY", providerRequest: false, cancelled: false, message: "Mock cancellation stays on the existing test-only route." });
+      return handleAuthorizedCancellation(req, res, {
+        query,
+        env,
+        fetchImpl,
+        cancellationPersistence,
+        cancellationTestExecution,
+        mockPolicy: "factory",
+      });
+    },
+    async cancellations(req, res) {
+      try {
+        const history = await listCancellationAuditHistory(query, {
+          shipmentId: req.query?.shipmentId,
+          limit: req.query?.limit,
+        });
+        const status = history.schemaReady === false ? 503 : 200;
+        return res.status(status).json({
+          ...history,
+          cancelled: false,
+          refundsPayment: false,
+          restoresStock: false,
+          acknowledgementIsNotTerminal: true,
+        });
+      } catch (error) {
+        res.status(500).json({ message: "Unable to load cancellation history", providerRequest: false });
       }
-      if (DELHIVERY_CANCELLATION_EXECUTION_ENABLED !== true && cancellationTestExecution !== true) {
-        const blocked = await requestProviderCancellation(shipment, { confirm: true, orderId: req.body?.orderId });
-        return res.status(409).json(cancellationClosedResponse(blocked));
-      }
-      if (String(env.NODE_ENV || "").toLowerCase() === "production" || String(env.DELHIVERY_ENV || "").toLowerCase() === "production") {
-        return res.status(403).json(cancellationClosedResponse({
-          code: "CANCELLATION_EXECUTION_DISABLED",
-          message: "Cancellation remains closed by the production hard-block.",
-        }));
-      }
-      const durable = cancellationTestExecution === true && cancellationPersistence
-        ? await runDurableProviderCancellation(shipment, {
-          confirm: true,
-          orderId: req.body?.orderId,
-          adminId: req.admin?.id,
-          shipmentId: Number(req.params.id),
-          injectedTestExecution: true,
-          persistence: cancellationPersistence,
-          fetchImpl,
-          env,
-          syntheticTrustedResult: req.body?.syntheticTrustedResult?.source === "fake-only" ? req.body.syntheticTrustedResult : undefined,
-        })
-        : await requestProviderCancellation(shipment, { confirm: true, fetchImpl, env, injectedTestExecution: cancellationTestExecution === true });
-      return res.status(cancellationStatusCode(durable)).json(cancellationClosedResponse(durable));
     },
     async reverseBookingPreview(req, res) {
       if (rejectInjectedUrl(req.body)) return res.status(400).json({ message: "A provider URL is not accepted", providerRequest: false });

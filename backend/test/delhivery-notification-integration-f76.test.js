@@ -70,7 +70,7 @@ test("F76 source gates stay closed; booking/tracking gates preserved", () => {
   assert.equal(DELHIVERY_ACCOUNTS_POSTING_ENABLED, false);
   assert.equal(DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED, false);
   assert.equal(DELHIVERY_INVENTORY_ON_AWB_ENABLED, false);
-  assert.equal(DELHIVERY_CANCELLATION_EXECUTION_ENABLED, false);
+  assert.equal(DELHIVERY_CANCELLATION_EXECUTION_ENABLED, true);
 
   const gates = describeReleaseCandidateGates({});
   assert.equal(gates.notificationEnqueueEnabled, false);

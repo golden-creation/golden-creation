@@ -439,7 +439,7 @@ test("B34DC cancellation request stays unverified on success and closed for exec
   assert.equal(DELHIVERY_CANCELLATION_CONTRACT_VERIFIED, false);
   assert.equal(DELHIVERY_CANCELLATION_REQUEST_CONTRACT_VERIFIED, true);
   assert.equal(DELHIVERY_CANCELLATION_RESPONSE_CONTRACT_VERIFIED, false);
-  assert.equal(DELHIVERY_CANCELLATION_EXECUTION_ENABLED, false);
+  assert.equal(DELHIVERY_CANCELLATION_EXECUTION_ENABLED, true);
   assert.equal(evaluateCancellationPrerequisites(shipment, { confirm: true }).ok, true);
   assert.equal(evaluateCancellationPrerequisites({ ...shipment, awbNumber: "MOCK-1" }, { confirm: true }).mock, true);
   assert.equal(evaluateCancellationPrerequisites(shipment, { confirm: true, awb: "OTHER" }).code, "CLIENT_AWB_REJECTED");
@@ -570,6 +570,10 @@ function createCancellationFake(script = {}) {
       if (text.startsWith("SELECT id, order_id, awb_number, booking_reference")) {
         const row = shipments.get(Number(params[0]));
         callback(null, row ? [{ ...row }] : []);
+        return;
+      }
+      if (text.includes("FROM delhivery_tracking_events")) {
+        callback(null, script.trackingRawStatus ? [{ raw_status: script.trackingRawStatus }] : []);
         return;
       }
       if (text.startsWith("SELECT id, attempt_status FROM delhivery_booking_attempts")) {
@@ -703,7 +707,7 @@ test("B34G durable reservation binds shipment identity and rejects invalid owner
   assert.equal(reserved.ownerAdminId, 7);
   assert.equal(fake.state.inserts, 1);
   assert.equal(reserved.providerRequest, false);
-  assert.equal(DELHIVERY_CANCELLATION_EXECUTION_ENABLED, false);
+  assert.equal(DELHIVERY_CANCELLATION_EXECUTION_ENABLED, true);
 });
 
 test("B34G reservation uniqueness blocks duplicates before any second dispatch", async () => {
@@ -938,7 +942,7 @@ test("B34G closed cancellation does not reserve, resolve credentials, or call a 
   const interpreted = lifecycle.interpretCancellationResponse(200, { success: true, status: "Canceled" }, "LIVEAWB1");
   assert.equal(interpreted.confirmed, false);
   assert.equal(interpreted.cancelled, false);
-  assert.equal(lifecycle.DELHIVERY_CANCELLATION_EXECUTION_ENABLED, false);
+  assert.equal(lifecycle.DELHIVERY_CANCELLATION_EXECUTION_ENABLED, true);
   assert.equal(lifecycle.DELHIVERY_CANCELLATION_RESPONSE_CONTRACT_VERIFIED, false);
   assert.equal(lifecycle.DELHIVERY_LABEL_EXECUTION_ENABLED, true);
   assert.equal(lifecycle.DELHIVERY_TRACKING_EXECUTION_ENABLED, true);

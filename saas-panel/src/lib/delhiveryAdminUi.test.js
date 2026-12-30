@@ -342,12 +342,23 @@ test("submit pickup UI stays disabled when execution gate is off and enables for
   assert.equal(held.code, "PROTECTED_LIVE_SHIPMENT");
 });
 
-test("cancel UI stays available for eligible booked shipments and blocks historical holds", () => {
+test("cancel UI stays closed without the effective gate and blocks historical holds", () => {
   assert.equal(describeHistoricalHold({ orderNumber: "106" }).code, "ORDER_106_BLOCKED");
   assert.equal(evaluateCancelShipmentUi({ shipment: { orderNumber: "108", awbNumber: "48351010003194", bookingStatus: "booked" } }).disabled, true);
-  const ready = evaluateCancelShipmentUi({ shipment: { id: 9, orderNumber: "9001", awbNumber: "LIVEAWB9001", bookingStatus: "booked" } });
+  const closed = evaluateCancelShipmentUi({ shipment: { id: 9, orderNumber: "9001", awbNumber: "LIVEAWB9001", bookingStatus: "booked" } });
+  assert.equal(closed.disabled, true);
+  assert.equal(closed.code, "CANCELLATION_EXECUTION_DISABLED");
+  assert.match(closed.reason, /runtime gate/);
+  const ready = evaluateCancelShipmentUi({
+    cancellationExecutionEnabled: true,
+    shipment: { id: 9, orderNumber: "9001", awbNumber: "LIVEAWB9001", bookingStatus: "booked", rawStatus: "Manifested" },
+  });
   assert.equal(ready.disabled, false);
-  assert.match(ready.reason, /Cancellation execution stays closed/);
+  assert.match(ready.reason, /not terminal cancellation/);
+  assert.equal(evaluateCancelShipmentUi({
+    cancellationExecutionEnabled: true,
+    shipment: { id: 9, orderNumber: "9001", awbNumber: "LIVEAWB9001", bookingStatus: "booked", rawStatus: "In Transit" },
+  }).code, "CANCELLATION_STATE_UNSUPPORTED");
   assert.equal(canReconcileCourierAccounts({ role: "Staff", permissions: ["shipping"] }), false);
   assert.equal(canReconcileCourierAccounts({ role: "Staff", permissions: ["shipping", "reports"] }), true);
   assert.equal(canReconcileCourierAccounts({ role: "Super Admin", permissions: [] }), true);

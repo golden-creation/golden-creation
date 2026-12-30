@@ -5,7 +5,6 @@
  */
 
 import {
-  DELHIVERY_CANCELLATION_EXECUTION_ENABLED,
   DELHIVERY_CANCELLATION_REQUEST_CONTRACT_VERIFIED,
   DELHIVERY_CANCELLATION_RESPONSE_CONTRACT_VERIFIED,
   evaluateCancellationPrerequisites,
@@ -30,6 +29,10 @@ import {
   evaluateReverseExecutionGates,
   isReverseExecutionEnabled,
 } from "./delhivery-reverse-execution-gate.js";
+import {
+  evaluateCancellationExecutionGates,
+  isCancellationExecutionEnabled,
+} from "./delhivery-cancellation-execution-gate.js";
 
 export {
   DELHIVERY_REVERSE_EXECUTION_ENABLED,
@@ -74,7 +77,7 @@ export const DOCUMENTED_CANCELLATION_CONTRACT = Object.freeze({
   path: "/api/p/edit",
   requestContractVerified: DELHIVERY_CANCELLATION_REQUEST_CONTRACT_VERIFIED === true,
   responseContractVerified: DELHIVERY_CANCELLATION_RESPONSE_CONTRACT_VERIFIED === true,
-  executionEnabled: DELHIVERY_CANCELLATION_EXECUTION_ENABLED === true,
+  executionEnabled: false,
 });
 
 function clean(value) {
@@ -83,8 +86,12 @@ function clean(value) {
 
 export function describeReturnsLifecycleGates(env = process.env) {
   const reverseGates = evaluateReverseExecutionGates({ env });
+  const cancellationGates = evaluateCancellationExecutionGates({ env });
   return Object.freeze({
-    cancellationExecutionEnabled: DELHIVERY_CANCELLATION_EXECUTION_ENABLED === true,
+    cancellationExecutionEnabled: cancellationGates.cancellationExecutionEnabled,
+    cancellationSourceGateEnabled: cancellationGates.sourceEnabled,
+    cancellationRuntimeEnabled: cancellationGates.runtimeEnabled,
+    cancellationGateClosed: cancellationGates.killSwitchClosed,
     ndrExecutionEnabled: DELHIVERY_NDR_EXECUTION_ENABLED === true,
     reverseExecutionEnabled: reverseGates.reverseExecutionEnabled,
     reverseSourceGateEnabled: reverseGates.sourceEnabled,
@@ -134,7 +141,7 @@ export function classifyCancellationKind(input = {}) {
       providerPath: DOCUMENTED_CANCELLATION_CONTRACT.path,
       usesOrderCancellationStore: false,
       requiresProvider: true,
-      executionEnabled: DELHIVERY_CANCELLATION_EXECUTION_ENABLED === true,
+      executionEnabled: isCancellationExecutionEnabled(),
     };
   }
   const orderCancellable = ["Pending", "Processing"].includes(orderStatus);

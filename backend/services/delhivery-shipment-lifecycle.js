@@ -27,12 +27,22 @@ import {
   detectDeliveredTrackingConflict,
 } from "./delhivery-tracking-classification.js";
 import { assertHistoricalOrderHold } from "./delhivery-finance-guards.js";
+import { isCancellationExecutionEnabled } from "./delhivery-cancellation-execution-gate.js";
+export {
+  DELHIVERY_CANCELLATION_EXECUTION_ENABLED,
+  DELHIVERY_CANCELLATION_GATE_CLOSED_ENV,
+  DELHIVERY_CANCELLATION_RUNTIME_ENABLED_ENV,
+  describeControlledCancellationGateClosure,
+  evaluateCancellationExecutionGates,
+  isCancellationExecutionEnabled,
+  isCancellationGateClosed,
+  isCancellationRuntimeEnabled,
+} from "./delhivery-cancellation-execution-gate.js";
 export const DELHIVERY_LABEL_EXECUTION_ENABLED = true;
 export const DELHIVERY_TRACKING_EXECUTION_ENABLED = true;
 export const DELHIVERY_CANCELLATION_CONTRACT_VERIFIED = false;
 export const DELHIVERY_CANCELLATION_REQUEST_CONTRACT_VERIFIED = true;
 export const DELHIVERY_CANCELLATION_RESPONSE_CONTRACT_VERIFIED = false;
-export const DELHIVERY_CANCELLATION_EXECUTION_ENABLED = false;
 /** Official forward cancel statuses. In Transit/Pending become RT, so live cancel stays Manifested-only. */
 export const DELHIVERY_CANCELLATION_OFFICIAL_FORWARD_STATUSES = Object.freeze(["Manifested", "In Transit", "Pending"]);
 
@@ -79,7 +89,7 @@ export function describeAdminShipmentWorkflow(context = {}) {
     packagingAssignmentRequired: false,
     checkoutEnabled: false,
     automaticBooking: false,
-    cancellationExecutionEnabled: DELHIVERY_CANCELLATION_EXECUTION_ENABLED === true,
+    cancellationExecutionEnabled: isCancellationExecutionEnabled(context.env),
     returnsEnabled: false,
     routeVerified: false,
     authorizesShipment: false,
@@ -813,7 +823,7 @@ function cancellationClosed(shipment, prerequisites, code) {
     bookingReference: cleanText(shipment.bookingReference),
     requestContractVerified: DELHIVERY_CANCELLATION_REQUEST_CONTRACT_VERIFIED === true,
     responseContractVerified: DELHIVERY_CANCELLATION_RESPONSE_CONTRACT_VERIFIED === true,
-    executionEnabled: DELHIVERY_CANCELLATION_EXECUTION_ENABLED === true,
+    executionEnabled: isCancellationExecutionEnabled(),
     durableDuplicateProtection: false,
     reservationWritten: false,
     credentialResolved: false,
@@ -940,7 +950,7 @@ export async function reserveDurableCancellation(shipment, request = {}, persist
       }
       const rows = await query(
         connection,
-        `SELECT id, order_id, awb_number, booking_reference, booking_status, provider_status, shipment_type
+        `SELECT id, order_id, awb_number, booking_reference, booking_status, provider_status, shipment_type, order_number
            FROM delhivery_shipments WHERE id = ? FOR UPDATE`,
         [shipmentId]
       );
@@ -950,14 +960,26 @@ export async function reserveDurableCancellation(shipment, request = {}, persist
         error.code = "SHIPMENT_NOT_FOUND";
         throw error;
       }
+      let trackedRawStatus = "";
+      try {
+        const events = await query(
+          connection,
+          `SELECT raw_status FROM delhivery_tracking_events WHERE awb_number = ? ORDER BY scanned_at DESC LIMIT 1`,
+          [cleanText(row.awb_number)]
+        );
+        trackedRawStatus = cleanText(events[0]?.raw_status || events[0]?.rawStatus);
+      } catch (trackingError) {
+        if (trackingError?.code !== "ER_NO_SUCH_TABLE" && trackingError?.code !== "ER_BAD_FIELD_ERROR") throw trackingError;
+      }
       const authoritative = {
         id: Number(row.id),
         orderId: Number(row.order_id),
+        orderNumber: cleanText(row.order_number || row.orderNumber),
         awbNumber: cleanText(row.awb_number),
         bookingReference: cleanText(row.booking_reference),
         bookingStatus: cleanText(row.booking_status),
         providerStatus: cleanText(row.provider_status),
-        rawStatus: cleanText(shipment?.rawStatus || shipment?.providerRawStatus || row.provider_status),
+        rawStatus: trackedRawStatus || cleanText(shipment?.rawStatus || shipment?.providerRawStatus),
         shipmentType: cleanText(row.shipment_type),
       };
       if (request.shipmentId != null && Number(request.shipmentId) !== authoritative.id) {
@@ -1355,7 +1377,7 @@ export async function requestProviderCancellation(shipment, request = {}) {
   if (shipment.cancellationInFlight === true) {
     return cancellationClosed(shipment, prerequisites, "CANCELLATION_DUPLICATE");
   }
-  if (DELHIVERY_CANCELLATION_EXECUTION_ENABLED !== true && request.injectedTestExecution !== true) {
+  if (!isCancellationExecutionEnabled(request.env) && request.injectedTestExecution !== true) {
     return cancellationClosed(shipment, prerequisites, "CANCELLATION_EXECUTION_DISABLED");
   }
   if (request.persistence) {
@@ -1369,7 +1391,7 @@ export async function runDurableProviderCancellation(shipment, request = {}) {
   if (!prerequisites.ok) {
     return { ...prerequisites, providerRequest: false, cancelled: false, retried: false, outcome: "unavailable", reservationWritten: false, credentialResolved: false, ...CANCELLATION_SIDE_EFFECTS };
   }
-  if (DELHIVERY_CANCELLATION_EXECUTION_ENABLED !== true && request.injectedTestExecution !== true) {
+  if (!isCancellationExecutionEnabled(request.env) && request.injectedTestExecution !== true) {
     return cancellationClosed(shipment, prerequisites, "CANCELLATION_EXECUTION_DISABLED");
   }
   if (prerequisites.mock) {
@@ -1384,7 +1406,7 @@ export async function runDurableProviderCancellation(shipment, request = {}) {
       credentialResolved: false,
       requestContractVerified: true,
       responseContractVerified: false,
-      executionEnabled: DELHIVERY_CANCELLATION_EXECUTION_ENABLED === true,
+      executionEnabled: isCancellationExecutionEnabled(request.env),
     };
   }
   if (reservation.cleanupFailed === true && reservation.commitConfirmed !== true && reservation.ok !== true) {
@@ -1444,7 +1466,7 @@ export async function runDurableProviderCancellation(shipment, request = {}) {
     confirmed: finalized.confirmed === true && request.syntheticTrustedResult?.source === "fake-only",
     requestContractVerified: true,
     responseContractVerified: false,
-    executionEnabled: DELHIVERY_CANCELLATION_EXECUTION_ENABLED === true,
+    executionEnabled: isCancellationExecutionEnabled(request.env),
     awbNumber: reservation.awbNumber,
     bookingReference: reservation.bookingReference,
   };
