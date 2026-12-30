@@ -21,6 +21,8 @@ import {
 } from "./delhivery-return-stock-execution-gate.js";
 import { requireInternalStockWrite } from "./inventory-internal-gates.js";
 import { writePhysicalStock } from "./inventory-stock-write.js";
+import { loadProductInventoryUom } from "./inventory-unit-config.js";
+import { detectInventorySchema, SCHEMA_KIND } from "./inventory-schema-compat.js";
 
 export const DELHIVERY_RETURN_PROTECTED_ORDER_NUMBER = "108";
 export const DELHIVERY_RETURN_PROTECTED_AWB = "48351010003194";
@@ -317,9 +319,10 @@ async function loadPriorItemQuantities(query, orderId, { excludeInspectionId = 0
     `SELECT i.order_item_id, COALESCE(SUM(i.sellable_quantity), 0) AS restored_quantity
        FROM delhivery_return_inspection_items i
        INNER JOIN delhivery_return_stock_operations s ON s.inspection_id = i.inspection_id
-      WHERE s.order_id = ? AND s.operation_status = 'succeeded'
+      WHERE s.order_id = ? AND s.operation_status IN ('reserved', 'succeeded')
+        AND s.inspection_id <> ?
       GROUP BY i.order_item_id`,
-    [orderId]
+    [orderId, excludeInspectionId]
   );
   const refunded = await query(
     `SELECT i.order_item_id, COALESCE(SUM(i.sellable_quantity), 0) AS refunded_quantity
@@ -359,6 +362,69 @@ async function loadPriorRefundAmounts(query, orderId) {
     online: money(rows[0]?.online_refunded || 0),
     cod: money(rows[0]?.cod_refunded || 0),
   };
+}
+
+async function lockOrderReturnRows(query, orderId) {
+  await query("SELECT id FROM orders WHERE id = ? LIMIT 1 FOR UPDATE", [orderId]);
+  await query("SELECT id FROM order_items WHERE order_id = ? FOR UPDATE", [orderId]);
+}
+
+async function runLockedOrderMutation(deps, orderId, work) {
+  if (typeof deps.withTransaction === "function") {
+    return deps.withTransaction(async (txQuery) => {
+      await lockOrderReturnRows(txQuery, orderId);
+      return work(txQuery);
+    });
+  }
+  const query = deps.query;
+  await lockOrderReturnRows(query, orderId);
+  return work(query);
+}
+
+export function variantLevelStockPostingSupported() {
+  return false;
+}
+
+export async function evaluateReturnStockIdentity(query, item = {}, deps = {}) {
+  const variantId = Number(item.variant_id || item.variantId || 0);
+  if (variantId > 0 && !variantLevelStockPostingSupported()) {
+    return {
+      ok: false,
+      code: "VARIANT_STOCK_POSTING_UNSUPPORTED",
+      message: "Variant-level stock restoration is blocked until a compatible stock identity model exists.",
+    };
+  }
+  const productId = Number(item.product_id || item.productId || 0);
+  if (!productId) {
+    return { ok: false, code: "RESTORE_PRODUCT_REQUIRED", message: "A verified product identity is required before stock restoration." };
+  }
+  const loadUom = deps.loadProductInventoryUom || loadProductInventoryUom;
+  let productUom;
+  try {
+    productUom = await loadUom(query, productId);
+  } catch {
+    return { ok: false, code: "UNIT_IDENTITY_UNSUPPORTED", message: "Verified unit identity is required before stock restoration." };
+  }
+  if (!productUom || productUom.blocked) {
+    return { ok: false, code: "UNIT_IDENTITY_UNSUPPORTED", message: "Verified unit identity is required before stock restoration." };
+  }
+  if (!deps.loadProductInventoryUom) {
+    let detection;
+    try {
+      detection = await detectInventorySchema(query);
+    } catch {
+      return { ok: false, code: "UNIT_IDENTITY_UNSUPPORTED", message: "Verified unit identity is required before stock restoration." };
+    }
+    if (detection?.kind === SCHEMA_KIND.STEP43) {
+      return { ok: true, productUom };
+    }
+    if (detection?.kind !== SCHEMA_KIND.HISTORICAL || !clean(productUom.uom)) {
+      return { ok: false, code: "UNIT_IDENTITY_UNSUPPORTED", message: "Verified unit identity is required before stock restoration." };
+    }
+  } else if (!clean(productUom.uom) && clean(productUom.source) !== "step43_item_map") {
+    return { ok: false, code: "UNIT_IDENTITY_UNSUPPORTED", message: "Verified unit identity is required before stock restoration." };
+  }
+  return { ok: true, productUom };
 }
 
 function refundComponentsComplete(operation = {}) {
@@ -608,91 +674,98 @@ export async function persistItemWiseInspection(input = {}, deps = {}) {
     if (clean(inspection.inspection_status) !== "received") {
       return { ok: false, code: "INSPECTION_DUPLICATE", ...returnOperationSafetyFlags() };
     }
-    const orderItems = await query(
-      "SELECT id, product_id, variant_id, quantity FROM order_items WHERE order_id = ?",
-      [inspection.order_id]
-    );
-    const prior = await loadPriorItemQuantities(query, inspection.order_id, { excludeInspectionId: inspection.id });
-    const boundItems = [];
-    for (const item of summary.items) {
-      const orderItemId = Number(item.orderItemId || item.order_item_id);
-      const orderItem = orderItems.find((row) => Number(row.id) === orderItemId);
-      if (!orderItem) {
-        return { ok: false, code: "INSPECTION_ITEM_NOT_FOUND", message: "Inspection item does not belong to the order.", ...returnOperationSafetyFlags() };
+    return runLockedOrderMutation(deps, inspection.order_id, async (lockedQuery) => {
+      const lockedInspections = await lockedQuery("SELECT * FROM delhivery_return_inspections WHERE id = ? LIMIT 1 FOR UPDATE", [inspection.id]);
+      const lockedInspection = lockedInspections[0];
+      if (!lockedInspection || clean(lockedInspection.inspection_status) !== "received") {
+        return { ok: false, code: "INSPECTION_DUPLICATE", ...returnOperationSafetyFlags() };
       }
-      const submittedProductId = Number(item.productId || item.product_id || 0);
-      const submittedVariantId = Number(item.variantId || item.variant_id || 0);
-      if (submittedProductId && submittedProductId !== Number(orderItem.product_id)) {
-        return { ok: false, code: "INSPECTION_PRODUCT_MISMATCH", message: "Inspection product does not match the ordered product.", ...returnOperationSafetyFlags() };
+      const orderItems = await lockedQuery(
+        "SELECT id, product_id, variant_id, quantity FROM order_items WHERE order_id = ?",
+        [inspection.order_id]
+      );
+      const prior = await loadPriorItemQuantities(lockedQuery, inspection.order_id, { excludeInspectionId: inspection.id });
+      const boundItems = [];
+      for (const item of summary.items) {
+        const orderItemId = Number(item.orderItemId || item.order_item_id);
+        const orderItem = orderItems.find((row) => Number(row.id) === orderItemId);
+        if (!orderItem) {
+          return { ok: false, code: "INSPECTION_ITEM_NOT_FOUND", message: "Inspection item does not belong to the order.", ...returnOperationSafetyFlags() };
+        }
+        const submittedProductId = Number(item.productId || item.product_id || 0);
+        const submittedVariantId = Number(item.variantId || item.variant_id || 0);
+        if (submittedProductId && submittedProductId !== Number(orderItem.product_id)) {
+          return { ok: false, code: "INSPECTION_PRODUCT_MISMATCH", message: "Inspection product does not match the ordered product.", ...returnOperationSafetyFlags() };
+        }
+        if (submittedVariantId && submittedVariantId !== Number(orderItem.variant_id || 0)) {
+          return { ok: false, code: "INSPECTION_VARIANT_MISMATCH", message: "Inspection variant does not match the ordered variant.", ...returnOperationSafetyFlags() };
+        }
+        const remaining = Number(orderItem.quantity) - Number(prior.get(orderItemId)?.receivedQuantity || 0);
+        if (remaining < 1) {
+          return { ok: false, code: "INSPECTION_QUANTITY_EXHAUSTED", message: "This order item has no remaining returnable quantity.", ...returnOperationSafetyFlags() };
+        }
+        if (Number(item.expectedQuantity) !== remaining) {
+          return { ok: false, code: "INSPECTION_EXPECTED_MISMATCH", message: "Expected quantity must match the remaining ordered quantity.", ...returnOperationSafetyFlags() };
+        }
+        if (Number(item.receivedQuantity) > remaining || Number(item.sellableQuantity) > remaining) {
+          return { ok: false, code: "INSPECTION_QUANTITY_EXCEEDS_ORDER", message: "Inspected quantity cannot exceed the remaining ordered quantity.", ...returnOperationSafetyFlags() };
+        }
+        boundItems.push({
+          ...item,
+          orderItemId,
+          productId: orderItem.product_id,
+          variantId: orderItem.variant_id || null,
+        });
       }
-      if (submittedVariantId && submittedVariantId !== Number(orderItem.variant_id || 0)) {
-        return { ok: false, code: "INSPECTION_VARIANT_MISMATCH", message: "Inspection variant does not match the ordered variant.", ...returnOperationSafetyFlags() };
+      const claimed = await lockedQuery(
+        `UPDATE delhivery_return_inspections
+            SET inspection_status = 'inspecting'
+          WHERE id = ? AND inspection_status = 'received' AND physical_received = 1`,
+        [inspection.id]
+      );
+      if (!Number(claimed?.affectedRows)) {
+        return { ok: false, code: "INSPECTION_DUPLICATE", ...returnOperationSafetyFlags() };
       }
-      const remaining = Number(orderItem.quantity) - Number(prior.get(orderItemId)?.receivedQuantity || 0);
-      if (remaining < 1) {
-        return { ok: false, code: "INSPECTION_QUANTITY_EXHAUSTED", message: "This order item has no remaining returnable quantity.", ...returnOperationSafetyFlags() };
+      try {
+        for (const item of boundItems) {
+          await lockedQuery(
+            `INSERT INTO delhivery_return_inspection_items
+              (inspection_id, order_item_id, product_id, variant_id, expected_quantity, received_quantity, sellable_quantity, damaged_quantity, missing_quantity)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+              inspection.id,
+              item.orderItemId,
+              item.productId || null,
+              item.variantId || null,
+              item.expectedQuantity,
+              item.receivedQuantity,
+              item.sellableQuantity,
+              item.damagedQuantity,
+              item.missingQuantity,
+            ]
+          );
+        }
+      } catch (error) {
+        if (isDuplicateKey(error)) return { ok: false, code: "INSPECTION_DUPLICATE", ...returnOperationSafetyFlags() };
+        throw error;
       }
-      if (Number(item.expectedQuantity) !== remaining) {
-        return { ok: false, code: "INSPECTION_EXPECTED_MISMATCH", message: "Expected quantity must match the remaining ordered quantity.", ...returnOperationSafetyFlags() };
-      }
-      if (Number(item.receivedQuantity) > remaining || Number(item.sellableQuantity) > remaining) {
-        return { ok: false, code: "INSPECTION_QUANTITY_EXCEEDS_ORDER", message: "Inspected quantity cannot exceed the remaining ordered quantity.", ...returnOperationSafetyFlags() };
-      }
-      boundItems.push({
-        ...item,
-        orderItemId,
-        productId: orderItem.product_id,
-        variantId: orderItem.variant_id || null,
-      });
-    }
-    const claimed = await query(
-      `UPDATE delhivery_return_inspections
-          SET inspection_status = 'inspecting'
-        WHERE id = ? AND inspection_status = 'received' AND physical_received = 1`,
-      [inspection.id]
-    );
-    if (!Number(claimed?.affectedRows)) {
-      return { ok: false, code: "INSPECTION_DUPLICATE", ...returnOperationSafetyFlags() };
-    }
-    try {
-      for (const item of boundItems) {
-        await query(
-          `INSERT INTO delhivery_return_inspection_items
-            (inspection_id, order_item_id, product_id, variant_id, expected_quantity, received_quantity, sellable_quantity, damaged_quantity, missing_quantity)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [
-            inspection.id,
-            item.orderItemId,
-            item.productId || null,
-            item.variantId || null,
-            item.expectedQuantity,
-            item.receivedQuantity,
-            item.sellableQuantity,
-            item.damagedQuantity,
-            item.missingQuantity,
-          ]
-        );
-      }
-    } catch (error) {
-      if (isDuplicateKey(error)) return { ok: false, code: "INSPECTION_DUPLICATE", ...returnOperationSafetyFlags() };
-      throw error;
-    }
-    await query(
-      `UPDATE delhivery_return_inspections
-          SET inspection_status = ?, sellable_quantity = ?, damaged_quantity = ?, missing_quantity = ?
-        WHERE id = ? AND inspection_status = 'inspecting'`,
-      [summary.outcome, summary.totals.sellableQuantity, summary.totals.damagedQuantity, summary.totals.missingQuantity, inspection.id]
-    );
-    return {
-      ok: true,
-      inspectionId: inspection.id,
-      outcome: summary.outcome,
-      totals: summary.totals,
-      inspectionComplete: true,
-      refundEligible: summary.totals.sellableQuantity > 0,
-      stockRestoreEligible: summary.totals.sellableQuantity > 0,
-      ...returnOperationSafetyFlags(),
-    };
+      await lockedQuery(
+        `UPDATE delhivery_return_inspections
+            SET inspection_status = ?, sellable_quantity = ?, damaged_quantity = ?, missing_quantity = ?
+          WHERE id = ? AND inspection_status = 'inspecting'`,
+        [summary.outcome, summary.totals.sellableQuantity, summary.totals.damagedQuantity, summary.totals.missingQuantity, inspection.id]
+      );
+      return {
+        ok: true,
+        inspectionId: inspection.id,
+        outcome: summary.outcome,
+        totals: summary.totals,
+        inspectionComplete: true,
+        refundEligible: summary.totals.sellableQuantity > 0,
+        stockRestoreEligible: summary.totals.sellableQuantity > 0,
+        ...returnOperationSafetyFlags(),
+      };
+    });
   } catch (error) {
     if (isDuplicateKey(error)) return { ok: false, code: "INSPECTION_DUPLICATE", ...returnOperationSafetyFlags() };
     if (isMissingSchema(error)) return { ok: false, code: "INSPECTION_SCHEMA_MISSING", ...returnOperationSafetyFlags() };
@@ -763,54 +836,62 @@ export async function restoreInspectedSellableStock(input = {}, deps = {}) {
     if (!sellableItems.length) {
       return { ok: false, code: "NO_SELLABLE_QUANTITY", message: "Damaged or missing quantities are not restored.", ...returnOperationSafetyFlags() };
     }
-    const prior = await loadPriorItemQuantities(query, loaded.inspection.order_id, { excludeInspectionId: loaded.inspection.id });
     for (const item of sellableItems) {
-      const orderItem = identity.orderItems.find((row) => Number(row.id) === Number(item.order_item_id));
-      const alreadyRestored = Number(prior.get(Number(item.order_item_id))?.restoredQuantity || 0);
-      if (alreadyRestored + Number(item.sellable_quantity) > Number(orderItem.quantity)) {
-        return { ok: false, code: "RESTORE_QUANTITY_EXCEEDS_ORDER", message: "Restored quantity cannot exceed the ordered quantity.", ...returnOperationSafetyFlags() };
+      const identityCheck = await evaluateReturnStockIdentity(query, item, deps);
+      if (!identityCheck.ok) return { ...identityCheck, ...returnOperationSafetyFlags() };
+    }
+    const reservation = await runLockedOrderMutation(deps, loaded.inspection.order_id, async (lockedQuery) => {
+      const prior = await loadPriorItemQuantities(lockedQuery, loaded.inspection.order_id, { excludeInspectionId: loaded.inspection.id });
+      for (const item of sellableItems) {
+        const orderItem = identity.orderItems.find((row) => Number(row.id) === Number(item.order_item_id));
+        const alreadyRestored = Number(prior.get(Number(item.order_item_id))?.restoredQuantity || 0);
+        if (alreadyRestored + Number(item.sellable_quantity) > Number(orderItem.quantity)) {
+          return { ok: false, code: "RESTORE_QUANTITY_EXCEEDS_ORDER", message: "Restored quantity cannot exceed the ordered quantity.", ...returnOperationSafetyFlags() };
+        }
       }
-    }
-    if (!isReturnStockExecutionEnabled(env)) {
-      return {
-        ok: false,
-        code: "STOCK_RESTORE_EXECUTION_DISABLED",
-        reserved: false,
-        restoreLocation: location,
-        gates: evaluateReturnStockExecutionGates({ env }),
-        gateClosure: describeControlledReturnStockGateClosure(),
-        ...returnOperationSafetyFlags(),
-      };
-    }
-    const existingOps = await query(
-      `SELECT id, operation_status, posted_quantity FROM delhivery_return_stock_operations
-        WHERE inspection_id = ? ORDER BY id DESC LIMIT 1`,
-      [loaded.inspection.id]
-    );
-    const existing = existingOps[0];
-    if (existing && clean(existing.operation_status) === "succeeded") {
-      return { ok: false, code: "STOCK_RESTORE_DUPLICATE", ...returnOperationSafetyFlags() };
-    }
-    if (!existing || clean(existing.operation_status) !== "reserved") {
-      try {
-        await query(
-          `INSERT INTO delhivery_return_stock_operations
-            (inspection_id, return_request_id, order_id, restore_location, sellable_quantity, posted_quantity, operation_status, created_by)
-           VALUES (?, ?, ?, ?, ?, 0, 'reserved', ?)`,
-          [
-            loaded.inspection.id,
-            loaded.inspection.return_request_id,
-            loaded.inspection.order_id,
-            location,
-            sellableItems.reduce((sum, item) => sum + Number(item.sellable_quantity), 0),
-            deps.adminId,
-          ]
-        );
-      } catch (error) {
-        if (isDuplicateKey(error)) return { ok: false, code: "STOCK_RESTORE_DUPLICATE", ...returnOperationSafetyFlags() };
-        throw error;
+      if (!isReturnStockExecutionEnabled(env)) {
+        return {
+          ok: false,
+          code: "STOCK_RESTORE_EXECUTION_DISABLED",
+          reserved: false,
+          restoreLocation: location,
+          gates: evaluateReturnStockExecutionGates({ env }),
+          gateClosure: describeControlledReturnStockGateClosure(),
+          ...returnOperationSafetyFlags(),
+        };
       }
-    }
+      const existingOps = await lockedQuery(
+        `SELECT id, operation_status, posted_quantity FROM delhivery_return_stock_operations
+          WHERE inspection_id = ? ORDER BY id DESC LIMIT 1`,
+        [loaded.inspection.id]
+      );
+      const existing = existingOps[0];
+      if (existing && clean(existing.operation_status) === "succeeded") {
+        return { ok: false, code: "STOCK_RESTORE_DUPLICATE", ...returnOperationSafetyFlags() };
+      }
+      if (!existing || clean(existing.operation_status) !== "reserved") {
+        try {
+          await lockedQuery(
+            `INSERT INTO delhivery_return_stock_operations
+              (inspection_id, return_request_id, order_id, restore_location, sellable_quantity, posted_quantity, operation_status, created_by)
+             VALUES (?, ?, ?, ?, ?, 0, 'reserved', ?)`,
+            [
+              loaded.inspection.id,
+              loaded.inspection.return_request_id,
+              loaded.inspection.order_id,
+              location,
+              sellableItems.reduce((sum, item) => sum + Number(item.sellable_quantity), 0),
+              deps.adminId,
+            ]
+          );
+        } catch (error) {
+          if (isDuplicateKey(error)) return { ok: false, code: "STOCK_RESTORE_DUPLICATE", ...returnOperationSafetyFlags() };
+          throw error;
+        }
+      }
+      return { ok: true, reserved: true };
+    });
+    if (!reservation.ok) return reservation;
     requireInternalStockWrite("adjustment", env);
     const posted = [];
     let postedQuantity = 0;
@@ -818,6 +899,7 @@ export async function restoreInspectedSellableStock(input = {}, deps = {}) {
       for (const item of sellableItems) {
         const result = await writeStock(query, {
           productId: item.product_id,
+          variantId: item.variant_id || undefined,
           bucket: location,
           mode: "delta",
           action: "increase",
@@ -916,73 +998,77 @@ export async function executeAuthorizedReturnRefund(input = {}, deps = {}) {
     if (!protectedCheck.ok) return { ...protectedCheck, ...returnOperationSafetyFlags() };
     const identity = await verifyInspectionIdentity(query, loaded.inspection, loaded.items);
     if (!identity.ok) return { ...identity, ...returnOperationSafetyFlags() };
-    const activeRefunds = await query(
-      `SELECT id, operation_status FROM delhivery_return_refund_operations
-        WHERE inspection_id = ? AND operation_status IN ('reserved', 'requested', 'reconciliation_required', 'succeeded')
-        ORDER BY id DESC LIMIT 1`,
-      [loaded.inspection.id]
-    );
-    if (activeRefunds[0] && isReturnRefundExecutionEnabled(env)) {
-      return { ok: false, code: "REFUND_DUPLICATE", operationId: activeRefunds[0].id, ...returnOperationSafetyFlags() };
-    }
-    const priorItems = await loadPriorItemQuantities(query, context.order.id, { excludeInspectionId: loaded.inspection.id });
-    for (const item of loaded.items) {
-      const orderItem = identity.orderItems.find((row) => Number(row.id) === Number(item.order_item_id));
-      const alreadyRefundedQty = Number(priorItems.get(Number(item.order_item_id))?.refundedQuantity || 0);
-      if (alreadyRefundedQty + Number(item.sellable_quantity || 0) > Number(orderItem.quantity)) {
-        return { ok: false, code: "REFUND_QUANTITY_EXCEEDS_ORDER", message: "Refunded quantity cannot exceed the ordered quantity.", ...returnOperationSafetyFlags() };
-      }
-    }
-    const prior = await loadPriorRefundAmounts(query, context.order.id);
-    const calculation = calculateReturnRefund({
-      order: context.order,
-      items: context.items,
-      inspectionItems: loaded.items,
-      alreadyRefundedOnline: prior.online,
-      alreadyRefundedCod: prior.cod,
-    });
-    if (!calculation.ok) return { ...calculation, ...returnOperationSafetyFlags() };
-    if (calculation.eligibleAmount <= 0) {
-      return { ok: false, code: "REFUND_NOT_ELIGIBLE", calculation, ...returnOperationSafetyFlags() };
-    }
-    if (!isReturnRefundExecutionEnabled(env)) {
-      return {
-        ok: false,
-        code: "REFUND_EXECUTION_DISABLED",
-        reserved: false,
-        calculation,
-        gates: evaluateReturnRefundExecutionGates({ env }),
-        gateClosure: describeControlledReturnRefundGateClosure(),
-        ...returnOperationSafetyFlags(),
-      };
-    }
-    let operationId = 0;
-    try {
-      const inserted = await query(
-        `INSERT INTO delhivery_return_refund_operations
-          (return_request_id, inspection_id, order_id, order_number, payment_method, refund_kind,
-           eligible_amount, razorpay_amount, cod_amount, operation_status, razorpay_component_status, cod_component_status, created_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved', ?, ?, ?)`,
-        [
-          loaded.inspection.return_request_id,
-          loaded.inspection.id,
-          context.order.id,
-          context.order.order_number,
-          calculation.paymentMethod,
-          calculation.refundKind,
-          calculation.eligibleAmount,
-          calculation.razorpayAmount,
-          calculation.codAmount,
-          calculation.requiresRazorpay ? "reserved" : "not_required",
-          calculation.requiresCodRefund ? "reserved" : "not_required",
-          deps.adminId,
-        ]
+    const reservation = await runLockedOrderMutation(deps, context.order.id, async (lockedQuery) => {
+      const activeRefunds = await lockedQuery(
+        `SELECT id, operation_status FROM delhivery_return_refund_operations
+          WHERE inspection_id = ? AND operation_status IN ('reserved', 'requested', 'reconciliation_required', 'succeeded')
+          ORDER BY id DESC LIMIT 1`,
+        [loaded.inspection.id]
       );
-      operationId = inserted.insertId;
-    } catch (error) {
-      if (isDuplicateKey(error)) return { ok: false, code: "REFUND_DUPLICATE", ...returnOperationSafetyFlags() };
-      throw error;
-    }
+      if (activeRefunds[0] && isReturnRefundExecutionEnabled(env)) {
+        return { ok: false, code: "REFUND_DUPLICATE", operationId: activeRefunds[0].id, ...returnOperationSafetyFlags() };
+      }
+      const priorItems = await loadPriorItemQuantities(lockedQuery, context.order.id, { excludeInspectionId: loaded.inspection.id });
+      for (const item of loaded.items) {
+        const orderItem = identity.orderItems.find((row) => Number(row.id) === Number(item.order_item_id));
+        const alreadyRefundedQty = Number(priorItems.get(Number(item.order_item_id))?.refundedQuantity || 0);
+        if (alreadyRefundedQty + Number(item.sellable_quantity || 0) > Number(orderItem.quantity)) {
+          return { ok: false, code: "REFUND_QUANTITY_EXCEEDS_ORDER", message: "Refunded quantity cannot exceed the ordered quantity.", ...returnOperationSafetyFlags() };
+        }
+      }
+      const prior = await loadPriorRefundAmounts(lockedQuery, context.order.id);
+      const calculation = calculateReturnRefund({
+        order: context.order,
+        items: context.items,
+        inspectionItems: loaded.items,
+        alreadyRefundedOnline: prior.online,
+        alreadyRefundedCod: prior.cod,
+      });
+      if (!calculation.ok) return { ...calculation, ...returnOperationSafetyFlags() };
+      if (calculation.eligibleAmount <= 0) {
+        return { ok: false, code: "REFUND_NOT_ELIGIBLE", calculation, ...returnOperationSafetyFlags() };
+      }
+      if (!isReturnRefundExecutionEnabled(env)) {
+        return {
+          ok: false,
+          code: "REFUND_EXECUTION_DISABLED",
+          reserved: false,
+          calculation,
+          gates: evaluateReturnRefundExecutionGates({ env }),
+          gateClosure: describeControlledReturnRefundGateClosure(),
+          ...returnOperationSafetyFlags(),
+        };
+      }
+      try {
+        const inserted = await lockedQuery(
+          `INSERT INTO delhivery_return_refund_operations
+            (return_request_id, inspection_id, order_id, order_number, payment_method, refund_kind,
+             eligible_amount, razorpay_amount, cod_amount, operation_status, razorpay_component_status, cod_component_status, created_by)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved', ?, ?, ?)`,
+          [
+            loaded.inspection.return_request_id,
+            loaded.inspection.id,
+            context.order.id,
+            context.order.order_number,
+            calculation.paymentMethod,
+            calculation.refundKind,
+            calculation.eligibleAmount,
+            calculation.razorpayAmount,
+            calculation.codAmount,
+            calculation.requiresRazorpay ? "reserved" : "not_required",
+            calculation.requiresCodRefund ? "reserved" : "not_required",
+            deps.adminId,
+          ]
+        );
+        return { ok: true, reserved: true, operationId: inserted.insertId, calculation };
+      } catch (error) {
+        if (isDuplicateKey(error)) return { ok: false, code: "REFUND_DUPLICATE", ...returnOperationSafetyFlags() };
+        throw error;
+      }
+    });
+    if (!reservation.ok) return reservation;
+    const calculation = reservation.calculation;
+    let operationId = reservation.operationId;
     let providerReference = "";
     if (calculation.requiresRazorpay) {
       const paymentId = clean(context.order.razorpay_payment_id);

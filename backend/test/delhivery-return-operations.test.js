@@ -207,7 +207,7 @@ function memoryStore() {
     }],
     requests: [{ id: 9, order_id: 20, request_type: "Return", status: "Approved" }],
     rtoRecords: [{ id: 71, shipment_id: 30, order_number: "200", awb_number: "LIVEAWB200", phase: "rto_delivered", inspection_required: 1 }],
-    items: [{ id: 11, order_id: 20, product_id: 5, variant_id: 9, quantity: 2, price: 100, line_total: 200 }],
+    items: [{ id: 11, order_id: 20, product_id: 5, variant_id: null, quantity: 2, price: 100, line_total: 200 }],
     shipments: [{ id: 30, order_id: 20, order_number: "200", awb_number: "LIVEAWB200", booking_status: "booked", provider_status: "RT", shipment_type: "forward" }],
     events: [{ awb_number: "LIVEAWB200", raw_status: "RTO Delivered", status_type: "RT", scanned_at: "2026-12-29 10:00:00" }],
     rto: [],
@@ -419,7 +419,7 @@ test("receipt, inspection, refund and restore stay gated and duplicate-safe", as
   const inspection = await persistItemWiseInspection({
     inspectionId: 41,
     confirm: true,
-    items: [{ orderItemId: 11, productId: 5, variantId: 9, expectedQuantity: 2, receivedQuantity: 2, sellableQuantity: 2, damagedQuantity: 0, missingQuantity: 0 }],
+    items: [{ orderItemId: 11, productId: 5, expectedQuantity: 2, receivedQuantity: 2, sellableQuantity: 2, damagedQuantity: 0, missingQuantity: 0 }],
   }, { query: store.query.bind(store), adminId: 4 });
   assert.equal(inspection.ok, true);
   assert.equal(inspection.refundEligible, true);
@@ -443,9 +443,13 @@ test("receipt, inspection, refund and restore stay gated and duplicate-safe", as
   });
   assert.equal(duplicateRefund.code, "REFUND_DUPLICATE");
 
-  const restore = await restoreInspectedSellableStock({ inspectionId: 41, confirm: true, restoreLocation: "shop" }, {
+  const restoreDeps = {
     query: store.query.bind(store),
     adminId: 4,
+    loadProductInventoryUom: async () => ({ uom: "Pcs.", blocked: false }),
+  };
+  const restore = await restoreInspectedSellableStock({ inspectionId: 41, confirm: true, restoreLocation: "shop" }, {
+    ...restoreDeps,
     env: {},
   });
   assert.equal(restore.code, "STOCK_RESTORE_EXECUTION_DISABLED");
@@ -454,16 +458,14 @@ test("receipt, inspection, refund and restore stay gated and duplicate-safe", as
   assert.equal(store.state.restorations.length, 0);
 
   const wrongLocation = await restoreInspectedSellableStock({ inspectionId: 41, confirm: true, restoreLocation: "warehouse" }, {
-    query: store.query.bind(store),
-    adminId: 4,
+    ...restoreDeps,
     env: { DELHIVERY_RETURN_STOCK_RUNTIME_ENABLED: "true" },
   });
   assert.equal(wrongLocation.code, "RESTORE_LOCATION_MISMATCH");
 
   store.state.restorations.push({ id: 61, inspection_id: 41, operation_status: "succeeded" });
   const duplicateRestore = await restoreInspectedSellableStock({ inspectionId: 41, confirm: true, restoreLocation: "shop" }, {
-    query: store.query.bind(store),
-    adminId: 4,
+    ...restoreDeps,
     env: { DELHIVERY_RETURN_STOCK_RUNTIME_ENABLED: "true" },
   });
   assert.equal(duplicateRestore.code, "STOCK_RESTORE_DUPLICATE");
@@ -502,7 +504,7 @@ async function seedCompletedInspection(store, extras = {}) {
   await persistItemWiseInspection({
     inspectionId: 41,
     confirm: true,
-    items: extras.items || [{ orderItemId: 11, productId: 5, variantId: 9, expectedQuantity: 2, receivedQuantity: 2, sellableQuantity: 2, damagedQuantity: 0, missingQuantity: 0 }],
+    items: extras.items || [{ orderItemId: 11, productId: 5, expectedQuantity: 2, receivedQuantity: 2, sellableQuantity: 2, damagedQuantity: 0, missingQuantity: 0 }],
   }, { query: store.query.bind(store), adminId: 4 });
 }
 
@@ -666,6 +668,7 @@ test("partial stock writes stay reserved and resume without a second restoration
   const first = await restoreInspectedSellableStock({ inspectionId: 41, confirm: true, restoreLocation: "shop" }, {
     query: store.query.bind(store),
     adminId: 4,
+    loadProductInventoryUom: async () => ({ uom: "Pcs.", blocked: false }),
     env: {
       DELHIVERY_RETURN_STOCK_RUNTIME_ENABLED: "true",
       INTERNAL_PHYSICAL_INVENTORY_ENABLED: "true",
@@ -686,6 +689,7 @@ test("partial stock writes stay reserved and resume without a second restoration
   const resumed = await restoreInspectedSellableStock({ inspectionId: 41, confirm: true, restoreLocation: "shop" }, {
     query: store.query.bind(store),
     adminId: 4,
+    loadProductInventoryUom: async () => ({ uom: "Pcs.", blocked: false }),
     env: {
       DELHIVERY_RETURN_STOCK_RUNTIME_ENABLED: "true",
       INTERNAL_PHYSICAL_INVENTORY_ENABLED: "true",
@@ -700,4 +704,35 @@ test("partial stock writes stay reserved and resume without a second restoration
   assert.equal(resumed.ok, true);
   assert.equal(store.state.restorations.length, 1);
   assert.equal(writes, 2);
+});
+
+test("variant and unsupported unit identities fail closed before stock restoration", async () => {
+  const store = memoryStore();
+  store.state.items[0].variant_id = 9;
+  await seedCompletedInspection(store, {
+    items: [{ orderItemId: 11, productId: 5, variantId: 9, expectedQuantity: 2, receivedQuantity: 2, sellableQuantity: 2, damagedQuantity: 0, missingQuantity: 0 }],
+  });
+  const variantBlocked = await restoreInspectedSellableStock({ inspectionId: 41, confirm: true, restoreLocation: "shop" }, {
+    query: store.query.bind(store),
+    adminId: 4,
+    env: { DELHIVERY_RETURN_STOCK_RUNTIME_ENABLED: "true" },
+    loadProductInventoryUom: async () => ({ uom: "Pcs.", blocked: false }),
+    writePhysicalStock: async (query, input) => {
+      assert.equal(input.variantId, 9);
+      throw new Error("variant posting should not run");
+    },
+  });
+  assert.equal(variantBlocked.code, "VARIANT_STOCK_POSTING_UNSUPPORTED");
+  assert.equal(store.state.restorations.length, 0);
+
+  const unitStore = memoryStore();
+  await seedCompletedInspection(unitStore);
+  const unitBlocked = await restoreInspectedSellableStock({ inspectionId: 41, confirm: true, restoreLocation: "shop" }, {
+    query: unitStore.query.bind(unitStore),
+    adminId: 4,
+    env: { DELHIVERY_RETURN_STOCK_RUNTIME_ENABLED: "true" },
+    loadProductInventoryUom: async () => ({ uom: "", blocked: true, reason: "missing_configuration_pointer" }),
+  });
+  assert.equal(unitBlocked.code, "UNIT_IDENTITY_UNSUPPORTED");
+  assert.equal(unitStore.state.restorations.length, 0);
 });

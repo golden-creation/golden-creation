@@ -1,4 +1,5 @@
 import db from "../config/db.js";
+import { beginTransaction, commit, connectionQuery, rollback } from "../services/commerce.service.js";
 import { approvedDelhiveryUrl, DELHIVERY_PRODUCTION_ORIGIN, DELHIVERY_STAGING_ORIGIN, describeDelhiveryConfig, readDelhiveryConfig } from "../services/delhivery-client.js";
 import { checkDelhiveryServiceability, clearDelhiveryServiceabilityCache, registeredPickupFacilityMatches } from "../services/delhivery-serviceability.js";
 import { packedCartonChargeableWeight, quoteDelhiveryShipping, shippingQuoteMatches } from "../services/delhivery-shipping-cost.js";
@@ -352,6 +353,27 @@ function defaultQuery(sql, params) {
   return new Promise((resolve, reject) => {
     db.query(sql, params, (error, rows) => (error ? reject(error) : resolve(rows)));
   });
+}
+
+async function withAdminTransaction(work) {
+  const connection = await new Promise((resolve, reject) => {
+    db.getConnection((error, conn) => (error ? reject(error) : resolve(conn)));
+  });
+  try {
+    await beginTransaction(connection);
+    const result = await work((sql, params) => connectionQuery(connection, sql, params));
+    if (result && result.ok === false) {
+      await rollback(connection);
+      return result;
+    }
+    await commit(connection);
+    return result;
+  } catch (error) {
+    await rollback(connection);
+    throw error;
+  } finally {
+    connection.release();
+  }
 }
 
 async function loadShipmentIdentity(query, shipmentId) {
@@ -1999,7 +2021,7 @@ export async function postReturnInspection(req, res) {
       inspectionId: Number(req.params.id),
       confirm: req.body?.confirm === true,
       items: req.body?.items,
-    }, { query: defaultQuery, adminId: req.admin?.id });
+    }, { query: defaultQuery, withTransaction: withAdminTransaction, adminId: req.admin?.id });
     return res.status(returnOperationStatusCode(result)).json(result);
   } catch {
     res.status(500).json({ message: "Unable to save the inspection", refunded: false, stockRestored: false });
@@ -2012,7 +2034,7 @@ export async function postReturnStockRestoration(req, res) {
       inspectionId: Number(req.params.id),
       confirm: req.body?.confirm === true,
       restoreLocation: req.body?.restoreLocation,
-    }, { query: defaultQuery, env: process.env, adminId: req.admin?.id, adminEmail: req.admin?.email });
+    }, { query: defaultQuery, withTransaction: withAdminTransaction, env: process.env, adminId: req.admin?.id, adminEmail: req.admin?.email });
     return res.status(returnOperationStatusCode(result)).json({ ...result, refunded: false });
   } catch {
     res.status(500).json({ message: "Unable to restore inspected stock", refunded: false, stockRestored: false });
@@ -2024,7 +2046,7 @@ export async function postReturnRefund(req, res) {
     const result = await executeAuthorizedReturnRefund({
       inspectionId: Number(req.params.id),
       confirm: req.body?.confirm === true,
-    }, { query: defaultQuery, env: process.env, adminId: req.admin?.id });
+    }, { query: defaultQuery, withTransaction: withAdminTransaction, env: process.env, adminId: req.admin?.id });
     return res.status(returnOperationStatusCode(result)).json({ ...result, stockRestored: false });
   } catch {
     res.status(500).json({ message: "Unable to start the refund", refunded: false, stockRestored: false });
