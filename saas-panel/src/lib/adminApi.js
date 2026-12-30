@@ -2879,6 +2879,10 @@ export async function reconcileDelhiveryRto(id) {
   return apiRequest(`/admin/delhivery/shipments/${id}/rto/reconcile`, { method: "POST", body: JSON.stringify({}) });
 }
 
+export async function recordRtoPhysicalReceipt(id, payload = {}) {
+  return apiRequest(`/admin/delhivery/rto/${id}/receipt`, { method: "POST", body: JSON.stringify({ confirm: true, physicalReceived: true, ...payload }) });
+}
+
 export async function updateAdminReturn(id, payload) {
   return apiRequest(`/admin/returns/${id}`, { method: "PUT", body: JSON.stringify(payload) });
 }

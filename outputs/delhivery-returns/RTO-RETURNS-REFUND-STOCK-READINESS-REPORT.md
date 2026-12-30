@@ -13,12 +13,12 @@ No production deploy, migration, refund, stock write, or live provider action wa
 2. Customer return and replacement approval remains on the existing request workflow. Authorized approval is Requested → Approved for a delivered order. Return request 8 stays protected.
 3. Physical return receipt is recorded only after an authorized confirmation that the parcel was received. Received status now requires that receipt.
 4. Item-wise inspection classifies expected, received, sellable, damaged, and missing quantities. Sellable plus damaged must equal received. Received plus missing must equal expected.
-5. Authorized stock restoration writes only sellable quantity to the original Shop or Warehouse location through the existing inventory ledger. Damaged and missing quantities are not restored. RTO or delivery status alone cannot restore stock.
+5. Authorized stock restoration writes only sellable quantity to the original Shop or Warehouse location through the existing inventory ledger. A mismatched restore location is rejected. Damaged and missing quantities are not restored. RTO or delivery status alone cannot restore stock. Runtime OFF refuses restoration before any reservation.
 6. Full and partial refund eligibility is calculated from inspected sellable quantity and original line totals.
 7. Full Online and the online portion of Partial COD use Razorpay refund plus later refund-status reconciliation. Razorpay acknowledgement is not treated as a completed refund.
 8. Full COD and collected Partial COD balances are recorded as COD refund amounts. Uncollected COD is not refunded.
 9. Duplicate receipt, inspection, refund, and stock-restoration operations are blocked by durable reservation and unique keys.
-10. Admin Returns and Delhivery Management show gate status, operation history, and protected-request controls. Return routes keep the existing `returns` permission. RTO reconciliation requires shipping access.
+10. Admin Returns and Delhivery Management show gate status, operation history, approval, physical receipt, item-wise inspection, gated refund, gated restoration, refund reconciliation, and protected-request controls. Return routes keep the existing `returns` permission. RTO reconciliation and RTO physical receipt require shipping access.
 11. Independent gates:
     - Refund source `DELHIVERY_RETURN_REFUND_EXECUTION_ENABLED=true`
     - Refund runtime `DELHIVERY_RETURN_REFUND_RUNTIME_ENABLED` default OFF
@@ -44,6 +44,7 @@ Automatic refund and automatic stock restoration remain false.
 - Storefront lint: 0 errors, 1 existing warning
 - Storefront and admin production builds: PASS
 - Admin bundle contains no loopback API URL
+- Disabled refund and stock-restoration attempts leave no reservation
 
 Authenticated admin click-through was not completed because no owner admin session was available locally.
 

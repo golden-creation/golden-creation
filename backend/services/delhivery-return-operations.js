@@ -373,16 +373,36 @@ export async function recordPhysicalReturnReceipt(input = {}, deps = {}) {
   }
   if (!(Number(deps.adminId) > 0)) return { ok: false, code: "ADMIN_UNAUTHORIZED", ...returnOperationSafetyFlags() };
   try {
+    let rtoRecordId = Number(input.rtoRecordId) || 0;
+    let returnRequestId = Number(input.returnRequestId) || 0;
+    let orderId = Number(input.orderId) || 0;
+    if (rtoRecordId) {
+      const rtoRows = await query("SELECT * FROM delhivery_rto_records WHERE id = ? LIMIT 1", [rtoRecordId]);
+      const rto = rtoRows[0];
+      if (!rto) return { ok: false, code: "RTO_NOT_FOUND", ...returnOperationSafetyFlags() };
+      const rtoProtected = assertProtectedReturnMutation({
+        orderNumber: rto.order_number,
+        awb: rto.awb_number,
+      });
+      if (!rtoProtected.ok) return { ...rtoProtected, ...returnOperationSafetyFlags() };
+      if (!orderId && rto.order_number) {
+        const orderRows = await query("SELECT id FROM orders WHERE order_number = ? LIMIT 1", [rto.order_number]);
+        orderId = Number(orderRows[0]?.id || 0);
+      }
+    }
     const context = await loadReturnContext(query, {
-      returnRequestId: Number(input.returnRequestId) || 0,
-      orderId: Number(input.orderId) || 0,
+      returnRequestId,
+      orderId,
     });
     const protectedCheck = assertProtectedReturnMutation({
       orderNumber: context.order?.order_number,
-      returnRequestId: context.request?.id || input.returnRequestId,
+      returnRequestId: context.request?.id || returnRequestId,
     });
     if (!protectedCheck.ok) return { ...protectedCheck, ...returnOperationSafetyFlags() };
     if (!context.order) return { ok: false, code: "ORDER_NOT_FOUND", ...returnOperationSafetyFlags() };
+    if (context.request && !["Approved", "Return Scheduled", "Pickup Scheduled", "Picked Up"].includes(clean(context.request.status))) {
+      return { ok: false, code: "RETURN_NOT_APPROVED", message: "Physical receipt requires an approved return or replacement.", ...returnOperationSafetyFlags() };
+    }
     const location = clean(input.restoreLocation || context.order.fulfillment_stock_source).toLowerCase();
     if (!RETURN_RESTORE_LOCATIONS.includes(location)) {
       return { ok: false, code: "RESTORE_LOCATION_REQUIRED", message: "Shop or Warehouse receipt location is required.", ...returnOperationSafetyFlags() };
@@ -437,15 +457,28 @@ export async function persistItemWiseInspection(input = {}, deps = {}) {
     if (clean(inspection.inspection_status) !== "received") {
       return { ok: false, code: "INSPECTION_DUPLICATE", ...returnOperationSafetyFlags() };
     }
+    const orderItems = await query("SELECT id, product_id, quantity FROM order_items WHERE order_id = ?", [inspection.order_id]);
+    const boundItems = [];
     for (const item of summary.items) {
+      const orderItemId = Number(item.orderItemId || item.order_item_id);
+      const orderItem = orderItems.find((row) => Number(row.id) === orderItemId);
+      if (!orderItem) {
+        return { ok: false, code: "INSPECTION_ITEM_NOT_FOUND", message: "Inspection item does not belong to the order.", ...returnOperationSafetyFlags() };
+      }
+      if (Number(item.expectedQuantity) !== Number(orderItem.quantity)) {
+        return { ok: false, code: "INSPECTION_EXPECTED_MISMATCH", message: "Expected quantity must match the ordered quantity.", ...returnOperationSafetyFlags() };
+      }
+      boundItems.push({ ...item, orderItemId, productId: orderItem.product_id });
+    }
+    for (const item of boundItems) {
       await query(
         `INSERT INTO delhivery_return_inspection_items
           (inspection_id, order_item_id, product_id, expected_quantity, received_quantity, sellable_quantity, damaged_quantity, missing_quantity)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           inspection.id,
-          item.orderItemId || item.order_item_id,
-          item.productId || item.product_id || null,
+          item.orderItemId,
+          item.productId || null,
           item.expectedQuantity,
           item.receivedQuantity,
           item.sellableQuantity,
@@ -507,13 +540,27 @@ export async function restoreInspectedSellableStock(input = {}, deps = {}) {
       returnRequestId: loaded.inspection.return_request_id,
     });
     if (!protectedCheck.ok) return { ...protectedCheck, ...returnOperationSafetyFlags() };
-    const location = clean(input.restoreLocation || loaded.inspection.restore_location || order?.fulfillment_stock_source).toLowerCase();
+    const location = clean(loaded.inspection.restore_location || order?.fulfillment_stock_source).toLowerCase();
     if (!RETURN_RESTORE_LOCATIONS.includes(location)) {
       return { ok: false, code: "RESTORE_LOCATION_REQUIRED", ...returnOperationSafetyFlags() };
+    }
+    if (input.restoreLocation && clean(input.restoreLocation).toLowerCase() !== location) {
+      return { ok: false, code: "RESTORE_LOCATION_MISMATCH", message: "Stock must be restored to the original Shop or Warehouse receipt location.", ...returnOperationSafetyFlags() };
     }
     const sellableItems = loaded.items.filter((item) => Number(item.sellable_quantity) > 0);
     if (!sellableItems.length) {
       return { ok: false, code: "NO_SELLABLE_QUANTITY", message: "Damaged or missing quantities are not restored.", ...returnOperationSafetyFlags() };
+    }
+    if (!isReturnStockExecutionEnabled(env)) {
+      return {
+        ok: false,
+        code: "STOCK_RESTORE_EXECUTION_DISABLED",
+        reserved: false,
+        restoreLocation: location,
+        gates: evaluateReturnStockExecutionGates({ env }),
+        gateClosure: describeControlledReturnStockGateClosure(),
+        ...returnOperationSafetyFlags(),
+      };
     }
     try {
       await query(
@@ -532,17 +579,6 @@ export async function restoreInspectedSellableStock(input = {}, deps = {}) {
     } catch (error) {
       if (isDuplicateKey(error)) return { ok: false, code: "STOCK_RESTORE_DUPLICATE", ...returnOperationSafetyFlags() };
       throw error;
-    }
-    if (!isReturnStockExecutionEnabled(env)) {
-      return {
-        ok: false,
-        code: "STOCK_RESTORE_EXECUTION_DISABLED",
-        reserved: true,
-        restoreLocation: location,
-        gates: evaluateReturnStockExecutionGates({ env }),
-        gateClosure: describeControlledReturnStockGateClosure(),
-        ...returnOperationSafetyFlags(),
-      };
     }
     requireInternalStockWrite("adjustment", env);
     const posted = [];
@@ -624,6 +660,17 @@ export async function executeAuthorizedReturnRefund(input = {}, deps = {}) {
     if (calculation.eligibleAmount <= 0) {
       return { ok: false, code: "REFUND_NOT_ELIGIBLE", calculation, ...returnOperationSafetyFlags() };
     }
+    if (!isReturnRefundExecutionEnabled(env)) {
+      return {
+        ok: false,
+        code: "REFUND_EXECUTION_DISABLED",
+        reserved: false,
+        calculation,
+        gates: evaluateReturnRefundExecutionGates({ env }),
+        gateClosure: describeControlledReturnRefundGateClosure(),
+        ...returnOperationSafetyFlags(),
+      };
+    }
     let operationId = 0;
     try {
       const inserted = await query(
@@ -648,18 +695,6 @@ export async function executeAuthorizedReturnRefund(input = {}, deps = {}) {
     } catch (error) {
       if (isDuplicateKey(error)) return { ok: false, code: "REFUND_DUPLICATE", ...returnOperationSafetyFlags() };
       throw error;
-    }
-    if (!isReturnRefundExecutionEnabled(env)) {
-      return {
-        ok: false,
-        code: "REFUND_EXECUTION_DISABLED",
-        reserved: true,
-        operationId,
-        calculation,
-        gates: evaluateReturnRefundExecutionGates({ env }),
-        gateClosure: describeControlledReturnRefundGateClosure(),
-        ...returnOperationSafetyFlags(),
-      };
     }
     let providerReference = "";
     if (calculation.requiresRazorpay) {

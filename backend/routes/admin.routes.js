@@ -1791,6 +1791,7 @@ import {
   postDelhiveryNdrReconciliation,
   listDelhiveryNdrActions,
   postDelhiveryRtoReconciliation,
+  postRtoPhysicalReceipt,
   postReturnApproval,
   postReturnPhysicalReceipt,
   postReturnInspection,
@@ -1901,6 +1902,7 @@ router.post("/delhivery/shipments/:id/ndr", requireShippingAccess, postDelhivery
 router.post("/delhivery/ndr/:id/reconcile", requireShippingAccess, postDelhiveryNdrReconciliation);
 router.get("/delhivery/ndr", requireShippingAccess, listDelhiveryNdrActions);
 router.post("/delhivery/shipments/:id/rto/reconcile", requireShippingAccess, postDelhiveryRtoReconciliation);
+router.post("/delhivery/rto/:id/receipt", requireShippingAccess, postRtoPhysicalReceipt);
 router.post("/returns/:id/approve", postReturnApproval);
 router.post("/returns/:id/receipt", postReturnPhysicalReceipt);
 router.post("/returns/inspections/:id", postReturnInspection);

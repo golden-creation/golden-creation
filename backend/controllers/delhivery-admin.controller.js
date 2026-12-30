@@ -1978,6 +1978,20 @@ export async function postReturnPhysicalReceipt(req, res) {
   }
 }
 
+export async function postRtoPhysicalReceipt(req, res) {
+  try {
+    const result = await recordPhysicalReturnReceipt({
+      rtoRecordId: Number(req.params.id),
+      confirm: req.body?.confirm === true,
+      physicalReceived: req.body?.physicalReceived === true,
+      restoreLocation: req.body?.restoreLocation,
+    }, { query: defaultQuery, adminId: req.admin?.id });
+    return res.status(returnOperationStatusCode(result)).json(result);
+  } catch {
+    res.status(500).json({ message: "Unable to record RTO physical receipt", refunded: false, stockRestored: false });
+  }
+}
+
 export async function postReturnInspection(req, res) {
   try {
     const result = await persistItemWiseInspection({

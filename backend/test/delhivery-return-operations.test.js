@@ -162,7 +162,8 @@ function memoryStore() {
       razorpay_payment_id: "pay_test",
       fulfillment_stock_source: "shop",
     }],
-    requests: [{ id: 9, order_id: 20, request_type: "Return", status: "Requested" }],
+    requests: [{ id: 9, order_id: 20, request_type: "Return", status: "Approved" }],
+    rtoRecords: [{ id: 71, shipment_id: 30, order_number: "200", awb_number: "LIVEAWB200", phase: "rto_delivered" }],
     items: [{ id: 11, order_id: 20, product_id: 5, quantity: 2, price: 100, line_total: 200 }],
     shipments: [{ id: 30, order_id: 20, order_number: "200", awb_number: "LIVEAWB200", booking_status: "booked", provider_status: "RT", shipment_type: "forward" }],
     events: [{ awb_number: "LIVEAWB200", raw_status: "RTO Delivered", status_type: "RT", scanned_at: "2026-12-29 10:00:00" }],
@@ -179,6 +180,9 @@ function memoryStore() {
       const text = String(sql);
       if (text.includes("FROM return_requests WHERE id")) return state.requests.filter((row) => row.id === params[0]);
       if (text.includes("FROM orders WHERE id")) return state.orders.filter((row) => row.id === params[0]);
+      if (text.includes("FROM orders WHERE order_number")) return state.orders.filter((row) => row.order_number === params[0]);
+      if (text.includes("SELECT id FROM orders WHERE order_number")) return state.orders.filter((row) => row.order_number === params[0]).map((row) => ({ id: row.id }));
+      if (text.includes("FROM delhivery_rto_records WHERE id")) return state.rtoRecords.filter((row) => row.id === params[0]);
       if (text.includes("FROM order_items WHERE order_id")) return state.items.filter((row) => row.order_id === params[0]);
       if (text.includes("FROM delhivery_shipments")) return state.shipments.filter((row) => row.id === params[0]);
       if (text.includes("FROM delhivery_tracking_events")) return state.events.filter((row) => row.awb_number === params[0]);
@@ -216,6 +220,10 @@ function memoryStore() {
       if (text.includes("UPDATE delhivery_return_inspections")) {
         state.inspections[0].inspection_status = params[0];
         state.inspections[0].sellable_quantity = params[1];
+        return { affectedRows: 1 };
+      }
+      if (text.includes("UPDATE return_requests SET status")) {
+        state.requests[0].status = params[0];
         return { affectedRows: 1 };
       }
       if (text.includes("FROM delhivery_return_inspection_items")) return state.inspectionItems.filter((row) => row.inspection_id === params[0]);
@@ -291,14 +299,16 @@ test("receipt, inspection, refund and restore stay gated and duplicate-safe", as
     env: {},
   });
   assert.equal(refund.code, "REFUND_EXECUTION_DISABLED");
-  assert.equal(refund.reserved, true);
+  assert.equal(refund.reserved, false);
   assert.equal(refund.refunded, false);
   assert.equal(refund.razorpayRequested, false);
+  assert.equal(store.state.refunds.length, 0);
 
+  store.state.refunds.push({ id: 51, operation_status: "reserved" });
   const duplicateRefund = await executeAuthorizedReturnRefund({ inspectionId: 41, confirm: true }, {
     query: store.query.bind(store),
     adminId: 4,
-    env: {},
+    env: { DELHIVERY_RETURN_REFUND_RUNTIME_ENABLED: "true" },
   });
   assert.equal(duplicateRefund.code, "REFUND_DUPLICATE");
 
@@ -308,13 +318,44 @@ test("receipt, inspection, refund and restore stay gated and duplicate-safe", as
     env: {},
   });
   assert.equal(restore.code, "STOCK_RESTORE_EXECUTION_DISABLED");
-  assert.equal(restore.reserved, true);
+  assert.equal(restore.reserved, false);
   assert.equal(restore.stockRestored, false);
+  assert.equal(store.state.restorations.length, 0);
 
+  const wrongLocation = await restoreInspectedSellableStock({ inspectionId: 41, confirm: true, restoreLocation: "warehouse" }, {
+    query: store.query.bind(store),
+    adminId: 4,
+    env: { DELHIVERY_RETURN_STOCK_RUNTIME_ENABLED: "true" },
+  });
+  assert.equal(wrongLocation.code, "RESTORE_LOCATION_MISMATCH");
+
+  store.state.restorations.push({ id: 61, operation_status: "reserved" });
   const duplicateRestore = await restoreInspectedSellableStock({ inspectionId: 41, confirm: true, restoreLocation: "shop" }, {
     query: store.query.bind(store),
     adminId: 4,
-    env: {},
+    env: { DELHIVERY_RETURN_STOCK_RUNTIME_ENABLED: "true" },
   });
   assert.equal(duplicateRestore.code, "STOCK_RESTORE_DUPLICATE");
+});
+
+test("physical receipt requires approval and RTO receipt does not restore stock", async () => {
+  const store = memoryStore();
+  store.state.requests[0].status = "Requested";
+  const blocked = await recordPhysicalReturnReceipt({
+    returnRequestId: 9,
+    confirm: true,
+    physicalReceived: true,
+    restoreLocation: "shop",
+  }, { query: store.query.bind(store), adminId: 4 });
+  assert.equal(blocked.code, "RETURN_NOT_APPROVED");
+
+  const rtoReceipt = await recordPhysicalReturnReceipt({
+    rtoRecordId: 71,
+    confirm: true,
+    physicalReceived: true,
+    restoreLocation: "shop",
+  }, { query: store.query.bind(store), adminId: 4 });
+  assert.equal(rtoReceipt.ok, true);
+  assert.equal(rtoReceipt.stockRestored, false);
+  assert.equal(rtoReceipt.refunded, false);
 });
