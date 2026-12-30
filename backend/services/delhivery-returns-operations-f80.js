@@ -15,10 +15,13 @@ import {
   NDR_UPDATE_PATH,
   buildNdrAction,
   classifyNdrResponse,
+  classifyNdrStatusResponse,
+  classifyReverseCreateResponse,
   classifyRto,
   returnExpense,
   reverseEligibility,
   submitNdrAction,
+  lookupNdrStatus,
   buildReverseShipmentPayload,
   DOCUMENTED_REVERSE_CONTRACT,
   ndrStatusLookupPath,
@@ -317,7 +320,7 @@ export function previewReversePickupOperation(input = {}) {
     refunded: false,
     changesForwardShipment: false,
     gates: describeReturnsLifecycleGates(),
-    contractNote: "Official reverse create uses /api/cmu/create.json with payment_mode Pickup. Reverse pickup is scheduled automatically. Response/AWB contract remains unverified, so execution stays gated.",
+    contractNote: "Official reverse create uses /api/cmu/create.json with payment_mode Pickup. Reverse pickup is scheduled automatically. Response/AWB contract is verified, but execution stays independently gated. Physical receipt and financial posting are separate gates.",
     contract: DOCUMENTED_REVERSE_CONTRACT,
   };
 }
@@ -429,7 +432,7 @@ export function consolidateReturnsPreview(body = {}) {
     contracts: {
       ndr: DOCUMENTED_NDR_CONTRACT,
       cancellation: DOCUMENTED_CANCELLATION_CONTRACT,
-      reverseBooking: { ...DOCUMENTED_REVERSE_CONTRACT, verified: false, executionEnabled: false },
+      reverseBooking: { ...DOCUMENTED_REVERSE_CONTRACT, verified: DOCUMENTED_REVERSE_CONTRACT.responseContractVerified === true, executionEnabled: false },
     },
     providerRequest: false,
     stockRestored: false,
@@ -444,7 +447,10 @@ export function consolidateReturnsPreview(body = {}) {
 export {
   buildNdrAction,
   classifyNdrResponse,
+  classifyNdrStatusResponse,
+  classifyReverseCreateResponse,
   classifyRto,
+  lookupNdrStatus,
   returnExpense,
   reverseEligibility,
 };

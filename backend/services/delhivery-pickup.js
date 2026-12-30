@@ -48,11 +48,11 @@ export const DELHIVERY_PICKUP_CONTRACT = Object.freeze({
 });
 
 /**
- * Official FAQ and pickup-creation pages still disagree on whether a later-date
- * pickup is accepted while an earlier warehouse request remains open.
- * Keep automatic/future pickup gated until that provider rule is confirmed.
+ * Staging evidence: a later-date pickup succeeded while an earlier warehouse
+ * request remained open. Same facility and same date with a different time
+ * was rejected as a duplicate. Automatic pickup stays OFF until separately enabled.
  */
-export const DELHIVERY_PICKUP_LATER_DATE_WHILE_UNRESOLVED_VERIFIED = false;
+export const DELHIVERY_PICKUP_LATER_DATE_WHILE_UNRESOLVED_VERIFIED = true;
 
 /** Automatic pickup scheduler. Default OFF. Also requires pickup execution. */
 export const DELHIVERY_AUTOMATIC_PICKUP_ENABLED = false;
@@ -318,9 +318,32 @@ export function buildPickupRequest(input = {}) {
   };
 }
 
+function pickupDuplicateMessage(body) {
+  return clean(body?.error?.message || body?.message || body?.remark).toLowerCase();
+}
+
+export function isDuplicatePickupResponse(body) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return false;
+  if (body.pr_exist === true) return true;
+  if (Number(body?.error?.code) === 669) return true;
+  if (pickupDuplicateMessage(body).includes("pickup request already exist")) return true;
+  return body.success === false && Boolean(clean(body.pickup_id));
+}
+
 export function classifyPickupResponse(body) {
+  if (isDuplicatePickupResponse(body)) {
+    return {
+      outcome: "duplicate",
+      providerReference: "",
+      existingPickupId: clean(body?.pickup_id),
+      created: false,
+      errorCode: "PICKUP_DUPLICATE",
+    };
+  }
   const reference = clean(body?.pickup_id);
-  if (body && typeof body === "object" && reference) return { outcome: "requested", providerReference: reference };
+  if (body && typeof body === "object" && reference && body.success !== false && body.pr_exist !== true) {
+    return { outcome: "requested", providerReference: reference, created: true };
+  }
   return { outcome: "reconciliation_required", providerReference: "", errorCode: "PICKUP_RESPONSE_AMBIGUOUS" };
 }
 

@@ -523,6 +523,48 @@ export async function runAdminDelhiveryPickup(request = {}, deps = {}) {
 
   if (created.providerRequest === true) counters.providerDispatchCalls += 1;
 
+  if (created.outcome === "duplicate") {
+    try {
+      await deps.runTransaction(async (query) => {
+        await query(
+          `UPDATE delhivery_pickup_requests
+              SET request_status = 'failed', provider_reference = NULL, updated_at = CURRENT_TIMESTAMP
+            WHERE id = ? AND request_status = 'reconciliation_required' AND (provider_reference IS NULL OR provider_reference = '')`,
+          [claim.pickupRequestId]
+        );
+        await query(
+          "INSERT INTO delhivery_pickup_attempts (pickup_request_id, attempt_status, error_code, created_by) VALUES (?, ?, ?, ?)",
+          [claim.pickupRequestId, "failed", "PICKUP_DUPLICATE", Number(admin.id)]
+        );
+      });
+    } catch (_duplicatePersistError) {
+      // Duplicate is already definitive; operator reconciles the open facility claim.
+    }
+    return {
+      httpStatus: 409,
+      body: {
+        ok: false,
+        code: "PICKUP_DUPLICATE",
+        message: "A pickup request already exists for this facility and date.",
+        pickupRequestId: claim.pickupRequestId,
+        requestReference: claim.requestReference,
+        providerReference: null,
+        existingPickupId: created.existingPickupId || "",
+        requestStatus: "failed",
+        providerRequest: created.providerRequest === true,
+        submitted: created.providerRequest === true,
+        retried: false,
+        pickedUp: false,
+        dispatched: false,
+        changesOrder: false,
+        created: false,
+        contract: DELHIVERY_PICKUP_CONTRACT,
+        closeGateAfterAttempt: true,
+      },
+      counters,
+    };
+  }
+
   if (created.outcome === "not_sent") {
     try {
       await deps.runTransaction(async (query) => {

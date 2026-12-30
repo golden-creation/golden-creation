@@ -1,5 +1,41 @@
 # Changelog
 
+## [Dev] Delhivery sandbox contract implementation
+
+30 December 2026. Applied authenticated staging response evidence to pickup, cancellation, NDR, reverse booking, tracking, and forward booking classifiers. Duplicate pickup responses that still include `pickup_id` are no longer treated as newly created pickups. Cancellation acknowledgement is distinct from Manifested/UD tracking. NDR `request_id` is acknowledgement only and requires UPL status reconciliation. Reverse and forward booking keep a created AWB when `serviceable` is false. Staging IDs were not copied into production configuration. Pickup, cancellation, NDR, and reverse execution remain OFF. Automatic pickup remains OFF. Order 108 remains on HOLD, order 106 remains blocked, and notifications, measurements, checkout shipping, and Android remain on HOLD. No production migration, gate activation, provider mutation, refund, stock change, or deployment.
+
+Files: `backend/services/delhivery-pickup.js`, `backend/services/delhivery-admin-pickup-flow.js`, `backend/services/delhivery-booking.js`, `backend/services/delhivery-returns.js`, `backend/services/delhivery-returns-operations-f80.js`, `backend/services/delhivery-shipment-lifecycle.js`, `backend/services/delhivery-tracking-classification.js`, `backend/test/delhivery-sandbox-contract.test.js`, `backend/test/delhivery-logistics-finance-completion.test.js`, `backend/test/delhivery-pickup-claim-scope.test.js`, `CHANGELOG.md`, `outputs/delhivery-sandbox-verification/SANDBOX-CONTRACT-IMPLEMENTATION-REPORT.md`.
+
+Tests: focused Delhivery contract/regression 141 tests, 135 pass, 0 fail, 6 skipped before isolated databases were started. After starting isolated MariaDB 10.11.14 on 127.0.0.1:3312 and MySQL 8.0.46 on 127.0.0.1:3308, pickup claim-scope tests 11/11 PASS, including all 6 previously skipped isolated tests. Booking-adapter and operational-closure tests 48/48 PASS. Storefront lint 0 errors, 1 existing warning; storefront tests 54/54 PASS. Admin lint 0 errors, 31 existing warnings; admin helper tests 132/132 PASS. Storefront and admin production builds PASS. Bundles contain no loopback API URL. Reverse preview note now says the AWB contract is verified while execution, physical receipt, and financial posting stay separately gated. Full backend MySQL/MariaDB regression is GitHub CI.
+
+Prior behavior verified: order 108 HOLD, order 106 block, pickup/cancellation/NDR/reverse execution OFF, no refund or stock restoration from cancel/NDR/reverse classification.
+
+Remaining risks: eligible NDR success unverified; cancellation terminal tracking unverified; reverse physical receipt unverified; pickup claim-scope migration unapplied; production pickup remains gated.
+
+Deployment status: committed and pushed for GitHub CI. Not deployed. Pickup claim-scope migration remains unapplied.
+
+## [Verify] Delhivery official sandbox verification
+
+29 December 2026. Inspected official Client Developer Portal request contracts for pickup, cancellation, NDR, reverse shipment, and tracking. Sandbox execute redirected to Delhivery One login, so no staging API call was sent and no synthetic shipment was created. Local and production `DELHIVERY_STAGING_API_TOKEN` are unset. The production token was not used on staging and was not printed or regenerated. Request schemas match the current implementation. Response JSON schemas remain unpublished on the docs pages, so no genuine contract mismatch was proven and no code was changed. Pickup, cancellation, NDR, and reverse execution remain OFF. Tracking scheduler remains ARMED from the prior deploy. Order 108 remains on HOLD, order 106 remains blocked, and notifications, measurements, and Android remain on HOLD. No production migration, gate change, refund, stock change, deploy, commit, or push.
+
+Files: `CHANGELOG.md`, `outputs/delhivery-sandbox-verification/SANDBOX-VERIFICATION-REPORT.md`.
+
+Tests: not run; no code change.
+
+Prior behavior verified: production health ok on `/opt/goldencreation/releases/20261229T070445Z`; pickup gate closed; tracking enabled.
+
+Remaining risks: owner portal login; sandbox JSON for success/failure/invalid/duplicate/tracking; unpublished response schemas; later-date pickup while request 1 is unresolved.
+
+Deployment status: not deployed.
+
+## [Release] Delhivery logistics and finance code deployment
+
+29 December 2026. Owner-approved SHA-direct production deployment of `104cec4759fb737bccb5b114bdd2aca7d9878cde` using the existing `/opt/goldencreation/deploy.sh` workflow. PR #8 was not merged. The pickup claim-scope migration was not applied. Pickup, cancellation, NDR, reverse booking, finance persist, refunds, accounts posting, notifications, live checkout shipping, and Android remain gated or on HOLD. Order 108 remains on HOLD, order 106 remains blocked, and all eight inventory gates remain ON. No live OTP, payment, shipment, refund, or production catalog/stock/order mutation was performed.
+
+Live release: `/opt/goldencreation/releases/20261229T070445Z`. Rollback release: `/opt/goldencreation/releases/20261229T054037Z` (`eba5ae0401707c029d1917891cec7ae0bf93f318`). Pre-deploy backup: `/opt/goldencreation/backups/db/goldencreation_db-20261229T070418Z-pre-104cec4.sql`, SHA-256 `bae8aa61f94b0398e4a7635b510fdd10ce68ab4abb72c2430b6143d5c8e422d5`. Deploy backup: `/opt/goldencreation/backups/db/goldencreation_db-20261229T070445Z.sql`, SHA-256 `52eb6000495d6d11c35e665b8b89b69b3344eb20c2b6eb9d38df595e835b85ad`. Deploy log: `/opt/goldencreation/logs/deploy-20261229T070445Z.log`. Isolated deploy tests 1471, pass 1422, fail 0, skipped 49. Production database import: no. Automatic database restore: no.
+
+Live verification: API health ok; website and admin login loaded; Delhivery preview APIs remained authentication-gated. Tracking scheduler remained ARMED; after the first post-deploy interval the scheduler lock owner became the new process `617923`. Existing tracking events remained 99. Booked shipments kept order-status sync: orders 118/119/121 Delivered with provider `DL`, order 108 Dispatched with provider `UD`. Deployed cancellation, NDR, reverse, invoice, wallet, and COD previews succeeded with execution/persist/posting OFF. Permission columns remain present. Pickup uniqueness remains `uq_delhivery_pickup_active_location`. Authenticated Delhivery Management click-through was not completed without an owner admin session. Remaining provider dependencies: later-date pickup while request 1 is unresolved; cancellation/NDR/reverse response contracts; finance provider file formats; unapplied pickup claim-scope migration; staff measurements; verified packaging; MailerCloud quota; Nimbus shipment DLT template.
+
 ## [Release] Delhivery logistics and finance release closure
 
 29 December 2026. Reviewed the completed logistics and finance source, corrected invoice validation, and prepared the release candidate. No deployment, production migration, provider activation, live message, refund, or production stock write. Order 108 / pickup `PU-1797419946890-1` remains on HOLD. Order 106 remains blocked. All eight inventory gates remain ON. Notifications, staff measurement completion, live checkout shipping, and Android remain on HOLD.

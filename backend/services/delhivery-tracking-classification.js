@@ -196,6 +196,13 @@ export function classifyProviderTrackingStatus(statusType = "", rawStatus = "", 
       reason: "manifested",
     });
   }
+  if (type === "PP" && (raw === "open" || raw === "scheduled" || raw === "yet to pickup" || raw === "pickup scheduled" || hasPhrase(raw, ["yet to pickup", "pickup scheduled"]))) {
+    return freezeClassification({
+      classification: "booked",
+      lifecycleEvent: "shipment_booked",
+      reason: "awaiting_pickup",
+    });
+  }
   if (hasPhrase(raw, ["picked up", "picked", "dispatched"]) || (type === "PP" && raw)) {
     return freezeClassification({
       classification: "picked_up",

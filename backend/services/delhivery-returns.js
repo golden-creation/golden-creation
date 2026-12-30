@@ -14,7 +14,7 @@ export const DOCUMENTED_REVERSE_CONTRACT = Object.freeze({
   paymentMode: "Pickup",
   pickupRequestRequired: false,
   requestContractDocumented: true,
-  responseContractVerified: false,
+  responseContractVerified: true,
   executionEnabled: false,
 });
 
@@ -59,8 +59,79 @@ export function buildNdrAction(input = {}) {
 
 export function classifyNdrResponse(body) {
   const upl = clean(body?.request_id || body?.upl_id || body?.upl);
-  if (upl) return { outcome: "acknowledged", providerReference: upl };
-  return { outcome: "reconciliation_required", providerReference: "", errorCode: "NDR_RESPONSE_AMBIGUOUS" };
+  if (upl) {
+    return {
+      outcome: "acknowledged",
+      providerReference: upl,
+      finalSuccess: false,
+      reconciliationRequired: true,
+    };
+  }
+  return { outcome: "reconciliation_required", providerReference: "", errorCode: "NDR_RESPONSE_AMBIGUOUS", finalSuccess: false };
+}
+
+export function classifyNdrStatusResponse(body, waybill = "") {
+  const requestId = clean(body?.request_id || body?.upl_id || body?.upl);
+  const successWbns = Array.isArray(body?.success_wbns) ? body.success_wbns.map(clean).filter(Boolean) : [];
+  const failedWbns = Array.isArray(body?.failed_wbns) ? body.failed_wbns : [];
+  const status = clean(body?.status).toLowerCase();
+  const target = clean(waybill);
+  const failedMatch = failedWbns.some((row) => !target || clean(row?.waybill) === target);
+  if (status === "failure" || failedMatch || (Array.isArray(body?.success_wbns) && successWbns.length === 0 && failedWbns.length > 0)) {
+    return {
+      outcome: "failed",
+      providerReference: requestId,
+      finalSuccess: false,
+      eligibleSuccessVerified: false,
+      errorCode: "NDR_FINAL_FAILURE",
+      remark: clean(body?.remark),
+    };
+  }
+  if (target && successWbns.includes(target) && status !== "failure") {
+    return {
+      outcome: "succeeded",
+      providerReference: requestId,
+      finalSuccess: true,
+      eligibleSuccessVerified: false,
+      errorCode: "",
+    };
+  }
+  return {
+    outcome: "reconciliation_required",
+    providerReference: requestId,
+    finalSuccess: false,
+    eligibleSuccessVerified: false,
+    errorCode: "NDR_STATUS_AMBIGUOUS",
+  };
+}
+
+export function classifyReverseCreateResponse(body) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return { outcome: "reconciliation_required", awbs: [], errorCode: "REVERSE_RESPONSE_MALFORMED", physicalReceiptVerified: false, refunded: false, stockRestored: false };
+  }
+  const packages = Array.isArray(body.packages) ? body.packages : [];
+  const reversePackages = packages.filter((item) => clean(item?.payment).toLowerCase() === "pickup" || !clean(item?.payment));
+  const awbs = reversePackages.map((item) => clean(item?.waybill)).filter(Boolean);
+  const created = body.success === true && awbs.length > 0 && awbs.length === packages.length
+    && packages.every((item) => clean(item?.status).toLowerCase() === "success" || clean(item?.waybill));
+  if (created) {
+    return {
+      outcome: "booked",
+      awbs,
+      errorCode: "",
+      creationAcknowledged: true,
+      pickupScheduledAutomatically: Number(body.pickups_count) > 0,
+      serviceable: packages.every((item) => item?.serviceable === true),
+      physicalReceiptVerified: false,
+      refunded: false,
+      stockRestored: false,
+      retrySameAwb: false,
+    };
+  }
+  if (body.success === false) {
+    return { outcome: "failed", awbs: [], errorCode: "REVERSE_BOOKING_REJECTED", physicalReceiptVerified: false, refunded: false, stockRestored: false };
+  }
+  return { outcome: "reconciliation_required", awbs, errorCode: "REVERSE_RESPONSE_AMBIGUOUS", physicalReceiptVerified: false, refunded: false, stockRestored: false };
 }
 
 export function ndrStatusLookupPath(uplId) {
@@ -85,13 +156,40 @@ export async function submitNdrAction(input, options = {}) {
         return options.fetchImpl(...args);
       },
     });
-    return { ...classifyNdrResponse(response.body), requests: calls, payload, notifiesCustomer: false, changesOrder: false };
+    return { ...classifyNdrResponse(response.body), requests: calls, payload, notifiesCustomer: false, changesOrder: false, refunded: false, stockRestored: false };
   } catch (error) {
     const code = error?.code || "DELHIVERY_REQUEST_FAILED";
     if (["DELHIVERY_DISABLED", "DELHIVERY_TOKEN_MISSING", "DELHIVERY_LIVE_BLOCKED"].includes(code)) {
       return { outcome: "not_sent", requests: calls, payload, errorCode: code, notifiesCustomer: false, changesOrder: false };
     }
     return { outcome: "reconciliation_required", requests: calls, payload, errorCode: code, notifiesCustomer: false, changesOrder: false };
+  }
+}
+
+export async function lookupNdrStatus(uplId, options = {}) {
+  const path = ndrStatusLookupPath(uplId);
+  if (!path) return { outcome: "reconciliation_required", errorCode: "NDR_UPL_MISSING", finalSuccess: false };
+  let calls = 0;
+  try {
+    const response = await delhiveryRequest({
+      env: options.env,
+      path: `${NDR_STATUS_PATH_PREFIX}${encodeURIComponent(clean(uplId))}`,
+      query: { verbose: "true" },
+      method: "GET",
+      retry: false,
+      fetchImpl: async (...args) => {
+        calls += 1;
+        if (!options.fetchImpl) throw Object.assign(new Error("Live NDR status lookup is not available."), { code: "DELHIVERY_LIVE_BLOCKED" });
+        return options.fetchImpl(...args);
+      },
+    });
+    return { ...classifyNdrStatusResponse(response.body, options.waybill), requests: calls, notifiesCustomer: false, changesOrder: false, refunded: false, stockRestored: false };
+  } catch (error) {
+    const code = error?.code || "DELHIVERY_REQUEST_FAILED";
+    if (["DELHIVERY_DISABLED", "DELHIVERY_TOKEN_MISSING", "DELHIVERY_LIVE_BLOCKED"].includes(code)) {
+      return { outcome: "not_sent", requests: calls, errorCode: code, finalSuccess: false, notifiesCustomer: false, changesOrder: false };
+    }
+    return { outcome: "reconciliation_required", requests: calls, errorCode: code, finalSuccess: false, notifiesCustomer: false, changesOrder: false };
   }
 }
 

@@ -769,6 +769,9 @@ export function evaluateCancellationPrerequisites(shipment = {}, request = {}) {
   const awb = cleanText(shipment.awbNumber);
   if (!awb) return { ok: false, code: "AWB_MISSING" };
   if (cleanText(shipment.bookingStatus) === "cancelled") return { ok: false, code: "CANCELLATION_DUPLICATE" };
+  if (shipment.cancellationAcknowledged === true || shipment.cancellation_acknowledged === true) {
+    return { ok: false, code: "CANCELLATION_DUPLICATE" };
+  }
   if (cleanText(shipment.bookingStatus) === "reconciliation_required" || cleanText(shipment.bookingStatus) === "booking_pending") {
     return { ok: false, code: "CANCELLATION_OPERATION_UNRESOLVED" };
   }
@@ -1254,16 +1257,41 @@ export async function reconcileReservedCancellationAfterRestart(binding, persist
 }
 
 export function interpretCancellationResponse(status, body, awb) {
-  void status;
-  void body;
-  void awb;
+  const expectedAwb = cleanText(awb);
+  const waybill = cleanText(body?.waybill);
+  const remark = cleanText(body?.remark).toLowerCase();
+  const acknowledged = Number(status) === 200
+    && body && typeof body === "object" && !Array.isArray(body)
+    && body.status === true
+    && remark.includes("cancelled")
+    && Boolean(waybill)
+    && (!expectedAwb || waybill === expectedAwb);
+  if (acknowledged) {
+    return {
+      ok: true,
+      acknowledged: true,
+      confirmed: false,
+      cancelled: false,
+      terminalTracking: false,
+      code: "CANCELLATION_ACKNOWLEDGED",
+      outcome: "acknowledged",
+      responseContractVerified: false,
+      refundsPayment: false,
+      restoresStock: false,
+      duplicateBlocked: true,
+    };
+  }
   return {
     ok: false,
+    acknowledged: false,
     confirmed: false,
     cancelled: false,
+    terminalTracking: false,
     code: "CANCELLATION_OUTCOME_UNCONFIRMED",
     outcome: "reconciliation_required",
     responseContractVerified: false,
+    refundsPayment: false,
+    restoresStock: false,
   };
 }
 
@@ -1293,11 +1321,18 @@ async function dispatchInjectedCancellation(shipment, prerequisites, request) {
     const interpreted = interpretCancellationResponse(response.status, response.body, prerequisites.awb);
     return {
       ...cancellationClosed(shipment, prerequisites, interpreted.code),
+      ok: interpreted.acknowledged === true,
       providerRequest: calls === 1,
       requestCount: calls,
-      outcome: "reconciliation_required",
+      outcome: interpreted.outcome,
+      acknowledged: interpreted.acknowledged === true,
+      cancelled: false,
+      confirmed: false,
+      terminalTracking: false,
       httpStatus: response.status,
       responseBody: response.body,
+      refundsPayment: false,
+      restoresStock: false,
     };
   } catch (error) {
     return {

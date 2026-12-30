@@ -54,7 +54,7 @@ const shipment = {
   pickupLocation: "Warehouse",
 };
 
-test("pickup date window follows official past/7-day rules and later-date pickup stays unverified", () => {
+test("pickup date window follows official past/7-day rules and later-date pickup is verified while automatic pickup stays off", () => {
   const today = istPickupCalendarDate();
   assert.equal(assertPickupDateWindow(today).ok, true);
   assert.equal(assertPickupDateWindow(addIstCalendarDays(today, 7)).ok, true);
@@ -62,7 +62,7 @@ test("pickup date window follows official past/7-day rules and later-date pickup
   assert.equal(assertPickupDateWindow(addIstCalendarDays(today, -1)).code, "PICKUP_DATE_PAST");
   assert.equal(DELHIVERY_PICKUP_EXECUTION_ENABLED, false);
   assert.equal(DELHIVERY_AUTOMATIC_PICKUP_ENABLED, false);
-  assert.equal(DELHIVERY_PICKUP_LATER_DATE_WHILE_UNRESOLVED_VERIFIED, false);
+  assert.equal(DELHIVERY_PICKUP_LATER_DATE_WHILE_UNRESOLVED_VERIFIED, true);
   assert.equal(isAutomaticPickupEnabled({}), false);
   const payload = buildPickupRequest({
     pickupLocation: "Warehouse",
@@ -113,7 +113,7 @@ test("automatic pickup skips held/blocked orders and stays gated while historica
       throw new Error("provider must not run");
     },
   });
-  assert.equal(unverified.code, "PICKUP_LATER_DATE_UNVERIFIED");
+  assert.equal(unverified.code, "NO_ELIGIBLE_PACKED_SHIPMENTS");
   assert.equal(startProductionDelhiveryPickupScheduler({ env: {} }).started, false);
 });
 
@@ -183,7 +183,8 @@ test("NDR uses current official actions and reverse create stays gated", () => {
   assert.equal(DELHIVERY_REVERSE_EXECUTION_ENABLED, false);
   assert.equal(DOCUMENTED_REVERSE_CONTRACT.paymentMode, "Pickup");
   assert.equal(DOCUMENTED_REVERSE_CONTRACT.pickupRequestRequired, false);
-  assert.equal(DOCUMENTED_REVERSE_CONTRACT.responseContractVerified, false);
+  assert.equal(DOCUMENTED_REVERSE_CONTRACT.responseContractVerified, true);
+  assert.equal(DOCUMENTED_REVERSE_CONTRACT.executionEnabled, false);
 
   const reverse = previewReversePickupOperation({
     order: { orderStatus: "delivered", deliveryMethod: "Standard", orderNumber: "200" },

@@ -18,8 +18,10 @@ import {
   DELHIVERY_PICKUP_CONTRACT,
   DELHIVERY_PICKUP_EXECUTION_ENABLED,
   ISOLATED_FAKE_PICKUP,
+  addIstCalendarDays,
   assertPickupFacilityDateClaimScope,
   buildActivePickupFacilityDateKey,
+  istPickupCalendarDate,
 } from "../services/delhivery-pickup.js";
 import {
   buildProductionPickupRequestDeps,
@@ -30,7 +32,8 @@ import { REGISTERED_DELHIVERY_PICKUP_FACILITY } from "../services/delhivery-serv
 const FACILITY = REGISTERED_DELHIVERY_PICKUP_FACILITY;
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const claimMigration = path.join(root, "scripts/delhivery-pickup-claim-scope-migration.sql");
-const FUTURE_DATE = "2026-12-29";
+const FUTURE_DATE = addIstCalendarDays(istPickupCalendarDate(), 1);
+const NEXT_DATE = addIstCalendarDays(istPickupCalendarDate(), 2);
 const FUTURE_TIME = "13:30:00";
 const FUTURE_MANIFEST = "GC-MF-FUTURE-CLAIM";
 const FUTURE_SHIPMENT_ID = 44;
@@ -371,7 +374,7 @@ test("ambiguous provider failure keeps the facility/date claim and does not retr
 
   const laterDay = await runAdminDelhiveryPickup({
     admin: admin(),
-    body: futureBody({ pickupDate: "2026-12-30" }),
+    body: futureBody({ pickupDate: NEXT_DATE }),
   }, deps);
   assert.equal(laterDay.httpStatus, 409);
   assert.equal(laterDay.body.code, "PICKUP_RESPONSE_AMBIGUOUS");
@@ -691,7 +694,7 @@ for (const engine of isolatedEngineConfigs()) {
         assert.match(heldRow.stdout.replace(/\r/g, ""), /PU-1797419946890-1/);
         assert.match(heldRow.stdout.replace(/\r/g, ""), /reconciliation_required/);
 
-        const concurrentDate = "2026-12-30";
+        const concurrentDate = NEXT_DATE;
         const [a, b] = await Promise.all([
           runAdminDelhiveryPickup({
             admin: admin(),
@@ -715,17 +718,17 @@ for (const engine of isolatedEngineConfigs()) {
         };
         const ambiguous = await runAdminDelhiveryPickup({
           admin: admin(),
-          body: futureBody({ pickupDate: "2026-12-31" }),
+          body: futureBody({ pickupDate: addIstCalendarDays(istPickupCalendarDate(), 3) }),
         }, ambiguousDeps);
         assert.equal(ambiguous.httpStatus, 409);
         assert.equal(ambiguous.body.code, "PICKUP_RESPONSE_AMBIGUOUS");
         assert.equal(ambiguous.body.retried, false);
         const retryAmbiguous = await runAdminDelhiveryPickup({
           admin: admin(),
-          body: futureBody({ pickupDate: "2026-12-31", pickupTime: "16:00:00" }),
+          body: futureBody({ pickupDate: addIstCalendarDays(istPickupCalendarDate(), 3), pickupTime: "16:00:00" }),
         }, ambiguousDeps);
         assert.equal(retryAmbiguous.body.code, "PICKUP_DUPLICATE");
-        const ambiguousRow = client.runDb("SELECT request_status, IFNULL(provider_reference,'NULL') FROM delhivery_pickup_requests WHERE pickup_date='2026-12-31'");
+        const ambiguousRow = client.runDb(`SELECT request_status, IFNULL(provider_reference,'NULL') FROM delhivery_pickup_requests WHERE pickup_date='${addIstCalendarDays(istPickupCalendarDate(), 3)}'`);
         assert.match(ambiguousRow.stdout.replace(/\r/g, ""), /reconciliation_required/);
         assert.match(ambiguousRow.stdout.replace(/\r/g, ""), /NULL/);
       } finally {
