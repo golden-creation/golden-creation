@@ -1,5 +1,19 @@
 # Changelog
 
+## [Release] Controlled reverse pickup preparation
+
+30 December 2026. Prepared the authorized reverse pickup source for commit and GitHub CI. Review found that concurrent return bookings could over-reserve quantity if validation ran before the reservation lock; booking now locks the return request, order, and order items first, then revalidates remaining delivered quantity. Isolated MariaDB 10.11.14 and MySQL 8.0.46 rehearsals applied `delhivery-reverse-booking-migration.sql` twice, preserved existing reverse rows, rejected duplicate reverse AWBs and open return claims, failed closed when reverse storage was absent, and kept concurrent return quantities within delivered stock. Reverse execution remains default OFF. No production deployment, migration, provider execution, refund, stock restoration, or test production return was performed. Order 108 remains on HOLD, order 106 remains blocked, all eight inventory gates remain ON, and notifications, measurements, checkout shipping, and Android remain on HOLD.
+
+Files: `backend/services/delhivery-returns.js`, `backend/services/delhivery-reverse-booking.js`, `backend/services/delhivery-tracking-repository.js`, `backend/controllers/delhivery-admin.controller.js`, `backend/routes/admin.routes.js`, `backend/scripts/delhivery-reverse-booking-migration.sql`, `backend/test/delhivery-reverse-booking.test.js`, `backend/test/delhivery-reverse-booking-isolated.test.js`, `saas-panel/src/lib/adminApi.js`, `saas-panel/src/lib/delhiveryAdminUi.js`, `saas-panel/src/lib/delhiveryAdminUi.test.js`, `saas-panel/src/pages/DelhiveryManagement.jsx`, `CHANGELOG.md`, `outputs/delhivery-reverse-pickup/REVERSE-PICKUP-COMPLETION-REPORT.md`.
+
+Tests: focused reverse/returns/sandbox/tracking 52/52 PASS, including isolated MariaDB and MySQL migration, duplicate, fail-closed, authorization, and concurrency checks. Admin helper tests 133/133 PASS. Storefront tests 54/54 PASS. Admin lint 0 errors, 31 existing warnings. Storefront lint 0 errors, 1 existing warning. Storefront and admin production builds PASS. Bundles contain no loopback API URL. Full backend MySQL/MariaDB regression is GitHub CI.
+
+Prior behavior verified: reverse preview remains available; reverse execution gate stays closed; inspection still requires physical receipt; refund and stock writes stay OFF; order 108 HOLD and order 106 block remain in force.
+
+Remaining risks: additive reverse booking migration unapplied on production; reverse execution gate OFF; physical receipt unverified; authenticated admin click-through not completed without an owner session.
+
+Deployment status: prepared for commit and CI. Not deployed. Production migration not applied. Reverse execution remains OFF.
+
 ## [Dev] Delhivery sandbox contract implementation
 
 30 December 2026. Applied authenticated staging response evidence to pickup, cancellation, NDR, reverse booking, tracking, and forward booking classifiers. Duplicate pickup responses that still include `pickup_id` are no longer treated as newly created pickups. Cancellation acknowledgement is distinct from Manifested/UD tracking. NDR `request_id` is acknowledgement only and requires UPL status reconciliation. Reverse and forward booking keep a created AWB when `serviceable` is false. Staging IDs were not copied into production configuration. Pickup, cancellation, NDR, and reverse execution remain OFF. Automatic pickup remains OFF. Order 108 remains on HOLD, order 106 remains blocked, and notifications, measurements, checkout shipping, and Android remain on HOLD. No production migration, gate activation, provider mutation, refund, stock change, or deployment.

@@ -1527,6 +1527,17 @@ export async function previewDelhiveryReturns(payload) {
   return apiRequest("/admin/delhivery/returns/preview", { method: "POST", body: JSON.stringify(payload) });
 }
 
+export async function previewDelhiveryReverseBooking(payload) {
+  return apiRequest("/admin/delhivery/returns/reverse/preview", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function bookDelhiveryReversePickup(payload) {
+  return withDelhiveryMutation(`reverse:${payload?.returnRequestId || ""}`, () => apiRequest("/admin/delhivery/returns/reverse/book", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  }));
+}
+
 export async function previewDelhiveryTracking(events) {
   return apiRequest("/admin/delhivery/tracking/preview", { method: "POST", body: JSON.stringify({ events }) });
 }

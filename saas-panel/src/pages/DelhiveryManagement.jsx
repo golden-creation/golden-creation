@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { calculateDelhiveryWeight, checkDelhiveryPins, getDelhiveryAudit, getDelhiveryStatus, listDelhiveryShipments, previewDelhiveryBooking, bookDelhiveryShipment, bookMockDelhiveryShipment, cancelDelhiveryShipment, getAdminOrders, getAdminOrderDetail, getOrderPacking, saveOrderPacking, downloadDelhiveryLabel, openOfficialLabelBlob, listDelhiveryReconciliation, reviewDelhiveryReconciliation, previewDelhiveryLabels, previewDelhiveryManifest, previewDelhiveryPickup, submitDelhiveryPickup, listDelhiveryPickupRequests, previewDelhiveryPickupReconciliation, reconcileDelhiveryPickup, previewDelhiveryAccounts, previewDelhiveryLifecycle, listDelhiveryNotifications, retryDelhiveryNotification, previewDelhiveryPolicy, previewDelhiveryReturns, previewDelhiveryTracking, quoteDelhiveryAdminShipping, reportDelhiveryExpenses, listCourierExpenses, saveCourierExpense, updateCourierExpense, saveDelhiveryManifest, listDelhiveryManifests, previewDelhiveryWalletImport, listDelhiveryWalletTransactions, previewDelhiverySettlementImport, listDelhiveryCodReceivables, listDelhiverySettlementDiscrepancies, previewDelhiveryInvoiceImport } from "../lib/adminApi";
+import { calculateDelhiveryWeight, checkDelhiveryPins, getDelhiveryAudit, getDelhiveryStatus, listDelhiveryShipments, previewDelhiveryBooking, bookDelhiveryShipment, bookMockDelhiveryShipment, cancelDelhiveryShipment, getAdminOrders, getAdminOrderDetail, getOrderPacking, saveOrderPacking, downloadDelhiveryLabel, openOfficialLabelBlob, listDelhiveryReconciliation, reviewDelhiveryReconciliation, previewDelhiveryLabels, previewDelhiveryManifest, previewDelhiveryPickup, submitDelhiveryPickup, listDelhiveryPickupRequests, previewDelhiveryPickupReconciliation, reconcileDelhiveryPickup, previewDelhiveryAccounts, previewDelhiveryLifecycle, listDelhiveryNotifications, retryDelhiveryNotification, previewDelhiveryPolicy, previewDelhiveryReturns, previewDelhiveryReverseBooking, bookDelhiveryReversePickup, previewDelhiveryTracking, quoteDelhiveryAdminShipping, reportDelhiveryExpenses, listCourierExpenses, saveCourierExpense, updateCourierExpense, saveDelhiveryManifest, listDelhiveryManifests, previewDelhiveryWalletImport, listDelhiveryWalletTransactions, previewDelhiverySettlementImport, listDelhiveryCodReceivables, listDelhiverySettlementDiscrepancies, previewDelhiveryInvoiceImport } from "../lib/adminApi";
 import { API_BASE_URL, getAdminToken, getStoredAdmin } from "../lib/api";
 import { readSpreadsheetRows, SPREADSHEET_ACCEPT } from "../lib/spreadsheetImport";
 import {
@@ -17,6 +17,7 @@ import {
   describeShippingEligibility,
   describeTrackingCapabilities,
   evaluateCancelShipmentUi,
+  evaluateReverseBookingUi,
   emptyPackingForm,
   evaluateBookShipmentUi,
   evaluatePickupReconciliationUi,
@@ -104,6 +105,8 @@ export default function DelhiveryManagement() {
     authorizedReviewConfirmed: false,
   });
   const [pickupReconcilePreview, setPickupReconcilePreview] = useState(null);
+  const [reverseForm, setReverseForm] = useState({ returnRequestId: "", orderNumber: "", orderItemId: "", quantity: "1", reason: "", confirm: false });
+  const [reversePreview, setReversePreview] = useState(null);
   const [actionResult, setActionResult] = useState("");
   const [bookingFeedback, setBookingFeedback] = useState("");
   const [pending, setPending] = useState("");
@@ -831,6 +834,58 @@ export default function DelhiveryManagement() {
         {returnsPreview?.reverse ? <p className="text-sm">Reverse eligible: {returnsPreview.reverse.eligible || returnsPreview.reverse.ok ? "yes/preview" : "no"}. Separate reverse identity: yes. Execution {returnsPreview.gates?.reverseExecutionEnabled ? "ON" : "OFF"}.</p> : null}
         {returnsPreview?.inspection ? <p className="text-sm">Inspection: {returnsPreview.inspection.ok ? returnsPreview.inspection.outcome : returnsPreview.inspection.code}. Refunded: no. Inventory write: off.</p> : null}
         {returnsPreview?.message ? <p className="text-sm text-amber-700">{returnsPreview.message}</p> : null}
+        <div className="space-y-2 rounded border bg-slate-50 p-3">
+          <p className="font-medium">Authorized reverse pickup</p>
+          <p className="text-sm text-gray-500">Loads the approved return and delivered order from the database. Confirmation is required. Reverse pickup is scheduled by booking. Do not request a second pickup. Physical receipt, refunds, and stock restoration stay separate and OFF. Execution remains closed until separately approved.</p>
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            <input aria-label="Approved return request id" className="rounded-lg border p-2" placeholder="Approved return request id" value={reverseForm.returnRequestId} onChange={(event) => setReverseForm({ ...reverseForm, returnRequestId: event.target.value })} />
+            <input aria-label="Reverse order number" className="rounded-lg border p-2" placeholder="Order number" value={reverseForm.orderNumber} onChange={(event) => setReverseForm({ ...reverseForm, orderNumber: event.target.value })} />
+            <input aria-label="Returned order item id" className="rounded-lg border p-2" placeholder="Order item id" value={reverseForm.orderItemId} onChange={(event) => setReverseForm({ ...reverseForm, orderItemId: event.target.value })} />
+            <input aria-label="Returned quantity" className="rounded-lg border p-2" placeholder="Quantity" value={reverseForm.quantity} onChange={(event) => setReverseForm({ ...reverseForm, quantity: event.target.value })} />
+            <input aria-label="Reverse booking reason" className="rounded-lg border p-2" placeholder="Reason" value={reverseForm.reason} onChange={(event) => setReverseForm({ ...reverseForm, reason: event.target.value })} />
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={reverseForm.confirm} onChange={(event) => setReverseForm({ ...reverseForm, confirm: event.target.checked })} /> Confirm reverse pickup booking</label>
+          </div>
+          <ActionToolbar>
+            <button className="rounded-lg border px-4 py-2" type="button" onClick={() => run(async () => {
+              const preview = await previewDelhiveryReverseBooking({
+                returnRequestId: Number(reverseForm.returnRequestId),
+                orderNumber: reverseForm.orderNumber,
+                items: [{ orderItemId: Number(reverseForm.orderItemId), quantity: Number(reverseForm.quantity) }],
+              });
+              setReversePreview(preview);
+              setActionResult(preview.ok ? `Reverse preview valid for order ${preview.orderNumber}. Forward AWB ${preview.forwardAwb}.` : (preview.message || preview.code || "Reverse preview blocked."));
+            })}>Preview reverse from database</button>
+            <button className="rounded-lg border px-4 py-2" type="button" disabled={evaluateReverseBookingUi({
+              reverseExecutionEnabled: status?.reverseExecutionEnabled === true,
+              confirm: reverseForm.confirm,
+              reason: reverseForm.reason,
+              returnRequestId: reverseForm.returnRequestId,
+              items: reverseForm.orderItemId ? [{ orderItemId: reverseForm.orderItemId, quantity: reverseForm.quantity }] : [],
+            }).disabled} onClick={() => run(async () => {
+              const ui = evaluateReverseBookingUi({
+                reverseExecutionEnabled: status?.reverseExecutionEnabled === true,
+                confirm: reverseForm.confirm,
+                reason: reverseForm.reason,
+                returnRequestId: reverseForm.returnRequestId,
+                items: reverseForm.orderItemId ? [{ orderItemId: reverseForm.orderItemId, quantity: reverseForm.quantity }] : [],
+              });
+              if (ui.disabled) throw Object.assign(new Error(ui.reason), { code: ui.code });
+              if (!window.confirm("Book reverse pickup for this approved return? This does not mark physical receipt, refund, or restore stock.")) return;
+              const result = await bookDelhiveryReversePickup({
+                returnRequestId: Number(reverseForm.returnRequestId),
+                orderNumber: reverseForm.orderNumber,
+                items: [{ orderItemId: Number(reverseForm.orderItemId), quantity: Number(reverseForm.quantity) }],
+                confirm: true,
+                reason: reverseForm.reason,
+              });
+              setReversePreview(result);
+              setActionResult(result.ok
+                ? `Reverse booked. Reverse AWB ${result.reverseAwb}. Forward AWB ${result.forwardAwb} preserved. Pickup requested separately: no.`
+                : `${result.message || result.code || "Reverse booking blocked"}. Retry: no.`);
+            })}>Book reverse pickup</button>
+          </ActionToolbar>
+          {reversePreview ? <p className="text-sm">Reverse {reversePreview.requestStatus || (reversePreview.ok ? "preview" : reversePreview.code)}. Forward AWB {reversePreview.forwardAwb || "n/a"}. Reverse AWB {reversePreview.reverseAwb || "none"}. Refunded: no. Stock restored: no. Second pickup: no.</p> : null}
+        </div>
       </section>
       <section className="space-y-3 rounded-xl border p-4">
         <h2 className="text-lg font-semibold">COD settlement and courier accounts</h2>

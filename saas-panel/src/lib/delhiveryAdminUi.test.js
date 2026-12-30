@@ -19,6 +19,7 @@ import {
   evaluatePickupReconciliationUi,
   evaluateSubmitPickupUi,
   evaluateCancelShipmentUi,
+  evaluateReverseBookingUi,
   describeHistoricalHold,
   canReconcileCourierAccounts,
   executeGuardedPackingLoad,
@@ -127,6 +128,12 @@ test("manual tracking enabled while scheduler disabled", () => {
   assert.equal(caps.ndrExecution, "Disabled");
   assert.equal(caps.reverseExecution, "Disabled");
   assert.equal(caps.labelExecution, "Enabled");
+});
+
+test("reverse booking UI stays closed without gate, confirmation, and reason", () => {
+  assert.equal(evaluateReverseBookingUi({ reverseExecutionEnabled: false, confirm: true, reason: "Approved return", returnRequestId: "7", items: [{ orderItemId: 31, quantity: 1 }] }).code, "REVERSE_EXECUTION_DISABLED");
+  assert.equal(evaluateReverseBookingUi({ reverseExecutionEnabled: true, confirm: false, reason: "Approved return", returnRequestId: "7", items: [{ orderItemId: 31, quantity: 1 }] }).code, "REVERSE_CONFIRMATION_REQUIRED");
+  assert.equal(evaluateReverseBookingUi({ reverseExecutionEnabled: true, confirm: true, reason: "Approved return", returnRequestId: "7", items: [{ orderItemId: 31, quantity: 1 }] }).disabled, false);
 });
 
 test("F80 returns lifecycle sections stay preview-only when gates are closed", () => {

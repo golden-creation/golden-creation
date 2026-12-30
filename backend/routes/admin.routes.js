@@ -1755,6 +1755,8 @@ import {
   previewDelhiveryDispatchPrep,
   previewDelhiveryTracking,
   previewDelhiveryReturns,
+  previewDelhiveryReverseBooking,
+  postDelhiveryReverseBooking,
   previewDelhiveryAccounts,
   exportDelhiveryAccounts,
   requireFinanceAccess,
@@ -1856,6 +1858,8 @@ router.post("/delhivery/pickups/:id/reconcile", requireShippingAccess, postDelhi
 router.post("/delhivery/dispatch-prep/preview", requireShippingAccess, previewDelhiveryDispatchPrep);
 router.post("/delhivery/tracking/preview", requireShippingAccess, previewDelhiveryTracking);
 router.post("/delhivery/returns/preview", requireShippingAccess, previewDelhiveryReturns);
+router.post("/delhivery/returns/reverse/preview", requireShippingAccess, previewDelhiveryReverseBooking);
+router.post("/delhivery/returns/reverse/book", requireShippingAccess, postDelhiveryReverseBooking);
 router.post("/delhivery/accounts/preview", requireFinanceAccess, previewDelhiveryAccounts);
 router.post("/delhivery/accounts/export", requireFinanceAccess, exportDelhiveryAccounts);
 router.post("/delhivery/lifecycle/preview", requireShippingAccess, previewDelhiveryLifecycle);

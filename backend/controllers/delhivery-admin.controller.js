@@ -27,6 +27,10 @@ import {
   describeReturnsLifecycleGates,
 } from "../services/delhivery-returns-operations-f80.js";
 import {
+  executeAuthorizedReverseBooking,
+  previewAuthorizedReverseBooking,
+} from "../services/delhivery-reverse-booking.js";
+import {
   buildProductionManualTrackingDeps,
   buildStoredTrackingResponse,
   runManualLiveTracking,
@@ -2869,6 +2873,70 @@ export function createDelhiveryAdminHandlers({
         : await requestProviderCancellation(shipment, { confirm: true, fetchImpl, env, injectedTestExecution: cancellationTestExecution === true });
       return res.status(cancellationStatusCode(durable)).json(cancellationClosedResponse(durable));
     },
+    async reverseBookingPreview(req, res) {
+      if (rejectInjectedUrl(req.body)) return res.status(400).json({ message: "A provider URL is not accepted", providerRequest: false });
+      try {
+        const preview = await previewAuthorizedReverseBooking({
+          returnRequestId: req.body?.returnRequestId,
+          orderNumber: req.body?.orderNumber,
+          items: req.body?.items,
+        }, { query, env, readConfig: () => readDelhiveryConfig(env) });
+        return res.status(preview.ok ? 200 : 422).json({
+          ...preview,
+          providerRequest: false,
+          authorizesBooking: false,
+          refunded: false,
+          stockRestored: false,
+        });
+      } catch (error) {
+        if (error?.code === "ER_NO_SUCH_TABLE" || error?.code === "ER_BAD_FIELD_ERROR") {
+          return res.status(503).json({
+            message: "Reverse booking storage is not installed. Apply the additive reverse booking migration after approval.",
+            code: "REVERSE_SCHEMA_MISSING",
+            providerRequest: false,
+            refunded: false,
+            stockRestored: false,
+          });
+        }
+        return res.status(422).json({ message: error.message, code: error.code, providerRequest: false, refunded: false, stockRestored: false });
+      }
+    },
+    async reverseBooking(req, res) {
+      if (rejectInjectedUrl(req.body)) return res.status(400).json({ message: "A provider URL is not accepted", providerRequest: false });
+      try {
+        const result = await executeAuthorizedReverseBooking({
+          returnRequestId: req.body?.returnRequestId,
+          orderNumber: req.body?.orderNumber,
+          items: req.body?.items,
+          confirm: req.body?.confirm === true,
+          reason: req.body?.reason,
+        }, {
+          query,
+          env,
+          adminId: req.admin?.id,
+          readConfig: () => readDelhiveryConfig(env),
+          runTransaction: createProductionBookingRunTransaction(),
+          providerTransport: (() => {
+            try {
+              return createServerOwnedProductionFetch(env);
+            } catch {
+              return undefined;
+            }
+          })(),
+        });
+        const status = result.ok ? 200 : (result.code === "REVERSE_EXECUTION_DISABLED" ? 403 : result.code === "REVERSE_SCHEMA_MISSING" ? 503 : 409);
+        return res.status(status).json(result);
+      } catch (error) {
+        return res.status(422).json({
+          message: error.message,
+          code: error.code,
+          providerRequest: false,
+          refunded: false,
+          stockRestored: false,
+          pickupRequested: false,
+        });
+      }
+    },
     async returnsPreview(req, res) {
       if (rejectInjectedUrl(req.body)) return res.status(400).json({ message: "A provider URL is not accepted" });
       try {
@@ -2920,6 +2988,8 @@ export const postPickupRequest = handlers.pickupRequest;
 export const previewDelhiveryDispatchPrep = handlers.dispatchPrepPreview;
 export const previewDelhiveryTracking = handlers.trackingPreview;
 export const previewDelhiveryReturns = handlers.returnsPreview;
+export const previewDelhiveryReverseBooking = handlers.reverseBookingPreview;
+export const postDelhiveryReverseBooking = handlers.reverseBooking;
 export const previewDelhiveryAccounts = handlers.accountsPreview;
 export const exportDelhiveryAccounts = handlers.accountsCsv;
 export const previewDelhiveryLifecycle = handlers.lifecyclePreview;

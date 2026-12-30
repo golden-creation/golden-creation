@@ -105,6 +105,77 @@ export function classifyNdrStatusResponse(body, waybill = "") {
   };
 }
 
+export const ISOLATED_FAKE_REVERSE = Symbol("isolated-fake-delhivery-reverse");
+
+export function reverseProviderPayload(built = {}) {
+  const payload = {
+    pickup_location: built.pickup_location,
+    shipments: Array.isArray(built.shipments) ? built.shipments : [],
+  };
+  return payload;
+}
+
+export async function createReverseShipment(input, options = {}) {
+  const built = buildReverseShipmentPayload(input);
+  const payload = reverseProviderPayload(built);
+  const formBody = `format=json&data=${encodeURIComponent(JSON.stringify(payload))}`;
+  let calls = 0;
+  const fetchImpl = async (...args) => {
+    calls += 1;
+    if (!options.fetchImpl) throw Object.assign(new Error("Live Delhivery reverse booking is not available."), { code: "DELHIVERY_LIVE_BLOCKED" });
+    return options.fetchImpl(...args);
+  };
+  try {
+    const response = await delhiveryRequest({
+      env: options.env,
+      path: REVERSE_CREATE_PATH,
+      method: "POST",
+      formBody,
+      fetchImpl,
+      retry: false,
+    });
+    const classified = classifyReverseCreateResponse(response.body);
+    return {
+      ...classified,
+      requests: calls,
+      payload,
+      pickupRequestRequired: false,
+      pickupRequested: false,
+      providerResponse: undefined,
+    };
+  } catch (error) {
+    const code = error?.code || "DELHIVERY_REQUEST_FAILED";
+    if (code === "DELHIVERY_DISABLED" || code === "DELHIVERY_TOKEN_MISSING" || code === "DELHIVERY_LIVE_BLOCKED") {
+      return {
+        outcome: "not_sent",
+        awbs: [],
+        errorCode: code,
+        requests: calls,
+        payload,
+        pickupRequestRequired: false,
+        pickupRequested: false,
+        physicalReceiptVerified: false,
+        refunded: false,
+        stockRestored: false,
+        retrySameAwb: false,
+      };
+    }
+    return {
+      outcome: "reconciliation_required",
+      awbs: [],
+      errorCode: code,
+      requests: calls,
+      payload,
+      pickupRequestRequired: false,
+      pickupRequested: false,
+      physicalReceiptVerified: false,
+      refunded: false,
+      stockRestored: false,
+      retrySameAwb: false,
+    };
+  }
+}
+
 export function classifyReverseCreateResponse(body) {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     return { outcome: "reconciliation_required", awbs: [], errorCode: "REVERSE_RESPONSE_MALFORMED", physicalReceiptVerified: false, refunded: false, stockRestored: false };

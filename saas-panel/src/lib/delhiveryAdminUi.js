@@ -95,6 +95,31 @@ export function describeReturnsLifecycleSection(section = {}, status = null) {
   };
 }
 
+export function evaluateReverseBookingUi({
+  reverseExecutionEnabled = false,
+  confirm = false,
+  reason = "",
+  returnRequestId = "",
+  items = [],
+} = {}) {
+  if (reverseExecutionEnabled !== true) {
+    return { disabled: true, code: "REVERSE_EXECUTION_DISABLED", reason: "Reverse booking execution is closed." };
+  }
+  if (!String(returnRequestId || "").trim()) {
+    return { disabled: true, code: "RETURN_REQUEST_REQUIRED", reason: "An approved return request id is required." };
+  }
+  if (!Array.isArray(items) || items.length < 1) {
+    return { disabled: true, code: "RETURN_ITEMS_REQUIRED", reason: "Select at least one returned product." };
+  }
+  if (confirm !== true) {
+    return { disabled: true, code: "REVERSE_CONFIRMATION_REQUIRED", reason: "Confirm the reverse pickup before booking." };
+  }
+  if (!String(reason || "").trim()) {
+    return { disabled: true, code: "REVERSE_REASON_REQUIRED", reason: "A reverse booking reason is required." };
+  }
+  return { disabled: false, code: "", reason: "" };
+}
+
 export function describeRtoPhaseLabel(phase = "") {
   const value = String(phase || "").trim().toLowerCase();
   if (value === "rto_initiated") return "RTO initiated";

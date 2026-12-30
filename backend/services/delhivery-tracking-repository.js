@@ -21,6 +21,7 @@ const DUE_SHIPMENT_SQL = `
     s.provider_status,
     s.order_id,
     s.order_number,
+    s.shipment_type,
     s.updated_at,
     (
       SELECT MAX(e.scanned_at)
@@ -171,6 +172,8 @@ export function createTrackingShipmentRepository(query) {
         last_tracked_at: laterTrackingTimestamp(row.last_tracked_at, row.updated_at) || null,
         order_id: row.order_id,
         order_number: row.order_number,
+        shipment_type: row.shipment_type,
+        shipmentType: row.shipment_type,
       }));
       return selectDueTrackingShipments(normalized, {
         nowMs: options.nowMs || Date.now(),
