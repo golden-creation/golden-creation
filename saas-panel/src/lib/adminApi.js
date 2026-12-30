@@ -2875,6 +2875,10 @@ export async function reconcileReturnRefund(id) {
   return apiRequest(`/admin/returns/refunds/${id}/reconcile`, { method: "POST", body: JSON.stringify({}) });
 }
 
+export async function recordReturnCodPayout(id, payload = {}) {
+  return apiRequest(`/admin/returns/refunds/${id}/cod-payout`, { method: "POST", body: JSON.stringify({ confirm: true, ...payload }) });
+}
+
 export async function reconcileDelhiveryRto(id) {
   return apiRequest(`/admin/delhivery/shipments/${id}/rto/reconcile`, { method: "POST", body: JSON.stringify({}) });
 }

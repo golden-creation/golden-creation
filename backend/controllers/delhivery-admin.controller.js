@@ -58,6 +58,7 @@ import {
   persistItemWiseInspection,
   reconcileAuthorizedReturnRefund,
   reconcileRtoFromStoredTracking,
+  recordCodRefundPayout,
   recordPhysicalReturnReceipt,
   restoreInspectedSellableStock,
 } from "../services/delhivery-return-operations.js";
@@ -2040,6 +2041,19 @@ export async function postReturnRefundReconciliation(req, res) {
     return res.status(returnOperationStatusCode(result)).json({ ...result, stockRestored: false });
   } catch {
     res.status(500).json({ message: "Unable to reconcile the refund", refunded: false, stockRestored: false });
+  }
+}
+
+export async function postReturnCodPayout(req, res) {
+  try {
+    const result = await recordCodRefundPayout({
+      operationId: Number(req.params.id),
+      confirm: req.body?.confirm === true,
+      payoutReference: req.body?.payoutReference || req.body?.codPayoutReference,
+    }, { query: defaultQuery, env: process.env, adminId: req.admin?.id });
+    return res.status(returnOperationStatusCode(result)).json({ ...result, stockRestored: false });
+  } catch {
+    res.status(500).json({ message: "Unable to record COD payout evidence", refunded: false, stockRestored: false });
   }
 }
 

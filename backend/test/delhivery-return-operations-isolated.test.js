@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const returnsMigrationFile = path.join(here, "..", "scripts", "delhivery-returns-migration.sql");
 const operationsMigrationFile = path.join(here, "..", "scripts", "delhivery-return-operations-migration.sql");
+const safetyMigrationFile = path.join(here, "..", "scripts", "delhivery-return-operations-safety-migration.sql");
 
 function isolatedEngineConfigs() {
   const mariaBinDefault = "D:\\gc-test-environments\\mariadb-10.11.14-step370\\binaries\\mariadb-10.11.14-winx64\\bin\\mysql.exe";
@@ -90,6 +91,12 @@ test("return operations SQL is additive and replay-safe", () => {
   assert.match(sql, /uq_delhivery_return_stock_active/);
   assert.equal(/\bDROP TABLE\b/i.test(sql), false);
   assert.equal(/\bDELETE FROM\b/i.test(sql), false);
+  const safety = fs.readFileSync(safetyMigrationFile, "utf8");
+  assert.match(safety, /uq_delhivery_return_receipt_active/);
+  assert.match(safety, /cod_payout_reference/);
+  assert.match(safety, /variant_id/);
+  assert.equal(/\bDROP TABLE\b/i.test(safety), false);
+  assert.equal(/\bDELETE FROM\b/i.test(safety), false);
 });
 
 for (const engine of isolatedEngineConfigs()) {
@@ -106,6 +113,10 @@ for (const engine of isolatedEngineConfigs()) {
       assert.equal(first.status, 0, first.stderr || first.stdout);
       const second = client.applyFile(operationsMigrationFile);
       assert.equal(second.status, 0, second.stderr || second.stdout);
+      const safetyFirst = client.applyFile(safetyMigrationFile);
+      assert.equal(safetyFirst.status, 0, safetyFirst.stderr || safetyFirst.stdout);
+      const safetySecond = client.applyFile(safetyMigrationFile);
+      assert.equal(safetySecond.status, 0, safetySecond.stderr || safetySecond.stdout);
       const preserved = client.runDb("SELECT COUNT(*) FROM delhivery_rto_records; SELECT COUNT(*) FROM delhivery_return_inspections;");
       assert.match(preserved.stdout, /1\s+1/);
       const indexes = client.runDb(`
@@ -117,6 +128,25 @@ for (const engine of isolatedEngineConfigs()) {
       assert.match(indexes.stdout, /uq_delhivery_return_refund_active/);
       assert.match(indexes.stdout, /uq_delhivery_return_stock_active/);
       assert.match(indexes.stdout, /uq_delhivery_rto_awb/);
+      const receiptIndex = client.runDb(`
+        SELECT INDEX_NAME FROM information_schema.STATISTICS
+         WHERE TABLE_SCHEMA='${engine.database}'
+           AND INDEX_NAME='uq_delhivery_return_receipt_active'
+         LIMIT 1;
+      `);
+      assert.match(receiptIndex.stdout, /uq_delhivery_return_receipt_active/);
+      const receipt = client.runDb(`
+        INSERT INTO delhivery_return_inspections
+          (return_request_id, order_id, rto_record_id, physical_received, inspection_status)
+        VALUES (9, 20, NULL, 1, 'received');
+      `);
+      assert.equal(receipt.status, 0, receipt.stderr);
+      const receiptDup = client.runDb(`
+        INSERT INTO delhivery_return_inspections
+          (return_request_id, order_id, rto_record_id, physical_received, inspection_status)
+        VALUES (9, 20, NULL, 1, 'received');
+      `);
+      assert.notEqual(receiptDup.status, 0);
       const dup = client.runDb(`
         INSERT INTO delhivery_return_refund_operations
           (order_id, order_number, payment_method, refund_kind, eligible_amount, razorpay_amount, cod_amount, operation_status)

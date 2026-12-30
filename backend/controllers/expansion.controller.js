@@ -2186,7 +2186,7 @@ export async function getAdminReturns(_req, res) {
   try {
     const rows = await dbQuery("SELECT rr.*, o.order_number, o.customer_name, o.customer_email, o.customer_phone, o.fulfillment_stock_source FROM return_requests rr JOIN orders o ON o.id=rr.order_id ORDER BY rr.updated_at DESC");
     const items = rows.length
-      ? await dbQuery("SELECT id, order_id, product_id, product_name, quantity FROM order_items WHERE order_id IN (?)", [rows.map((row) => row.order_id)])
+      ? await dbQuery("SELECT id, order_id, product_id, variant_id, product_name, quantity FROM order_items WHERE order_id IN (?)", [rows.map((row) => row.order_id)])
       : [];
     res.json({
       requests: rows.map((row) => ({

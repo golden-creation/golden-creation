@@ -4,6 +4,7 @@ import {
   getAdminReturns,
   getDelhiveryStatus,
   listReturnOperations,
+  recordReturnCodPayout,
   recordReturnReceipt,
   reconcileReturnRefund,
   refundReturnInspection,
@@ -122,6 +123,7 @@ export default function ReturnsManagement() {
                   items: (item.items || []).map((orderItem) => ({
                     orderItemId: orderItem.id,
                     productId: orderItem.product_id,
+                    variantId: orderItem.variant_id,
                     ...draft[orderItem.id],
                   })),
                 }), "Inspection saved.")}>Save item-wise inspection</button>
@@ -166,7 +168,7 @@ export default function ReturnsManagement() {
       <section className="mt-4 rounded bg-white p-4 text-sm shadow">
         <p className="font-medium">Refund and restoration audit</p>
         <p className="text-gray-500">RTO status does not restore stock. Received requires a verified physical receipt. Refund Done requires a succeeded refund operation.</p>
-        {(operations.refunds || []).length === 0 ? <p className="mt-2 text-gray-500">No refund operations recorded.</p> : operations.refunds.map((row) => <p key={row.id}>Refund {row.id} order {row.order_number} · {row.payment_method} · {row.refund_kind} · {row.operation_status} · Razorpay {row.razorpay_amount} · COD {row.cod_amount} {row.operation_status === "reconciliation_required" ? <button className="ml-2 rounded border px-2 py-0.5" type="button" disabled={!refundOn} onClick={() => run(() => reconcileReturnRefund(row.id), "Refund reconciled.")}>Reconcile refund</button> : null}</p>)}
+        {(operations.refunds || []).length === 0 ? <p className="mt-2 text-gray-500">No refund operations recorded.</p> : operations.refunds.map((row) => <p key={row.id}>Refund {row.id} order {row.order_number} · {row.payment_method} · {row.refund_kind} · {row.operation_status} · Razorpay {row.razorpay_amount} · COD {row.cod_amount} {row.operation_status === "reconciliation_required" && Number(row.razorpay_amount) > 0 ? <button className="ml-2 rounded border px-2 py-0.5" type="button" disabled={!refundOn} onClick={() => run(() => reconcileReturnRefund(row.id), "Refund reconciled.")}>Reconcile refund</button> : null} {row.operation_status === "reconciliation_required" && Number(row.cod_amount) > 0 && !row.cod_payout_reference ? <button className="ml-2 rounded border px-2 py-0.5" type="button" disabled={!refundOn} onClick={() => { const payoutReference = window.prompt("Enter COD payout reference"); if (payoutReference) run(() => recordReturnCodPayout(row.id, { payoutReference }), "COD payout evidence recorded."); }}>Record COD payout</button> : null}</p>)}
         {(operations.restorations || []).length === 0 ? <p className="text-gray-500">No stock restorations recorded.</p> : operations.restorations.map((row) => <p key={row.id}>Restore {row.id} inspection {row.inspection_id} · {row.restore_location} · qty {row.sellable_quantity} · {row.operation_status}</p>)}
       </section>
     </main>

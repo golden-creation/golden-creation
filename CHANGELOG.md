@@ -1,5 +1,48 @@
 # Changelog
 
+## [Release] Return operations targeted safety closure
+
+30 December 2026. Closed verified return-operation activation blockers on production SHA `bdeaa78855126ffb9263be44699e31c6ee68f258`. COD refunds stay pending until payout evidence is recorded. Online and COD refunds are capped independently against verified collected amounts and prior refunds. Mixed Partial COD refunds stay pending until both components are reconciled. Physical receipts use a durable unique key. Inspection completion is claimed atomically. Cumulative order-item quantities are enforced across inspections, refunds, and stock restorations. Return and RTO identity, product, variant, and original Shop or Warehouse location are verified before inspection, refund, or restoration. Partial stock writes stay reserved and resume with the same posting identities. Ambiguous Razorpay refund responses stay reconciliation-required and are not posted again. Refund runtime stays OFF. Stock-restoration runtime stays OFF. Pickup and NDR runtime stay OFF. Cancellation runtime, reverse pickup runtime, and all eight inventory gates stay ON. Orders 106 and 108 and return request 8 stay protected. The additive safety migration was rehearsed twice on isolated MariaDB 10.11.14 (`127.0.0.1:3312`) and MySQL 8.0.46 (`127.0.0.1:3308`) and was not applied to production. No deploy, production refund, production stock write, or production migration.
+
+Files: `backend/services/delhivery-return-operations.js`, `backend/controllers/delhivery-admin.controller.js`, `backend/controllers/expansion.controller.js`, `backend/routes/admin.routes.js`, `backend/scripts/delhivery-return-operations-safety-migration.sql`, `backend/test/delhivery-return-operations.test.js`, `backend/test/delhivery-return-operations-isolated.test.js`, `saas-panel/src/lib/adminApi.js`, `saas-panel/src/pages/ReturnsManagement.jsx`, `CHANGELOG.md`, `outputs/delhivery-returns/RTO-RETURNS-SAFETY-CLOSURE-REPORT.md`.
+
+Tests: focused return operations 12/12 PASS. Isolated MariaDB and MySQL dual-apply PASS, including unique receipt rejection. F80, NDR, cancellation, reverse, sandbox, logistics, returns, and order-cancellation tests PASS. Admin helper tests 135/135 PASS. Storefront tests 54/54 PASS. Admin lint 0 errors, 31 existing warnings. Storefront lint 0 errors, 1 existing warning. Storefront and admin production builds PASS. Admin bundle contains no loopback API URL. Full backend MySQL/MariaDB regression is GitHub CI after push.
+
+Prior behavior verified: refund and stock-restoration runtime stay OFF; closed gates still refuse before reservation; RTO delivered still requires physical receipt and inspection; cancellation and reverse runtime remain gated in source; pickup and NDR remain effectively OFF; order 106 blocked; order 108 HOLD; return request 8 unmodified.
+
+Remaining risks: refund and stock-restoration runtime stay OFF until separate owner approval; production safety migration is unapplied; authenticated admin click-through still needs an owner session.
+
+Deployment status: prepared for CI. Production remains `bdeaa78855126ffb9263be44699e31c6ee68f258`. Return-operations safety migration unapplied. Refund runtime unset. Stock-restoration runtime unset.
+
+## [Migrate] Return operations schema preparation
+
+
+30 December 2026. Owner-approved production apply of `backend/scripts/delhivery-return-operations-migration.sql` on live SHA `bdeaa78855126ffb9263be44699e31c6ee68f258`. No redeploy. Refund runtime remains unset and stock-restoration runtime remains unset. Pickup runtime remains unset and NDR runtime remains unset. Cancellation runtime remains ON. Reverse pickup runtime remains ON. All eight inventory gates remain ON. Existing RTO and inspection rows stayed at 0. Orders 106 and 108 and return request 8 were not modified. No refund, stock write, or provider action was executed. PR #8 was not merged.
+
+Files: `CHANGELOG.md`, `outputs/delhivery-returns/RTO-RETURNS-SCHEMA-PREPARATION-REPORT.md`.
+
+Tests: production preflight, deploy backup checksum, fresh pre-migration backup checksum, item-wise inspection table, generated refund and stock keys, unique `uq_delhivery_return_refund_active` and `uq_delhivery_return_stock_active`. Health, gates, order/payment/return/inventory fingerprints, tracking events, and held pickup claim rechecked after apply.
+
+Prior behavior verified: live SHA unchanged; website, admin, and API health; tracking events 99; forward AWBs 108/118/119/121 unchanged; orders fingerprint 119 / 9163 / 178197.00; payment transactions 230 / 38985; return request 8 Replacement / Requested; order 108 Dispatched; order 106 Processing.
+
+Remaining risks: refund and stock-restoration runtime stay OFF until separate owner approval; authenticated admin click-through still needs an owner session.
+
+Deployment status: code remains `bdeaa78855126ffb9263be44699e31c6ee68f258` at `/opt/goldencreation/releases/20261230T115214Z`. Return-operations migration applied. Refund runtime unset. Stock-restoration runtime unset. Pickup runtime unset. NDR runtime unset.
+
+## [Deploy] RTO, returns, refund and stock restoration code deployment
+
+30 December 2026. Owner-approved SHA-direct production deployment of `bdeaa78855126ffb9263be44699e31c6ee68f258` using the existing `/opt/goldencreation/deploy.sh` workflow. PR #8 was not merged. The return-operations migration was not applied. Refund runtime remains unset and stock-restoration runtime remains unset, so effective refunds and stock restoration stay OFF. Pickup runtime remains unset and NDR runtime remains unset. Cancellation runtime remains ON. Reverse pickup runtime remains ON. All eight inventory gates remain ON. Order 108 remains on HOLD, order 106 remains blocked, return request 8 remains unmodified, and notifications, measurements, checkout shipping, and Android remain on HOLD. Existing orders, payments, and tracking were unchanged. No live refund, stock restoration, pickup, NDR, cancellation, payment, or provider call was executed.
+
+Files: `CHANGELOG.md`, `outputs/delhivery-returns/RTO-RETURNS-CODE-DEPLOY-REPORT.md`.
+
+Tests: GitHub CI run `52740059681` SUCCESS on the deployed SHA. Production `deploy.sh` isolated tests 1548, pass 1481, fail 0, skipped 67. Pre-deploy backup `/opt/goldencreation/backups/db/goldencreation_db-20261230T115158Z-pre-bdeaa78.sql` SHA-256 `9e8266d6703a5986c33b4f85761bc884cc4adefb53fe46faa3fb1067a2345912`. Deploy backup `/opt/goldencreation/backups/db/goldencreation_db-20261230T115214Z.sql` SHA-256 `7271bb8d013a9811bfd0d63c931787b8a047dc188cd11fbc5c9278d8af11aff1`.
+
+Prior behavior verified: website, admin, and API health; cancellation runtime ON; reverse runtime ON; eight inventory gates ON; tracking events 99; forward AWBs 108/118/119/121 unchanged; orders fingerprint 119 / 9163 / 178197.00; order 108 Dispatched; order 106 Processing; return request 8 Replacement / Requested.
+
+Remaining risks: refund and stock-restoration runtime stay OFF until separate owner approval; production return-operations migration is unapplied; authenticated admin click-through still needs an owner session.
+
+Deployment status: deployed as `bdeaa78855126ffb9263be44699e31c6ee68f258` at `/opt/goldencreation/releases/20261230T115214Z`. Rollback release `/opt/goldencreation/releases/20261230T104403Z` SHA `922901d6258bf3a2bc089196808d00a9807a07d6`. Refund runtime unset. Stock-restoration runtime unset. Pickup runtime unset. NDR runtime unset. Cancellation runtime ON. Reverse pickup runtime ON.
+
 ## [Release] RTO, returns, inspection, refund and stock restoration operational completion
 
 30 December 2026. Completed RTO reconciliation, return and replacement approval, physical receipt, item-wise inspection, sellable/damaged/missing classification, authorized Shop or Warehouse stock restoration, and Full Online / COD / Partial COD refund calculation on base SHA `922901d6258bf3a2bc089196808d00a9807a07d6`. Existing return, reverse, F80, Razorpay transport, and inventory ledger modules were reused. RTO or delivery status does not restore stock or issue a refund. Physical receipt and inspection are required first. Refund and stock restoration now refuse execution before any reservation when runtime is OFF, so a closed gate cannot block later activation. Restore location stays on the original Shop or Warehouse receipt location. Inspection quantities bind to the ordered items. Admin Returns and Delhivery Management expose approval, receipt, inspection, gated refund, gated restoration, and refund reconciliation. Refund source and stock-restoration source are prepared. Effective refunds require `DELHIVERY_RETURN_REFUND_RUNTIME_ENABLED` and a clear `DELHIVERY_RETURN_REFUND_GATE_CLOSED` kill-switch. Effective stock restoration requires `DELHIVERY_RETURN_STOCK_RUNTIME_ENABLED` and a clear `DELHIVERY_RETURN_STOCK_GATE_CLOSED` kill-switch. Both runtime flags stay unset. Razorpay acknowledgement is not a completed refund until reconciliation. Duplicate receipt, inspection, refund, and restoration operations are blocked. Orders 106 and 108 and return request 8 stay protected. Cancellation runtime, reverse pickup runtime, and all eight inventory gates stay ON. Pickup and NDR runtime stay OFF. The additive migration was applied twice on isolated MariaDB 10.11.14 (`127.0.0.1:3312`) and MySQL 8.0.46 (`127.0.0.1:3308`) and was not applied to production. No deploy, production refund, or production stock write.

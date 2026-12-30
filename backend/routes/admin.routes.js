@@ -1798,6 +1798,7 @@ import {
   postReturnStockRestoration,
   postReturnRefund,
   postReturnRefundReconciliation,
+  postReturnCodPayout,
   listReturnOperations,
   postMockTracking,
   getMockTracking,
@@ -1909,6 +1910,7 @@ router.post("/returns/inspections/:id", postReturnInspection);
 router.post("/returns/inspections/:id/restore", postReturnStockRestoration);
 router.post("/returns/inspections/:id/refund", postReturnRefund);
 router.post("/returns/refunds/:id/reconcile", postReturnRefundReconciliation);
+router.post("/returns/refunds/:id/cod-payout", postReturnCodPayout);
 router.get("/returns/operations", listReturnOperations);
 router.post("/delhivery/shipments/:id/tracking", requireShippingAccess, postMockTracking);
 router.get("/delhivery/shipments/:id/tracking", requireShippingAccess, getMockTracking);
