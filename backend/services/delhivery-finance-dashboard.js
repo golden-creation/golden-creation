@@ -229,10 +229,71 @@ export function sweepFinanceDiscrepancies({
   };
 }
 
+/**
+ * Keeps each money flow in its own bucket. Wallet movements and COD are never
+ * added to expenses, and credits are counted once from credit notes only.
+ */
+export function buildFinanceCategoryReport({ charges = [], gst = "0.00", rounding = "0.00", credits = [], wallet = null, cod = null } = {}) {
+  const sums = { freight: 0, rto: 0, reverse: 0, other: 0, communication_vas: 0, protect_vas: 0 };
+  for (const charge of charges) {
+    const key = Object.hasOwn(sums, charge.category) ? charge.category : "other";
+    sums[key] += moneyPaise(charge.amount || "0");
+  }
+  const creditSums = { short_excess_adjustment: 0, lost_shipment_commercial_credit: 0, unclassified_credit: 0 };
+  const seenMemos = new Set();
+  for (const note of credits) {
+    const memo = clean(note.memoNumber);
+    if (memo && seenMemos.has(memo)) continue;
+    seenMemos.add(memo);
+    const key = Object.hasOwn(creditSums, note.classification) ? note.classification : "unclassified_credit";
+    creditSums[key] += moneyPaise(note.amount || "0");
+  }
+  const taxable = Object.values(sums).reduce((sum, value) => sum + value, 0);
+  const gstPaise = moneyPaise(gst || "0");
+  const roundingPaise = moneyPaise(rounding || "0", { allowNegative: true });
+  const remitted = moneyPaise(cod?.remitted || "0");
+  const verified = moneyPaise(cod?.verified || "0");
+  const abs = (value) => rupees(Math.abs(moneyPaise(value || "0", { allowNegative: true })));
+  return {
+    expenses: {
+      freight: rupees(sums.freight),
+      rto: rupees(sums.rto),
+      reverse: rupees(sums.reverse),
+      otherCharges: rupees(sums.other),
+      communicationVas: rupees(sums.communication_vas),
+      protectVas: rupees(sums.protect_vas),
+      vas: rupees(sums.communication_vas + sums.protect_vas),
+      taxable: rupees(taxable),
+      gst: rupees(gstPaise),
+      roundingDifference: rupees(roundingPaise),
+    },
+    credits: {
+      shortExcessAdjustment: rupees(creditSums.short_excess_adjustment),
+      lostShipmentCommercial: rupees(creditSums.lost_shipment_commercial_credit),
+      unclassified: rupees(creditSums.unclassified_credit),
+      total: rupees(Object.values(creditSums).reduce((sum, value) => sum + value, 0)),
+      walletCreditsExcluded: true,
+    },
+    walletMovements: {
+      available: Boolean(wallet),
+      deductions: abs(wallet?.deductions),
+      credits: abs(wallet?.refunds),
+      recharge: abs(wallet?.recharge),
+      includedInExpenses: false,
+    },
+    codSettlements: {
+      providerRemitted: rupees(remitted),
+      bankVerified: rupees(verified),
+      pendingReconciliation: rupees(Math.max(0, remitted - verified)),
+    },
+  };
+}
+
 export function buildFinanceDashboard({
   receivables = [],
   expenses = [],
   wallet = [],
+  official = null,
   env = process.env,
 } = {}) {
   const gates = {
@@ -240,9 +301,35 @@ export function buildFinanceDashboard({
     ...evaluateFinanceImportExecutionGates({ env }),
     accountsPostingEnabled: DELHIVERY_ACCOUNTS_POSTING_ENABLED === true,
   };
+  const codSummary = summarizeCodReceivables(receivables);
+  const expenseSummary = summarizeCourierExpenses(expenses);
+  const walletSum = (type) => rupees(wallet
+    .filter((row) => clean(row.transactionType) === type)
+    .reduce((sum, row) => sum + Math.abs(moneyPaise(row.amount || "0", { allowNegative: true })), 0));
+  const categories = buildFinanceCategoryReport({
+    charges: [
+      { category: "freight", amount: expenseSummary.forward },
+      { category: "rto", amount: expenseSummary.rto },
+      { category: "reverse", amount: expenseSummary.reverse },
+      ...(official?.charges || []),
+    ],
+    gst: rupees(moneyPaise(expenseSummary.gst) + moneyPaise(official?.gst || "0")),
+    rounding: official?.rounding || "0.00",
+    credits: official?.credits || [],
+    wallet: { deductions: walletSum("deduction"), refunds: walletSum("credit"), recharge: walletSum("recharge") },
+    cod: {
+      remitted: rupees(moneyPaise(codSummary.settledAmount) + moneyPaise(official?.codPending || "0")),
+      verified: codSummary.settledAmount,
+    },
+  });
   return {
-    cod: summarizeCodReceivables(receivables),
-    expenses: summarizeCourierExpenses(expenses),
+    cod: codSummary,
+    expenses: expenseSummary,
+    categories: {
+      ...categories,
+      officialStorageInstalled: official?.installed === true,
+      ...(official?.scopeNote ? { officialScopeNote: official.scopeNote } : {}),
+    },
     wallet: {
       transactionCount: wallet.length,
       unmatched: wallet.filter((row) => row.unmatched === true || clean(row.matchStatus) === "unmatched").length,

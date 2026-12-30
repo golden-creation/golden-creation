@@ -1788,6 +1788,9 @@ import {
   getDelhiveryFinanceDashboard,
   exportDelhiveryFinanceDashboard,
   previewDelhiveryBankCreditMatch,
+  officialFinanceUploadMiddleware,
+  previewDelhiveryOfficialFinance,
+  previewDelhiveryOfficialBankReconciliation,
   postInternalManifest,
   postBookShipment,
   postCancelShipment,
@@ -1922,6 +1925,8 @@ router.post("/delhivery/finance/invoices/import", requireFinanceAccess, postDelh
 router.get("/delhivery/finance/dashboard", requireFinanceAccess, getDelhiveryFinanceDashboard);
 router.get("/delhivery/finance/dashboard/export", requireFinanceAccess, exportDelhiveryFinanceDashboard);
 router.post("/delhivery/finance/bank-credits/preview", requireFinanceAccess, previewDelhiveryBankCreditMatch);
+router.post("/delhivery/finance/official/preview", requireFinanceAccess, officialFinanceUploadMiddleware, previewDelhiveryOfficialFinance);
+router.post("/delhivery/finance/official/bank-reconciliation/preview", requireFinanceAccess, previewDelhiveryOfficialBankReconciliation);
 router.post("/delhivery/bookings", requireShippingAccess, postBookShipment);
 router.post("/delhivery/shipments/:id/cancel", requireShippingAccess, postCancelShipment);
 router.get("/delhivery/cancellations", requireShippingAccess, listDelhiveryCancellations);

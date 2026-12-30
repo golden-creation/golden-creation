@@ -1,5 +1,19 @@
 # Changelog
 
+## [Feature] Official Delhivery finance format previews
+
+31 December 2026. Finance-only release based on production SHA `2571340c36c4518041e1b8f4af8f64e1c03788f5`. Adds authenticated, read-only previews for domestic invoices, communication and Protect VAS invoices, credit notes, COD remittance ZIP/CSV files and bank credit matching. Previews show GST rates and per-row GST, PDF minus CSV differences for each total, rounding and validation issues, COD discrepancies and wallet match basis. Rows and session documents can be filtered and exported to CSV, and stored official totals follow the dashboard filters. Provider amounts are never corrected; the 0.01 communication invoice difference is kept. The additive migration is included as source only and read-only previews do not need it. The gated writer has no HTTP route. Fixtures are synthetic.
+
+Files: `backend/services/delhivery-finance-files.js`, `backend/services/delhivery-finance-official.js`, `backend/services/delhivery-finance-official-store.js`, `backend/services/delhivery-finance-dashboard.js`, `backend/scripts/delhivery-finance-official-format-migration.sql`, `backend/controllers/delhivery-admin.controller.js`, `backend/routes/admin.routes.js`, `backend/test/delhivery-finance-official.test.js`, `backend/test/delhivery-finance-official-isolated.test.js`, `backend/test/delhivery-official-finance-fixtures.js`, `saas-panel/src/components/DelhiveryOfficialFinance.jsx`, `saas-panel/src/lib/delhiveryOfficialFinanceUi.js`, `saas-panel/src/lib/delhiveryOfficialFinanceUi.test.js`, `saas-panel/src/lib/adminApi.js`, `saas-panel/src/pages/DelhiveryManagement.jsx`, `CHANGELOG.md`.
+
+Tests: 412 targeted backend tests, 412 pass, 0 fail, 0 skip, covering finance, WalletReport, pickup safety, the pilot restriction, cancellation and shared admin flows, with storage checks on isolated MySQL and MariaDB. Admin 144/144, lint 0 errors, admin production build passes. Private checks on the original provider files pass. Browser check on a local component harness. Earlier full suites on 30 December: MySQL 1607 tests, 1592 pass, 0 fail, 15 skip; MariaDB 1607 tests, 1594 pass, 0 fail, 13 skip. They were not rerun locally; GitHub CI covers this commit.
+
+Prior behavior verified: pickup safety corrections, cancellation guard, pilot restriction, pickup gates, WalletReport preview, shared GST validation, finance gates and protected records.
+
+Remaining risks: no import route, ledger mapping, debit note sample, verified bank evidence or identity-verification workflow. PDF parsing covers one layout and communication VAS covers WhatsApp and SMS. The F38-A prerequisite migration must be confirmed before the finance migration is applied.
+
+Deployment status: committed for GitHub CI. Not deployed. Migration not applied. Finance persistence, accounts posting, automatic settlement and provider-format activation OFF.
+
 ## [Fix] Pickup-only release: cancellation conflicts and pilot restriction
 
 31 December 2026. Pickup-only release based on production SHA `9134fd81ea1019a294da5d7e6ddc8af5e9af5e86`. Shipment cancellation and pre-dispatch order cancellation now refuse with `CANCELLATION_PICKUP_CLAIM_ACTIVE` (409) while a pickup claim is active, checked under the same row locks that pickup claiming takes. Nothing is written or sent. Dispatched and in-transit orders still need an explicit carrier interception or received return. Live pickup is limited in source to one shipment for the single order and IST date in `DELHIVERY_PICKUP_PILOT_ORDER_NUMBER` and `DELHIVERY_PICKUP_PILOT_DATE`. Missing or invalid values refuse every live pickup, and automatic submission is refused during the pilot. No migration is needed. Finance work is excluded.

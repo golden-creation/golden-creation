@@ -1,0 +1,375 @@
+/**
+ * Database access for official Delhivery finance formats.
+ * Lookups are read-only. Writes go through the existing finance import gate
+ * and the existing invoice, settlement, batch and event tables.
+ */
+import { persistCodSettlementImport } from "./delhivery-cod-settlement.js";
+import { assertFinanceImportPersistAllowed, clean, withFinanceImportTransaction } from "./delhivery-finance-guards.js";
+import { previewOfficialFinanceDocument } from "./delhivery-finance-official.js";
+import { DELHIVERY_RETURN_PROTECTED_REQUEST_ID } from "./delhivery-return-operations.js";
+import { listWalletTransactions } from "./delhivery-wallet-reconciliation.js";
+
+const missingSchema = (error) => error?.code === "ER_NO_SUCH_TABLE" || error?.code === "ER_BAD_FIELD_ERROR";
+
+async function optional(query, sql, params = [], fallback = []) {
+  try {
+    return await query(sql, params);
+  } catch (error) {
+    if (missingSchema(error)) return fallback;
+    throw error;
+  }
+}
+
+async function selectIn(query, sql, values, leading = [], fallback = []) {
+  const unique = [...new Set(values.filter(Boolean))];
+  const out = [];
+  for (let i = 0; i < unique.length; i += 500) {
+    const chunk = unique.slice(i, i + 500);
+    const rows = await optional(query, sql.replace("(?)", `(${chunk.map(() => "?").join(",")})`), [...leading, ...chunk], fallback);
+    if (rows === null) return null;
+    out.push(...rows);
+  }
+  return out;
+}
+
+export function createOfficialFinanceContext(query) {
+  return {
+    async lookupShipments(awbs) {
+      const forward = await selectIn(query,
+        `SELECT s.awb_number, s.order_id, s.order_number, s.cod_amount, o.payment_method, o.order_status, o.cod_due
+           FROM delhivery_shipments s LEFT JOIN orders o ON o.id = s.order_id
+          WHERE s.awb_number IN (?)`, awbs, [], null);
+      if (forward === null) return { available: false, shipments: {} };
+      const reverse = await selectIn(query,
+        `SELECT r.reverse_awb AS awb_number, r.order_id, o.order_number, o.payment_method, o.order_status
+           FROM delhivery_reverse_requests r LEFT JOIN orders o ON o.id = r.order_id
+          WHERE r.reverse_awb IN (?)`, awbs);
+      const held = await optional(query, "SELECT * FROM return_requests WHERE id = ? LIMIT 1", [DELHIVERY_RETURN_PROTECTED_REQUEST_ID]);
+      const heldOrderId = Number(held?.[0]?.order_id || 0);
+      const shipments = {};
+      for (const row of [...reverse, ...forward]) {
+        shipments[clean(row.awb_number)] = {
+          orderId: Number(row.order_id) || null,
+          orderNumber: clean(row.order_number),
+          paymentMethod: row.payment_method || "",
+          orderStatus: row.order_status || "",
+          codDue: String(row.cod_amount ?? "0.00"),
+          returnRequestId: heldOrderId && Number(row.order_id) === heldOrderId ? DELHIVERY_RETURN_PROTECTED_REQUEST_ID : null,
+        };
+      }
+      return { available: true, shipments };
+    },
+
+    async findExisting(kind, reference) {
+      const sql = {
+        invoice: "SELECT id FROM delhivery_courier_invoices WHERE invoice_reference = ? LIMIT 1",
+        settlement: "SELECT id FROM delhivery_settlement_batches WHERE settlement_reference = ? LIMIT 1",
+        credit_note: "SELECT id FROM delhivery_finance_notes WHERE memo_number = ? LIMIT 1",
+      }[kind];
+      const rows = await optional(query, sql, [reference], null);
+      return { checked: rows !== null, exists: Boolean(rows?.length) };
+    },
+
+    async findExistingCharges(kind, reference, charges) {
+      if (kind === "domestic_invoice") {
+        const rows = await selectIn(query,
+          `SELECT l.awb_number, l.charge_type FROM delhivery_invoice_charge_lines l
+             JOIN delhivery_courier_invoices i ON i.id = l.invoice_id
+            WHERE i.invoice_reference <> ? AND l.awb_number IN (?)`, charges.map((c) => c.awb), [reference]);
+        const existing = new Set(rows.map((row) => `${row.awb_number}|${row.charge_type}`));
+        return charges.filter((c) => existing.has(`${c.awb}|${c.chargeType}`)).map((c) => ({ row: c.row, identity: c.identity }));
+      }
+      const rows = await selectIn(query,
+        `SELECT l.provider_line_id FROM delhivery_invoice_charge_lines l
+           JOIN delhivery_courier_invoices i ON i.id = l.invoice_id
+          WHERE i.invoice_reference <> ? AND l.charge_type = ? AND l.provider_line_id IN (?)`,
+        charges.map((c) => c.providerLineId), [reference, kind]);
+      const existing = new Set(rows.map((row) => clean(row.provider_line_id).toLowerCase()));
+      return charges.filter((c) => existing.has(c.providerLineId.toLowerCase())).map((c) => ({ row: c.row, identity: c.identity }));
+    },
+
+    async findExistingSettlements(meta, awbs) {
+      const reference = meta.remittanceId || "";
+      const rows = await selectIn(query,
+        `SELECT e.awb_number FROM delhivery_settlement_entries e
+           JOIN delhivery_settlement_batches b ON b.id = e.batch_id
+          WHERE b.settlement_reference <> ? AND e.awb_number IN (?)`, awbs, [reference]);
+      const found = rows.map((row) => ({ identity: `AWB ${row.awb_number}` }));
+      if (meta.transactionId) {
+        const utr = await optional(query,
+          `SELECT e.id FROM delhivery_settlement_entries e
+             JOIN delhivery_settlement_batches b ON b.id = e.batch_id
+            WHERE b.settlement_reference <> ? AND e.utr_reference = ? LIMIT 1`, [reference, meta.transactionId]);
+        if (utr.length) found.push({ identity: `Transaction ${meta.transactionId}` });
+      }
+      return found;
+    },
+
+    async loadWalletCredits() {
+      try {
+        return await listWalletTransactions(query, { transactionType: "credit", limit: 500 });
+      } catch (error) {
+        if (missingSchema(error)) return [];
+        throw error;
+      }
+    },
+
+    async loadVerifiedLinks(memoNumber) {
+      const rows = await optional(query,
+        "SELECT memo_number, wallet_reference FROM delhivery_finance_notes WHERE memo_number = ? AND wallet_match_verified = 1 AND wallet_reference IS NOT NULL",
+        [memoNumber]);
+      return rows.map((row) => ({ memoNumber: row.memo_number, walletReference: row.wallet_reference, verified: true }));
+    },
+  };
+}
+
+const filterValue = (value) => (typeof value === "string" ? clean(value) : "");
+
+function conditions(list) {
+  const active = list.filter(([value]) => value);
+  return { sql: active.map(([, sql]) => ` AND ${sql}`).join(""), params: active.map(([value]) => value) };
+}
+
+/**
+ * Stored official totals for the dashboard. Returns installed=false before migration.
+ * COD filters narrow pending COD. AWB, order and date filters narrow expenses and credits,
+ * the same way the existing dashboard filters do.
+ */
+export async function loadOfficialFinanceTotals(query, filter = {}) {
+  const awb = filterValue(filter.awb) || filterValue(filter.awbNumber);
+  const orderNumber = filterValue(filter.orderNumber);
+  const from = filterValue(filter.from);
+  const to = filterValue(filter.to);
+
+  const cod = conditions([
+    [awb, "e.awb_number = ?"],
+    [orderNumber, "e.order_number = ?"],
+    [filterValue(filter.settlementStatus), "r.settlement_status = ?"],
+    [filterValue(filter.collectionStatus), "r.collection_status = ?"],
+    [filterValue(filter.paymentMode), "r.payment_mode = ?"],
+  ]);
+  const pending = await optional(query, cod.sql
+    ? `SELECT COALESCE(SUM(e.remittance_amount), 0) AS total FROM delhivery_settlement_entries e
+         LEFT JOIN delhivery_cod_receivables r ON r.order_id = e.order_id
+        WHERE e.bank_verified = 0${cod.sql}`
+    : "SELECT COALESCE(SUM(remittance_amount), 0) AS total FROM delhivery_settlement_entries WHERE bank_verified = 0", cod.params);
+  const codPending = String(pending?.[0]?.total ?? "0.00");
+
+  const dates = [[from, "i.invoice_date >= ?"], [to, "i.invoice_date <= ?"]];
+  const byRow = Boolean(awb || orderNumber);
+  const lines = conditions([
+    ...dates,
+    [awb, "l.awb_number = ?"],
+    [orderNumber, "l.order_id IN (SELECT o.id FROM orders o WHERE o.order_number = ?)"],
+  ]);
+  const notes = conditions([
+    [from, "note_date >= ?"],
+    [to, "note_date <= ?"],
+    [awb, "awb_number = ?"],
+  ]);
+  const fromLines = "FROM delhivery_invoice_charge_lines l JOIN delhivery_courier_invoices i ON i.id = l.invoice_id WHERE l.charge_category IS NOT NULL";
+  try {
+    const charges = await query(
+      `SELECT l.charge_category AS category, SUM(l.amount) AS amount ${fromLines}${lines.sql} GROUP BY l.charge_category`, lines.params);
+    let invoices;
+    if (byRow) {
+      // Invoice-level PDF GST and rounding cannot be split by AWB, so row GST comes from the CSV source rows.
+      const source = conditions([
+        ...dates,
+        [awb, "s.awb_number = ?"],
+        [orderNumber, `(s.invoice_id, s.source_row) IN (SELECT l.invoice_id, l.source_row FROM delhivery_invoice_charge_lines l
+          WHERE l.order_id IN (SELECT o.id FROM orders o WHERE o.order_number = ?))`],
+      ]);
+      [invoices] = await query(
+        `SELECT COALESCE(SUM(s.cgst_amount + s.sgst_amount + s.igst_amount), 0) AS gst, 0 AS rounding
+           FROM delhivery_invoice_source_rows s JOIN delhivery_courier_invoices i ON i.id = s.invoice_id
+          WHERE i.invoice_kind IS NOT NULL${source.sql}`, source.params);
+    } else {
+      const range = conditions(dates);
+      [invoices] = await query(
+        `SELECT COALESCE(SUM(i.gst_amount), 0) AS gst, COALESCE(SUM(i.rounding_difference), 0) AS rounding
+           FROM delhivery_courier_invoices i WHERE i.invoice_kind IS NOT NULL${range.sql}`, range.params);
+    }
+    let noteSql = notes.sql;
+    let noteParams = notes.params;
+    if (orderNumber) {
+      // Resolved separately because shipment and note tables can use different collations.
+      const forward = await query("SELECT awb_number FROM delhivery_shipments WHERE order_number = ? AND awb_number IS NOT NULL", [orderNumber]);
+      const reverse = await optional(query,
+        "SELECT r.reverse_awb AS awb_number FROM delhivery_reverse_requests r JOIN orders o ON o.id = r.order_id WHERE o.order_number = ? AND r.reverse_awb IS NOT NULL", [orderNumber]);
+      const awbs = [...new Set([...forward, ...reverse].map((row) => clean(row.awb_number)).filter(Boolean))];
+      noteSql += awbs.length ? ` AND awb_number IN (${awbs.map(() => "?").join(",")})` : " AND 1 = 0";
+      noteParams = [...noteParams, ...awbs];
+    }
+    const credits = await query(
+      `SELECT memo_number, classification, amount FROM delhivery_finance_notes WHERE note_type = 'credit'${noteSql}`, noteParams);
+    return {
+      installed: true,
+      charges: charges.map((row) => ({ category: row.category, amount: String(row.amount) })),
+      gst: String(invoices?.gst ?? "0.00"),
+      rounding: String(invoices?.rounding ?? "0.00"),
+      credits: credits.map((row) => ({ memoNumber: row.memo_number, classification: row.classification, amount: String(row.amount) })),
+      codPending,
+      ...(byRow ? { scopeNote: "Filtered by AWB or order: official GST uses CSV row amounts, and invoice-level rounding is left out." } : {}),
+    };
+  } catch (error) {
+    if (missingSchema(error)) return { installed: false, codPending };
+    throw error;
+  }
+}
+
+const refuse = (code, message) => ({ ok: false, code, message, inserted: 0, posted: false, changesAccounts: false });
+
+async function insertBatch(query, type, filename, count, adminId) {
+  const result = await query(
+    `INSERT INTO delhivery_finance_import_batches
+      (batch_type, source_filename, row_count, accepted_count, rejected_count, provider_format_verified, actor_admin_id)
+     VALUES (?, ?, ?, ?, 0, 0, ?)`, [type, filename, count, count, adminId || null]);
+  return Number(result.insertId);
+}
+
+async function recordEvent(query, type, reference, adminId) {
+  await query("INSERT INTO delhivery_finance_events (event_type, reference_key, actor_admin_id) VALUES (?, ?, ?)",
+    [type, reference, adminId || null]);
+}
+
+async function persistInvoice(query, preview, adminId) {
+  const { document: doc, totals: { csv, pdf }, files } = preview;
+  const batchId = await insertBatch(query, "invoice", files.csv, preview.rowCount, adminId);
+  const created = await query(
+    `INSERT INTO delhivery_courier_invoices
+      (invoice_reference, invoice_date, gst_amount, total_amount, import_batch_id, invoice_kind,
+       taxable_amount, cgst_amount, sgst_amount, igst_amount,
+       source_taxable_amount, source_cgst_amount, source_sgst_amount, source_igst_amount, source_total_amount,
+       rounding_difference, reconciliation_status, source_csv_sha256, source_pdf_sha256)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [doc.reference, doc.date, pdf.gst, pdf.total, batchId, preview.kind,
+      pdf.taxable, pdf.cgst, pdf.sgst, pdf.igst,
+      csv.taxable, csv.cgst, csv.sgst, csv.igst, csv.total,
+      preview.reconciliation.totalDifference, preview.reconciliation.status, files.csvSha256, files.pdfSha256]);
+  const invoiceId = Number(created.insertId);
+  const orderByRow = new Map();
+  for (const row of preview.rows) {
+    orderByRow.set(row.row, row.orderId);
+    await query(
+      `INSERT INTO delhivery_invoice_source_rows
+        (invoice_id, source_row, awb_number, provider_line_id, provider_order_reference, provider_channel, provider_status,
+         provider_timestamp, provider_charge_vas, taxable_amount, cgst_amount, sgst_amount, igst_amount, total_amount)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [invoiceId, row.row, row.awb, row.messageId || "", row.providerOrderId || null, row.channel || null,
+        clean(row.status || row.statusType).slice(0, 40) || null, row.txnDate || row.pickupDate || null, row.chargeVas ?? null,
+        row.taxable, row.cgst, row.sgst, row.igst, row.total]);
+  }
+  // The courier expense ledger is left alone: it holds one row per AWB and needs a shipping mode the CSV lacks.
+  for (const charge of preview.charges) {
+    await query(
+      `INSERT INTO delhivery_invoice_charge_lines
+        (invoice_id, charge_type, amount, awb_number, provider_line_id, charge_category, source_column, source_row, order_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [invoiceId, charge.chargeType, charge.amount, charge.awb, charge.providerLineId, charge.category, charge.sourceColumn,
+        charge.row, orderByRow.get(charge.row) || null]);
+  }
+  for (const item of preview.roundingDiscrepancies) {
+    await query(
+      `INSERT INTO delhivery_invoice_rounding_differences
+        (invoice_id, scope, field_name, source_row, stated_amount, compared_amount, difference_amount)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [invoiceId, item.scope, item.field, item.row || 0, item.expected, item.actual, item.difference]);
+  }
+  await recordEvent(query, "official_invoice_import", doc.reference, adminId);
+  return { ok: true, code: "", importBatchId: batchId, invoiceId, inserted: preview.charges.length, posted: false, changesAccounts: false };
+}
+
+async function persistNote(query, preview, adminId) {
+  const { note, walletOverlap, files } = preview;
+  const batchId = await insertBatch(query, "credit_note", files.pdf, 1, adminId);
+  await query(
+    `INSERT INTO delhivery_finance_notes
+      (memo_number, note_type, classification, document_title, note_date, amount, amount_basis, gst_amount, reason,
+       referenced_document, source_reference, awb_number, wallet_match_status, wallet_reference, wallet_match_verified,
+       source_pdf_sha256, import_batch_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [note.memoNumber, note.noteType, note.classification, note.documentTitle, note.date, note.amount, note.amountBasis,
+      preview.totals.pdf.gst, note.reason.slice(0, 500), note.referencedDocument, note.sourceReference?.slice(0, 120) || null,
+      note.awb, walletOverlap.status, walletOverlap.finalMatch, walletOverlap.finalMatch ? 1 : 0, files.pdfSha256, batchId]);
+  await recordEvent(query, "official_credit_note_import", note.memoNumber, adminId);
+  return { ok: true, code: "", importBatchId: batchId, inserted: 1, posted: false, changesAccounts: false };
+}
+
+async function persistRemittance(query, preview, deps, context) {
+  const { metadata: meta, totals: { csv }, files, rows } = preview;
+  const { shipments } = await context.lookupShipments(rows.map((row) => row.awb));
+  const ordersByAwb = Object.fromEntries(Object.entries(shipments).map(([awb, s]) => [awb, {
+    id: s.orderId, order_number: s.orderNumber, cod_due: s.codDue, payment_method: s.paymentMethod, order_status: s.orderStatus,
+  }]));
+  const result = await persistCodSettlementImport(query, rows.map((row) => ({
+    awb: row.awb,
+    settlementReference: meta.remittanceId,
+    settlementDate: meta.remittanceDate,
+    utr: meta.transactionId,
+    remittance: row.amountPayable,
+    collected: row.codAmount,
+    deduction: row.deduction,
+    bankVerified: false,
+  })), {
+    ...deps,
+    runInTransaction: (work) => work(query),
+    sourceFilename: files.upload,
+    settlementReference: meta.remittanceId,
+    settlementDate: meta.remittanceDate,
+    deductionTotal: csv.deduction,
+    grossAmount: csv.codAmount,
+    netAmount: csv.amountPayable,
+    knownAwbs: preview.awbMatch.matched,
+    ordersByAwb,
+  });
+  if (!result.ok) return result;
+  if (result.inserted !== rows.length) return refuse("SETTLEMENT_INCOMPLETE", "Not every remittance row could be stored.");
+  await query(
+    `UPDATE delhivery_settlement_batches
+        SET provider_status = ?, provider_transaction_id = ?, metadata_source = ?, source_csv_sha256 = ?
+      WHERE id = ?`,
+    [meta.providerStatus, meta.transactionId, meta.source, files.csvSha256, result.settlementBatchId]);
+  for (const row of rows) {
+    await query("UPDATE delhivery_settlement_entries SET provider_order_reference = ? WHERE batch_id = ? AND awb_number = ?",
+      [row.providerOrderId || null, result.settlementBatchId, row.awb]);
+  }
+  await recordEvent(query, "official_remittance_import", meta.remittanceId, deps.adminId);
+  return { ok: true, code: "", importBatchId: result.importBatchId, settlementBatchId: result.settlementBatchId, inserted: result.inserted, posted: false, changesAccounts: false, marksPaid: false };
+}
+
+/**
+ * Re-parses the uploaded files on the server and stores a whole document or nothing.
+ * Requires a caller-provided transaction (deps.runInTransaction).
+ */
+export async function persistOfficialFinanceDocument(kind, files, metadata = {}, deps = {}) {
+  const allowed = assertFinanceImportPersistAllowed(deps);
+  if (!allowed.ok) return { ...refuse(allowed.code, allowed.message), providerFormatVerified: false };
+  if (typeof deps.runInTransaction !== "function") return refuse("TRANSACTION_REQUIRED", "A database transaction is required.");
+  try {
+    return await withFinanceImportTransaction(null, deps, async (query) => {
+      const context = createOfficialFinanceContext(query);
+      const preview = await previewOfficialFinanceDocument(kind, files, metadata, context);
+      if (!preview.ok || !preview.valid) return { ...refuse("DOCUMENT_INVALID", "Document failed validation."), validationErrors: preview.validationErrors };
+      if (preview.awbMatch.protected.length) return refuse("PROTECTED_RECORD", "Document includes a protected order or return.");
+      if (kind === "credit_debit_note") {
+        if (preview.note.classification === "unclassified_credit") return refuse("CREDIT_UNCLASSIFIED", "Credit note type needs manual review.");
+        if (preview.walletOverlap.status === "wallet_not_checked") return refuse("WALLET_CHECK_REQUIRED", "Check wallet overlap before storing a credit note.");
+        return persistNote(query, preview, deps.adminId);
+      }
+      if (!preview.awbMatch.lookupAvailable || preview.awbMatch.unmatchedCount) {
+        return refuse("UNMATCHED_AWB", "Unmatched or historical AWBs are review-only.");
+      }
+      if (kind === "cod_remittance") {
+        if (preview.metadata.missing.length) return refuse("METADATA_MISSING", "Complete remittance metadata is required.");
+        if (preview.settlement.providerRemittanceStatus !== "remitted") return refuse("REMITTANCE_NOT_COMPLETED", "Provider status must be Completed.");
+        return persistRemittance(query, preview, deps, context);
+      }
+      if (!preview.totals.pdf) return refuse("PDF_REQUIRED", "The invoice PDF is required.");
+      return persistInvoice(query, preview, deps.adminId);
+    });
+  } catch (error) {
+    if (error?.code === "ER_DUP_ENTRY") return refuse("DUPLICATE_DOCUMENT", "This document was already imported.");
+    throw error;
+  }
+}

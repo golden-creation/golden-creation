@@ -119,6 +119,9 @@ import {
   previewBankCreditMatch,
   sweepFinanceDiscrepancies,
 } from "../services/delhivery-finance-dashboard.js";
+import { FINANCE_FILE_MAX_BYTES } from "../services/delhivery-finance-files.js";
+import { previewOfficialBankReconciliation, previewOfficialFinanceDocument } from "../services/delhivery-finance-official.js";
+import { createOfficialFinanceContext, loadOfficialFinanceTotals } from "../services/delhivery-finance-official-store.js";
 import { enqueueShipmentNotification, lifecyclePreview, notificationPreview } from "../services/delhivery-lifecycle.js";
 import {
   describeNotificationEffectiveGates,
@@ -2749,14 +2752,15 @@ async function loadInvoiceChargeLines() {
 }
 
 async function loadFinanceDashboardData(filter = {}) {
-  const [receivables, expenses, wallet, settlements, invoices] = await Promise.all([
+  const [receivables, expenses, wallet, settlements, invoices, official] = await Promise.all([
     listCodReceivables(defaultQuery, filter),
     loadCourierExpenses(filter),
     listWalletTransactions(defaultQuery, filter),
     listSettlementDiscrepancies(defaultQuery),
     loadInvoiceChargeLines(),
+    loadOfficialFinanceTotals(defaultQuery, filter),
   ]);
-  return { receivables, expenses, wallet, settlements, invoices };
+  return { receivables, expenses, wallet, settlements, invoices, official };
 }
 
 export async function getDelhiveryFinanceDashboard(req, res) {
@@ -2803,6 +2807,29 @@ export async function exportDelhiveryFinanceDashboard(req, res) {
     for (const row of data.expenses) {
       expenseSheet.addRow([row.awbNumber, row.orderNumber, row.estimated, row.actual, row.rto, row.reverse, row.gst, row.invoiceReference]);
     }
+    const categorySheet = workbook.addWorksheet("Categories");
+    categorySheet.addRow(["Group", "Category", "Amount"]);
+    const { expenses: spent, credits, walletMovements, codSettlements } = dashboard.categories;
+    for (const [group, label, value] of [
+      ["Expense", "Freight", spent.freight],
+      ["Expense", "RTO", spent.rto],
+      ["Expense", "Reverse", spent.reverse],
+      ["Expense", "Other charges", spent.otherCharges],
+      ["Expense", "Communication VAS", spent.communicationVas],
+      ["Expense", "Protect VAS", spent.protectVas],
+      ["Expense", "GST", spent.gst],
+      ["Rounding (informational)", "PDF minus CSV total", spent.roundingDifference],
+      ["Credit", "Short and excess adjustment", credits.shortExcessAdjustment],
+      ["Credit", "Lost shipment commercial credit", credits.lostShipmentCommercial],
+      ["Credit", "Unclassified credit", credits.unclassified],
+      ["Wallet movement", "Deductions", walletMovements.deductions],
+      ["Wallet movement", "Credits", walletMovements.credits],
+      ["Wallet movement", "Recharge", walletMovements.recharge],
+      ["COD settlement", "Provider remitted", codSettlements.providerRemitted],
+      ["COD settlement", "Bank verified", codSettlements.bankVerified],
+      ["COD settlement", "Pending reconciliation", codSettlements.pendingReconciliation],
+    ]) categorySheet.addRow([group, label, value]);
+    if (dashboard.categories.officialScopeNote) categorySheet.addRow(["Note", dashboard.categories.officialScopeNote, ""]);
     res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
     res.setHeader("Content-Disposition", "attachment; filename=delhivery-finance-dashboard.xlsx");
     await workbook.xlsx.write(res);
@@ -2823,6 +2850,80 @@ export async function previewDelhiveryBankCreditMatch(req, res) {
     res.status(422).json({ message: error.message, code: error.code });
   }
 }
+
+const officialFinanceUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: Math.max(FINANCE_FILE_MAX_BYTES, WALLET_REPORT_MAX_BYTES), files: 3, fields: 10, fieldSize: 1024 },
+  fileFilter: (_req, file, callback) => {
+    if (/\.(csv|pdf|zip|xlsx)$/i.test(String(file?.originalname || ""))) return callback(null, true);
+    return callback(Object.assign(new Error("Only .csv, .pdf, .zip and .xlsx files are accepted."), { code: "FILE_TYPE" }));
+  },
+}).fields(["csv", "pdf", "file", "wallet"].map((name) => ({ name, maxCount: 1 })));
+
+function officialFinanceFailure(code, message) {
+  return { ok: false, valid: false, code, message, validationErrors: [{ code, message }], persistEnabled: false, providerFormatVerified: false, posted: false };
+}
+
+export function officialFinanceUploadMiddleware(req, res, next) {
+  officialFinanceUpload(req, res, (error) => {
+    if (!error) return next();
+    if (error.code === "LIMIT_FILE_SIZE") return res.status(422).json(officialFinanceFailure("FILE_TOO_LARGE", "Uploaded file is too large."));
+    if (error.code === "FILE_TYPE") return res.status(422).json(officialFinanceFailure("FILE_TYPE", error.message));
+    return res.status(422).json(officialFinanceFailure("UPLOAD_INVALID", "Upload was not accepted."));
+  });
+}
+
+export function createOfficialFinanceHandlers({ query = defaultQuery } = {}) {
+  const context = createOfficialFinanceContext(query);
+  return {
+    async preview(req, res) {
+      try {
+        const files = Object.fromEntries(Object.entries(req.files || {}).map(([name, list]) => [name, list[0]]));
+        const body = req.body || {};
+        const metadata = Object.fromEntries(
+          ["remittanceId", "remittanceDate", "transactionId", "amount", "providerStatus"].map((key) => [key, body[key]])
+        );
+        const preview = await previewOfficialFinanceDocument(String(body.kind || ""), files, metadata, context);
+        return res.status(preview.ok ? 200 : 422).json(preview);
+      } catch {
+        return res.status(500).json(officialFinanceFailure("PREVIEW_FAILED", "Unable to preview this finance document."));
+      }
+    },
+    async bankReconciliation(req, res) {
+      try {
+        const remittance = req.body?.remittance || {};
+        let verifiedCredits = [];
+        const reference = typeof remittance.remittanceId === "string" ? remittance.remittanceId.trim() : "";
+        if (reference) {
+          const rows = await query(
+            `SELECT e.utr_reference, SUM(e.remittance_amount) AS amount, MIN(e.bank_verified) AS verified
+               FROM delhivery_settlement_entries e
+               JOIN delhivery_settlement_batches b ON b.id = e.batch_id
+              WHERE b.settlement_reference = ?
+              GROUP BY e.utr_reference`,
+            [reference]
+          ).catch((error) => {
+            if (error?.code === "ER_NO_SUCH_TABLE" || error?.code === "ER_BAD_FIELD_ERROR") return [];
+            throw error;
+          });
+          verifiedCredits = (rows || []).filter((row) => Number(row.verified) === 1)
+            .map((row) => ({ bankReference: row.utr_reference, amount: String(row.amount), verified: true }));
+        }
+        return res.status(200).json(previewOfficialBankReconciliation(
+          { remittance, bankCredits: req.body?.bankCredits },
+          { verifiedCredits }
+        ));
+      } catch (error) {
+        if (error?.financeFile) return res.status(422).json(officialFinanceFailure(error.code, error.message));
+        return res.status(500).json(officialFinanceFailure("PREVIEW_FAILED", "Unable to check bank credit reconciliation."));
+      }
+    },
+  };
+}
+
+const officialFinanceHandlers = createOfficialFinanceHandlers();
+export const previewDelhiveryOfficialFinance = officialFinanceHandlers.preview;
+export const previewDelhiveryOfficialBankReconciliation = officialFinanceHandlers.bankReconciliation;
 
 export function createDelhiveryAdminHandlers({
   query = defaultQuery,
