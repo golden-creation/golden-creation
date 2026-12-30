@@ -47,7 +47,7 @@ test("F69 activation gates: ALL=true SINGLE=false BLOCKED=[106] pickup and autom
   assert.equal(isProductionBookingPathOpen({}), true);
   assert.equal(isBookingGateClosed({}), false);
 
-  assert.equal(DELHIVERY_PICKUP_EXECUTION_ENABLED, false);
+  assert.equal(DELHIVERY_PICKUP_EXECUTION_ENABLED, true);
   assert.equal(DELHIVERY_TRACKING_PERSIST_ENABLED, true);
   assert.equal(DELHIVERY_TRACKING_SCHEDULER_ENABLED, true);
   assert.equal(DELHIVERY_ORDER_STATUS_SYNC_ENABLED, true);

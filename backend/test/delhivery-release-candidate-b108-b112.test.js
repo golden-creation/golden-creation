@@ -73,7 +73,7 @@ test("B108 dispatch prep and local pickup stay provider-safe", async () => {
   assert.equal(ready.providerRequest, false);
 
   // F66 closes controlled pickup source gate; create stays not_sent.
-  assert.equal(DELHIVERY_PICKUP_EXECUTION_ENABLED, false);
+  assert.equal(DELHIVERY_PICKUP_EXECUTION_ENABLED, true);
   const prepared = prepareLocalPickupRequest({
     pickupLocation: PICKUP,
     pickupDate: addIstCalendarDays(istPickupCalendarDate(), 1),

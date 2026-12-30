@@ -24,6 +24,7 @@ import {
   DELHIVERY_PICKUP_CONTRACT,
   DELHIVERY_PICKUP_EXECUTION_ENABLED,
   DELHIVERY_PICKUP_GATE_CLOSED_ENV,
+  DELHIVERY_PICKUP_RUNTIME_ENABLED_ENV,
   ISOLATED_FAKE_PICKUP,
   assertControlledPickupActivationScope,
   classifyPickupResponse,
@@ -218,8 +219,8 @@ function productionDeps(harness, fetchImpl) {
   });
 }
 
-test("F61-01 controlled pickup source gate is closed after F66; authorized IST scope constants remain", () => {
-  assert.equal(DELHIVERY_PICKUP_EXECUTION_ENABLED, false);
+test("F61-01 controlled pickup source gate is prepared; runtime stays OFF; authorized IST scope constants remain", () => {
+  assert.equal(DELHIVERY_PICKUP_EXECUTION_ENABLED, true);
   assert.equal(DELHIVERY_AUTHORIZED_PICKUP_MANIFEST_REFERENCE, "GC-MF-20261216T09250");
   assert.equal(DELHIVERY_AUTHORIZED_PICKUP_SHIPMENT_ID, 4);
   assert.equal(DELHIVERY_AUTHORIZED_PICKUP_AWB, "48351010003194");
@@ -244,9 +245,11 @@ test("F61-01 controlled pickup source gate is closed after F66; authorized IST s
   const closure = describeControlledPickupGateClosure();
   assert.match(closure.immediate, /DELHIVERY_PICKUP_GATE_CLOSED/);
   assert.match(closure.durable, /DELHIVERY_PICKUP_EXECUTION_ENABLED = false/);
+  assert.match(closure.immediate, /DELHIVERY_PICKUP_RUNTIME_ENABLED/);
   assert.equal(closure.reopenRequiresOwnerApproval, true);
   assert.equal(isPickupExecutionEnabled({}), false);
-  assert.equal(isPickupExecutionEnabled({ [DELHIVERY_PICKUP_GATE_CLOSED_ENV]: "true" }), false);
+  assert.equal(isPickupExecutionEnabled({ [DELHIVERY_PICKUP_RUNTIME_ENABLED_ENV]: "true" }), true);
+  assert.equal(isPickupExecutionEnabled({ [DELHIVERY_PICKUP_RUNTIME_ENABLED_ENV]: "true", [DELHIVERY_PICKUP_GATE_CLOSED_ENV]: "true" }), false);
 });
 
 test("F66 pickup attempt error codes retain HTTP status without provider secrets", async () => {

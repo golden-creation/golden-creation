@@ -69,7 +69,7 @@ function futureBody(overrides = {}) {
 }
 
 test("claim uniqueness is facility + IST date; pickup time is not the key", () => {
-  assert.equal(DELHIVERY_PICKUP_EXECUTION_ENABLED, false);
+  assert.equal(DELHIVERY_PICKUP_EXECUTION_ENABLED, true);
   assert.equal(DELHIVERY_PICKUP_CONTRACT.uniqueness, "facility_ist_date");
   assert.deepEqual([...DELHIVERY_PICKUP_CONTRACT.uniquenessFields], ["pickup_location", "pickup_date"]);
   assert.equal(DELHIVERY_PICKUP_CONTRACT.fields.includes("pickup_time"), true);

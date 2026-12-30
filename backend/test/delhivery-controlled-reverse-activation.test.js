@@ -412,7 +412,7 @@ test("admin status reports the effective reverse runtime gate", async () => {
 });
 
 test("other production gates and holds stay closed", () => {
-  assert.equal(DELHIVERY_PICKUP_EXECUTION_ENABLED, false);
+  assert.equal(DELHIVERY_PICKUP_EXECUTION_ENABLED, true);
   assert.equal(DELHIVERY_CANCELLATION_EXECUTION_ENABLED, true);
   assert.equal(DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED, false);
   assert.equal(DELHIVERY_NOTIFICATION_WORKER_ENABLED, false);

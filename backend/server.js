@@ -82,10 +82,33 @@ if (startupJobsEnabled(process.env)) {
     // Expected when DELHIVERY_TRACKING_ENABLED is unset/false or kill-switch is closed.
   }
 
-  // Automatic pickup stays OFF. Disabled path never imports the DB pool or calls Delhivery.
-  const pickupScheduler = startProductionDelhiveryPickupScheduler({ env: process.env });
+  // Automatic pickup stays OFF until pickup runtime is ON. Disabled path never imports the DB pool or calls Delhivery.
+  let pickupQuery;
+  let pickupRunTransaction;
+  let pickupTransport;
+  let pickupLocation = "";
+  if (isAutomaticPickupEnabled(process.env)) {
+    const commerce = await import("./services/commerce.service.js");
+    const admin = await import("./controllers/delhivery-admin.controller.js");
+    const booking = await import("./services/delhivery-admin-booking-flow.js");
+    const client = await import("./services/delhivery-client.js");
+    pickupQuery = commerce.dbQuery;
+    pickupRunTransaction = admin.createProductionBookingRunTransaction();
+    pickupTransport = booking.createServerOwnedProductionFetch(process.env);
+    pickupLocation = String(client.readDelhiveryConfig(process.env).pickupLocation || "").trim();
+  }
+  const pickupScheduler = startProductionDelhiveryPickupScheduler({
+    env: process.env,
+    query: pickupQuery,
+    runTransaction: pickupRunTransaction,
+    providerTransport: pickupTransport,
+    pickupLocation,
+    onError: (error) => {
+      console.error("Delhivery pickup scheduler tick failed:", error?.message || error);
+    },
+  });
   if (pickupScheduler.started !== true || isAutomaticPickupEnabled(process.env) !== true) {
-    // Expected while automatic pickup, later-date provider confirmation, or pickup execution remain closed.
+    // Expected while pickup runtime, later-date confirmation, or automatic pickup remain closed.
   }
 
   // Notification worker mount. Source enqueue/worker/email/SMS/WhatsApp gates stay

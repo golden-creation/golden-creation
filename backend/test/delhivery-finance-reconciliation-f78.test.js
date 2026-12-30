@@ -56,7 +56,7 @@ test("F78 gates stay closed for posting, auto import, pickup, and notifications"
   assert.equal(DELHIVERY_AUTOMATIC_SETTLEMENT_IMPORT_ENABLED, false);
   assert.equal(DELHIVERY_FINANCE_IMPORT_PERSIST_ENABLED, false);
   assert.equal(DELHIVERY_FINANCE_PROVIDER_FORMAT_VERIFIED, false);
-  assert.equal(DELHIVERY_PICKUP_EXECUTION_ENABLED, false);
+  assert.equal(DELHIVERY_PICKUP_EXECUTION_ENABLED, true);
   assert.equal(DELHIVERY_NOTIFICATION_ENQUEUE_ENABLED, false);
   assert.equal(DELHIVERY_NOTIFICATION_WORKER_ENABLED, false);
   assert.deepEqual([...DELHIVERY_BLOCKED_PRODUCTION_BOOKING_ORDER_NUMBERS], ["106"]);

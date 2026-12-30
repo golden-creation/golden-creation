@@ -66,7 +66,7 @@ test("F76 source gates stay closed; booking/tracking gates preserved", () => {
   assert.deepEqual([...DELHIVERY_BLOCKED_PRODUCTION_BOOKING_ORDER_NUMBERS], ["106"]);
   assert.equal(DELHIVERY_TRACKING_PERSIST_ENABLED, true);
   assert.equal(DELHIVERY_ORDER_STATUS_SYNC_ENABLED, true);
-  assert.equal(DELHIVERY_PICKUP_EXECUTION_ENABLED, false);
+  assert.equal(DELHIVERY_PICKUP_EXECUTION_ENABLED, true);
   assert.equal(DELHIVERY_ACCOUNTS_POSTING_ENABLED, false);
   assert.equal(DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED, false);
   assert.equal(DELHIVERY_INVENTORY_ON_AWB_ENABLED, false);

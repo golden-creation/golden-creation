@@ -21,7 +21,7 @@ import {
   DELHIVERY_NOTIFICATION_ENQUEUE_ENABLED,
   DELHIVERY_NOTIFICATION_WORKER_ENABLED,
 } from "../services/delhivery-notification-integration.js";
-import { DELHIVERY_PICKUP_EXECUTION_ENABLED } from "../services/delhivery-pickup.js";
+import { DELHIVERY_PICKUP_EXECUTION_ENABLED, isPickupExecutionEnabled } from "../services/delhivery-pickup.js";
 import { DELHIVERY_BLOCKED_PRODUCTION_BOOKING_ORDER_NUMBERS } from "../services/delhivery-live-booking-adapter.js";
 import {
   DELHIVERY_PICKUP_RECONCILIATION_WRITE_ENABLED,
@@ -38,7 +38,8 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const migrationPath = path.join(root, "scripts/delhivery-pickup-reconciliation-f79-migration.sql");
 
 test("F79 gates stay closed for pickup execution, recon write, notifications, finance, accounts", () => {
-  assert.equal(DELHIVERY_PICKUP_EXECUTION_ENABLED, false);
+  assert.equal(DELHIVERY_PICKUP_EXECUTION_ENABLED, true);
+  assert.equal(isPickupExecutionEnabled({}), false);
   assert.equal(DELHIVERY_PICKUP_RECONCILIATION_WRITE_ENABLED, false);
   assert.equal(DELHIVERY_NOTIFICATION_ENQUEUE_ENABLED, false);
   assert.equal(DELHIVERY_NOTIFICATION_WORKER_ENABLED, false);

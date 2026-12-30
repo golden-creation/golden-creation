@@ -789,7 +789,7 @@ test("B107 admin status, workflow, and UI pages stay consistent with backend gat
   assert.equal(byName["Shipping labels"], "active");
   assert.equal(byName["Multiple orders single manifest"], "implemented");
   // F66 closes controlled pickup source gate after failed live attempt.
-  assert.equal(DELHIVERY_PICKUP_EXECUTION_ENABLED, false);
+  assert.equal(DELHIVERY_PICKUP_EXECUTION_ENABLED, true);
   assert.equal(res.body.pickupExecutionEnabled, false);
   assert.equal(byName["Pickup scheduling"], "implemented_gated");
   assert.equal(byName["Shipment tracking"], "manual_ready");

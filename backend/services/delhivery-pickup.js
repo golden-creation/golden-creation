@@ -1,16 +1,28 @@
 import { delhiveryRequest, sanitizeProviderDetail } from "./delhivery-client.js";
 import { labelEligibility } from "./delhivery-label.js";
+import {
+  DELHIVERY_PICKUP_EXECUTION_ENABLED,
+  DELHIVERY_PICKUP_GATE_CLOSED_ENV,
+  DELHIVERY_PICKUP_RUNTIME_ENABLED_ENV,
+  describeControlledPickupGateClosure,
+  evaluatePickupExecutionGates,
+  isPickupExecutionEnabled,
+  isPickupGateClosed,
+  isPickupRuntimeEnabled,
+} from "./delhivery-pickup-execution-gate.js";
 
 export const PICKUP_REQUEST_PATH = "/fm/request/new/";
 
-/**
- * Pickup execution remains owner-gated. Source readiness is reusable for future
- * genuine shipments, but protected historical shipments stay immutable.
- */
-export const DELHIVERY_PICKUP_EXECUTION_ENABLED = false;
-
-/** Env kill-switch. When true/1/yes, pickup execution is closed even if the source flag is open. */
-export const DELHIVERY_PICKUP_GATE_CLOSED_ENV = "DELHIVERY_PICKUP_GATE_CLOSED";
+export {
+  DELHIVERY_PICKUP_EXECUTION_ENABLED,
+  DELHIVERY_PICKUP_GATE_CLOSED_ENV,
+  DELHIVERY_PICKUP_RUNTIME_ENABLED_ENV,
+  describeControlledPickupGateClosure,
+  evaluatePickupExecutionGates,
+  isPickupExecutionEnabled,
+  isPickupGateClosed,
+  isPickupRuntimeEnabled,
+};
 
 /** Historical production pickup attempt now on owner HOLD. */
 export const DELHIVERY_AUTHORIZED_PICKUP_MANIFEST_REFERENCE = "GC-MF-20261216T09250";
@@ -54,8 +66,8 @@ export const DELHIVERY_PICKUP_CONTRACT = Object.freeze({
  */
 export const DELHIVERY_PICKUP_LATER_DATE_WHILE_UNRESOLVED_VERIFIED = true;
 
-/** Automatic pickup scheduler. Default OFF. Also requires pickup execution. */
-export const DELHIVERY_AUTOMATIC_PICKUP_ENABLED = false;
+/** Automatic pickup scheduler source. Prepared for later activation. Also requires effective pickup execution. */
+export const DELHIVERY_AUTOMATIC_PICKUP_ENABLED = true;
 
 export const DELHIVERY_PICKUP_ACTIVE_CLAIM_STATUSES = Object.freeze([
   "requested",
@@ -259,32 +271,10 @@ export function assertControlledPickupActivationScope(input = {}) {
   };
 }
 
-/**
- * Effective pickup execution state. Kill-switch closes the gate without a code redeploy.
- * Request bodies cannot clear the kill-switch.
- */
-export function isPickupExecutionEnabled(env = process.env) {
-  const closed = clean(env?.[DELHIVERY_PICKUP_GATE_CLOSED_ENV]).toLowerCase();
-  if (closed === "1" || closed === "true" || closed === "yes") return false;
-  return DELHIVERY_PICKUP_EXECUTION_ENABLED === true;
-}
-
 export function isAutomaticPickupEnabled(env = process.env) {
   if (DELHIVERY_AUTOMATIC_PICKUP_ENABLED !== true) return false;
   if (DELHIVERY_PICKUP_LATER_DATE_WHILE_UNRESOLVED_VERIFIED !== true) return false;
   return isPickupExecutionEnabled(env);
-}
-
-/** Immediate + durable closure procedure for operators after the single attempt. */
-export function describeControlledPickupGateClosure() {
-  return {
-    immediate: `Set ${DELHIVERY_PICKUP_GATE_CLOSED_ENV}=true on the production host/process and restart Node workers. No code redeploy required.`,
-    durable: "Set DELHIVERY_PICKUP_EXECUTION_ENABLED = false in backend/services/delhivery-pickup.js, commit, push, and redeploy.",
-    action: `Immediate: set ${DELHIVERY_PICKUP_GATE_CLOSED_ENV}=true and restart workers. Durable: set DELHIVERY_PICKUP_EXECUTION_ENABLED=false, commit, push, redeploy.`,
-    keepHistoricalHolds: true,
-    reopenRequiresOwnerApproval: true,
-    afterOutcome: "Close immediately whether an attempt returns requested, duplicate, ambiguous/reconciliation, or failure.",
-  };
 }
 
 export function buildPickupRequest(input = {}) {

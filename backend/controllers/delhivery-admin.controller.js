@@ -6,7 +6,19 @@ import { calculateParcelWeight, readVolumetricDivisor } from "../services/shippi
 import { auditCsv, buildAuditRows, filterAuditRows } from "../services/shipping-data-audit.js";
 import { shipmentEligibility } from "../services/shipment-eligibility.js";
 import { buildInternalManifest, renderTestLabel } from "../services/delhivery-label.js";
-import { buildPickupRequest, prepareLocalPickupRequest, DELHIVERY_PICKUP_EXECUTION_ENABLED, isPickupExecutionEnabled } from "../services/delhivery-pickup.js";
+import {
+  buildPickupRequest,
+  prepareLocalPickupRequest,
+  DELHIVERY_AUTOMATIC_PICKUP_ENABLED,
+  DELHIVERY_PICKUP_EXECUTION_ENABLED,
+  DELHIVERY_PICKUP_LATER_DATE_WHILE_UNRESOLVED_VERIFIED,
+  evaluatePickupExecutionGates,
+  isAutomaticPickupEnabled,
+  isPickupExecutionEnabled,
+  isPickupGateClosed,
+  isPickupRuntimeEnabled,
+  describeControlledPickupGateClosure,
+} from "../services/delhivery-pickup.js";
 import {
   buildProductionPickupRequestDeps,
   runAdminDelhiveryPickup,
@@ -250,8 +262,13 @@ function safeStatus(env = process.env) {
     bookingGateClosure: describeAllEligibleBookingGateClosure(),
     bookingGateClosedEnv: DELHIVERY_BOOKING_GATE_CLOSED_ENV,
     pickupExecutionEnabled: isPickupExecutionEnabled(env),
-    automaticPickupEnabled: false,
-    pickupLaterDateWhileUnresolvedVerified: false,
+    pickupSourceGateEnabled: evaluatePickupExecutionGates({ env }).sourceEnabled,
+    pickupRuntimeEnabled: isPickupRuntimeEnabled(env),
+    pickupGateClosed: isPickupGateClosed(env),
+    pickupGateClosure: describeControlledPickupGateClosure(),
+    automaticPickupEnabled: isAutomaticPickupEnabled(env),
+    automaticPickupSourceEnabled: DELHIVERY_AUTOMATIC_PICKUP_ENABLED === true,
+    pickupLaterDateWhileUnresolvedVerified: DELHIVERY_PICKUP_LATER_DATE_WHILE_UNRESOLVED_VERIFIED === true,
     pickupReconciliationWriteEnabled: DELHIVERY_PICKUP_RECONCILIATION_WRITE_ENABLED === true,
     pickupPortalReconciliationRequired: true,
     pickupClaimUniqueness: "facility_ist_date",

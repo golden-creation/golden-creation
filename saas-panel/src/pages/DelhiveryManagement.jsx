@@ -398,6 +398,9 @@ export default function DelhiveryManagement() {
       <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">B107–B112 release candidate: manual Book Shipment is enabled for eligible genuine customer orders when the booking path is open. Automatic pickup, cancellation, NDR, reverse booking, finance persist, customer notifications, and live checkout shipping stay gated. Order 108 / pickup PU-1797419946890-1 remains on HOLD. Order 106 remains independently blocked.</p>
       <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4 text-sm">
         <Value label="Pickup execution" value={status?.pickupExecutionEnabled ? "ON" : "OFF"} />
+        <Value label="Pickup source" value={status?.pickupSourceGateEnabled ? "ON" : "OFF"} />
+        <Value label="Pickup runtime" value={status?.pickupRuntimeEnabled ? "ON" : "OFF"} />
+        <Value label="Pickup kill-switch" value={status?.pickupGateClosed ? "CLOSED" : "clear"} />
         <Value label="Automatic pickup" value={status?.automaticPickupEnabled ? "ON" : "OFF"} />
         <Value label="Tracking scheduler" value={status?.trackingEnabled ? "runtime ON" : "runtime OFF"} />
         <Value label="Cancellation" value={status?.cancellationExecutionEnabled ? "ON" : "OFF"} />

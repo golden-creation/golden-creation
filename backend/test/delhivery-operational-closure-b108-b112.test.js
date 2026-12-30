@@ -62,7 +62,7 @@ const pickupInput = {
 
 test("B108 pickup without transport stays not-sent; fake path executes contract", async () => {
   // F66 keeps the source gate closed; createPickupRequest stays not_sent without fake marker.
-  assert.equal(DELHIVERY_PICKUP_EXECUTION_ENABLED, false);
+  assert.equal(DELHIVERY_PICKUP_EXECUTION_ENABLED, true);
   const disabled = await createPickupRequest(pickupInput);
   assert.equal(disabled.outcome, "not_sent");
   assert.equal(disabled.requests, 0);

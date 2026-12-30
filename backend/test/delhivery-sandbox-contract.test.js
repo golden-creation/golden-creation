@@ -115,8 +115,8 @@ test("pickup success uses pickup_id and duplicate is not a newly created pickup"
 
 test("later-date pickup is verified while automatic pickup and execution stay off", () => {
   assert.equal(DELHIVERY_PICKUP_LATER_DATE_WHILE_UNRESOLVED_VERIFIED, true);
-  assert.equal(DELHIVERY_PICKUP_EXECUTION_ENABLED, false);
-  assert.equal(DELHIVERY_AUTOMATIC_PICKUP_ENABLED, false);
+  assert.equal(DELHIVERY_PICKUP_EXECUTION_ENABLED, true);
+  assert.equal(DELHIVERY_AUTOMATIC_PICKUP_ENABLED, true);
   assert.equal(isAutomaticPickupEnabled({}), false);
 });
 

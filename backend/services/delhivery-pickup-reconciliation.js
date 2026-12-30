@@ -12,7 +12,7 @@ import {
   DELHIVERY_AUTHORIZED_PICKUP_MANIFEST_REFERENCE,
   DELHIVERY_AUTHORIZED_PICKUP_ORDER_NUMBER,
   DELHIVERY_PICKUP_CONTRACT,
-  DELHIVERY_PICKUP_EXECUTION_ENABLED,
+  isPickupExecutionEnabled,
 } from "./delhivery-pickup.js";
 
 /** Production write gate for reconciling pickup request rows. Default OFF. */
@@ -84,7 +84,7 @@ export function describeDelhiveryOnePortalReconciliationWorkflow() {
 
 export function describePickupReconciliationGates() {
   return Object.freeze({
-    pickupExecutionEnabled: DELHIVERY_PICKUP_EXECUTION_ENABLED === true,
+    pickupExecutionEnabled: isPickupExecutionEnabled() === true,
     pickupReconciliationWriteEnabled: DELHIVERY_PICKUP_RECONCILIATION_WRITE_ENABLED === true,
     providerLookupApiAvailable: false,
     contract: DELHIVERY_PICKUP_CONTRACT,

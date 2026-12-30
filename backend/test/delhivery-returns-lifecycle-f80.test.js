@@ -44,7 +44,7 @@ test("F80 gates stay closed for cancel/NDR/reverse/finance/notifications/pickup"
   assert.equal(isReverseExecutionEnabled({}), false);
   assert.equal(DELHIVERY_RETURNS_FINANCIAL_WRITES_ENABLED, false);
   assert.equal(DELHIVERY_RETURNS_INVENTORY_WRITES_ENABLED, false);
-  assert.equal(DELHIVERY_PICKUP_EXECUTION_ENABLED, false);
+  assert.equal(DELHIVERY_PICKUP_EXECUTION_ENABLED, true);
   assert.equal(DELHIVERY_PICKUP_RECONCILIATION_WRITE_ENABLED, false);
   assert.equal(DELHIVERY_NOTIFICATION_ENQUEUE_ENABLED, false);
   assert.equal(DELHIVERY_NOTIFICATION_WORKER_ENABLED, false);

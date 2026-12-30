@@ -64,6 +64,9 @@ export function describeTrackingCapabilities(status = null) {
     automaticOrderStatusSync: formatCapabilityStatus(orderSync),
     labelExecution: formatCapabilityStatus(status?.labelExecutionEnabled ?? gates.labelExecutionEnabled),
     pickupExecution: formatCapabilityStatus(status?.pickupExecutionEnabled ?? gates.pickupExecutionEnabled),
+    pickupRuntime: formatCapabilityStatus(status?.pickupRuntimeEnabled === true),
+    pickupKillSwitch: status?.pickupGateClosed === true ? "Closed" : "Clear",
+    automaticPickup: formatCapabilityStatus(status?.automaticPickupEnabled === true),
     pickupReconciliationWrite: formatCapabilityStatus(status?.pickupReconciliationWriteEnabled === true),
     cancellationExecution: formatCapabilityStatus(status?.cancellationExecutionEnabled ?? gates.cancellationExecutionEnabled),
     cancellationRuntime: formatCapabilityStatus(status?.cancellationRuntimeEnabled === true),
@@ -540,7 +543,7 @@ export function evaluateSubmitPickupUi({
   if (pickupExecutionEnabled !== true) {
     return blocked(
       "PICKUP_EXECUTION_DISABLED",
-      "Pickup execution is disabled (source gate closed or emergency kill-switch active).",
+      "Pickup execution is disabled (runtime OFF, source gate closed, or emergency kill-switch active).",
     );
   }
   if (pickupFacilityMatched !== true) {

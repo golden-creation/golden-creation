@@ -61,8 +61,8 @@ test("pickup date window follows official past/7-day rules and later-date pickup
   assert.equal(assertPickupDateWindow(addIstCalendarDays(today, 7)).ok, true);
   assert.equal(assertPickupDateWindow(addIstCalendarDays(today, 8)).code, "PICKUP_DATE_TOO_FAR");
   assert.equal(assertPickupDateWindow(addIstCalendarDays(today, -1)).code, "PICKUP_DATE_PAST");
-  assert.equal(DELHIVERY_PICKUP_EXECUTION_ENABLED, false);
-  assert.equal(DELHIVERY_AUTOMATIC_PICKUP_ENABLED, false);
+  assert.equal(DELHIVERY_PICKUP_EXECUTION_ENABLED, true);
+  assert.equal(DELHIVERY_AUTOMATIC_PICKUP_ENABLED, true);
   assert.equal(DELHIVERY_PICKUP_LATER_DATE_WHILE_UNRESOLVED_VERIFIED, true);
   assert.equal(isAutomaticPickupEnabled({}), false);
   const payload = buildPickupRequest({

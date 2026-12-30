@@ -211,6 +211,6 @@ test("STEP47-A1 terminal delivered shipments reconcile later on a bounded interv
 
 test("STEP47-A1 preserves order 106 block and closed pickup/finance persist gates", () => {
   assert.deepEqual([...DELHIVERY_BLOCKED_PRODUCTION_BOOKING_ORDER_NUMBERS], ["106"]);
-  assert.equal(DELHIVERY_PICKUP_EXECUTION_ENABLED, false);
+  assert.equal(DELHIVERY_PICKUP_EXECUTION_ENABLED, true);
   assert.equal(DELHIVERY_FINANCE_IMPORT_PERSIST_ENABLED, false);
 });
