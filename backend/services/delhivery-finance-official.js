@@ -1,6 +1,6 @@
 /**
  * Official Delhivery finance formats mapped onto the existing finance services.
- * Preview only. Amounts stay exactly as the provider issued them.
+ * Preview stays read-only. Persistence is gated separately. Amounts stay exactly as the provider issued them.
  */
 import crypto from "node:crypto";
 import { codReceivable, courierExpense } from "./delhivery-accounts.js";
@@ -950,6 +950,7 @@ export async function previewOfficialCreditNote(files = {}, context = {}) {
     pdf: pdf.name,
     pdfSha256: sha256(pdf.buffer),
     wallet: files.wallet ? safeFilename(files.wallet.originalname) : null,
+    walletSha256: files.wallet ? sha256(requireFinanceFile(files.wallet, [".xlsx"], "WalletReport").buffer) : null,
   }, errors, {
     warnings,
     document: { reference: note.memoNumber, date: note.date, type: classification, pdf: publicPdf(doc) },
@@ -1225,16 +1226,32 @@ export function previewOfficialBankReconciliation(input = {}, { verifiedCredits 
   });
 }
 
+export function fingerprintOfficialPreview(kind, files = {}, metadata = {}) {
+  return crypto.createHash("sha256").update(JSON.stringify({
+    kind: clean(kind),
+    csvSha256: files.csvSha256 || null,
+    pdfSha256: files.pdfSha256 || null,
+    walletSha256: files.walletSha256 || null,
+    remittanceId: clean(metadata.remittanceId || "") || null,
+    remittanceDate: clean(metadata.remittanceDate || "") || null,
+    transactionId: clean(metadata.transactionId || "") || null,
+    amount: clean(metadata.amount || "") || null,
+    providerStatus: clean(metadata.providerStatus || "") || null,
+  })).digest("hex");
+}
+
 export async function previewOfficialFinanceDocument(kind, files = {}, metadata = {}, context = {}) {
   try {
+    let preview;
     switch (kind) {
-      case "domestic_invoice": return await previewOfficialDomesticInvoice(files, context);
+      case "domestic_invoice": preview = await previewOfficialDomesticInvoice(files, context); break;
       case "communication_vas":
-      case "protect_vas": return await previewOfficialVasInvoice(kind, files, context);
-      case "credit_debit_note": return await previewOfficialCreditNote(files, context);
-      case "cod_remittance": return await previewOfficialCodRemittance(files, metadata, context);
+      case "protect_vas": preview = await previewOfficialVasInvoice(kind, files, context); break;
+      case "credit_debit_note": preview = await previewOfficialCreditNote(files, context); break;
+      case "cod_remittance": preview = await previewOfficialCodRemittance(files, metadata, context); break;
       default: throw financeFileError("KIND_INVALID", "Unknown finance preview type.");
     }
+    return { ...preview, previewFingerprint: fingerprintOfficialPreview(kind, preview.files || {}, metadata) };
   } catch (error) {
     if (!error?.financeFile) throw error;
     return {

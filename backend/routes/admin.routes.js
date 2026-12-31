@@ -1791,6 +1791,14 @@ import {
   officialFinanceUploadMiddleware,
   previewDelhiveryOfficialFinance,
   previewDelhiveryOfficialBankReconciliation,
+  postDelhiveryOfficialFinanceImport,
+  postDelhiveryOfficialWalletOverlap,
+  getDelhiveryOfficialFinanceImports,
+  exportDelhiveryOfficialFinanceImports,
+  getDelhiveryOfficialFinanceDiscrepancies,
+  exportDelhiveryOfficialFinanceDiscrepancies,
+  getDelhiveryOfficialFinanceLedger,
+  exportDelhiveryOfficialFinanceLedger,
   postInternalManifest,
   postBookShipment,
   postCancelShipment,
@@ -1927,6 +1935,14 @@ router.get("/delhivery/finance/dashboard/export", requireFinanceAccess, exportDe
 router.post("/delhivery/finance/bank-credits/preview", requireFinanceAccess, previewDelhiveryBankCreditMatch);
 router.post("/delhivery/finance/official/preview", requireFinanceAccess, officialFinanceUploadMiddleware, previewDelhiveryOfficialFinance);
 router.post("/delhivery/finance/official/bank-reconciliation/preview", requireFinanceAccess, previewDelhiveryOfficialBankReconciliation);
+router.post("/delhivery/finance/official/import", requireFinanceAccess, officialFinanceUploadMiddleware, postDelhiveryOfficialFinanceImport);
+router.post("/delhivery/finance/official/overlap/resolve", requireFinanceAccess, postDelhiveryOfficialWalletOverlap);
+router.get("/delhivery/finance/official/imports", requireFinanceAccess, getDelhiveryOfficialFinanceImports);
+router.get("/delhivery/finance/official/imports/export", requireFinanceAccess, exportDelhiveryOfficialFinanceImports);
+router.get("/delhivery/finance/official/discrepancies", requireFinanceAccess, getDelhiveryOfficialFinanceDiscrepancies);
+router.get("/delhivery/finance/official/discrepancies/export", requireFinanceAccess, exportDelhiveryOfficialFinanceDiscrepancies);
+router.get("/delhivery/finance/official/ledger", requireFinanceAccess, getDelhiveryOfficialFinanceLedger);
+router.get("/delhivery/finance/official/ledger/export", requireFinanceAccess, exportDelhiveryOfficialFinanceLedger);
 router.post("/delhivery/bookings", requireShippingAccess, postBookShipment);
 router.post("/delhivery/shipments/:id/cancel", requireShippingAccess, postCancelShipment);
 router.get("/delhivery/cancellations", requireShippingAccess, listDelhiveryCancellations);

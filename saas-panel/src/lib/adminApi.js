@@ -1550,6 +1550,36 @@ export async function previewDelhiveryOfficialBankReconciliation(payload) {
   return apiRequest("/admin/delhivery/finance/official/bank-reconciliation/preview", { method: "POST", body: JSON.stringify(payload) });
 }
 
+export async function importDelhiveryOfficialFinance(kind, files = {}, metadata = {}, previewFingerprint = "") {
+  const body = new FormData();
+  body.append("kind", kind);
+  body.append("confirm", "true");
+  body.append("previewFingerprint", previewFingerprint);
+  for (const [key, value] of Object.entries(metadata)) {
+    if (String(value ?? "").trim()) body.append(key, String(value).trim());
+  }
+  for (const [key, file] of Object.entries(files)) {
+    if (file) body.append(key, file);
+  }
+  return apiRequest("/admin/delhivery/finance/official/import", { method: "POST", body });
+}
+
+export async function resolveDelhiveryOfficialWalletOverlap(payload) {
+  return apiRequest("/admin/delhivery/finance/official/overlap/resolve", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function listDelhiveryOfficialFinanceImports(filter = {}) {
+  return apiRequest(`/admin/delhivery/finance/official/imports?${new URLSearchParams(filter)}`);
+}
+
+export async function listDelhiveryOfficialFinanceDiscrepancies(filter = {}) {
+  return apiRequest(`/admin/delhivery/finance/official/discrepancies?${new URLSearchParams(filter)}`);
+}
+
+export async function listDelhiveryOfficialFinanceLedger(filter = {}) {
+  return apiRequest(`/admin/delhivery/finance/official/ledger?${new URLSearchParams(filter)}`);
+}
+
 export async function importDelhiveryWallet(payload) {
   return apiRequest("/admin/delhivery/finance/wallet/import", { method: "POST", body: JSON.stringify(payload) });
 }

@@ -4,8 +4,9 @@
  * and the existing invoice, settlement, batch and event tables.
  */
 import { persistCodSettlementImport } from "./delhivery-cod-settlement.js";
-import { assertFinanceImportPersistAllowed, clean, withFinanceImportTransaction } from "./delhivery-finance-guards.js";
-import { previewOfficialFinanceDocument } from "./delhivery-finance-official.js";
+import { assertFinanceImportPersistAllowed, clean, moneyPaise, toCsv, withFinanceImportTransaction } from "./delhivery-finance-guards.js";
+import { fingerprintOfficialPreview, previewOfficialFinanceDocument } from "./delhivery-finance-official.js";
+import { buildOfficialLedgerRows, persistOfficialLedgerRows } from "./delhivery-finance-official-ledger.js";
 import { DELHIVERY_RETURN_PROTECTED_REQUEST_ID } from "./delhivery-return-operations.js";
 import { listWalletTransactions } from "./delhivery-wallet-reconciliation.js";
 
@@ -36,7 +37,7 @@ export function createOfficialFinanceContext(query) {
   return {
     async lookupShipments(awbs) {
       const forward = await selectIn(query,
-        `SELECT s.awb_number, s.order_id, s.order_number, s.cod_amount, o.payment_method, o.order_status, o.cod_due
+        `SELECT s.awb_number, s.order_id, s.order_number, s.cod_amount, s.shipping_mode, s.payment_mode, o.payment_method, o.order_status, o.cod_due
            FROM delhivery_shipments s LEFT JOIN orders o ON o.id = s.order_id
           WHERE s.awb_number IN (?)`, awbs, [], null);
       if (forward === null) return { available: false, shipments: {} };
@@ -52,6 +53,8 @@ export function createOfficialFinanceContext(query) {
           orderId: Number(row.order_id) || null,
           orderNumber: clean(row.order_number),
           paymentMethod: row.payment_method || "",
+          shippingMode: row.shipping_mode || "",
+          paymentMode: row.payment_mode || "",
           orderStatus: row.order_status || "",
           codDue: String(row.cod_amount ?? "0.00"),
           returnRequestId: heldOrderId && Number(row.order_id) === heldOrderId ? DELHIVERY_RETURN_PROTECTED_REQUEST_ID : null,
@@ -260,7 +263,6 @@ async function persistInvoice(query, preview, adminId) {
         clean(row.status || row.statusType).slice(0, 40) || null, row.txnDate || row.pickupDate || null, row.chargeVas ?? null,
         row.taxable, row.cgst, row.sgst, row.igst, row.total]);
   }
-  // The courier expense ledger is left alone: it holds one row per AWB and needs a shipping mode the CSV lacks.
   for (const charge of preview.charges) {
     await query(
       `INSERT INTO delhivery_invoice_charge_lines
@@ -276,8 +278,12 @@ async function persistInvoice(query, preview, adminId) {
        VALUES (?, ?, ?, ?, ?, ?, ?)`,
       [invoiceId, item.scope, item.field, item.row || 0, item.expected, item.actual, item.difference]);
   }
+  const ledgerInserted = await persistOfficialLedgerRows(query, buildOfficialLedgerRows(preview), batchId);
   await recordEvent(query, "official_invoice_import", doc.reference, adminId);
-  return { ok: true, code: "", importBatchId: batchId, invoiceId, inserted: preview.charges.length, posted: false, changesAccounts: false };
+  return {
+    ok: true, code: "", importBatchId: batchId, invoiceId, inserted: preview.charges.length, ledgerInserted,
+    unmatchedAwbs: preview.awbMatch.unmatched, posted: false, changesAccounts: false,
+  };
 }
 
 async function persistNote(query, preview, adminId) {
@@ -292,8 +298,13 @@ async function persistNote(query, preview, adminId) {
     [note.memoNumber, note.noteType, note.classification, note.documentTitle, note.date, note.amount, note.amountBasis,
       preview.totals.pdf.gst, note.reason.slice(0, 500), note.referencedDocument, note.sourceReference?.slice(0, 120) || null,
       note.awb, walletOverlap.status, walletOverlap.finalMatch, walletOverlap.finalMatch ? 1 : 0, files.pdfSha256, batchId]);
+  const ledgerInserted = await persistOfficialLedgerRows(query, buildOfficialLedgerRows(preview), batchId);
   await recordEvent(query, "official_credit_note_import", note.memoNumber, adminId);
-  return { ok: true, code: "", importBatchId: batchId, inserted: 1, posted: false, changesAccounts: false };
+  return {
+    ok: true, code: "", importBatchId: batchId, inserted: 1, ledgerInserted,
+    walletOverlapStatus: walletOverlap.status, walletMatchVerified: Boolean(walletOverlap.finalMatch),
+    posted: false, changesAccounts: false,
+  };
 }
 
 async function persistRemittance(query, preview, deps, context) {
@@ -341,24 +352,35 @@ async function persistRemittance(query, preview, deps, context) {
 /**
  * Re-parses the uploaded files on the server and stores a whole document or nothing.
  * Requires a caller-provided transaction (deps.runInTransaction).
+ * Unmatched AWBs are stored without forcing an order link. Protected records stay refused.
  */
 export async function persistOfficialFinanceDocument(kind, files, metadata = {}, deps = {}) {
   const allowed = assertFinanceImportPersistAllowed(deps);
   if (!allowed.ok) return { ...refuse(allowed.code, allowed.message), providerFormatVerified: false };
-  if (typeof deps.runInTransaction !== "function") return refuse("TRANSACTION_REQUIRED", "A database transaction is required.");
+  if (typeof deps.runInTransaction !== "function" && typeof deps.query !== "function") {
+    return refuse("TRANSACTION_REQUIRED", "A database transaction is required.");
+  }
+  if (deps.requirePreviewFingerprint === true && !clean(deps.previewFingerprint)) {
+    return refuse("PREVIEW_FINGERPRINT_REQUIRED", "Confirm import must include the preview fingerprint.");
+  }
   try {
-    return await withFinanceImportTransaction(null, deps, async (query) => {
+    return await withFinanceImportTransaction(deps.query, deps, async (query) => {
       const context = createOfficialFinanceContext(query);
       const preview = await previewOfficialFinanceDocument(kind, files, metadata, context);
       if (!preview.ok || !preview.valid) return { ...refuse("DOCUMENT_INVALID", "Document failed validation."), validationErrors: preview.validationErrors };
-      if (preview.awbMatch.protected.length) return refuse("PROTECTED_RECORD", "Document includes a protected order or return.");
+      if (preview.duplicates?.documentAlreadyImported) return refuse("DUPLICATE_DOCUMENT", "This document was already imported.");
+      const expected = fingerprintOfficialPreview(kind, preview.files || {}, metadata);
+      if (deps.previewFingerprint && deps.previewFingerprint !== expected) {
+        return refuse("PREVIEW_MISMATCH", "Confirm import must use the same files and metadata as the preview.");
+      }
+      if (preview.awbMatch?.protected?.length) return refuse("PROTECTED_RECORD", "Document includes a protected order or return.");
       if (kind === "credit_debit_note") {
         if (preview.note.classification === "unclassified_credit") return refuse("CREDIT_UNCLASSIFIED", "Credit note type needs manual review.");
         if (preview.walletOverlap.status === "wallet_not_checked") return refuse("WALLET_CHECK_REQUIRED", "Check wallet overlap before storing a credit note.");
         return persistNote(query, preview, deps.adminId);
       }
-      if (!preview.awbMatch.lookupAvailable || preview.awbMatch.unmatchedCount) {
-        return refuse("UNMATCHED_AWB", "Unmatched or historical AWBs are review-only.");
+      if (!preview.awbMatch?.lookupAvailable) {
+        return refuse("AWB_LOOKUP_UNAVAILABLE", "Shipment lookup is required before official finance persistence.");
       }
       if (kind === "cod_remittance") {
         if (preview.metadata.missing.length) return refuse("METADATA_MISSING", "Complete remittance metadata is required.");
@@ -372,4 +394,155 @@ export async function persistOfficialFinanceDocument(kind, files, metadata = {},
     if (error?.code === "ER_DUP_ENTRY") return refuse("DUPLICATE_DOCUMENT", "This document was already imported.");
     throw error;
   }
+}
+
+export async function resolveOfficialWalletOverlap(input = {}, deps = {}) {
+  const allowed = assertFinanceImportPersistAllowed(deps);
+  if (!allowed.ok) return { ...refuse(allowed.code, allowed.message), providerFormatVerified: false };
+  if (typeof deps.runInTransaction !== "function" && typeof deps.query !== "function") {
+    return refuse("TRANSACTION_REQUIRED", "A database transaction is required.");
+  }
+  const memoNumber = clean(input.memoNumber);
+  const walletReference = clean(input.walletReference);
+  const evidenceBasis = clean(input.evidenceBasis);
+  const evidenceNote = clean(input.evidenceNote).slice(0, 255);
+  if (!memoNumber || !walletReference) return refuse("OVERLAP_EVIDENCE_REQUIRED", "Memo number and wallet reference are required.");
+  if (!["memo_number_in_wallet_transaction", "operator_evidence"].includes(evidenceBasis)) {
+    return refuse("OVERLAP_EVIDENCE_REQUIRED", "Possible wallet overlap needs explicit evidence.");
+  }
+  if (evidenceBasis === "operator_evidence" && evidenceNote.length < 8) {
+    return refuse("OVERLAP_EVIDENCE_REQUIRED", "Operator evidence needs a short note.");
+  }
+  try {
+    return await withFinanceImportTransaction(deps.query, deps, async (query) => {
+      const notes = await query("SELECT * FROM delhivery_finance_notes WHERE memo_number = ? LIMIT 1", [memoNumber]);
+      const note = notes?.[0];
+      if (!note) return refuse("NOTE_NOT_FOUND", "Credit note is not stored.");
+      if (Number(note.wallet_match_verified) === 1) return refuse("OVERLAP_ALREADY_RESOLVED", "This credit note already has a verified wallet link.");
+      if (note.wallet_match_status !== "possible_match") return refuse("OVERLAP_NOT_PENDING", "Only a possible wallet overlap can be resolved.");
+      const wallet = await optional(query, "SELECT wallet_reference, provider_reference, amount, transaction_type FROM delhivery_wallet_transactions WHERE wallet_reference = ? LIMIT 1", [walletReference], null);
+      if (wallet === null) return refuse("WALLET_STORAGE_UNAVAILABLE", "Wallet storage is not available.");
+      const walletRow = wallet?.[0];
+      if (!walletRow) return refuse("WALLET_REFERENCE_NOT_FOUND", "Wallet reference is not stored.");
+      if (clean(walletRow.transaction_type) !== "credit") return refuse("WALLET_REFERENCE_NOT_CREDIT", "Overlap resolution needs a wallet credit.");
+      if (moneyPaise(walletRow.amount) !== moneyPaise(note.amount)) {
+        return refuse("OVERLAP_AMOUNT_MISMATCH", "Wallet credit amount must match the stored credit note.");
+      }
+      if (evidenceBasis === "memo_number_in_wallet_transaction") {
+        const haystack = `${walletRow.provider_reference || ""} ${walletRow.wallet_reference || ""}`;
+        if (!haystack.includes(memoNumber)) return refuse("WALLET_IDENTITY_MISSING", "The wallet transaction does not carry this memo number.");
+      }
+      await query(
+        `UPDATE delhivery_finance_notes
+            SET wallet_match_status = 'verified_match', wallet_reference = ?, wallet_match_verified = 1
+          WHERE memo_number = ?`,
+        [walletReference, memoNumber]
+      );
+      await query(
+        `INSERT INTO delhivery_official_overlap_resolutions
+          (memo_number, wallet_reference, evidence_basis, evidence_note, actor_admin_id)
+         VALUES (?, ?, ?, ?, ?)`,
+        [memoNumber, walletReference, evidenceBasis, evidenceNote, deps.adminId || null]
+      );
+      await recordEvent(query, "official_wallet_overlap_resolved", memoNumber, deps.adminId);
+      return { ok: true, code: "", memoNumber, walletReference, walletMatchVerified: true, posted: false, changesAccounts: false };
+    });
+  } catch (error) {
+    if (error?.code === "ER_DUP_ENTRY") return refuse("DUPLICATE_OVERLAP_LINK", "This memo or wallet reference is already linked.");
+    if (missingSchema(error)) return refuse("OFFICIAL_STORAGE_MISSING", "Official finance storage is not installed.");
+    throw error;
+  }
+}
+
+function importFilter(filter = {}) {
+  const where = ["batch_type IN ('invoice','credit_note','settlement')"];
+  const params = [];
+  if (filter.batchType) { where.push("batch_type = ?"); params.push(clean(filter.batchType)); }
+  if (filter.from) { where.push("created_at >= ?"); params.push(`${clean(filter.from)} 00:00:00`); }
+  if (filter.to) { where.push("created_at <= ?"); params.push(`${clean(filter.to)} 23:59:59`); }
+  return { sql: where.join(" AND "), params };
+}
+
+export async function listOfficialFinanceImports(query, filter = {}) {
+  const { sql, params } = importFilter(filter);
+  try {
+    const rows = await query(
+      `SELECT id, batch_type, source_filename, row_count, accepted_count, rejected_count, actor_admin_id, created_at
+         FROM delhivery_finance_import_batches WHERE ${sql} ORDER BY id DESC`,
+      params
+    );
+    return { installed: true, rows };
+  } catch (error) {
+    if (missingSchema(error)) return { installed: false, rows: [] };
+    throw error;
+  }
+}
+
+export async function listOfficialFinanceDiscrepancies(query, filter = {}) {
+  const rows = [];
+  try {
+    const rounding = await query(
+      `SELECT i.invoice_reference AS reference, r.scope, r.field_name, r.source_row, r.stated_amount, r.compared_amount, r.difference_amount
+         FROM delhivery_invoice_rounding_differences r
+         JOIN delhivery_courier_invoices i ON i.id = r.invoice_id
+        ORDER BY r.id`
+    );
+    for (const item of rounding) {
+      rows.push({
+        type: "rounding",
+        reference: item.reference,
+        awb: "",
+        detail: `${item.scope} ${item.field_name} row ${item.source_row}`,
+        amount: String(item.difference_amount),
+      });
+    }
+    const unmatched = await query(
+      `SELECT i.invoice_reference AS reference, s.awb_number, s.total_amount
+         FROM delhivery_invoice_source_rows s
+         JOIN delhivery_courier_invoices i ON i.id = s.invoice_id
+         LEFT JOIN delhivery_invoice_charge_lines l ON l.invoice_id = s.invoice_id AND l.source_row = s.source_row
+        WHERE l.order_id IS NULL
+        GROUP BY i.invoice_reference, s.awb_number, s.total_amount`
+    );
+    for (const item of unmatched) {
+      if (filter.awb && clean(item.awb_number) !== clean(filter.awb)) continue;
+      rows.push({ type: "unmatched_awb", reference: item.reference, awb: item.awb_number, detail: "No order link", amount: String(item.total_amount) });
+    }
+    const notes = await query(
+      `SELECT memo_number, awb_number, amount, wallet_match_status, wallet_match_verified
+         FROM delhivery_finance_notes WHERE wallet_match_status = 'possible_match' AND wallet_match_verified = 0`
+    );
+    for (const item of notes) {
+      rows.push({ type: "wallet_overlap", reference: item.memo_number, awb: item.awb_number || "", detail: "Possible wallet overlap needs evidence", amount: String(item.amount) });
+    }
+    const settlements = await query(
+      `SELECT b.settlement_reference, e.awb_number, e.remittance_amount, e.entry_status, e.bank_verified
+         FROM delhivery_settlement_entries e
+         JOIN delhivery_settlement_batches b ON b.id = e.batch_id
+        WHERE e.bank_verified = 0`
+    );
+    for (const item of settlements) {
+      rows.push({
+        type: item.entry_status === "unmatched" ? "unmatched_awb" : "cod_pending",
+        reference: item.settlement_reference,
+        awb: item.awb_number,
+        detail: item.entry_status,
+        amount: String(item.remittance_amount),
+      });
+    }
+  } catch (error) {
+    if (missingSchema(error)) return { installed: false, rows: [] };
+    throw error;
+  }
+  const filtered = rows.filter((row) => {
+    if (filter.type && row.type !== filter.type) return false;
+    if (filter.awb && clean(row.awb) !== clean(filter.awb)) return false;
+    if (filter.reference && clean(row.reference) !== clean(filter.reference)) return false;
+    return true;
+  });
+  return { installed: true, rows: filtered };
+}
+
+export function exportOfficialFinanceRowsCsv(rows = [], headers) {
+  return toCsv(headers, rows);
 }

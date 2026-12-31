@@ -127,3 +127,16 @@ test("session documents filter and export with provider amounts intact", () => {
   assert.match(buildPreviewCsv(vas, []), /Rows exported: 0 of 2/);
   assert.equal(previewExportName({ kind: "credit_debit_note", document: { reference: "A&B/1" } }), "delhivery-credit-debit-note-A-B-1.csv");
 });
+
+test("repeated remittance previews do not inflate combined totals", () => {
+  const remittance = {
+    valid: true,
+    kind: "cod_remittance",
+    document: { reference: "R99999999990001", date: "2026-01-10" },
+    report: report("0.00", { codSettlements: { providerRemitted: "500.00", bankVerified: "0.00", pendingReconciliation: "500.00" } }),
+  };
+  const session = [remittance, remittance].reduce(collectSessionPreviews, []);
+  assert.equal(session.length, 1);
+  assert.equal(combineFinanceReports([remittance, remittance]).codSettlements.providerRemitted, "500.00");
+  assert.equal(combineFinanceReports(session).codSettlements.pendingReconciliation, "500.00");
+});

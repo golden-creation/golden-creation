@@ -1,5 +1,19 @@
 # Changelog
 
+## [Feature] Controlled official Delhivery finance persistence readiness
+
+31 December 2026. Local finance work based on deployed SHA `44a34483e521f268afc561f44ffa92e57bb18528`. Adds an authenticated, permission-controlled, gated confirm-import path that revalidates the previewed files on the server, stores a whole document in one transaction, refuses duplicates, and writes an audit event. Unmatched AWBs and rounding differences are kept without forcing an order link. Possible credit-note and wallet overlap stays unverified until explicit evidence. COD remains pending without verified bank evidence. A separate canonical courier expense ledger records invoice charges, GST once per source row, VAS and credit notes, and never treats wallet recharges or COD remittances as expenses or revenue. Import history, discrepancy review, filtering and CSV exports are included. The additive persist migration is source only. Finance persist, provider-format verification, accounts posting and automatic settlement stay OFF. Pickup and NDR stay OFF. Authenticated production preview UAT was recorded from the owner statement and was not repeated.
+
+Files: `backend/services/delhivery-finance-official.js`, `backend/services/delhivery-finance-official-store.js`, `backend/services/delhivery-finance-official-ledger.js`, `backend/scripts/delhivery-official-finance-persist-migration.sql`, `backend/controllers/delhivery-admin.controller.js`, `backend/routes/admin.routes.js`, `backend/test/delhivery-finance-official.test.js`, `backend/test/delhivery-finance-official-isolated.test.js`, `saas-panel/src/components/DelhiveryOfficialFinance.jsx`, `saas-panel/src/lib/adminApi.js`, `saas-panel/src/lib/delhiveryOfficialFinanceUi.test.js`, `CHANGELOG.md`.
+
+Tests: official finance 29/29, including isolated MySQL 8.0.46 on `127.0.0.1:3308` and MariaDB 10.11.14 on `127.0.0.1:3312`. Isolated confirm-import, transaction rollback, concurrent duplicate protection, stale preview rejection, remittance combined totals 8/8, and import permission enforcement passed. Focused pickup and finance gate tests 31/31 were reused because pickup source files were unchanged. Admin 144/144, lint 0 errors, admin production build passes from the prior local run. Full backend suites were not rerun.
+
+Prior behavior verified: official read-only previews, WalletReport preview, finance gates, pickup safety, order 106 block, order 108 HOLD, return request 8, and closed persist gates.
+
+Remaining risks: production official storage is not installed, debit-note format is unverified, actual bank evidence is pending, and persist stays closed until separately approved.
+
+Deployment status: approved for GitHub CI only. Not deployed. No production migration, finance write, gate change or live provider call. PR #8 remains draft and unmerged.
+
 ## [Feature] Official Delhivery finance format previews
 
 31 December 2026. Finance-only release based on production SHA `2571340c36c4518041e1b8f4af8f64e1c03788f5`. Adds authenticated, read-only previews for domestic invoices, communication and Protect VAS invoices, credit notes, COD remittance ZIP/CSV files and bank credit matching. Previews show GST rates and per-row GST, PDF minus CSV differences for each total, rounding and validation issues, COD discrepancies and wallet match basis. Rows and session documents can be filtered and exported to CSV, and stored official totals follow the dashboard filters. Provider amounts are never corrected; the 0.01 communication invoice difference is kept. The additive migration is included as source only and read-only previews do not need it. The gated writer has no HTTP route. Fixtures are synthetic.
@@ -12,7 +26,21 @@ Prior behavior verified: pickup safety corrections, cancellation guard, pilot re
 
 Remaining risks: no import route, ledger mapping, debit note sample, verified bank evidence or identity-verification workflow. PDF parsing covers one layout and communication VAS covers WhatsApp and SMS. The F38-A prerequisite migration must be confirmed before the finance migration is applied.
 
-Deployment status: committed for GitHub CI. Not deployed. Migration not applied. Finance persistence, accounts posting, automatic settlement and provider-format activation OFF.
+Deployment status: owner-approved SHA-direct production deployment of `44a34483e521f268afc561f44ffa92e57bb18528` to `/opt/goldencreation/releases/20261231T052048Z`. Migration not applied. Finance persistence, accounts posting, automatic settlement and provider-format activation OFF. PR #8 not merged.
+
+## [Deploy] Official Delhivery finance preview code deployment
+
+31 December 2026. Owner-approved SHA-direct deploy of `44a34483e521f268afc561f44ffa92e57bb18528` using `/opt/goldencreation/deploy.sh`. No production migration was applied. No finance documents were imported or persisted. Manual pickup, automatic pickup, NDR, finance persist, accounts posting, automatic settlement and provider-format activation stay OFF. Cancellation, reverse pickup, return refund, return stock restoration, tracking and the eight inventory gates stay ON. PR #8 remains draft and unmerged.
+
+Files: `CHANGELOG.md`, `outputs/delhivery-finance/OFFICIAL-FINANCE-PREVIEW-CODE-DEPLOY-REPORT.md`.
+
+Tests: GitHub CI run `52821669599` SUCCESS. Isolated deploy tests 1648 tests, 1573 pass, 0 fail, 75 skip. Storefront deploy tests 27/27. Production health, finance preview routes, pickup in-memory checks and official finance fail-closed checks passed.
+
+Prior behavior verified: pickup safety, pilot restriction, cancellation guard, WalletReport preview, finance gates, protected orders 106 and 108, AWB `48351010003194`, pickup `PU-1797419946890-1` and return request 8.
+
+Remaining risks: authenticated finance preview click-through needs an owner session. Official finance storage is not installed. Persist stays closed until separately approved.
+
+Deployment status: deployed. Migration not applied. Finance persistence OFF.
 
 ## [Fix] Pickup-only release: cancellation conflicts and pilot restriction
 

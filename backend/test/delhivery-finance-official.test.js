@@ -28,10 +28,12 @@ import {
   DELHIVERY_PROTECTED_LIVE_AWB,
 } from "../services/delhivery-finance-guards.js";
 import {
+  fingerprintOfficialPreview,
   matchCreditNoteToWallet,
   previewOfficialBankReconciliation,
   previewOfficialFinanceDocument as preview,
 } from "../services/delhivery-finance-official.js";
+import { buildOfficialLedgerRows, summarizeOfficialLedger } from "../services/delhivery-finance-official-ledger.js";
 import { createOfficialFinanceContext, loadOfficialFinanceTotals, persistOfficialFinanceDocument } from "../services/delhivery-finance-official-store.js";
 import { normalizeInvoiceRow } from "../services/delhivery-invoice-import.js";
 import { previewOfficialWalletReportUpload } from "../services/delhivery-wallet-reconciliation.js";
@@ -361,15 +363,22 @@ test("official preview routes are permissioned, audited and accept multipart upl
   const routes = fs.readFileSync(new URL("../routes/admin.routes.js", import.meta.url), "utf8");
   assert.match(routes, /router\.post\("\/delhivery\/finance\/official\/preview", requireFinanceAccess, officialFinanceUploadMiddleware/);
   assert.match(routes, /router\.post\("\/delhivery\/finance\/official\/bank-reconciliation\/preview", requireFinanceAccess/);
-  assert.doesNotMatch(routes, /finance\/official\/import/);
+  assert.match(routes, /router\.post\("\/delhivery\/finance\/official\/import", requireFinanceAccess, officialFinanceUploadMiddleware/);
+  assert.match(routes, /router\.post\("\/delhivery\/finance\/official\/overlap\/resolve", requireFinanceAccess/);
+  assert.match(routes, /router\.get\("\/delhivery\/finance\/official\/imports"/);
+  assert.match(routes, /router\.get\("\/delhivery\/finance\/official\/discrepancies"/);
+  assert.match(routes, /router\.get\("\/delhivery\/finance\/official\/ledger"/);
   assert.equal(auditModule("/delhivery/finance/official/preview"), "Reports");
   assert.equal(isCriticalAudit("POST", "/delhivery/finance/official/preview"), true);
+  assert.equal(isCriticalAudit("POST", "/delhivery/finance/official/import"), true);
+  assert.equal(isCriticalAudit("POST", "/delhivery/finance/official/overlap/resolve"), true);
 
   const handlers = createOfficialFinanceHandlers({ query: async () => [] });
   const app = express();
   app.use(express.json());
   app.use((req, _res, next) => { req.admin = { id: 1, role: "staff", permissions: [req.get("x-perm") || "reports"] }; next(); });
   app.post("/p", requireFinanceAccess, officialFinanceUploadMiddleware, handlers.preview);
+  app.post("/i", requireFinanceAccess, officialFinanceUploadMiddleware, handlers.importDocument);
   app.post("/b", requireFinanceAccess, handlers.bankReconciliation);
   const server = app.listen(0, "127.0.0.1");
   await new Promise((resolve) => server.once("listening", resolve));
@@ -383,8 +392,24 @@ test("official preview routes are permissioned, audited and accept multipart upl
   try {
     const ok = await fetch(`${base}/p`, { method: "POST", body: form({ csv: fx.domesticCsv(), pdf: await fx.domesticPdf() }) });
     assert.equal(ok.status, 200);
-    assert.equal((await ok.json()).valid, true);
+    const previewBody = await ok.json();
+    assert.equal(previewBody.valid, true);
+    assert.equal(previewBody.previewFingerprint, fingerprintOfficialPreview("domestic_invoice", previewBody.files, {}));
+    const gated = new FormData();
+    gated.append("kind", "domestic_invoice");
+    gated.append("confirm", "true");
+    gated.append("previewFingerprint", previewBody.previewFingerprint);
+    gated.append("csv", new Blob([fx.domesticCsv().buffer]), "synthetic-domestic.csv");
+    const blocked = await fetch(`${base}/i`, { method: "POST", body: gated });
+    assert.equal(blocked.status, 409);
+    assert.equal((await blocked.json()).code, "PROVIDER_FORMAT_UNVERIFIED");
     assert.equal((await fetch(`${base}/p`, { method: "POST", headers: { "x-perm": "orders" }, body: form({}) })).status, 403);
+    const denied = new FormData();
+    denied.append("kind", "domestic_invoice");
+    denied.append("confirm", "true");
+    denied.append("previewFingerprint", previewBody.previewFingerprint);
+    denied.append("csv", new Blob([fx.domesticCsv().buffer]), "synthetic-domestic.csv");
+    assert.equal((await fetch(`${base}/i`, { method: "POST", headers: { "x-perm": "orders" }, body: denied })).status, 403);
     const bad = await fetch(`${base}/p`, { method: "POST", body: form({ csv: fx.upload("a.exe", "x") }) });
     assert.equal(bad.status, 422);
     assert.equal((await bad.json()).code, "FILE_TYPE");
@@ -428,5 +453,22 @@ test("stored official totals apply dashboard filters as bound parameters", async
   assert.equal(dash.categories.officialScopeNote, totals.scopeNote);
   const controller = fs.readFileSync(new URL("../controllers/delhivery-admin.controller.js", import.meta.url), "utf8");
   assert.match(controller, /loadOfficialFinanceTotals\(defaultQuery, filter\)/);
-  assert.doesNotMatch(controller, /persistOfficialFinanceDocument/);
+  assert.match(controller, /persistOfficialFinanceDocument/);
+});
+
+test("canonical ledger counts invoice GST once and excludes wallet and COD movements", async () => {
+  const invoice = await preview("domestic_invoice", { csv: fx.domesticCsv(), pdf: await fx.domesticPdf() }, {}, context());
+  const rows = buildOfficialLedgerRows(invoice);
+  assert.equal(rows.length, invoice.charges.length);
+  assert.equal(rows.filter((row) => row.gstAmount !== "0.00").length, invoice.rows.length);
+  const note = await preview("credit_debit_note", { pdf: await fx.lostPdf(), wallet: await fx.walletXlsx() }, {}, context());
+  const credits = buildOfficialLedgerRows(note);
+  assert.equal(credits[0].direction, "credit");
+  const summary = summarizeOfficialLedger([...rows, ...credits].map((row) => ({
+    direction: row.direction, total_amount: row.totalAmount, gst_amount: row.gstAmount,
+  })));
+  assert.equal(summary.walletDeductionsCounted, false);
+  assert.equal(summary.walletRechargesCounted, false);
+  assert.equal(summary.codRemittancesCounted, false);
+  assert.equal(summary.walletUsedAsExpense, false);
 });

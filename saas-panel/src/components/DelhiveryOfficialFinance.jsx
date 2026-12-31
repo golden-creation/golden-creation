@@ -1,5 +1,13 @@
 import { useState } from "react";
-import { previewDelhiveryOfficialBankReconciliation, previewDelhiveryOfficialFinance } from "../lib/adminApi";
+import {
+  importDelhiveryOfficialFinance,
+  listDelhiveryOfficialFinanceDiscrepancies,
+  listDelhiveryOfficialFinanceImports,
+  listDelhiveryOfficialFinanceLedger,
+  previewDelhiveryOfficialBankReconciliation,
+  previewDelhiveryOfficialFinance,
+  resolveDelhiveryOfficialWalletOverlap,
+} from "../lib/adminApi";
 import {
   EMPTY_REMITTANCE,
   EMPTY_ROW_FILTER,
@@ -260,6 +268,10 @@ export default function DelhiveryOfficialFinance({ enabled }) {
   const isBank = kind === "bank_reconciliation";
   const usesRemittance = isBank || kind === "cod_remittance";
   const [sessionFilter, setSessionFilter] = useState(EMPTY_SESSION_FILTER);
+  const [stored, setStored] = useState({ imports: [], discrepancies: [], ledger: [], summary: null, error: "" });
+  const [overlapResult, setOverlapResult] = useState(null);
+  const [storedFilter, setStoredFilter] = useState({ batchType: "", type: "", awb: "" });
+  const [overlap, setOverlap] = useState({ memoNumber: "", walletReference: "", evidenceBasis: "operator_evidence", evidenceNote: "" });
   const session = filterSessionPreviews(history, sessionFilter);
   const combined = combineFinanceReports(session);
 
@@ -288,10 +300,42 @@ export default function DelhiveryOfficialFinance({ enabled }) {
     }
   };
 
+  const runConfirm = async () => {
+    const target = kind;
+    const preview = stateByKind[target]?.preview;
+    if (!preview?.previewFingerprint) return;
+    setState(target, { ...stateByKind[target], loading: true });
+    try {
+      const importResult = await importDelhiveryOfficialFinance(target, filesByKind[target] || {}, target === "cod_remittance" ? remittance : {}, preview.previewFingerprint);
+      setState(target, { ...stateByKind[target], loading: false, importResult });
+    } catch (error) {
+      setState(target, { ...stateByKind[target], loading: false, importResult: { ok: false, code: error.code, message: error.message } });
+    }
+  };
+
+  const loadStored = async () => {
+    try {
+      const [imports, discrepancies, ledger] = await Promise.all([
+        listDelhiveryOfficialFinanceImports(storedFilter.batchType ? { batchType: storedFilter.batchType } : {}),
+        listDelhiveryOfficialFinanceDiscrepancies({ type: storedFilter.type, awb: storedFilter.awb }),
+        listDelhiveryOfficialFinanceLedger(storedFilter.awb ? { awb: storedFilter.awb } : {}),
+      ]);
+      setStored({
+        imports: imports.rows || [],
+        discrepancies: discrepancies.rows || [],
+        ledger: ledger.rows || [],
+        summary: ledger.summary || null,
+        error: "",
+      });
+    } catch (error) {
+      setStored({ imports: [], discrepancies: [], ledger: [], summary: null, error: error.message || "Unable to load stored records." });
+    }
+  };
+
   return (
     <div className="space-y-3 rounded-lg border p-3">
       <h3 className="font-semibold">Official Delhivery finance previews</h3>
-      <p className="text-sm text-gray-500">Read-only checks of original Delhivery documents. Nothing is saved, posted or settled.</p>
+      <p className="text-sm text-gray-500">Preview stays read-only. Confirm import rechecks the same files on the server and remains gated. Nothing is posted or settled. COD stays pending without verified bank evidence.</p>
       <div className="flex flex-wrap gap-2" role="tablist" aria-label="Official finance previews">
         {OFFICIAL_FINANCE_CONTROLS.map((item) => (
           <button key={item.kind} type="button" role="tab" aria-selected={item.kind === kind} disabled={!enabled}
@@ -347,6 +391,13 @@ export default function DelhiveryOfficialFinance({ enabled }) {
           <ul role="alert" className="list-disc pl-5 text-sm text-red-700">{state.errors.map((message, i) => <li key={i}>{message}</li>)}</ul>
         ) : null}
         {state.preview ? <PreviewResult key={kind} preview={state.preview} /> : null}
+        {state.preview?.valid && !isBank ? (
+          <button className="rounded-lg border px-4 py-2 text-sm disabled:opacity-50" type="button" disabled={!enabled || state.loading}
+            onClick={() => runConfirm()}>
+            Confirm import of {control.label}
+          </button>
+        ) : null}
+        {state.importResult ? <p className="text-sm">{state.importResult.ok ? `Imported batch ${state.importResult.importBatchId}. Posted: no.` : `${state.importResult.code || "Import blocked"}: ${state.importResult.message || "Finance persist remains gated."}`}</p> : null}
       </div>
 
       {history.length ? (
@@ -382,6 +433,49 @@ export default function DelhiveryOfficialFinance({ enabled }) {
           ) : <p className="text-sm text-gray-500">No previews match these filters.{sessionFilter.from || sessionFilter.to ? " Documents without a date are left out of a date range." : ""}</p>}
         </div>
       ) : null}
+
+      <div className="space-y-2 border-t pt-3">
+        <h4 className="text-sm font-semibold">Stored official finance records</h4>
+        <p className="text-xs text-gray-500">Import history, unmatched AWBs, rounding, possible wallet overlap and pending COD. Wallet recharges and COD remittances are not expenses or revenue.</p>
+        <div className="flex flex-wrap items-center gap-2">
+          <select className={filterClass} aria-label="Filter stored import type" value={storedFilter.batchType} onChange={(e) => setStoredFilter({ ...storedFilter, batchType: e.target.value })}>
+            <option value="">All stored imports</option>
+            <option value="invoice">Invoices</option>
+            <option value="credit_note">Credit notes</option>
+            <option value="settlement">COD remittances</option>
+          </select>
+          <select className={filterClass} aria-label="Filter stored discrepancy type" value={storedFilter.type} onChange={(e) => setStoredFilter({ ...storedFilter, type: e.target.value })}>
+            <option value="">All discrepancies</option>
+            <option value="rounding">Rounding</option>
+            <option value="unmatched_awb">Unmatched AWB</option>
+            <option value="wallet_overlap">Wallet overlap</option>
+            <option value="cod_pending">COD pending</option>
+          </select>
+          <input className={filterClass} placeholder="Stored AWB filter" value={storedFilter.awb} onChange={(e) => setStoredFilter({ ...storedFilter, awb: e.target.value })} />
+          <button className="rounded-lg border px-3 py-1 text-sm" type="button" disabled={!enabled} onClick={() => loadStored()}>Load stored records</button>
+          <button className="rounded-lg border px-3 py-1 text-sm" type="button" disabled={!stored.imports.length} onClick={() => downloadCsv("delhivery-official-finance-imports.csv", ["id,batch_type,source_filename,row_count,created_at", ...stored.imports.map((row) => [row.id, row.batch_type, row.source_filename, row.row_count, row.created_at].join(","))].join("\n"))}>Export imports</button>
+          <button className="rounded-lg border px-3 py-1 text-sm" type="button" disabled={!stored.discrepancies.length} onClick={() => downloadCsv("delhivery-official-finance-discrepancies.csv", ["type,reference,awb,detail,amount", ...stored.discrepancies.map((row) => [row.type, row.reference, row.awb, row.detail, row.amount].join(","))].join("\n"))}>Export discrepancies</button>
+          <button className="rounded-lg border px-3 py-1 text-sm" type="button" disabled={!stored.ledger.length} onClick={() => downloadCsv("delhivery-official-expense-ledger.csv", ["ledger_identity,source_kind,source_reference,direction,category,awb_number,order_number,taxable_amount,gst_amount,total_amount", ...stored.ledger.map((row) => [row.ledger_identity, row.source_kind, row.source_reference, row.direction, row.category, row.awb_number, row.order_number || "", row.taxable_amount, row.gst_amount, row.total_amount].join(","))].join("\n"))}>Export ledger</button>
+        </div>
+        {stored.error ? <p className="text-sm text-red-700">{stored.error}</p> : null}
+        {stored.summary ? <p className="text-sm">Canonical expenses {stored.summary.expenseTotal}. Credits {stored.summary.creditTotal}. GST {stored.summary.gstTotal}. Net {stored.summary.netCourierCost}. Wallet deductions counted: no. Recharges counted: no. COD remittances counted: no.</p> : null}
+        {stored.imports.length ? <p className="text-sm">{stored.imports.length} stored import{stored.imports.length === 1 ? "" : "s"}.</p> : null}
+        {stored.discrepancies.length ? (
+          <ul className="list-disc pl-5 text-sm">{stored.discrepancies.slice(0, 20).map((row, i) => <li key={`${row.type}-${row.reference}-${i}`}>{row.type}: {row.reference} {row.awb} {row.amount}</li>)}</ul>
+        ) : null}
+        <fieldset className="grid gap-2 sm:grid-cols-2">
+          <legend className="text-sm text-gray-600">Resolve a possible credit note / wallet overlap with explicit evidence.</legend>
+          <input className={inputClass} placeholder="Memo number" value={overlap.memoNumber} onChange={(e) => setOverlap({ ...overlap, memoNumber: e.target.value })} />
+          <input className={inputClass} placeholder="Wallet reference" value={overlap.walletReference} onChange={(e) => setOverlap({ ...overlap, walletReference: e.target.value })} />
+          <select className={inputClass} value={overlap.evidenceBasis} onChange={(e) => setOverlap({ ...overlap, evidenceBasis: e.target.value })}>
+            <option value="operator_evidence">Operator evidence</option>
+            <option value="memo_number_in_wallet_transaction">Memo number in wallet transaction</option>
+          </select>
+          <input className={inputClass} placeholder="Evidence note" value={overlap.evidenceNote} onChange={(e) => setOverlap({ ...overlap, evidenceNote: e.target.value })} />
+          <button className="rounded-lg border px-3 py-1 text-sm" type="button" disabled={!enabled} onClick={() => resolveDelhiveryOfficialWalletOverlap(overlap).then((result) => { setOverlapResult(result); return loadStored(); }).catch((error) => setOverlapResult({ ok: false, code: error.code, message: error.message }))}>Resolve overlap</button>
+        </fieldset>
+        {overlapResult ? <p className="text-sm">{overlapResult.ok ? `Overlap ${overlap.memoNumber} verified. Posted: no.` : `${overlapResult.code || "Overlap blocked"}: ${overlapResult.message || "Possible wallet overlap still needs evidence."}`}</p> : null}
+      </div>
     </div>
   );
 }

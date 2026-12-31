@@ -121,7 +121,16 @@ import {
 } from "../services/delhivery-finance-dashboard.js";
 import { FINANCE_FILE_MAX_BYTES } from "../services/delhivery-finance-files.js";
 import { previewOfficialBankReconciliation, previewOfficialFinanceDocument } from "../services/delhivery-finance-official.js";
-import { createOfficialFinanceContext, loadOfficialFinanceTotals } from "../services/delhivery-finance-official-store.js";
+import {
+  createOfficialFinanceContext,
+  exportOfficialFinanceRowsCsv,
+  listOfficialFinanceDiscrepancies,
+  listOfficialFinanceImports,
+  loadOfficialFinanceTotals,
+  persistOfficialFinanceDocument,
+  resolveOfficialWalletOverlap,
+} from "../services/delhivery-finance-official-store.js";
+import { exportOfficialLedgerCsv, loadOfficialLedger, summarizeOfficialLedger } from "../services/delhivery-finance-official-ledger.js";
 import { enqueueShipmentNotification, lifecyclePreview, notificationPreview } from "../services/delhivery-lifecycle.js";
 import {
   describeNotificationEffectiveGates,
@@ -2873,8 +2882,11 @@ export function officialFinanceUploadMiddleware(req, res, next) {
   });
 }
 
-export function createOfficialFinanceHandlers({ query = defaultQuery } = {}) {
+export function createOfficialFinanceHandlers({ query = defaultQuery, runInTransaction } = {}) {
   const context = createOfficialFinanceContext(query);
+  const persistTransaction = typeof runInTransaction === "function"
+    ? runInTransaction
+    : (query === defaultQuery ? withAdminTransaction : undefined);
   return {
     async preview(req, res) {
       try {
@@ -2918,12 +2930,114 @@ export function createOfficialFinanceHandlers({ query = defaultQuery } = {}) {
         return res.status(500).json(officialFinanceFailure("PREVIEW_FAILED", "Unable to check bank credit reconciliation."));
       }
     },
+    async importDocument(req, res) {
+      try {
+        if (req.body?.automatic === true) {
+          return res.status(403).json({ ok: false, code: "AUTOMATIC_FINANCE_IMPORT_DISABLED", inserted: 0, persistEnabled: false });
+        }
+        if (String(req.body?.confirm || "") !== "true") {
+          return res.status(422).json(officialFinanceFailure("CONFIRM_REQUIRED", "Confirm import after reviewing the preview."));
+        }
+        if (!String(req.body?.previewFingerprint || "").trim()) {
+          return res.status(422).json(officialFinanceFailure("PREVIEW_FINGERPRINT_REQUIRED", "Confirm import must include the preview fingerprint."));
+        }
+        const files = Object.fromEntries(Object.entries(req.files || {}).map(([name, list]) => [name, list[0]]));
+        const body = req.body || {};
+        const metadata = Object.fromEntries(
+          ["remittanceId", "remittanceDate", "transactionId", "amount", "providerStatus"].map((key) => [key, body[key]])
+        );
+        const result = await persistOfficialFinanceDocument(String(body.kind || ""), files, metadata, {
+          adminId: req.admin?.id,
+          previewFingerprint: body.previewFingerprint,
+          requirePreviewFingerprint: true,
+          query,
+          runInTransaction: persistTransaction,
+        });
+        return res.status(result.ok ? 200 : 409).json({ ...result, persistEnabled: result.persistEnabled === true, posted: false, changesAccounts: false });
+      } catch {
+        return res.status(500).json(officialFinanceFailure("IMPORT_FAILED", "Unable to import this finance document."));
+      }
+    },
+    async resolveOverlap(req, res) {
+      try {
+        const result = await resolveOfficialWalletOverlap(req.body || {}, {
+          adminId: req.admin?.id,
+          query,
+          runInTransaction: persistTransaction,
+        });
+        return res.status(result.ok ? 200 : 409).json(result);
+      } catch {
+        return res.status(500).json(officialFinanceFailure("OVERLAP_FAILED", "Unable to resolve this wallet overlap."));
+      }
+    },
+    async imports(req, res) {
+      try {
+        const listed = await listOfficialFinanceImports(query, req.query || {});
+        return res.json({ ...listed, providerRequest: false, persistEnabled: false });
+      } catch {
+        return res.status(500).json({ message: "Unable to load official finance import history." });
+      }
+    },
+    async exportImports(req, res) {
+      try {
+        const listed = await listOfficialFinanceImports(query, req.query || {});
+        res.setHeader("Content-Type", "text/csv; charset=utf-8");
+        res.setHeader("Content-Disposition", "attachment; filename=delhivery-official-finance-imports.csv");
+        return res.send(exportOfficialFinanceRowsCsv(listed.rows, ["id", "batch_type", "source_filename", "row_count", "accepted_count", "rejected_count", "actor_admin_id", "created_at"]));
+      } catch {
+        return res.status(500).json({ message: "Unable to export official finance import history." });
+      }
+    },
+    async discrepancies(req, res) {
+      try {
+        const listed = await listOfficialFinanceDiscrepancies(query, req.query || {});
+        return res.json({ ...listed, providerRequest: false, marksPaid: false });
+      } catch {
+        return res.status(500).json({ message: "Unable to load official finance discrepancies." });
+      }
+    },
+    async exportDiscrepancies(req, res) {
+      try {
+        const listed = await listOfficialFinanceDiscrepancies(query, req.query || {});
+        res.setHeader("Content-Type", "text/csv; charset=utf-8");
+        res.setHeader("Content-Disposition", "attachment; filename=delhivery-official-finance-discrepancies.csv");
+        return res.send(exportOfficialFinanceRowsCsv(listed.rows, ["type", "reference", "awb", "detail", "amount"]));
+      } catch {
+        return res.status(500).json({ message: "Unable to export official finance discrepancies." });
+      }
+    },
+    async ledger(req, res) {
+      try {
+        const listed = await loadOfficialLedger(query, req.query || {});
+        return res.json({ ...listed, summary: summarizeOfficialLedger(listed.rows), providerRequest: false, posted: false });
+      } catch {
+        return res.status(500).json({ message: "Unable to load the official courier expense ledger." });
+      }
+    },
+    async exportLedger(req, res) {
+      try {
+        const listed = await loadOfficialLedger(query, req.query || {});
+        res.setHeader("Content-Type", "text/csv; charset=utf-8");
+        res.setHeader("Content-Disposition", "attachment; filename=delhivery-official-expense-ledger.csv");
+        return res.send(exportOfficialLedgerCsv(listed.rows));
+      } catch {
+        return res.status(500).json({ message: "Unable to export the official courier expense ledger." });
+      }
+    },
   };
 }
 
 const officialFinanceHandlers = createOfficialFinanceHandlers();
 export const previewDelhiveryOfficialFinance = officialFinanceHandlers.preview;
 export const previewDelhiveryOfficialBankReconciliation = officialFinanceHandlers.bankReconciliation;
+export const postDelhiveryOfficialFinanceImport = officialFinanceHandlers.importDocument;
+export const postDelhiveryOfficialWalletOverlap = officialFinanceHandlers.resolveOverlap;
+export const getDelhiveryOfficialFinanceImports = officialFinanceHandlers.imports;
+export const exportDelhiveryOfficialFinanceImports = officialFinanceHandlers.exportImports;
+export const getDelhiveryOfficialFinanceDiscrepancies = officialFinanceHandlers.discrepancies;
+export const exportDelhiveryOfficialFinanceDiscrepancies = officialFinanceHandlers.exportDiscrepancies;
+export const getDelhiveryOfficialFinanceLedger = officialFinanceHandlers.ledger;
+export const exportDelhiveryOfficialFinanceLedger = officialFinanceHandlers.exportLedger;
 
 export function createDelhiveryAdminHandlers({
   query = defaultQuery,
