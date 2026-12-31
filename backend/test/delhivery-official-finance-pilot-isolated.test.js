@@ -90,10 +90,11 @@ for (const engine of engines) {
       };
 
       assert.equal((await persistOfficialFinanceDocument("domestic_invoice", files, {}, { runInTransaction: tx })).code, "PROVIDER_FORMAT_UNVERIFIED");
-      assert.equal((await persistOfficialFinanceDocument("communication_vas", { csv: fx.vasCsv(fx.commRows()), pdf: await fx.commPdf() }, {}, pilotDeps)).code, "PILOT_KIND_NOT_AUTHORIZED");
-      assert.equal((await persistOfficialFinanceDocument("protect_vas", { csv: fx.vasCsv(fx.protectRows()), pdf: await fx.protectPdf() }, {}, pilotDeps)).code, "PILOT_KIND_NOT_AUTHORIZED");
-      assert.equal((await persistOfficialFinanceDocument("credit_debit_note", { pdf: await fx.lostPdf(), wallet: await fx.walletXlsx() }, {}, pilotDeps)).code, "PILOT_KIND_NOT_AUTHORIZED");
-      assert.equal((await persistOfficialFinanceDocument("cod_remittance", { file: fx.codZip() }, fx.COD_META, pilotDeps)).code, "PILOT_KIND_NOT_AUTHORIZED");
+      assert.equal((await persistOfficialFinanceDocument("communication_vas", { csv: fx.vasCsv(fx.commRows()), pdf: await fx.commPdf() }, {}, pilotDeps)).code, "PILOT_HASH_MISMATCH");
+      assert.equal((await persistOfficialFinanceDocument("protect_vas", { csv: fx.vasCsv(fx.protectRows()), pdf: await fx.protectPdf() }, {}, pilotDeps)).code, "PILOT_HASH_MISMATCH");
+      assert.equal((await persistOfficialFinanceDocument("credit_debit_note", { pdf: await fx.lostPdf(), wallet: await fx.walletXlsx() }, {}, pilotDeps)).code, "PILOT_HASH_MISMATCH");
+      assert.equal((await persistOfficialFinanceDocument("cod_remittance", { file: fx.codZip() }, fx.COD_META, pilotDeps)).code, "PILOT_HASH_MISMATCH");
+      assert.equal((await persistOfficialFinanceDocument("wallet_report", { file: await fx.walletXlsx() }, {}, pilotDeps)).code, "PILOT_HASH_MISMATCH");
       assert.equal((await persistOfficialFinanceDocument("domestic_invoice", { csv: fx.domesticCsv(), pdf: await fx.domesticPdf() }, {}, pilotDeps)).code, "PILOT_HASH_MISMATCH");
       assert.equal((await persistOfficialFinanceDocument("domestic_invoice", files, {}, { ...pilotDeps, officialFinancePilotOverride: false })).code, "PROVIDER_FORMAT_UNVERIFIED");
       assert.equal((await persistOfficialFinanceDocument("domestic_invoice", files, {}, { ...pilotDeps, officialFinancePilotGateClosed: true })).code, "PILOT_GATE_CLOSED");

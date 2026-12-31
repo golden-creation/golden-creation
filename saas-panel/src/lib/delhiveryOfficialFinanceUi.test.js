@@ -35,14 +35,16 @@ const report = (freight = "0.00", extra = {}) => ({
   ...extra,
 });
 
-test("all six official finance controls exist and require their main file", () => {
+test("all official finance controls exist and require their main file", () => {
   assert.deepEqual(OFFICIAL_FINANCE_CONTROLS.map((c) => c.label), [
     "Official Domestic Invoice", "Official Communication VAS", "Official Protect VAS",
-    "Credit / Debit Notes", "Official COD Remittance ZIP/CSV", "Bank Credit Reconciliation",
+    "Credit / Debit Notes", "Official COD Remittance ZIP/CSV", "Official WalletReport", "Bank Credit Reconciliation",
   ]);
   assert.equal(canPreviewOfficial(OFFICIAL_FINANCE_CONTROLS[0], { pdf: {} }), false);
   assert.equal(canPreviewOfficial(OFFICIAL_FINANCE_CONTROLS[0], { csv: {} }), true);
-  assert.equal(canPreviewOfficial(OFFICIAL_FINANCE_CONTROLS[5]), true);
+  assert.equal(canPreviewOfficial(OFFICIAL_FINANCE_CONTROLS[5], {}), false);
+  assert.equal(canPreviewOfficial(OFFICIAL_FINANCE_CONTROLS[5], { file: {} }), true);
+  assert.equal(canPreviewOfficial(OFFICIAL_FINANCE_CONTROLS[6]), true);
   assert.equal(describeFilenames({ csv: { name: "a.csv" }, pdf: null }), "a.csv");
   for (const c of OFFICIAL_FINANCE_CONTROLS) assert.ok(previewColumns(c.kind).length);
 });
@@ -83,7 +85,8 @@ test("admin page keeps the WalletReport preview beside the new controls", () => 
   const page = fs.readFileSync(new URL("../pages/DelhiveryManagement.jsx", import.meta.url), "utf8");
   assert.match(page, /Official WalletReport preview/);
   assert.match(page, /<DelhiveryOfficialFinance enabled=\{financeAccess\} status=\{status\} \/>/);
-  assert.match(page, /Official finance pilot/);
+  assert.match(page, /Official finance import/);
+  assert.match(page, /approved document manifest/);
 });
 
 const vas = {
@@ -147,9 +150,10 @@ test("official finance pilot readiness stays closed until runtime and original f
   const closed = describeOfficialFinancePilotReadiness({}, { kind: "domestic_invoice", document: { reference: "EPL26522705" }, files: { csvSha256: "a", pdfSha256: "b" } });
   assert.equal(closed.executionEnabled, false);
   assert.equal(closed.confirmAllowed, false);
-  assert.match(closed.summary, /pilot OFF/);
+  assert.match(closed.summary, /import OFF/);
   assert.match(closed.summary, /Admin allowlist missing/);
   assert.match(closed.summary, /Global persist remains OFF/);
+  assert.match(closed.summary, /approved document manifest/);
   const ready = describeOfficialFinancePilotReadiness({
     officialFinancePilotRuntimeEnabled: true,
     officialFinancePilotGateClosed: false,
@@ -158,12 +162,29 @@ test("official finance pilot readiness stays closed until runtime and original f
     officialFinancePilotInvoice: "EPL26522705",
     officialFinancePilotCsvSha256: "csvhash",
     officialFinancePilotPdfSha256: "pdfhash",
+    officialFinancePilotManifest: [
+      { kind: "domestic_invoice", identity: "EPL26522705", csvSha256: "csvhash", pdfSha256: "pdfhash" },
+      { kind: "communication_vas", identity: "EPVASL26262078", csvSha256: "vascsv", pdfSha256: "vaspdf" },
+    ],
   }, {
     kind: "domestic_invoice",
     document: { reference: "EPL26522705" },
     files: { csvSha256: "csvhash", pdfSha256: "pdfhash" },
   });
   assert.equal(ready.confirmAllowed, true);
+  const vasReady = describeOfficialFinancePilotReadiness({
+    officialFinancePilotRuntimeEnabled: true,
+    officialFinancePilotExecutionEnabled: true,
+    officialFinancePilotAdminAllowlistConfigured: true,
+    officialFinancePilotManifest: [
+      { kind: "communication_vas", identity: "EPVASL26262078", csvSha256: "vascsv", pdfSha256: "vaspdf" },
+    ],
+  }, {
+    kind: "communication_vas",
+    document: { reference: "EPVASL26262078" },
+    files: { csvSha256: "vascsv", pdfSha256: "vaspdf" },
+  });
+  assert.equal(vasReady.confirmAllowed, true);
   const other = describeOfficialFinancePilotReadiness({
     officialFinancePilotRuntimeEnabled: true,
     officialFinancePilotExecutionEnabled: true,
@@ -171,6 +192,9 @@ test("official finance pilot readiness stays closed until runtime and original f
     officialFinancePilotInvoice: "EPL26522705",
     officialFinancePilotCsvSha256: "csvhash",
     officialFinancePilotPdfSha256: "pdfhash",
+    officialFinancePilotManifest: [
+      { kind: "domestic_invoice", identity: "EPL26522705", csvSha256: "csvhash", pdfSha256: "pdfhash" },
+    ],
   }, {
     kind: "communication_vas",
     document: { reference: "EPVASLTEST01" },

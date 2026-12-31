@@ -1117,6 +1117,7 @@ export async function previewOfficialCodRemittance(files = {}, metadata = {}, co
     upload: upload.name,
     csv: extracted.name,
     csvSha256: sha256(extracted.buffer),
+    fileSha256: sha256(upload.buffer),
   }, errors, {
     warnings,
     document: { reference: meta.remittanceId, date: meta.remittanceDate, type: "cod_remittance", pdf: null },
@@ -1231,7 +1232,7 @@ export function fingerprintOfficialPreview(kind, files = {}, metadata = {}) {
     kind: clean(kind),
     csvSha256: files.csvSha256 || null,
     pdfSha256: files.pdfSha256 || null,
-    walletSha256: files.walletSha256 || null,
+    walletSha256: files.walletSha256 || files.fileSha256 || null,
     remittanceId: clean(metadata.remittanceId || "") || null,
     remittanceDate: clean(metadata.remittanceDate || "") || null,
     transactionId: clean(metadata.transactionId || "") || null,

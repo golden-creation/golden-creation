@@ -401,7 +401,7 @@ export default function DelhiveryOfficialFinance({ enabled, status }) {
           </button>
         ) : null}
         {state.preview?.valid && !isBank && !pilot.confirmAllowed ? (
-          <p className="text-sm text-gray-600">{pilot.executionEnabled ? "This preview is not the approved pilot invoice and original files." : "Confirm import stays closed until the official finance pilot runtime is enabled."}</p>
+          <p className="text-sm text-gray-600">{pilot.executionEnabled ? "This preview is not an approved original document, or it was already imported." : "Confirm import stays closed until the official finance runtime is enabled."}</p>
         ) : null}
         {state.importResult ? <p className="text-sm">{state.importResult.ok ? `Imported batch ${state.importResult.importBatchId}. Posted: no.` : `${state.importResult.code || "Import blocked"}: ${state.importResult.message || "Finance persist remains gated."}`}</p> : null}
       </div>

@@ -93,10 +93,12 @@ test("pilot persist stays closed until runtime, admin and files match", async ()
     adminRole: "Super Admin",
   });
   assert.equal(allowed.ok, true);
-  assert.equal(assertOfficialFinancePilotDocument({ kind: "communication_vas", files: { csv, pdf } }).code, "PILOT_KIND_NOT_AUTHORIZED");
-  assert.equal(assertOfficialFinancePilotDocument({ kind: "credit_debit_note", files: { pdf } }).code, "PILOT_KIND_NOT_AUTHORIZED");
-  assert.equal(assertOfficialFinancePilotDocument({ kind: "cod_remittance", files: {} }).code, "PILOT_KIND_NOT_AUTHORIZED");
+  assert.equal(assertOfficialFinancePilotDocument({ kind: "communication_vas", files: { csv, pdf } }).code, "PILOT_HASH_MISMATCH");
+  assert.equal(assertOfficialFinancePilotDocument({ kind: "credit_debit_note", files: { pdf } }).code, "PILOT_HASH_MISMATCH");
+  assert.equal(assertOfficialFinancePilotDocument({ kind: "cod_remittance", files: {} }).code, "PILOT_FILES_REQUIRED");
+  assert.equal(assertOfficialFinancePilotDocument({ kind: "wallet_report", files: {} }).code, "PILOT_FILES_REQUIRED");
   assert.equal(assertOfficialFinancePilotDocument({ kind: "domestic_invoice", files: { csv, pdf } }).code, "PILOT_HASH_MISMATCH");
+  assert.equal(assertOfficialFinancePilotDocument({ kind: "debit_note", files: { pdf } }).code, "PILOT_KIND_NOT_AUTHORIZED");
   assert.equal(hashOfficialFinancePilotFiles({ csv, pdf }).csvSha256, sha(csv));
   assert.notEqual(sha(csv), OFFICIAL_FINANCE_PILOT_DOCUMENT.csvSha256);
   const originalCsv = "D:\\Downloads\\I103228120261216060616_1797605045.csv";
@@ -111,6 +113,39 @@ test("pilot persist stays closed until runtime, admin and files match", async ()
     assert.equal(matched.hashes.csvSha256, OFFICIAL_FINANCE_PILOT_DOCUMENT.csvSha256);
     assert.equal(matched.hashes.pdfSha256, OFFICIAL_FINANCE_PILOT_DOCUMENT.pdfSha256);
     assert.equal(OFFICIAL_FINANCE_PILOT_DOCUMENT.invoiceReference, "EPL26522705");
+  }
+  const remaining = [
+    ["communication_vas", "D:\\Downloads\\EPVASL26262078.csv", "D:\\Downloads\\INVOICE_EPVASL26262078.pdf"],
+    ["protect_vas", "D:\\Downloads\\EPVASPL2671645.csv", "D:\\Downloads\\INVOICE_EPVASPL2671645.pdf"],
+  ];
+  for (const [kind, csvPath, pdfPath] of remaining) {
+    if (!fs.existsSync(csvPath) || !fs.existsSync(pdfPath)) continue;
+    const files = {
+      csv: { originalname: csvPath.split("\\").pop(), buffer: fs.readFileSync(csvPath) },
+      pdf: { originalname: pdfPath.split("\\").pop(), buffer: fs.readFileSync(pdfPath) },
+    };
+    assert.equal(assertOfficialFinancePilotDocument({ kind, files }).ok, true);
+  }
+  const walletPath = "D:\\Downloads\\WalletReport-30_12_2026-20_48_05.xlsx";
+  if (fs.existsSync(walletPath)) {
+    assert.equal(assertOfficialFinancePilotDocument({
+      kind: "wallet_report",
+      files: { file: { originalname: "WalletReport-30_12_2026-20_48_05.xlsx", buffer: fs.readFileSync(walletPath) } },
+    }).ok, true);
+  }
+  for (const pdfPath of ["D:\\Downloads\\INVOICE_CD1737653843977.pdf", "D:\\Downloads\\INVOICE_ROUNDS&E78241.pdf"]) {
+    if (!fs.existsSync(pdfPath)) continue;
+    assert.equal(assertOfficialFinancePilotDocument({
+      kind: "credit_debit_note",
+      files: { pdf: { originalname: pdfPath.split("\\").pop(), buffer: fs.readFileSync(pdfPath) } },
+    }).ok, true);
+  }
+  const zipPath = "D:\\Downloads\\R5193212026120100005.zip";
+  if (fs.existsSync(zipPath)) {
+    assert.equal(assertOfficialFinancePilotDocument({
+      kind: "cod_remittance",
+      files: { file: { originalname: "R5193212026120100005.zip", buffer: fs.readFileSync(zipPath) } },
+    }).ok, true);
   }
 });
 

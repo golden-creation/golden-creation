@@ -278,7 +278,9 @@ export function previewCodSettlementImport(rows = [], { knownAwbs = [], ordersBy
 }
 
 export async function persistCodSettlementImport(query, rows = [], deps = {}) {
-  const allowed = assertFinanceImportPersistAllowed(deps);
+  const allowed = deps.officialFinanceControlledPersist === true
+    ? { ok: true, providerFormatVerified: false }
+    : assertFinanceImportPersistAllowed(deps);
   if (!allowed.ok) {
     return { ok: false, code: allowed.code, inserted: 0, providerFormatVerified: false, message: allowed.message };
   }
@@ -385,7 +387,7 @@ export async function persistCodSettlementImport(query, rows = [], deps = {}) {
       marksPaid: false,
       changesAccounts: false,
       changesRazorpay: false,
-      providerFormatVerified: true,
+      providerFormatVerified: deps.officialFinanceControlledPersist === true ? false : true,
     };
   });
 }

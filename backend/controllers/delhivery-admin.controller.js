@@ -129,6 +129,7 @@ import {
   listOfficialFinanceImports,
   loadOfficialFinanceTotals,
   persistOfficialFinanceDocument,
+  previewOfficialWalletReportDocument,
   resolveOfficialWalletOverlap,
 } from "../services/delhivery-finance-official-store.js";
 import { exportOfficialLedgerCsv, loadOfficialLedger, summarizeOfficialLedger } from "../services/delhivery-finance-official-ledger.js";
@@ -369,6 +370,9 @@ function safeStatus(env = process.env) {
     officialFinancePilotGateClosed: describeOfficialFinancePilotGates(env).officialFinancePilotGateClosed,
     officialFinancePilotInvoice: describeOfficialFinancePilotGates(env).officialFinancePilotInvoice,
     officialFinancePilotAdminAllowlistConfigured: describeOfficialFinancePilotGates(env).officialFinancePilotAdminAllowlistConfigured,
+    officialFinancePilotManifest: describeOfficialFinancePilotGates(env).officialFinancePilotManifest,
+    officialFinancePilotPreservedInvoice: describeOfficialFinancePilotGates(env).officialFinancePilotPreservedInvoice,
+    officialFinancePilotPreservedBatchId: describeOfficialFinancePilotGates(env).officialFinancePilotPreservedBatchId,
     notificationGates: describeNotificationEffectiveGates(env),
     notificationGateClosure: describeNotificationGateClosure(),
     notificationAdapterReadiness: createShipmentNotificationAdapters({ env }).describeReadiness(),
@@ -2902,7 +2906,10 @@ export function createOfficialFinanceHandlers({ query = defaultQuery, runInTrans
         const metadata = Object.fromEntries(
           ["remittanceId", "remittanceDate", "transactionId", "amount", "providerStatus"].map((key) => [key, body[key]])
         );
-        const preview = await previewOfficialFinanceDocument(String(body.kind || ""), files, metadata, context);
+        const kind = String(body.kind || "");
+        const preview = kind === "wallet_report"
+          ? await previewOfficialWalletReportDocument(files, context)
+          : await previewOfficialFinanceDocument(kind, files, metadata, context);
         return res.status(preview.ok ? 200 : 422).json(preview);
       } catch {
         return res.status(500).json(officialFinanceFailure("PREVIEW_FAILED", "Unable to preview this finance document."));

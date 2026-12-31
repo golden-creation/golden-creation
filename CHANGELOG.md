@@ -1,5 +1,61 @@
 # Changelog
 
+## [Release] Controlled official finance import manifest for remaining verified documents
+
+31 December 2026. Owner-approved scoped commit of the consolidated controlled manual official finance import release from production SHA `08157f947cb2a6d453620bd3f6050afc379dd4db`, for GitHub CI only. The single-document pilot limitation is replaced by a server-owned approved document manifest of type, identity and original file hashes. Covered documents: domestic invoice `EPL26522705`, Communication VAS `EPVASL26262078`, Protect VAS `EPVASPL2671645`, official WalletReport `WalletReport-30_12_2026-20_48_05.xlsx`, credit notes `CD1737653843977` and `ROUNDS&E78241`, and official COD remittance `R5193212026120100005`. Existing invoice `EPL26522705` batch 1 is preserved and duplicate-blocked. Wallet movements are stored unverified and are not invoice expenses. Possible credit-note wallet overlap stays unresolved without evidence. COD remittance stores pending bank reconciliation and is not settled without independent bank evidence. Unsupported debit-note formats stay blocked. Owner/admin allowlist, runtime gate, kill switches, server revalidation, transactional persistence, audit history and duplicate prevention stay in place. Legacy writers, global persist, accounts posting and automatic settlement stay OFF. No migration, production import, deploy or runtime activation was performed. PR #8 remains draft and unmerged. Android remains HOLD.
+
+Files: `CHANGELOG.md`, `backend/services/delhivery-official-finance-pilot.js`, `backend/services/delhivery-finance-official-store.js`, `backend/services/delhivery-finance-official.js`, `backend/services/delhivery-cod-settlement.js`, `backend/controllers/delhivery-admin.controller.js`, `saas-panel/src/lib/delhiveryOfficialFinanceUi.js`, `saas-panel/src/components/DelhiveryOfficialFinance.jsx`, `saas-panel/src/pages/DelhiveryManagement.jsx`, `backend/test/delhivery-official-finance-pilot.test.js`, `backend/test/delhivery-official-finance-pilot-isolated.test.js`, `backend/test/delhivery-official-finance-manifest-isolated.test.js`, `saas-panel/src/lib/delhiveryOfficialFinanceUi.test.js`.
+
+Tests: isolated MySQL `127.0.0.1:3308` and MariaDB `127.0.0.1:3312` stored original remittance `R5193212026120100005` with portal metadata, `bank_verified=0`, settled amount `0.00` and pending reconciliation. Isolated persist stored invoice `EPL26522705` as batch 1 and refused reimport. WalletReport persist did not change canonical invoice expenses. Protected AWB `48351010003194` stayed unlinked and order 108 stayed Dispatched with COD due 2425.00. Communication VAS rounding difference 0.01 was stored once. Credit note `CD1737653843977` remained possible_match and unverified. Reverse import order, duplicate prevention, manifest hashes, allowlist and both kill switches passed. Previous official storage, wallet, COD persist, admin UI, lint and admin production build evidence was reused. Production `:3306` was not used.
+
+Prior behavior verified: first-pilot duplicate protection for invoice `EPL26522705`, closed global persist, closed legacy invoice/wallet/COD writers, overlap resolution still gated, debit-note preview refusal, unmatched AWB storage, COD settled amount `0.00` without bank evidence, and protected AWB `48351010003194` stored as an unverified wallet observation with `order_id` null.
+
+Remaining risks: production still runs the closed first-pilot SHA until an approved deploy. Credit-note overlap remains unresolved. Debit-note format remains unverified. GitHub CI on the new SHA is required before any later deploy approval.
+
+Deployment status: GitHub CI only. No migration, production deploy, runtime activation or production import. Live SHA remains `08157f947cb2a6d453620bd3f6050afc379dd4db`. Official finance runtime remains OFF. Invoice `EPL26522705` remains stored as batch 1.
+
+## [Closure] Official Delhivery finance pilot import of invoice EPL26522705
+
+31 December 2026. Owner-reported first authenticated production finance pilot import of invoice `EPL26522705`, import batch 1, total INR 521.56, UI result `Imported batch 1. Posted: no.` Official finance pilot runtime was immediately disabled with the existing shared/live `.env` and `pm2 restart goldencreation-api --update-env` procedure. Read-only production verification confirmed exactly one invoice, five source rows, taxable 442.00, CGST 39.78, SGST 39.78, GST 79.56, gross 521.56, reconciliation difference 0.00, matching canonical ledger totals, five unmatched AWBs, original source hashes, admin ID 1 audit event, duplicate lookup, import history and dashboard totals. No accounts posting or COD settlement occurred. Other finance tables and operational records remained unchanged. No import retry, test-row insert, redeploy, migration or other runtime-gate change was performed. PR #8 remains draft and unmerged. Android remains HOLD.
+
+Files: `CHANGELOG.md`, `outputs/delhivery-finance/OFFICIAL-FINANCE-PILOT-CLOSURE-REPORT.md`.
+
+Tests: production runtime-off restart and read-only database, gate, duplicate-lookup, import-history, dashboard and operational checksum verification. Pilot runtime false. Pilot execution false. Persist refused with `PROVIDER_FORMAT_UNVERIFIED`. No application test suite was required because this step disabled runtime and verified stored production records only.
+
+Prior behavior verified: live SHA remained `08157f947cb2a6d453620bd3f6050afc379dd4db`. Orders 120 / 9300 / 178476.00, payments 232 / 39556, tracking 99, stock 11578 / 111110.000000, protected orders 106 and 108, AWB `48351010003194`, pickup `PU-1797419946890-1`, and return request 8 were unchanged.
+
+Remaining risks: global persist and provider-format verification stay OFF. Debit-note format is unverified. Actual bank evidence is pending. The stored invoice remains unmatched to shipments. Allowlist ID 1 remains configured while runtime is OFF.
+
+Deployment status: no redeploy. Live SHA unchanged. Official finance pilot runtime OFF. Pilot execution OFF. Invoice `EPL26522705` stored as batch 1. Accounts posting OFF.
+
+## [Activation] Official Delhivery finance pilot runtime for Super Admin ID 1
+
+31 December 2026. Owner-approved temporary controlled official finance pilot activation on deployed SHA `08157f947cb2a6d453620bd3f6050afc379dd4db`. Configured `DELHIVERY_OFFICIAL_FINANCE_PILOT_ADMIN_IDS=1` first with runtime still OFF, then set only `DELHIVERY_OFFICIAL_FINANCE_PILOT_RUNTIME_ENABLED=true`. Shared and live `.env` files were backed up before each change and remain byte-identical. Used `pm2 restart goldencreation-api --update-env`. No document was imported. No migration was repeated. No redeploy. Global persist, provider-format verification, accounts posting and automatic settlement stay OFF. Pickup and NDR stay OFF. PR #8 remains draft and unmerged. Android remains HOLD.
+
+Files: `CHANGELOG.md`, `outputs/delhivery-finance/OFFICIAL-FINANCE-PILOT-RUNTIME-ACTIVATION-REPORT.md`.
+
+Tests: production preflight, allowlist-only verification, post-runtime verification, extra refusal and empty-table checks. Health, schema fingerprint, empty finance tables, both kill switches, ID 1-only execution, other admin and document refusals, unauthenticated finance routes 401, unchanged operational checksums, and protected records passed. No application test suite was required because this step changed production environment flags only.
+
+Prior behavior verified: live SHA remained `08157f947cb2a6d453620bd3f6050afc379dd4db`. Orders 120 / 9300 / 178476.00, payments 232 / 39556, tracking 99, stock 11578 / 111110.000000, protected orders 106 and 108, AWB `48351010003194`, pickup `PU-1797419946890-1`, and return request 8 were unchanged. Finance tables remained at 0 rows.
+
+Remaining risks: Super Admin ID 1 can now persist only the approved original invoice `EPL26522705` after a manual upload and preview. Other admins and documents stay refused. Debit-note format is unverified. Actual bank evidence is pending. Authenticated confirm-import click-through still needs the owner session.
+
+Deployment status: no redeploy. Live SHA unchanged. Pilot runtime ON for allowlisted Super Admin ID 1. Global finance persistence OFF. Waiting for the owner to upload and preview the original PDF and CSV manually.
+
+## [Deploy] Official Delhivery finance first-import pilot code deployment
+
+31 December 2026. Owner-approved SHA-direct deploy of `08157f947cb2a6d453620bd3f6050afc379dd4db` using `/opt/goldencreation/deploy.sh`. No production migration was applied. No finance documents were imported or persisted. Pilot runtime stays OFF. Admin allowlist was not configured. Manual pickup, automatic pickup, NDR, finance persist, accounts posting, automatic settlement and provider-format activation stay OFF. Cancellation, reverse pickup, return refund, return stock restoration, tracking and the eight inventory gates stay ON. PR #8 remains draft and unmerged. Android remains HOLD.
+
+Files: `CHANGELOG.md`, `outputs/delhivery-finance/OFFICIAL-FINANCE-PILOT-CODE-DEPLOY-REPORT.md`.
+
+Tests: GitHub CI run `52941253077` SUCCESS on the deployed SHA. Production `deploy.sh` isolated tests 1655 tests, 1578 pass, 0 fail, 77 skip. Storefront deploy tests 27/27. Post-deploy health, official finance pilot readiness, original invoice hashes, allowlist fail-closed, both kill switches, empty finance tables, unchanged schema and operational fingerprints, and protected records passed.
+
+Prior behavior verified: production was SHA `4cdd2a0ff8a5561d84865a9cae114e9970e64831` before deployment. Official finance schema migrations remained applied. Orders 120 / 9300 / 178476.00, payments 232 / 39556, tracking 99, stock 11578 / 111110.000000, protected orders 106 and 108, AWB `48351010003194`, pickup `PU-1797419946890-1`, return request 8, and shared environment hash unchanged.
+
+Remaining risks: live pilot activation still needs a separately approved admin allowlist and runtime enablement. Original-file production import needs a later owner approval. Debit-note format is unverified. Actual bank evidence is pending. Authenticated confirm-import click-through needs an owner session.
+
+Deployment status: deployed as `08157f947cb2a6d453620bd3f6050afc379dd4db` at `/opt/goldencreation/releases/20261231T101609Z`. Rollback release `/opt/goldencreation/releases/20261231T080537Z` SHA `4cdd2a0ff8a5561d84865a9cae114e9970e64831`. Finance persistence OFF. Pilot runtime OFF. Admin allowlist not configured.
+
 ## [Feature] Official Delhivery finance first-import pilot
 
 31 December 2026. Owner-approved scoped commit of the official finance single-document pilot for GitHub CI only, based on deployed SHA `4cdd2a0ff8a5561d84865a9cae114e9970e64831`. Adds a separate server-owned official finance pilot for domestic invoice `EPL26522705` only. Live activation requires an explicitly approved owner or admin ID in `DELHIVERY_OFFICIAL_FINANCE_PILOT_ADMIN_IDS`. A missing or empty allowlist fails closed with `PILOT_ADMIN_ALLOWLIST_REQUIRED`. The pilot also requires the verified original PDF and CSV hashes, a privileged admin role, an explicit runtime switch that defaults OFF, and both emergency kill switches. Global persist, provider-format verification, accounts posting and automatic settlement stay OFF. Other invoices, VAS, credit notes, remittances, legacy finance writers, automatic imports and overlap resolution stay refused. Unmatched AWBs are stored without forcing order links. Concurrent duplicate imports of the approved invoice allow only one successful store. Admin UI shows the pilot invoice, runtime, kill-switch and allowlist state. Production was not activated, no finance records were imported, no migration was repeated, and nothing was deployed. PR #8 remains draft and unmerged.

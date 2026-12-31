@@ -10,6 +10,8 @@ import {
   assertOfficialFinancePilotDocument,
   assertOfficialFinancePilotPersistAllowed,
 } from "./delhivery-official-finance-pilot.js";
+import { previewOfficialWalletReportUpload } from "./delhivery-wallet-reconciliation.js";
+import crypto from "node:crypto";
 import { buildOfficialLedgerRows, persistOfficialLedgerRows } from "./delhivery-finance-official-ledger.js";
 import { DELHIVERY_RETURN_PROTECTED_REQUEST_ID } from "./delhivery-return-operations.js";
 import { listWalletTransactions } from "./delhivery-wallet-reconciliation.js";
@@ -67,11 +69,18 @@ export function createOfficialFinanceContext(query) {
       return { available: true, shipments };
     },
 
+    async findExistingWalletRefs(refs = []) {
+      const rows = await selectIn(query,
+        "SELECT wallet_reference FROM delhivery_wallet_transactions WHERE wallet_reference IN (?)", refs);
+      return rows.map((row) => row.wallet_reference);
+    },
+
     async findExisting(kind, reference) {
       const sql = {
         invoice: "SELECT id FROM delhivery_courier_invoices WHERE invoice_reference = ? LIMIT 1",
         settlement: "SELECT id FROM delhivery_settlement_batches WHERE settlement_reference = ? LIMIT 1",
         credit_note: "SELECT id FROM delhivery_finance_notes WHERE memo_number = ? LIMIT 1",
+        wallet: "SELECT id FROM delhivery_finance_import_batches WHERE batch_type = 'wallet' AND source_filename = ? LIMIT 1",
       }[kind];
       const rows = await optional(query, sql, [reference], null);
       return { checked: rows !== null, exists: Boolean(rows?.length) };
@@ -311,6 +320,82 @@ async function persistNote(query, preview, adminId) {
   };
 }
 
+async function persistOfficialWallet(query, preview, adminId) {
+  const batchId = await insertBatch(query, "wallet", preview.sourceFilename, preview.uniqueTransactions || preview.rowCount || 0, adminId);
+  let inserted = 0;
+  for (const item of preview.results || []) {
+    if (!item.ok || !item.normalized) continue;
+    const row = item.normalized;
+    const protectedAwb = clean(row.awbNumber) === "48351010003194";
+    await query(
+      `INSERT INTO delhivery_wallet_transactions
+        (wallet_reference, transaction_type, amount, awb_number, order_id, provider_reference, match_status, verified, import_batch_id, transaction_date)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+      [
+        row.walletReference,
+        row.transactionType,
+        row.amount,
+        row.awbNumber,
+        protectedAwb ? null : (row.orderId || null),
+        row.providerReference,
+        row.matchStatus,
+        batchId,
+        row.transactionDate,
+      ]
+    );
+    inserted += 1;
+  }
+  if (inserted !== Number(preview.uniqueTransactions || inserted)) {
+    return refuse("DOCUMENT_INVALID", "WalletReport persistence must store every unique transaction.");
+  }
+  await recordEvent(query, "official_wallet_import", preview.sourceFilename, adminId);
+  return {
+    ok: true, code: "", importBatchId: batchId, inserted, posted: false, changesAccounts: false,
+    isFinalCourierExpense: false, marksPaid: false,
+  };
+}
+
+export async function previewOfficialWalletReportDocument(files = {}, context = {}) {
+  const file = files.file || files.wallet;
+  const preview = await previewOfficialWalletReportUpload(file);
+  const fileSha256 = file?.buffer ? crypto.createHash("sha256").update(file.buffer).digest("hex") : null;
+  const existing = typeof context.findExisting === "function"
+    ? await context.findExisting("wallet", preview.sourceFilename || file?.originalname || "")
+    : { checked: false, exists: false };
+  const refs = (preview.results || []).map((item) => item.normalized?.walletReference).filter(Boolean);
+  let duplicateRefs = 0;
+  if (refs.length && typeof context.findExistingWalletRefs === "function") {
+    duplicateRefs = ((await context.findExistingWalletRefs(refs)) || []).length;
+  }
+  const documentAlreadyImported = existing.exists === true || duplicateRefs > 0;
+  return {
+    ...preview,
+    valid: preview.ok === true,
+    kind: "wallet_report",
+    document: { reference: String(preview.sourceFilename || "").replace(/\.xlsx$/i, ""), date: preview.reportDate?.reportDateIso || null, type: "wallet_report" },
+    rowCount: preview.uniqueTransactions || 0,
+    rows: (preview.results || []).map((item) => ({
+      row: item.row,
+      walletReference: item.normalized?.walletReference || "",
+      transactionType: item.normalized?.transactionType || "",
+      amount: item.normalized?.amount || "",
+      awbNumber: item.normalized?.awbNumber || "",
+      matchStatus: item.matchStatus,
+    })),
+    files: { upload: preview.sourceFilename, fileSha256, walletSha256: fileSha256 },
+    duplicates: {
+      count: (documentAlreadyImported ? 1 : 0) + duplicateRefs,
+      documentAlreadyImported,
+      storageChecked: existing.checked === true,
+      items: [],
+    },
+    previewFingerprint: fingerprintOfficialPreview("wallet_report", { walletSha256: fileSha256, fileSha256 }, {}),
+    persistEnabled: false,
+    providerFormatVerified: false,
+    posted: false,
+  };
+}
+
 async function persistRemittance(query, preview, deps, context) {
   const { metadata: meta, totals: { csv }, files, rows } = preview;
   const { shipments } = await context.lookupShipments(rows.map((row) => row.awb));
@@ -337,6 +422,7 @@ async function persistRemittance(query, preview, deps, context) {
     netAmount: csv.amountPayable,
     knownAwbs: preview.awbMatch.matched,
     ordersByAwb,
+    officialFinanceControlledPersist: deps.officialFinanceControlledPersist === true || deps.isolatedFake === true,
   });
   if (!result.ok) return result;
   if (result.inserted !== rows.length) return refuse("SETTLEMENT_INCOMPLETE", "Not every remittance row could be stored.");
@@ -376,27 +462,54 @@ export async function persistOfficialFinanceDocument(kind, files, metadata = {},
   try {
     return await withFinanceImportTransaction(deps.query, deps, async (query) => {
       const context = createOfficialFinanceContext(query);
-      const preview = await previewOfficialFinanceDocument(kind, files, metadata, context);
+      const preview = kind === "wallet_report"
+        ? await previewOfficialWalletReportDocument(files, context)
+        : await previewOfficialFinanceDocument(kind, files, metadata, context);
       if (pilotAllowed.ok && preview.duplicates?.documentAlreadyImported) {
         return refuse("DUPLICATE_DOCUMENT", "This document was already imported.");
       }
-      if (!preview.ok || !preview.valid) return { ...refuse("DOCUMENT_INVALID", "Document failed validation."), validationErrors: preview.validationErrors };
+      if (kind === "wallet_report" ? preview.ok !== true : (!preview.ok || !preview.valid)) {
+        return { ...refuse("DOCUMENT_INVALID", "Document failed validation."), validationErrors: preview.validationErrors };
+      }
       if (preview.duplicates?.documentAlreadyImported) return refuse("DUPLICATE_DOCUMENT", "This document was already imported.");
-      const expected = fingerprintOfficialPreview(kind, preview.files || {}, metadata);
+      const expected = kind === "wallet_report"
+        ? preview.previewFingerprint
+        : fingerprintOfficialPreview(kind, preview.files || {}, metadata);
       if (deps.previewFingerprint && deps.previewFingerprint !== expected) {
         return refuse("PREVIEW_MISMATCH", "Confirm import must use the same files and metadata as the preview.");
       }
       if (preview.awbMatch?.protected?.length) return refuse("PROTECTED_RECORD", "Document includes a protected order or return.");
+      if (kind === "credit_debit_note" && (/debit/i.test(preview.document?.pdf?.title || "") || preview.note?.noteType === "debit")) {
+        return refuse("DEBIT_NOTE_FORMAT_UNVERIFIED", "Debit note format is not verified.");
+      }
       if (pilotAllowed.ok) {
-        const scoped = assertOfficialFinancePilotDocument({ kind, files, preview }, deps);
+        const scoped = assertOfficialFinancePilotDocument({ kind, files, preview, metadata }, deps);
         if (!scoped.ok) return { ...refuse(scoped.code, scoped.message), providerFormatVerified: false };
-        if (kind !== "domestic_invoice") return refuse("PILOT_KIND_NOT_AUTHORIZED", "The official finance pilot allows only the approved domestic invoice.");
+        if (kind === "wallet_report") {
+          const stored = await persistOfficialWallet(query, preview, deps.adminId);
+          return { ...stored, persistEnabled: true, officialFinancePilot: true, providerFormatVerified: false };
+        }
+        if (kind === "credit_debit_note") {
+          if (preview.note.classification === "unclassified_credit") return refuse("CREDIT_UNCLASSIFIED", "Credit note type needs manual review.");
+          if (preview.walletOverlap.status === "wallet_not_checked") return refuse("WALLET_CHECK_REQUIRED", "Check wallet overlap before storing a credit note.");
+          const stored = await persistNote(query, preview, deps.adminId);
+          return { ...stored, persistEnabled: true, officialFinancePilot: true, providerFormatVerified: false };
+        }
         if (!preview.awbMatch?.lookupAvailable) {
           return refuse("AWB_LOOKUP_UNAVAILABLE", "Shipment lookup is required before official finance persistence.");
+        }
+        if (kind === "cod_remittance") {
+          if (preview.metadata.missing.length) return refuse("METADATA_MISSING", "Complete remittance metadata is required.");
+          if (preview.settlement.providerRemittanceStatus !== "remitted") return refuse("REMITTANCE_NOT_COMPLETED", "Provider status must be Completed.");
+          const stored = await persistRemittance(query, preview, { ...deps, officialFinanceControlledPersist: true }, context);
+          return { ...stored, persistEnabled: stored.ok === true, officialFinancePilot: true, providerFormatVerified: false };
         }
         if (!preview.totals.pdf) return refuse("PDF_REQUIRED", "The invoice PDF is required.");
         const stored = await persistInvoice(query, preview, deps.adminId);
         return { ...stored, persistEnabled: true, officialFinancePilot: true, providerFormatVerified: false };
+      }
+      if (kind === "wallet_report") {
+        return refuse("PROVIDER_FORMAT_UNVERIFIED", "Finance import persistence requires server-owned provider format verification.");
       }
       if (kind === "credit_debit_note") {
         if (preview.note.classification === "unclassified_credit") return refuse("CREDIT_UNCLASSIFIED", "Credit note type needs manual review.");
@@ -479,7 +592,7 @@ export async function resolveOfficialWalletOverlap(input = {}, deps = {}) {
 }
 
 function importFilter(filter = {}) {
-  const where = ["batch_type IN ('invoice','credit_note','settlement')"];
+  const where = ["batch_type IN ('invoice','credit_note','settlement','wallet')"];
   const params = [];
   if (filter.batchType) { where.push("batch_type = ?"); params.push(clean(filter.batchType)); }
   if (filter.from) { where.push("created_at >= ?"); params.push(`${clean(filter.from)} 00:00:00`); }

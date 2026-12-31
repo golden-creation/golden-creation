@@ -20,6 +20,7 @@ export const OFFICIAL_FINANCE_CONTROLS = [
     label: "Official COD Remittance ZIP/CSV",
     files: [{ key: "file", label: "Remittance ZIP or CSV", accept: ".zip,.csv", required: true }],
   },
+  { kind: "wallet_report", label: "Official WalletReport", files: [{ key: "file", label: "WalletReport XLSX", accept: ".xlsx", required: true }] },
   { kind: "bank_reconciliation", label: "Bank Credit Reconciliation", files: [] },
 ];
 
@@ -186,6 +187,7 @@ export function previewColumns(kind) {
   if (kind === "communication_vas" || kind === "protect_vas") return [["Row", "row"], ["AWB", "awb"], ["Message ID", "messageId"], ["Channel", "channel"], ["Date", "txnDate"], ["VAS charge", "chargeVas"], ["Gross", "taxable"], ...GST_COLUMNS, ["Total", "total"], ["Row rounding", "rowRounding"], ...match];
   if (kind === "cod_remittance") return [["Row", "row"], ["AWB", "awb"], ["Provider order", "providerOrderId"], ["Remittance", "remittanceId"], ["Transaction ID", "transactionId"], ["COD", "codAmount"], ["Deduction", "deduction"], ["Payable", "amountPayable"], ["COD due", "expectedCodDue"], ["Check", "discrepancyCode"], ["Settlement", "settlementStatus"], ...match];
   if (kind === "bank_reconciliation") return [["Bank reference", "bankReference"], ["Amount", "amount"], ["Date", "creditDate"], ["Issues", "issues"]];
+  if (kind === "wallet_report") return [["Row", "row"], ["Reference", "walletReference"], ["Type", "transactionType"], ["Amount", "amount"], ["AWB", "awbNumber"], ["Match", "matchStatus"], ["Issues", "issues"]];
   return [["AWB", "awb"], ...match];
 }
 
@@ -349,23 +351,43 @@ export function previewExportName(preview) {
   return `delhivery-${String(preview?.kind || "finance").replace(/_/g, "-")}-${ref}.csv`;
 }
 
+function previewIdentity(preview = {}) {
+  return String(preview?.document?.reference || preview?.note?.memoNumber || preview?.sourceFilename || "").replace(/\.xlsx$/i, "");
+}
+
+function manifestEntryForPreview(status = {}, preview = null) {
+  const manifest = status?.officialFinancePilotManifest || status?.officialFinancePilot?.officialFinancePilotManifest || [];
+  if (!preview || !manifest.length) return null;
+  const identity = previewIdentity(preview);
+  return manifest.find((entry) => {
+    if (entry.kind !== preview.kind || entry.identity !== identity) return false;
+    if (entry.csvSha256 && preview.files?.csvSha256 !== entry.csvSha256) return false;
+    if (entry.pdfSha256 && preview.files?.pdfSha256 !== entry.pdfSha256) return false;
+    if (entry.fileSha256 && preview.files?.fileSha256 !== entry.fileSha256 && preview.files?.walletSha256 !== entry.fileSha256) return false;
+    return true;
+  }) || null;
+}
+
 export function describeOfficialFinancePilotReadiness(status = {}, preview = null) {
   const pilot = status?.officialFinancePilot || status || {};
   const runtime = pilot.officialFinancePilotRuntimeEnabled === true || status?.officialFinancePilotRuntimeEnabled === true;
   const closed = pilot.officialFinancePilotGateClosed === true || status?.officialFinancePilotGateClosed === true;
   const execution = (pilot.officialFinancePilotExecutionEnabled === true || status?.officialFinancePilotExecutionEnabled === true) && !closed;
   const invoice = pilot.officialFinancePilotInvoice || status?.officialFinancePilotInvoice || "EPL26522705";
+  const manifest = pilot.officialFinancePilotManifest || status?.officialFinancePilotManifest || [];
+  const entry = manifestEntryForPreview({ ...status, officialFinancePilotManifest: manifest }, preview);
   const matchesInvoice = preview?.kind === "domestic_invoice" && preview?.document?.reference === invoice;
   const matchesHashes = Boolean(preview?.files?.csvSha256 && preview?.files?.pdfSha256
     && preview.files.csvSha256 === (pilot.officialFinancePilotCsvSha256 || status?.officialFinancePilotCsvSha256)
     && preview.files.pdfSha256 === (pilot.officialFinancePilotPdfSha256 || status?.officialFinancePilotPdfSha256));
+  const matchesAuthorizedDocument = Boolean(entry || (matchesInvoice && matchesHashes));
   return {
     invoice,
     runtimeEnabled: runtime,
     gateClosed: closed,
     executionEnabled: execution,
-    matchesAuthorizedDocument: Boolean(matchesInvoice && matchesHashes),
-    confirmAllowed: execution && matchesInvoice && matchesHashes,
-    summary: `Official finance pilot ${execution ? "ready" : "OFF"} for invoice ${invoice}. Runtime ${runtime ? "ON" : "OFF"}. Kill-switch ${closed ? "CLOSED" : "open"}. Admin allowlist ${(pilot.officialFinancePilotAdminAllowlistConfigured === true || status?.officialFinancePilotAdminAllowlistConfigured === true) ? "configured" : "missing"}. Global persist remains OFF. Provider format remains unverified. Accounts posting and automatic settlement stay OFF.`,
+    matchesAuthorizedDocument,
+    confirmAllowed: execution && matchesAuthorizedDocument && preview?.duplicates?.documentAlreadyImported !== true,
+    summary: `Official finance import ${execution ? "ready" : "OFF"} for the approved document manifest. Preserved invoice ${invoice} batch ${pilot.officialFinancePilotPreservedBatchId || status?.officialFinancePilotPreservedBatchId || 1}. Runtime ${runtime ? "ON" : "OFF"}. Kill-switch ${closed ? "CLOSED" : "open"}. Admin allowlist ${(pilot.officialFinancePilotAdminAllowlistConfigured === true || status?.officialFinancePilotAdminAllowlistConfigured === true) ? "configured" : "missing"}. Global persist remains OFF. Provider format remains unverified. Accounts posting and automatic settlement stay OFF.`,
   };
 }
