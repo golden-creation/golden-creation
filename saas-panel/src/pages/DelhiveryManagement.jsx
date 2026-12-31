@@ -980,6 +980,7 @@ export default function DelhiveryManagement() {
         <h2 className="text-lg font-semibold">COD settlement and courier accounts</h2>
         <p className="text-sm text-gray-500">Delivered ≠ COD collected ≠ COD settled. Accounts posting and automatic settlement import stay OFF. Order 108 / AWB 48351010003194 estimate ₹89.21 and observed wallet ₹114 are not verified final expense. Estimated charges are never recorded as actual expenses. COD is marked settled only after verified bank-credit evidence.</p>
         <p className="text-sm">Finance persist {status?.financeImportExecutionEnabled ? "ON" : "OFF"}. Runtime {status?.financeImportRuntimeEnabled ? "ON" : "OFF"}. Kill-switch {status?.financeImportGateClosed ? "CLOSED" : "open"}. Provider format verified {status?.financeProviderFormatVerified ? "yes" : "no"}.</p>
+        <p className="text-sm">Official finance pilot {status?.officialFinancePilotExecutionEnabled ? "ready" : "OFF"} for invoice {status?.officialFinancePilotInvoice || "EPL26522705"}. Pilot runtime {status?.officialFinancePilotRuntimeEnabled ? "ON" : "OFF"}. Pilot kill-switch {status?.officialFinancePilotGateClosed ? "CLOSED" : "open"}. Admin allowlist {status?.officialFinancePilotAdminAllowlistConfigured ? "configured" : "missing"}.</p>
         <ActionToolbar>
           <button className="rounded-lg border px-4 py-2" type="button" disabled={!financeAccess} onClick={() => run(async () => setFinanceDashboard(await getDelhiveryFinanceDashboard(financeFilter)))}>Finance dashboard</button>
           <button className="rounded-lg border px-4 py-2" type="button" disabled={!financeAccess} onClick={() => downloadFinanceCsv(`/admin/delhivery/finance/dashboard/export?${new URLSearchParams(financeFilter)}`, "delhivery-finance-dashboard.xlsx")}>Finance Excel export</button>
@@ -1083,7 +1084,7 @@ export default function DelhiveryManagement() {
           ) : null}
         </div>
 
-        <DelhiveryOfficialFinance enabled={financeAccess} />
+        <DelhiveryOfficialFinance enabled={financeAccess} status={status} />
 
         <FinanceCategoryReport report={financeDashboard?.categories} title="Stored finance by category" />
         {financeDashboard?.cod ? <p className="text-sm">COD expected {financeDashboard.cod.expectedCollection}. Collected {financeDashboard.cod.confirmedCollection}. Settled {financeDashboard.cod.settledAmount}. Outstanding {financeDashboard.cod.outstanding}. Razorpay advance {financeDashboard.cod.razorpayAdvance}. Actual courier expense {financeDashboard.expenses?.actual}. Forward {financeDashboard.expenses?.forward}. Reverse {financeDashboard.expenses?.reverse}. RTO {financeDashboard.expenses?.rto}. GST {financeDashboard.expenses?.gst}. Wallet unmatched {financeDashboard.wallet?.unmatched}. Persist {financeDashboard.gates?.financeImportPersistEnabled ? "ON" : "OFF"}.</p> : null}

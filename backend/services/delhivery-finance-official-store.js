@@ -6,6 +6,10 @@
 import { persistCodSettlementImport } from "./delhivery-cod-settlement.js";
 import { assertFinanceImportPersistAllowed, clean, moneyPaise, toCsv, withFinanceImportTransaction } from "./delhivery-finance-guards.js";
 import { fingerprintOfficialPreview, previewOfficialFinanceDocument } from "./delhivery-finance-official.js";
+import {
+  assertOfficialFinancePilotDocument,
+  assertOfficialFinancePilotPersistAllowed,
+} from "./delhivery-official-finance-pilot.js";
 import { buildOfficialLedgerRows, persistOfficialLedgerRows } from "./delhivery-finance-official-ledger.js";
 import { DELHIVERY_RETURN_PROTECTED_REQUEST_ID } from "./delhivery-return-operations.js";
 import { listWalletTransactions } from "./delhivery-wallet-reconciliation.js";
@@ -355,8 +359,14 @@ async function persistRemittance(query, preview, deps, context) {
  * Unmatched AWBs are stored without forcing an order link. Protected records stay refused.
  */
 export async function persistOfficialFinanceDocument(kind, files, metadata = {}, deps = {}) {
-  const allowed = assertFinanceImportPersistAllowed(deps);
+  const globalAllowed = assertFinanceImportPersistAllowed(deps);
+  const pilotAllowed = globalAllowed.ok ? { ok: false } : assertOfficialFinancePilotPersistAllowed(deps);
+  const allowed = globalAllowed.ok ? globalAllowed : pilotAllowed;
   if (!allowed.ok) return { ...refuse(allowed.code, allowed.message), providerFormatVerified: false };
+  if (pilotAllowed.ok) {
+    const scoped = assertOfficialFinancePilotDocument({ kind, files }, deps);
+    if (!scoped.ok) return { ...refuse(scoped.code, scoped.message), providerFormatVerified: false };
+  }
   if (typeof deps.runInTransaction !== "function" && typeof deps.query !== "function") {
     return refuse("TRANSACTION_REQUIRED", "A database transaction is required.");
   }
@@ -367,6 +377,9 @@ export async function persistOfficialFinanceDocument(kind, files, metadata = {},
     return await withFinanceImportTransaction(deps.query, deps, async (query) => {
       const context = createOfficialFinanceContext(query);
       const preview = await previewOfficialFinanceDocument(kind, files, metadata, context);
+      if (pilotAllowed.ok && preview.duplicates?.documentAlreadyImported) {
+        return refuse("DUPLICATE_DOCUMENT", "This document was already imported.");
+      }
       if (!preview.ok || !preview.valid) return { ...refuse("DOCUMENT_INVALID", "Document failed validation."), validationErrors: preview.validationErrors };
       if (preview.duplicates?.documentAlreadyImported) return refuse("DUPLICATE_DOCUMENT", "This document was already imported.");
       const expected = fingerprintOfficialPreview(kind, preview.files || {}, metadata);
@@ -374,6 +387,17 @@ export async function persistOfficialFinanceDocument(kind, files, metadata = {},
         return refuse("PREVIEW_MISMATCH", "Confirm import must use the same files and metadata as the preview.");
       }
       if (preview.awbMatch?.protected?.length) return refuse("PROTECTED_RECORD", "Document includes a protected order or return.");
+      if (pilotAllowed.ok) {
+        const scoped = assertOfficialFinancePilotDocument({ kind, files, preview }, deps);
+        if (!scoped.ok) return { ...refuse(scoped.code, scoped.message), providerFormatVerified: false };
+        if (kind !== "domestic_invoice") return refuse("PILOT_KIND_NOT_AUTHORIZED", "The official finance pilot allows only the approved domestic invoice.");
+        if (!preview.awbMatch?.lookupAvailable) {
+          return refuse("AWB_LOOKUP_UNAVAILABLE", "Shipment lookup is required before official finance persistence.");
+        }
+        if (!preview.totals.pdf) return refuse("PDF_REQUIRED", "The invoice PDF is required.");
+        const stored = await persistInvoice(query, preview, deps.adminId);
+        return { ...stored, persistEnabled: true, officialFinancePilot: true, providerFormatVerified: false };
+      }
       if (kind === "credit_debit_note") {
         if (preview.note.classification === "unclassified_credit") return refuse("CREDIT_UNCLASSIFIED", "Credit note type needs manual review.");
         if (preview.walletOverlap.status === "wallet_not_checked") return refuse("WALLET_CHECK_REQUIRED", "Check wallet overlap before storing a credit note.");

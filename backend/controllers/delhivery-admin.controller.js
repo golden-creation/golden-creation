@@ -114,6 +114,7 @@ import {
   describeControlledFinanceImportGateClosure,
   evaluateFinanceImportExecutionGates,
 } from "../services/delhivery-finance-execution-gate.js";
+import { describeOfficialFinancePilotGates } from "../services/delhivery-official-finance-pilot.js";
 import {
   buildFinanceDashboard,
   previewBankCreditMatch,
@@ -362,6 +363,12 @@ function safeStatus(env = process.env) {
     financeImportGateClosed: evaluateFinanceImportExecutionGates({ env }).killSwitchClosed,
     financeImportGateClosure: describeControlledFinanceImportGateClosure(),
     financeProviderFormatVerified: describeFinanceImportGates(env).providerFormatVerified,
+    officialFinancePilot: describeOfficialFinancePilotGates(env),
+    officialFinancePilotExecutionEnabled: describeOfficialFinancePilotGates(env).officialFinancePilotExecutionEnabled,
+    officialFinancePilotRuntimeEnabled: describeOfficialFinancePilotGates(env).officialFinancePilotRuntimeEnabled,
+    officialFinancePilotGateClosed: describeOfficialFinancePilotGates(env).officialFinancePilotGateClosed,
+    officialFinancePilotInvoice: describeOfficialFinancePilotGates(env).officialFinancePilotInvoice,
+    officialFinancePilotAdminAllowlistConfigured: describeOfficialFinancePilotGates(env).officialFinancePilotAdminAllowlistConfigured,
     notificationGates: describeNotificationEffectiveGates(env),
     notificationGateClosure: describeNotificationGateClosure(),
     notificationAdapterReadiness: createShipmentNotificationAdapters({ env }).describeReadiness(),
@@ -2948,6 +2955,7 @@ export function createOfficialFinanceHandlers({ query = defaultQuery, runInTrans
         );
         const result = await persistOfficialFinanceDocument(String(body.kind || ""), files, metadata, {
           adminId: req.admin?.id,
+          adminRole: req.admin?.role,
           previewFingerprint: body.previewFingerprint,
           requirePreviewFingerprint: true,
           query,

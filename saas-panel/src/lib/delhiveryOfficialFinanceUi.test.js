@@ -24,6 +24,7 @@ import {
   invoiceTotalRows,
   previewColumns,
   remittanceFromPreview,
+  describeOfficialFinancePilotReadiness,
 } from "./delhiveryOfficialFinanceUi.js";
 
 const report = (freight = "0.00", extra = {}) => ({
@@ -81,7 +82,8 @@ test("remittance carry-over leaves missing metadata blank", () => {
 test("admin page keeps the WalletReport preview beside the new controls", () => {
   const page = fs.readFileSync(new URL("../pages/DelhiveryManagement.jsx", import.meta.url), "utf8");
   assert.match(page, /Official WalletReport preview/);
-  assert.match(page, /<DelhiveryOfficialFinance enabled=\{financeAccess\} \/>/);
+  assert.match(page, /<DelhiveryOfficialFinance enabled=\{financeAccess\} status=\{status\} \/>/);
+  assert.match(page, /Official finance pilot/);
 });
 
 const vas = {
@@ -139,4 +141,40 @@ test("repeated remittance previews do not inflate combined totals", () => {
   assert.equal(session.length, 1);
   assert.equal(combineFinanceReports([remittance, remittance]).codSettlements.providerRemitted, "500.00");
   assert.equal(combineFinanceReports(session).codSettlements.pendingReconciliation, "500.00");
+});
+
+test("official finance pilot readiness stays closed until runtime and original files match", () => {
+  const closed = describeOfficialFinancePilotReadiness({}, { kind: "domestic_invoice", document: { reference: "EPL26522705" }, files: { csvSha256: "a", pdfSha256: "b" } });
+  assert.equal(closed.executionEnabled, false);
+  assert.equal(closed.confirmAllowed, false);
+  assert.match(closed.summary, /pilot OFF/);
+  assert.match(closed.summary, /Admin allowlist missing/);
+  assert.match(closed.summary, /Global persist remains OFF/);
+  const ready = describeOfficialFinancePilotReadiness({
+    officialFinancePilotRuntimeEnabled: true,
+    officialFinancePilotGateClosed: false,
+    officialFinancePilotExecutionEnabled: true,
+    officialFinancePilotAdminAllowlistConfigured: true,
+    officialFinancePilotInvoice: "EPL26522705",
+    officialFinancePilotCsvSha256: "csvhash",
+    officialFinancePilotPdfSha256: "pdfhash",
+  }, {
+    kind: "domestic_invoice",
+    document: { reference: "EPL26522705" },
+    files: { csvSha256: "csvhash", pdfSha256: "pdfhash" },
+  });
+  assert.equal(ready.confirmAllowed, true);
+  const other = describeOfficialFinancePilotReadiness({
+    officialFinancePilotRuntimeEnabled: true,
+    officialFinancePilotExecutionEnabled: true,
+    officialFinancePilotAdminAllowlistConfigured: true,
+    officialFinancePilotInvoice: "EPL26522705",
+    officialFinancePilotCsvSha256: "csvhash",
+    officialFinancePilotPdfSha256: "pdfhash",
+  }, {
+    kind: "communication_vas",
+    document: { reference: "EPVASLTEST01" },
+    files: { csvSha256: "csvhash", pdfSha256: "pdfhash" },
+  });
+  assert.equal(other.confirmAllowed, false);
 });

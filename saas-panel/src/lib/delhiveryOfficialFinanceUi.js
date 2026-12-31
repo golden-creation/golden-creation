@@ -348,3 +348,24 @@ export function previewExportName(preview) {
   const ref = String(preview?.document?.reference || "preview").replace(/[^A-Za-z0-9_-]+/g, "-");
   return `delhivery-${String(preview?.kind || "finance").replace(/_/g, "-")}-${ref}.csv`;
 }
+
+export function describeOfficialFinancePilotReadiness(status = {}, preview = null) {
+  const pilot = status?.officialFinancePilot || status || {};
+  const runtime = pilot.officialFinancePilotRuntimeEnabled === true || status?.officialFinancePilotRuntimeEnabled === true;
+  const closed = pilot.officialFinancePilotGateClosed === true || status?.officialFinancePilotGateClosed === true;
+  const execution = (pilot.officialFinancePilotExecutionEnabled === true || status?.officialFinancePilotExecutionEnabled === true) && !closed;
+  const invoice = pilot.officialFinancePilotInvoice || status?.officialFinancePilotInvoice || "EPL26522705";
+  const matchesInvoice = preview?.kind === "domestic_invoice" && preview?.document?.reference === invoice;
+  const matchesHashes = Boolean(preview?.files?.csvSha256 && preview?.files?.pdfSha256
+    && preview.files.csvSha256 === (pilot.officialFinancePilotCsvSha256 || status?.officialFinancePilotCsvSha256)
+    && preview.files.pdfSha256 === (pilot.officialFinancePilotPdfSha256 || status?.officialFinancePilotPdfSha256));
+  return {
+    invoice,
+    runtimeEnabled: runtime,
+    gateClosed: closed,
+    executionEnabled: execution,
+    matchesAuthorizedDocument: Boolean(matchesInvoice && matchesHashes),
+    confirmAllowed: execution && matchesInvoice && matchesHashes,
+    summary: `Official finance pilot ${execution ? "ready" : "OFF"} for invoice ${invoice}. Runtime ${runtime ? "ON" : "OFF"}. Kill-switch ${closed ? "CLOSED" : "open"}. Admin allowlist ${(pilot.officialFinancePilotAdminAllowlistConfigured === true || status?.officialFinancePilotAdminAllowlistConfigured === true) ? "configured" : "missing"}. Global persist remains OFF. Provider format remains unverified. Accounts posting and automatic settlement stay OFF.`,
+  };
+}

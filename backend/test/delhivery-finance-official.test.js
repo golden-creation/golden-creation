@@ -58,6 +58,7 @@ test("official format support leaves every finance gate off", async () => {
   for (const key of ["persistEnabled", "providerFormatVerified", "posted", "changesAccounts", "marksPaid", "providerRequest"]) assert.equal(result[key], false);
   const stored = await persistOfficialFinanceDocument("domestic_invoice", {}, {}, { runInTransaction: () => { throw new Error("must not run"); } });
   assert.equal(stored.code, "PROVIDER_FORMAT_UNVERIFIED");
+  assert.equal(process.env.DELHIVERY_OFFICIAL_FINANCE_PILOT_RUNTIME_ENABLED || "", "");
 });
 
 test("provider-quoted AWBs unwrap without evaluating formulas", () => {

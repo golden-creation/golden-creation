@@ -1,5 +1,34 @@
 # Changelog
 
+## [Feature] Official Delhivery finance first-import pilot
+
+31 December 2026. Owner-approved scoped commit of the official finance single-document pilot for GitHub CI only, based on deployed SHA `4cdd2a0ff8a5561d84865a9cae114e9970e64831`. Adds a separate server-owned official finance pilot for domestic invoice `EPL26522705` only. Live activation requires an explicitly approved owner or admin ID in `DELHIVERY_OFFICIAL_FINANCE_PILOT_ADMIN_IDS`. A missing or empty allowlist fails closed with `PILOT_ADMIN_ALLOWLIST_REQUIRED`. The pilot also requires the verified original PDF and CSV hashes, a privileged admin role, an explicit runtime switch that defaults OFF, and both emergency kill switches. Global persist, provider-format verification, accounts posting and automatic settlement stay OFF. Other invoices, VAS, credit notes, remittances, legacy finance writers, automatic imports and overlap resolution stay refused. Unmatched AWBs are stored without forcing order links. Concurrent duplicate imports of the approved invoice allow only one successful store. Admin UI shows the pilot invoice, runtime, kill-switch and allowlist state. Production was not activated, no finance records were imported, no migration was repeated, and nothing was deployed. PR #8 remains draft and unmerged.
+
+Files: `backend/services/delhivery-official-finance-pilot.js`, `backend/services/delhivery-finance-official-store.js`, `backend/controllers/delhivery-admin.controller.js`, `backend/test/delhivery-official-finance-pilot.test.js`, `backend/test/delhivery-official-finance-pilot-isolated.test.js`, `backend/test/delhivery-finance-official.test.js`, `saas-panel/src/components/DelhiveryOfficialFinance.jsx`, `saas-panel/src/lib/delhiveryOfficialFinanceUi.js`, `saas-panel/src/lib/delhiveryOfficialFinanceUi.test.js`, `saas-panel/src/pages/DelhiveryManagement.jsx`, `CHANGELOG.md`.
+
+Tests: official finance 25/25 plus existing isolated storage on MySQL `127.0.0.1:3308` and MariaDB `127.0.0.1:3312`. Pilot unit tests 3/3. Isolated pilot tests 2/2, including missing-allowlist refusal, original invoice `EPL26522705` persist, original hashes `e765a2ba9e27131b57d1d563642a45031a0ea4897f058cf77c5b1d40d70a395f` and `c930c0fa60765842fe57c3ec6da01fb959aadf348fc317b256a7d96665887c20`, both kill switches, concurrent duplicate import allowing one success and one `DUPLICATE_DOCUMENT`, unmatched AWBs, VAS/credit/remittance refusal, overlap refusal, wallet/invoice/COD writer refusal and closed default. Official source flags remained false. Admin 146/146. Official finance UI tests 9/9. Finance operational and logistics tests 15/15. Lint 0 errors. Admin production build passed. Full backend suites were not rerun locally; GitHub CI covers this commit.
+
+Prior behavior verified: global persist remains fail-closed with `PROVIDER_FORMAT_UNVERIFIED`, WalletReport preview, finance gates, pickup and NDR stay OFF, and production schema is unchanged by this step.
+
+Remaining risks: production still runs SHA `4cdd2a0` without this pilot code. Runtime activation needs a configured admin allowlist and separate owner approval. Original-file production import and any later persist expansion also need separate owner approval. Debit-note format is unverified. Actual bank evidence is pending.
+
+Deployment status: owner-approved GitHub CI commit and push only. Not deployed. Finance persistence OFF. Pilot runtime OFF. Admin allowlist not configured. PR #8 remains draft and unmerged.
+
+## [Migration] Official Delhivery finance schema on production
+
+
+31 December 2026. Owner-approved production schema migrations for deployed SHA `4cdd2a0ff8a5561d84865a9cae114e9970e64831` at `/opt/goldencreation/releases/20261231T080537Z`. Applied `backend/scripts/delhivery-finance-official-format-migration.sql`, verified it, then applied `backend/scripts/delhivery-official-finance-persist-migration.sql`. F78 and F38-A were already applied and were not rerun. No finance documents were imported. Finance persist, provider-format verification, accounts posting, automatic settlement, manual pickup, automatic pickup and NDR stay OFF. PR #8 remains draft and unmerged. Android remains HOLD.
+
+Files: `CHANGELOG.md`, `outputs/delhivery-finance/OFFICIAL-FINANCE-SCHEMA-MIGRATION-REPORT.md`.
+
+Tests: production identity, F78/F38-A prerequisites, disk and lock preflight, backup checksum, exact column and index definitions for both migrations, five new tables at zero rows, operational checksums, protected records, in-memory official previews, storage queries, and persist fail-closed with `PROVIDER_FORMAT_UNVERIFIED`. No new application tests were required because this step applied reviewed SQL only.
+
+Prior behavior verified: orders 120 / 9300 / 178476.00, payments 232 / 39556, tracking 99, stock 11578 / 111110.000000, protected orders 106 and 108, AWB `48351010003194`, pickup `PU-1797419946890-1`, return request 8, closed persist gates, and shared environment hash unchanged.
+
+Remaining risks: persist stays closed until provider-format verification and persist activation are separately approved. Debit-note format is unverified. Actual bank evidence is pending. Authenticated confirm-import click-through needs an owner session. DDL cannot be rolled back as one transaction; recovery would use the pre-migration backup.
+
+Deployment status: schema applied on production. No code redeploy. Finance persistence OFF.
+
 ## [Feature] Controlled official Delhivery finance persistence readiness
 
 31 December 2026. Local finance work based on deployed SHA `44a34483e521f268afc561f44ffa92e57bb18528`. Adds an authenticated, permission-controlled, gated confirm-import path that revalidates the previewed files on the server, stores a whole document in one transaction, refuses duplicates, and writes an audit event. Unmatched AWBs and rounding differences are kept without forcing an order link. Possible credit-note and wallet overlap stays unverified until explicit evidence. COD remains pending without verified bank evidence. A separate canonical courier expense ledger records invoice charges, GST once per source row, VAS and credit notes, and never treats wallet recharges or COD remittances as expenses or revenue. Import history, discrepancy review, filtering and CSV exports are included. The additive persist migration is source only. Finance persist, provider-format verification, accounts posting and automatic settlement stay OFF. Pickup and NDR stay OFF. Authenticated production preview UAT was recorded from the owner statement and was not repeated.
@@ -12,7 +41,21 @@ Prior behavior verified: official read-only previews, WalletReport preview, fina
 
 Remaining risks: production official storage is not installed, debit-note format is unverified, actual bank evidence is pending, and persist stays closed until separately approved.
 
-Deployment status: approved for GitHub CI only. Not deployed. No production migration, finance write, gate change or live provider call. PR #8 remains draft and unmerged.
+Deployment status: owner-approved SHA-direct production deployment of `4cdd2a0ff8a5561d84865a9cae114e9970e64831` to `/opt/goldencreation/releases/20261231T080537Z`. Migration not applied. Finance persistence, accounts posting, automatic settlement and provider-format activation OFF. PR #8 not merged.
+
+## [Deploy] Controlled official Delhivery finance persistence code deployment
+
+31 December 2026. Owner-approved SHA-direct deploy of `4cdd2a0ff8a5561d84865a9cae114e9970e64831` using `/opt/goldencreation/deploy.sh`. No production migration was applied. No finance documents were imported or persisted. Manual pickup, automatic pickup, NDR, finance persist, accounts posting, automatic settlement and provider-format activation stay OFF. Cancellation, reverse pickup, return refund, return stock restoration, tracking and the eight inventory gates stay ON. PR #8 remains draft and unmerged.
+
+Files: `CHANGELOG.md`, `outputs/delhivery-finance/OFFICIAL-FINANCE-PERSIST-CODE-DEPLOY-REPORT.md`.
+
+Tests: GitHub CI run `52925570407` SUCCESS. Isolated deploy tests 1650 tests, 1575 pass, 0 fail, 75 skip. Storefront deploy tests 27/27. Production health, finance preview in-memory checks and official finance fail-closed checks passed.
+
+Prior behavior verified: pickup pilot restriction, protected orders 106 and 108, AWB `48351010003194`, pickup `PU-1797419946890-1`, return request 8, WalletReport preview routes, and closed persist gates.
+
+Remaining risks: authenticated finance confirm-import click-through needs an owner session. Official finance storage is not installed. Persist stays closed until separately approved.
+
+Deployment status: deployed. Migration not applied. Finance persistence OFF.
 
 ## [Feature] Official Delhivery finance format previews
 

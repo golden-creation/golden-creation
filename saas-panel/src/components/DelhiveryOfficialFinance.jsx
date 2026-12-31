@@ -37,6 +37,7 @@ import {
   invoiceTotalRows,
   previewColumns,
   remittanceFromPreview,
+  describeOfficialFinancePilotReadiness,
 } from "../lib/delhiveryOfficialFinanceUi";
 
 const ROW_LIMIT = 100;
@@ -254,7 +255,7 @@ function PreviewResult({ preview }) {
   );
 }
 
-export default function DelhiveryOfficialFinance({ enabled }) {
+export default function DelhiveryOfficialFinance({ enabled, status }) {
   const [kind, setKind] = useState(OFFICIAL_FINANCE_CONTROLS[0].kind);
   const [filesByKind, setFilesByKind] = useState({});
   const [stateByKind, setStateByKind] = useState({});
@@ -274,6 +275,7 @@ export default function DelhiveryOfficialFinance({ enabled }) {
   const [overlap, setOverlap] = useState({ memoNumber: "", walletReference: "", evidenceBasis: "operator_evidence", evidenceNote: "" });
   const session = filterSessionPreviews(history, sessionFilter);
   const combined = combineFinanceReports(session);
+  const pilot = describeOfficialFinancePilotReadiness(status, state.preview);
 
   const setState = (target, next) => setStateByKind((all) => ({ ...all, [target]: next }));
   const clearResult = () => setState(kind, {});
@@ -336,6 +338,7 @@ export default function DelhiveryOfficialFinance({ enabled }) {
     <div className="space-y-3 rounded-lg border p-3">
       <h3 className="font-semibold">Official Delhivery finance previews</h3>
       <p className="text-sm text-gray-500">Preview stays read-only. Confirm import rechecks the same files on the server and remains gated. Nothing is posted or settled. COD stays pending without verified bank evidence.</p>
+      <p className="text-sm">{pilot.summary}</p>
       <div className="flex flex-wrap gap-2" role="tablist" aria-label="Official finance previews">
         {OFFICIAL_FINANCE_CONTROLS.map((item) => (
           <button key={item.kind} type="button" role="tab" aria-selected={item.kind === kind} disabled={!enabled}
@@ -392,10 +395,13 @@ export default function DelhiveryOfficialFinance({ enabled }) {
         ) : null}
         {state.preview ? <PreviewResult key={kind} preview={state.preview} /> : null}
         {state.preview?.valid && !isBank ? (
-          <button className="rounded-lg border px-4 py-2 text-sm disabled:opacity-50" type="button" disabled={!enabled || state.loading}
+          <button className="rounded-lg border px-4 py-2 text-sm disabled:opacity-50" type="button" disabled={!enabled || state.loading || !pilot.confirmAllowed}
             onClick={() => runConfirm()}>
             Confirm import of {control.label}
           </button>
+        ) : null}
+        {state.preview?.valid && !isBank && !pilot.confirmAllowed ? (
+          <p className="text-sm text-gray-600">{pilot.executionEnabled ? "This preview is not the approved pilot invoice and original files." : "Confirm import stays closed until the official finance pilot runtime is enabled."}</p>
         ) : null}
         {state.importResult ? <p className="text-sm">{state.importResult.ok ? `Imported batch ${state.importResult.importBatchId}. Posted: no.` : `${state.importResult.code || "Import blocked"}: ${state.importResult.message || "Finance persist remains gated."}`}</p> : null}
       </div>
