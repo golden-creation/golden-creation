@@ -208,6 +208,7 @@ export function packagingToCheckoutInputs(packaging) {
     reason: "",
     packagingId: packaging.id,
     measurementVersion: packaging.measurementVersion,
+    measurementStatus: packaging.measurementStatus || packaging.measurement_status || "unverified",
     packagingWeight: packaging.emptyWeight,
     packagingWeightUnit: packaging.weightUnit || "g",
     packedDimensions: {

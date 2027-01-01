@@ -217,8 +217,11 @@ test("standalone Packaging Master menu is removed and packaging config lives in 
   assert.equal(sidebar.includes("Packaging Master"), false);
   assert.equal(sidebar.includes("/packaging-master"), false);
   assert.match(shipping, /Common packaging/);
+  assert.match(shipping, /Checkout packaging allowance/);
+  assert.match(shipping, /savePackagingAllowance/);
   assert.match(shipping, /PackagingMasterPanel/);
   assert.match(shipping, /mode="settings"/);
+  assert.equal(shipping.includes("Verify measurements"), false);
   assert.match(app, /path="\/packaging-master"/);
   assert.match(app, /Navigate to="\/shipping"/);
 });

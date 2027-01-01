@@ -3,6 +3,7 @@ import {
   createShippingRule,
   deleteShippingRule,
   getAdminShipping,
+  savePackagingAllowance,
   updateShippingRule,
 } from "../lib/adminApi";
 import useEditorScroll from "../hooks/useEditorScroll";
@@ -31,6 +32,8 @@ function ShippingManagement() {
   const [draft, setDraft] = useState(emptyRule);
   const [editingId, setEditingId] = useState(null);
   const [message, setMessage] = useState("");
+  const [allowanceDraft, setAllowanceDraft] = useState({ percent: 10, minimumGrams: 50 });
+  const [allowanceMessage, setAllowanceMessage] = useState("");
   const [loading, setLoading] = useState(true);
   const [targetType, setTargetType] = useState("Product");
   const [targetLookup, setTargetLookup] = useState(null);
@@ -41,6 +44,10 @@ function ShippingManagement() {
       setLoading(true);
       const response = await getAdminShipping();
       setData(response);
+      setAllowanceDraft({
+        percent: Number(response?.packagingAllowance?.percent ?? 10),
+        minimumGrams: Number(response?.packagingAllowance?.minimumGrams ?? 50),
+      });
     } catch (error) {
       setMessage(error.message || "Unable to load shipping data");
     } finally {
@@ -271,6 +278,63 @@ function ShippingManagement() {
                 </table>
               </div>
             </div>
+          </section>
+
+          <section className="rounded-xl bg-white p-4 shadow">
+            <h2 className="mb-2 text-lg font-semibold">Checkout packaging allowance</h2>
+            <p className="mb-4 text-sm text-gray-500">
+              Checkout quotes use total product weight plus this allowance, unless packaging empty weight is verified. Verified measured packaging weight is used instead of the allowance and is never added twice. Parcel outer dimensions still set volumetric weight.
+            </p>
+            {data.packagingAllowance?.schemaReady === false ? (
+              <p className="mb-4 text-sm text-amber-700">
+                Default allowance of 10% and 50 grams is in use. Saving a custom allowance needs the approved schema migration.
+              </p>
+            ) : null}
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <label className="text-sm text-gray-600">
+                Allowance percent
+                <input
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="0.01"
+                  value={allowanceDraft.percent}
+                  onChange={(event) => setAllowanceDraft((previous) => ({ ...previous, percent: event.target.value }))}
+                  className="mt-1 w-full rounded border px-3 py-2 text-sm"
+                />
+              </label>
+              <label className="text-sm text-gray-600">
+                Minimum allowance (grams)
+                <input
+                  type="number"
+                  min="1"
+                  max="5000"
+                  step="1"
+                  value={allowanceDraft.minimumGrams}
+                  onChange={(event) => setAllowanceDraft((previous) => ({ ...previous, minimumGrams: event.target.value }))}
+                  className="mt-1 w-full rounded border px-3 py-2 text-sm"
+                />
+              </label>
+            </div>
+            <button
+              type="button"
+              className="mt-4 rounded-lg bg-gray-900 px-4 py-2 text-sm text-white"
+              onClick={async () => {
+                try {
+                  const response = await savePackagingAllowance({
+                    percent: Number(allowanceDraft.percent),
+                    minimumGrams: Number(allowanceDraft.minimumGrams),
+                  });
+                  setAllowanceMessage("Packaging allowance saved.");
+                  setData((previous) => ({ ...previous, packagingAllowance: response.packagingAllowance }));
+                } catch (error) {
+                  setAllowanceMessage(error.message || "Unable to save packaging allowance");
+                }
+              }}
+            >
+              Save packaging allowance
+            </button>
+            {allowanceMessage ? <p className="mt-2 text-sm text-gray-600">{allowanceMessage}</p> : null}
           </section>
 
           <section className="rounded-xl bg-white p-4 shadow">

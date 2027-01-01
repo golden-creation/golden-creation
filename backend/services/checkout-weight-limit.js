@@ -184,6 +184,7 @@ export async function evaluateCheckoutCartWeight({
   divisor,
   packagingTrustMode,
   trustedPackaging = null,
+  packagingAllowance,
 } = {}) {
   void packagingTrustMode;
   void trustedPackaging;
@@ -218,6 +219,7 @@ export async function evaluateCheckoutCartWeight({
     env,
     divisor,
     mode: "surface",
+    packagingAllowance,
   });
   if (!parcel.ok || parcel.chargeableWeightGrams == null) {
     return incompleteResult(parcel.reason || CHECKOUT_WEIGHT_MEASUREMENT_INCOMPLETE, {

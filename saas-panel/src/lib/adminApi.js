@@ -1254,6 +1254,13 @@ export async function getAdminShipping() {
   );
 }
 
+export async function savePackagingAllowance(settings) {
+  return apiRequest("/admin/shipping/packaging-allowance", {
+    method: "PUT",
+    body: JSON.stringify(settings),
+  });
+}
+
 const delhiveryMutations = new Set();
 
 async function withDelhiveryMutation(key, action) {

@@ -155,6 +155,11 @@ function CheckoutShippingPilot() {
             <p className="text-sm text-[#4B5563]">
               Closed-gate checkout for this cart would still bill {money(preview.actualCart?.closedGateShippingFee)}.
               Chargeable weight {preview.chargeableWeightGrams} g.
+              {preview.packagingWeightEstimate?.underestimated ? (
+                <span className="mt-2 block text-[#9B1C1C]">
+                  Estimated packed weight {preview.packagingWeightEstimate.estimatedPackedWeightGrams} g is below the stored measured packed weight {preview.packagingWeightEstimate.measuredPackedWeightGrams} g. Do not enable live checkout until this underestimation is reviewed.
+                </span>
+              ) : null}
             </p>
             <QuoteTable title="Separate policy examples" rows={simulatedRows} />
           </>

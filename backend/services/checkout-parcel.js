@@ -10,6 +10,10 @@ import {
   weightToGrams,
 } from "./shipping-weight.js";
 import { revalidateCheckoutPackaging, selectPackagingForCheckout } from "./packaging-master.js";
+import {
+  compareCheckoutPackagingEstimate,
+  resolveCheckoutPackagingWeight,
+} from "./checkout-packaging-allowance.js";
 
 export const PENDING_MEASUREMENT = "pending_measurement";
 export const PACKAGING_TRUST_CUSTOMER = "customer";
@@ -210,6 +214,7 @@ export function resolveCheckoutPackaging({
     reason: "",
     packagingId: masterSelected.packagingId,
     measurementVersion: masterSelected.measurementVersion,
+    measurementStatus: masterSelected.measurementStatus,
     packagingWeight: masterSelected.packagingWeight,
     packagingWeightUnit: masterSelected.packagingWeightUnit,
     packedDimensions: masterSelected.packedDimensions,
@@ -257,6 +262,7 @@ export function buildCheckoutParcelFromCatalog({
   mode = "surface",
   env = process.env,
   divisor,
+  packagingAllowance,
 } = {}) {
   const lines = Array.isArray(items) ? items : [];
   if (!lines.length) {
@@ -367,10 +373,49 @@ export function buildCheckoutParcelFromCatalog({
   }
 
   const weightItems = measured.map((row) => row.weightItem);
+  let productWeightGrams = 0;
+  for (const item of weightItems) {
+    const grams = weightToGrams(
+      item.variantWeight ?? item.weight,
+      item.variantWeightUnit ?? item.weightUnit ?? "g"
+    );
+    productWeightGrams += Number(grams) * Number(item.quantity);
+  }
+  const packagingWeightInput = {
+    emptyWeight: pack.packagingWeight,
+    weightUnit: pack.packagingWeightUnit,
+    measurementStatus: pack.measurementStatus,
+  };
+  const resolvedPackaging = resolveCheckoutPackagingWeight({
+    productWeightGrams,
+    packaging: packagingWeightInput,
+    settings: packagingAllowance,
+  });
+  const packagingWeightEstimate = compareCheckoutPackagingEstimate({
+    productWeightGrams,
+    packaging: packagingWeightInput,
+    settings: packagingAllowance,
+  });
+  if (!resolvedPackaging.ok) {
+    return {
+      ok: false,
+      status: PENDING_MEASUREMENT,
+      reason: "packaging_weight_incomplete",
+      errors: ["packaging_weight_incomplete"],
+      shippingStatus: PENDING_MEASUREMENT,
+      weightItems,
+      parcel: null,
+      chargeableWeightGrams: null,
+      actualWeightGrams: null,
+      volumetricWeightGrams: null,
+      lineMeasurements: measured,
+      packaging: pack,
+    };
+  }
   const calculated = calculateParcelWeight({
     items: weightItems,
-    packagingWeight: pack.packagingWeight,
-    packagingWeightUnit: pack.packagingWeightUnit,
+    packagingWeight: resolvedPackaging.packagingWeightGrams,
+    packagingWeightUnit: "g",
     packedDimensions: pack.packedDimensions,
     divisor: resolvedDivisor,
   });
@@ -408,8 +453,12 @@ export function buildCheckoutParcelFromCatalog({
   const builtParcel = {
     packagingId: pack.packagingId,
     measurementVersion: pack.measurementVersion,
-    packagingWeight: pack.packagingWeight,
-    packagingWeightUnit: pack.packagingWeightUnit,
+    measurementStatus: pack.measurementStatus,
+    packagingWeight: resolvedPackaging.packagingWeightGrams,
+    packagingWeightUnit: "g",
+    packagingWeightSource: resolvedPackaging.source,
+    packagingAllowanceGrams: resolvedPackaging.allowanceGrams,
+    measuredPackagingWeightGrams: resolvedPackaging.measuredPackagingWeightGrams,
     packedDimensions: pack.packedDimensions,
     items: weightItems,
     divisor: resolvedDivisor,
@@ -426,6 +475,11 @@ export function buildCheckoutParcelFromCatalog({
     packaging: pack,
     packagingId: pack.packagingId,
     measurementVersion: pack.measurementVersion,
+    packagingWeightSource: resolvedPackaging.source,
+    packagingAllowanceGrams: resolvedPackaging.allowanceGrams,
+    measuredPackagingWeightGrams: resolvedPackaging.measuredPackagingWeightGrams,
+    productWeightGrams,
+    packagingWeightEstimate,
     divisor: resolvedDivisor,
     actualWeightGrams: calculated.actualWeightGrams,
     volumetricWeightGrams: calculated.volumetricWeightGrams,

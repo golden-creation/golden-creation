@@ -9,6 +9,10 @@ import {
 import { PORTER_STATUSES, confirmedOrderPredicate, normalizeEligibilityMode, porterDispatchAllowed } from "../services/payment-policy.js";
 import { sanitizeEligiblePinText } from "../services/ncr-pins.js";
 import { changedAuditFields, joinedAuditDb, sanitizeAuditValue, writeAuditEvent } from "../services/admin-audit.js";
+import {
+  readPackagingAllowanceSettings,
+  validatePackagingAllowanceSettings,
+} from "../services/checkout-packaging-allowance.js";
 
 function cleanString(value) {
   return String(value || "").trim();
@@ -61,8 +65,33 @@ async function activity(req, action, detail) {
   ).catch(() => {});
 }
 
+async function loadPackagingAllowanceAdminSettings() {
+  try {
+    const [row] = await dbQuery("SELECT * FROM payment_settings WHERE id = 1");
+    const settings = readPackagingAllowanceSettings(row || {});
+    const schemaReady = Boolean(
+      row &&
+      Object.prototype.hasOwnProperty.call(row, "packaging_allowance_percent") &&
+      Object.prototype.hasOwnProperty.call(row, "packaging_allowance_minimum_grams")
+    );
+    return {
+      percent: settings.percent,
+      minimumGrams: settings.minimumGrams,
+      schemaReady,
+    };
+  } catch {
+    const settings = readPackagingAllowanceSettings({});
+    return {
+      percent: settings.percent,
+      minimumGrams: settings.minimumGrams,
+      schemaReady: false,
+    };
+  }
+}
+
 export async function getCommerceShipping(req, res) {
   try {
+    const packagingAllowance = await loadPackagingAllowanceAdminSettings();
     const rules = await dbQuery(`
       SELECT id, name, region, min_order_value, charge, delivery_days, eta, status, priority
         FROM shipping_rules
@@ -122,10 +151,32 @@ export async function getCommerceShipping(req, res) {
       rules,
       dispatchQueue: activeOrders,
       history,
+      packagingAllowance,
     });
   } catch (error) {
     res.status(500).json({ message: error.message || "Failed to load shipping data" });
   }
+}
+
+export async function updatePackagingAllowance(req, res) {
+  const validated = validatePackagingAllowanceSettings(req.body || {});
+  if (!validated.ok) {
+    return res.status(422).json({ message: validated.message });
+  }
+  try {
+    await dbQuery(
+      `UPDATE payment_settings
+          SET packaging_allowance_percent = ?, packaging_allowance_minimum_grams = ?
+        WHERE id = 1`,
+      [validated.percent.toFixed(2), validated.minimumGrams.toFixed(3)]
+    );
+  } catch (error) {
+    return res.status(503).json({
+      message: "Packaging allowance settings are not available until the approved schema migration is applied.",
+    });
+  }
+  const packagingAllowance = await loadPackagingAllowanceAdminSettings();
+  res.json({ packagingAllowance, booksShipment: false });
 }
 
 async function saveShippingRule(req, res, id = null) {

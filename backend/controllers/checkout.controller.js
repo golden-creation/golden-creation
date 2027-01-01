@@ -57,6 +57,7 @@ import { productionRazorpayFetch, requestRazorpayOrder } from "../services/razor
 import { assertTrustedPackagingForPayment } from "../services/checkout-parcel.js";
 import { revalidateServerPackagingAssignment } from "../services/packaging-eligibility.js";
 import { createMysqlPackagingRepository } from "../services/packaging-master-repository.js";
+import { loadPackagingAllowanceSettings, readPackagingAllowanceSettings } from "../services/checkout-packaging-allowance.js";
 import {
   assertCheckoutWeightLimit,
   checkoutWeightLimitPublic,
@@ -981,10 +982,12 @@ export async function previewCheckoutWeight(req, res) {
     const packagingRepository = createMysqlPackagingRepository({
       query: (sql, values = []) => dbQuery(sql, values),
     });
+    const packagingAllowance = await loadPackagingAllowanceSettings((sql, values = []) => dbQuery(sql, values));
     const weightLimit = checkoutWeightLimitPublic(await evaluateCheckoutCartWeight({
       items,
       repository: packagingRepository,
       env: process.env,
+      packagingAllowance,
     }));
     res.json({ weightLimit });
   } catch (error) {
@@ -1003,12 +1006,13 @@ export async function previewPaymentEligibility(req, res) {
     const packagingRepository = createMysqlPackagingRepository({
       query: (sql, values = []) => dbQuery(sql, values),
     });
+    const [settings] = await dbQuery("SELECT * FROM payment_settings WHERE id = 1");
     assertCheckoutWeightLimit(await evaluateCheckoutCartWeight({
       items,
       repository: packagingRepository,
       env: process.env,
+      packagingAllowance: readPackagingAllowanceSettings(settings),
     }));
-    const [settings] = await dbQuery("SELECT * FROM payment_settings WHERE id = 1");
     const customer = req.body?.customer || {};
     const pin = customer.zipCode || customer.pin || "";
     const plan = buildPaymentPlan({

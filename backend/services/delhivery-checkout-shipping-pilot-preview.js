@@ -39,6 +39,7 @@ import {
 import { resolveServerPackagingAssignment } from "./packaging-eligibility.js";
 import { createMysqlPackagingRepository } from "./packaging-master-repository.js";
 import { packagingAllowsCheckoutQuote } from "./packaging-master.js";
+import { readPackagingAllowanceSettings } from "./checkout-packaging-allowance.js";
 
 export const PILOT_SIMULATED_MERCHANDISE_VALUES = Object.freeze(["999.00", "1000.00", "1001.00", "2000.00"]);
 
@@ -169,11 +170,14 @@ export async function previewCheckoutShippingPilotQuote(payload = {}, connection
       query: (sql, values = []) => dbQuery(sql, values, connection || undefined),
     });
 
+  const [paymentSettings] = await dbQuery("SELECT * FROM payment_settings WHERE id = 1", [], connection || undefined);
+  const packagingAllowance = readPackagingAllowanceSettings(paymentSettings);
   const weightLimit = await evaluateCheckoutCartWeight({
     items,
     repository: packagingRepository,
     env,
     divisor: options.volumetricDivisor,
+    packagingAllowance,
   });
   if (weightLimit?.chargeableWeightGrams == null) {
     fail(422, "Private pilot quote testing requires complete stored product and packaging measurements.", {
@@ -211,6 +215,7 @@ export async function previewCheckoutShippingPilotQuote(payload = {}, connection
     mode: "surface",
     env,
     divisor: options.volumetricDivisor,
+    packagingAllowance,
   });
   if (!checkoutParcel.ok) {
     fail(422, "Private pilot quote testing cannot invent missing product or packaging measurements.", {
@@ -250,8 +255,6 @@ export async function previewCheckoutShippingPilotQuote(payload = {}, connection
       quoteDeps
     )
     : { ok: false, mode: "express", reason: "express_requires_verified_surface_quote" };
-
-  const [paymentSettings] = await dbQuery("SELECT * FROM payment_settings WHERE id = 1", [], connection || undefined);
 
   return {
     privatePilotQuote: true,
@@ -295,6 +298,8 @@ export async function previewCheckoutShippingPilotQuote(payload = {}, connection
     chargeableWeightGrams: checkoutParcel.chargeableWeightGrams,
     actualWeightGrams: checkoutParcel.actualWeightGrams,
     volumetricWeightGrams: checkoutParcel.volumetricWeightGrams,
+    packagingWeightSource: checkoutParcel.packagingWeightSource,
+    packagingWeightEstimate: checkoutParcel.packagingWeightEstimate,
     weightLimit: checkoutWeightLimitPublic(weightLimit),
     actualCart: {
       source: "server_catalog",

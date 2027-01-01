@@ -34,6 +34,7 @@ import {
   PENDING_MEASUREMENT,
 } from "./checkout-parcel.js";
 import { resolveServerPackagingAssignment } from "./packaging-eligibility.js";
+import { readPackagingAllowanceSettings } from "./checkout-packaging-allowance.js";
 import { createMysqlPackagingRepository } from "./packaging-master-repository.js";
 import { assertCheckoutCustomerContact } from "./checkout-contact.js";
 import {
@@ -628,11 +629,14 @@ export async function buildCheckoutQuote(payload, connection = db, options = {})
     createMysqlPackagingRepository({
       query: (sql, values = []) => dbQuery(sql, values, connection),
     });
+  const [paymentSettings] = await dbQuery("SELECT * FROM payment_settings WHERE id = 1", [], connection);
+  const packagingAllowance = readPackagingAllowanceSettings(paymentSettings);
   const weightLimit = await evaluateCheckoutCartWeight({
     items,
     repository: packagingRepository,
     env,
     divisor: options.volumetricDivisor,
+    packagingAllowance,
   });
   const delhiveryCheckoutOn = checkoutShippingLiveForCart({
     env,
@@ -647,7 +651,6 @@ export async function buildCheckoutQuote(payload, connection = db, options = {})
   let shippingRule = await resolveShippingRule(items, subtotal, customer, connection);
   const street = customer.streetAddress || customer.address || "";
   const address = [street, customer.city, customer.state, pin].filter(Boolean).join(", ");
-  const [paymentSettings] = await dbQuery("SELECT * FROM payment_settings WHERE id = 1", [], connection);
   const pinEligible = pinIsEligible(pin, eligiblePinSet(paymentSettings?.eligible_pins));
   const distance = { verified: false, meters: null, kilometers: null, inactive: true, reason: "" };
   if (deliveryMethod === "Porter") {
@@ -750,6 +753,7 @@ export async function buildCheckoutQuote(payload, connection = db, options = {})
         mode: shippingMode,
         env,
         divisor: options.volumetricDivisor,
+        packagingAllowance,
       });
     } else {
       const assignment = await resolveServerPackagingAssignment({
@@ -778,6 +782,7 @@ export async function buildCheckoutQuote(payload, connection = db, options = {})
           mode: shippingMode,
           env,
           divisor: options.volumetricDivisor,
+          packagingAllowance,
         });
       }
     }

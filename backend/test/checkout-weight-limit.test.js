@@ -37,7 +37,7 @@ const BOX = {
   dimensionUnit: "cm",
   weightUnit: "g",
   status: "active",
-  measurementStatus: "unverified",
+  measurementStatus: "verified",
   measurementVersion: 1,
 };
 
@@ -226,6 +226,18 @@ test("known overweight carts stay blocked even when packaging cannot be confirme
   assert.equal(knownOver.allowed, false);
   assert.equal(knownOver.reason, CHECKOUT_WEIGHT_LIMIT_EXCEEDED);
   assert.equal(knownOver.chargeableWeightGrams, 21000);
+});
+
+test("unverified packaging uses the checkout allowance instead of stored empty weight", async () => {
+  const estimated = await evaluateCheckoutCartWeight({
+    items: [item({ quantity: 2, weight: 100 })],
+    repository: repository([{ ...BOX, measurementStatus: "unverified" }]),
+    env: ENV,
+  });
+  // product 200 g + max(10%, 50 g) = 250; volumetric remains 600
+  assert.equal(estimated.actualWeightGrams, 250);
+  assert.equal(estimated.volumetricWeightGrams, 600);
+  assert.equal(estimated.chargeableWeightGrams, 600);
 });
 
 test("parcel splitting and client weight claims cannot bypass the cart limit", async () => {

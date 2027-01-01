@@ -1,5 +1,33 @@
 # Changelog
 
+## [Release] Checkout packaging weight allowance
+
+1 January 2027. Prepared the checkout packaging allowance implementation for GitHub release. Defaults remain 10% of total product weight with a 50 gram minimum. Verified measured packaging empty weight is used instead of the allowance and is never added twice. Checkout still quotes complete unverified packaging. Shipping Settings keeps Common packaging without reintroducing independent staff verification or a separate Packaging Master menu. The additive `payment_settings` migration was reviewed and rehearsed twice on isolated MySQL 8.0.46 `127.0.0.1:3308` and MariaDB 10.11 `127.0.0.1:3312`. Historical orders were unchanged. Live checkout shipping stays OFF. No production migration, deploy or activation was performed.
+
+Files: `CHANGELOG.md`, `backend/services/checkout-packaging-allowance.js`, `backend/services/checkout-parcel.js`, `backend/services/packaging-master.js`, `backend/services/checkout-weight-limit.js`, `backend/services/commerce.service.js`, `backend/services/delhivery-checkout-shipping-pilot-preview.js`, `backend/controllers/checkout.controller.js`, `backend/controllers/commerce-admin.controller.js`, `backend/routes/admin.routes.js`, `backend/scripts/packaging-allowance-migration.sql`, `backend/test/checkout-packaging-allowance.test.js`, `backend/test/checkout-parcel.test.js`, `backend/test/checkout-weight-limit.test.js`, `backend/test/checkout-shipping-pilot-preview.test.js`, `saas-panel/src/pages/ShippingManagement.jsx`, `saas-panel/src/lib/adminApi.js`, `saas-panel/src/lib/packagingMasterUi.test.js`, `frontend/src/pages/CheckoutShippingPilot.jsx`, `frontend/test/checkout-shipping-pilot.test.js`.
+
+Tests: focused backend allowance, parcel, weight-limit and private preview `node --test` 36 pass / 0 fail. Storefront pilot page test 1 pass / 0 fail. Admin packaging UI tests 21 pass / 0 fail. Isolated migration rehearsal added `packaging_allowance_percent DECIMAL(5,2) NOT NULL DEFAULT 10.00` and `packaging_allowance_minimum_grams DECIMAL(10,3) NOT NULL DEFAULT 50.000`, left the second apply unchanged, and left isolated order fingerprints unchanged. Previous local lint and production builds were reused. Full backend MySQL/MariaDB suites were not restarted. GitHub CI on the pushed release commit is the remaining full-suite check.
+
+Prior behavior verified: complete unverified packaging still quotes. Incomplete packaging still fails closed. Closed-gate checkout still bills ₹99 below ₹1,000 and free Standard from ₹1,000. Exactly 20,000 g remains allowed. Order Detail packing and booking still use packed measurements. Activation and execution constants remain false.
+
+Remaining risks: unverified `PEN-BOX-001` with a 20 g pen estimates packed weight 70 g and chargeable weight 96 g, while stored measured packed weight is 2,170 g. That underestimation must be reviewed before live checkout. Production custom allowance save needs a separately approved migration. Live checkout shipping stays OFF.
+
+Deployment status: release candidate for GitHub CI only after push. Live SHA remains `1415c2dc40ab8992238627e415f78ab085bba16f`. Checkout shipping remains OFF. Private pilot customer ID remains 161. PR #8 remains draft and unmerged.
+
+## [Deploy] Quote-only Delhivery registration for private shipping pilot
+
+1 January 2027. Owner-approved SHA-direct deploy of `1415c2dc40ab8992238627e415f78ab085bba16f` using `/opt/goldencreation/deploy.sh`. GitHub CI run `53113623109` was successful. No production migration was applied. Global checkout shipping remains OFF. Approved test customer ID 161 was preserved. Pickup, official finance runtime, NDR and Android remain OFF/HOLD. Historical orders, finance records, packing row 11 for order 135, order 108 and order 134 were unchanged. PR #8 remains draft and unmerged. No order was created and no payment was initiated. Live checkout shipping was not activated.
+
+Files: no additional source files. Production used the existing SHA-direct release workflow.
+
+Tests: GitHub CI on the deployed SHA succeeded. Production `deploy.sh` isolated tests 1698 tests, 1617 pass, 0 fail, 81 skip. Storefront deploy tests 32/32. Post-deploy health, unauthorized pilot 401s, unauthorized customer 166 with 0 provider calls, authorized customer 161 Surface ₹228.27 and Express ₹356.64, closed-gate billing, unchanged schema fingerprint, operational fingerprints, and protected records passed.
+
+Prior behavior verified: closed-gate checkout still bills ₹99 below ₹1,000 and free Standard from ₹1,000. Public quote of SKU 17804 remains `legacy_flat` at ₹99 with no courier charge. Unauthenticated public quote remains 401. Cart, checkout and the private pilot page redirect unsigned visitors to login. Shipping Policy still shows ₹99 Standard below ₹1,000 and free Standard from ₹1,000.
+
+Remaining risks: authenticated browser click-through of actual cart totals still needs the customer 161 session. `PEN-BOX-001` measurement status remains unverified. Live checkout shipping stays OFF until separate owner approval. Code rollback does not restore the database.
+
+Deployment status: deployed as `1415c2dc40ab8992238627e415f78ab085bba16f` at `/opt/goldencreation/releases/20270101T084101Z`. Rollback release `/opt/goldencreation/releases/20270101T080919Z` SHA `7143993320a149e6356423575adfb7924ea4946c`. Checkout shipping remains OFF. Private pilot customer ID remains 161. PR #8 remains draft and unmerged.
+
 ## [Release] Quote-only Delhivery registration for private shipping pilot
 
 1 January 2027. Completed private quote-only Delhivery provider registration for approved customer ID 161. The private pilot route reuses the existing guarded live Delhivery quote adapter and can return Surface and Express quotes while global `DELHIVERY_CHECKOUT_ENABLED` remains false and source activation/execution flags remain false. Public checkout still withholds the Surface checkout provider. The private route keeps customer, SKU, rate-limit and fail-closed access checks, and unauthorized requests make zero provider calls. An authenticated storefront page at `/checkout/shipping-pilot` shows actual cart totals and a separate table of policy examples. The preview does not book shipments, create orders, initiate payments or request pickup. PR #8 remains draft and unmerged. No production deploy or activation was performed.

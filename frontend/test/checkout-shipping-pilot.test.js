@@ -17,6 +17,9 @@ test("authenticated shipping pilot page stays separate from public checkout bill
   assert.match(pageSource, /getCheckoutShippingPilotQuote/);
   assert.match(pageSource, /Actual cart totals/);
   assert.match(pageSource, /Separate policy examples/);
+  assert.match(pageSource, /Chargeable weight/);
+  assert.match(pageSource, /underestimated/);
+  assert.match(pageSource, /Do not enable live checkout until this underestimation is reviewed/);
   assert.match(pageSource, /does not create\s+an order or start a payment/);
   assert.equal(pageSource.includes("createRazorpayCheckoutOrder"), false);
   assert.equal(pageSource.includes("placeOrder"), false);

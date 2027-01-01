@@ -446,6 +446,7 @@ import {
   deletePartialCodRule,
   getCommerceShipping,
   getPaymentSettings,
+  updatePackagingAllowance,
   updateShippingContribution,
   savePartialCodRule,
   updateCommerceShippingRule,
@@ -1736,6 +1737,11 @@ router.delete(
 router.get(
   "/shipping",
   getCommerceShipping
+);
+
+router.put(
+  "/shipping/packaging-allowance",
+  updatePackagingAllowance
 );
 
 import {

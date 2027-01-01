@@ -129,7 +129,10 @@ test("checkout accepts stored breadth measurements and complete unverified packa
     env: ENV,
   });
   assert.equal(unverified.ok, true);
-  assert.equal(unverified.chargeableWeightGrams != null, true);
+  assert.equal(unverified.packagingWeightSource, "allowance");
+  assert.equal(unverified.actualWeightGrams, 55);
+  assert.equal(unverified.volumetricWeightGrams, 600);
+  assert.equal(unverified.chargeableWeightGrams, 600);
 
   const incomplete = buildCheckoutParcelFromCatalog({
     items: [{
