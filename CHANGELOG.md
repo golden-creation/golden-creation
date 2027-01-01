@@ -1,5 +1,61 @@
 # Changelog
 
+## [Release] Restricted live checkout for customer 161
+
+1 January 2027. Owner-approved commit, push, and GitHub CI for restricted live checkout implementation. Pilot scope remains customer 161 and SKU 17804 only. Checkout and payment display exact currency amounts to 2 decimal places. A later restricted runtime can use a fresh Delhivery quote whose server total matches the Razorpay paise amount. If the kill switch closes during payment, the confirmed payable amount is compared with the rebuilt server quote and a mismatch fails closed with `CHECKOUT_PAYABLE_CHANGED` instead of silently charging the new total. An already-created Razorpay order still verifies against the stored order amount. Global shipping and the restricted pilot remain OFF. No production deploy, migration, runtime activation, order, or payment was performed.
+
+Files: `CHANGELOG.md`, `backend/server.js`, `backend/controllers/checkout.controller.js`, `backend/services/checkout-totals.js`, `backend/services/commerce.service.js`, `backend/services/delhivery-checkout-quote.js`, `backend/services/delhivery-checkout-shipping-pilot-runtime.js`, `backend/services/delhivery-shipping-policy.js`, `backend/services/delhivery-surface-checkout-provider.js`, `backend/test/checkout-shipping-pilot-preview.test.js`, `backend/test/checkout-shipping-pilot-runtime.test.js`, `backend/test/checkout-shipping-pilot-scope.test.js`, `backend/test/checkout-totals.test.js`, `frontend/src/components/PriceOffer.jsx`, `frontend/src/context/AppContext.jsx`, `frontend/src/lib/api.js`, `frontend/src/pages/CheckoutShippingPilot.jsx`, `frontend/src/pages/ConnectedCart.jsx`, `frontend/src/pages/ConnectedCheckout.jsx`, `frontend/src/pages/OrderSuccess.jsx`, `frontend/test/checkout-shipping-pilot.test.js`.
+
+Tests: focused restricted runtime, live quote, Razorpay paise, kill switch, payable-change lock, unrelated-customer legacy checkout, quote freshness, serviceability, production startup, Surface provider, F81, weight limit, packaging allowance, commercial snapshot, and checkout totals `node --test` 81 pass / 0 fail. Storefront lint passed with the existing Profile warning and 0 errors. Storefront tests 34 pass / 0 fail. Completed local checkout tests were reused where the payable-lock change did not require a rerun. Full backend MySQL/MariaDB suites are the GitHub CI check after push.
+
+Prior behavior verified: with the restricted runtime OFF, customer 161 and every other customer still receive closed-gate checkout at ₹99 below ₹1,000 and free Standard from ₹1,000. Public quote of SKU 17804 remains `legacy_flat` at ₹99, total ₹106. Source activation and execution constants remain false. Catalog prices keep the existing whole-rupee display. Razorpay verification and webhook recovery still use stored order amounts after a Razorpay order exists.
+
+Remaining risks: this commit is not deployed. Restricted live checkout stays OFF until a separately approved deploy and a later owner runtime activation. Creating an order or initiating Razorpay payment still needs explicit owner approval. After a later deploy, checkout clients must send the confirmed payable amount or payment fails closed. `PEN-BOX-001` remains unverified. Custom allowance save still needs a separately approved migration.
+
+Deployment status: release candidate for GitHub CI only after push. Live SHA remains `7f02c0f06b298393e509f36da3abca5aa7f76c81`. Restricted pilot runtime remains OFF. Global checkout shipping remains OFF. Private pilot customer ID remains 161. PR #8 remains draft and unmerged.
+
+## [Local] Restricted live checkout preparation for customer 161
+
+1 January 2027. Recorded successful authenticated payment preview UAT. Prepared restricted live checkout activation for customer 161 and SKU 17804 only. Checkout and payment now display exact currency amounts to 2 decimal places. Focused tests confirm that a later restricted runtime can use a fresh Delhivery quote whose server total matches the Razorpay paise amount. Unrelated customers stay on legacy checkout. An immediate kill switch closes the restricted pilot without a code redeploy. Global shipping remains OFF. No production deploy, runtime activation, order, or payment was performed.
+
+Files: `CHANGELOG.md`, `backend/server.js`, `backend/controllers/checkout.controller.js`, `backend/services/commerce.service.js`, `backend/services/delhivery-checkout-quote.js`, `backend/services/delhivery-checkout-shipping-pilot-runtime.js`, `backend/services/delhivery-shipping-policy.js`, `backend/services/delhivery-surface-checkout-provider.js`, `backend/test/checkout-shipping-pilot-preview.test.js`, `backend/test/checkout-shipping-pilot-runtime.test.js`, `backend/test/checkout-shipping-pilot-scope.test.js`, `frontend/src/components/PriceOffer.jsx`, `frontend/src/lib/api.js`, `frontend/src/pages/CheckoutShippingPilot.jsx`, `frontend/src/pages/ConnectedCart.jsx`, `frontend/src/pages/ConnectedCheckout.jsx`, `frontend/src/pages/OrderSuccess.jsx`, `frontend/test/checkout-shipping-pilot.test.js`.
+
+Tests: focused restricted runtime, live quote, Razorpay paise, kill switch, unrelated-customer legacy checkout, quote freshness, serviceability, production startup, Surface provider, F81, weight limit, packaging allowance, and commercial snapshot `node --test` 72 pass / 0 fail. Storefront pilot and checkout totals tests 5 pass / 0 fail. Storefront lint on the edited checkout files passed. Full backend MySQL/MariaDB suites were not restarted.
+
+Prior behavior verified: with the restricted runtime OFF, customer 161 and every other customer still receive closed-gate checkout at ₹99 below ₹1,000 and free Standard from ₹1,000. Public quote of SKU 17804 remains `legacy_flat` at ₹99, total ₹106. Source activation and execution constants remain false. `DELHIVERY_CHECKOUT_ENABLED` remains the global checkout flag and stays unused by this preparation. Catalog prices keep the existing whole-rupee display.
+
+Remaining risks: this local code is not committed, pushed, or deployed. Restricted live checkout stays OFF until a separately approved deploy and a later owner runtime activation. Creating an order or initiating Razorpay payment still needs explicit owner approval. `PEN-BOX-001` remains unverified. Custom allowance save still needs a separately approved migration.
+
+Deployment status: local preparation only. Live SHA remains `7f02c0f06b298393e509f36da3abca5aa7f76c81`. Restricted pilot runtime remains OFF. Global checkout shipping remains OFF. Private pilot customer ID remains 161. PR #8 remains draft and unmerged.
+
+## [UAT] Authenticated payment preview for customer 161
+
+1 January 2027. Owner-confirmed authenticated browser UAT of the private payment preview succeeded on live SHA `7f02c0f06b298393e509f36da3abca5aa7f76c81`. The preview showed destination serviceability, a fresh quote, server totals and the Razorpay payable amount without creating an order or initiating payment. Global checkout shipping remained OFF. Pickup, NDR, finance runtime and Android remained OFF/HOLD. Historical records were unchanged.
+
+Files: no source files. This records the completed UAT against the deployed payment-pilot SHA.
+
+Tests: owner-confirmed authenticated browser UAT. Production read-only payment preview previously returned destination PIN 122001 serviceable, a fresh 15-minute quote, merchandise ₹7.00, customer shipping ₹42.01, server total ₹49.01 and Razorpay 4901 paise. Closed-gate checkout for the same cart remained ₹106.00 / 10600 paise.
+
+Prior behavior verified: unauthorized payment-preview requests remained blocked. Other customers remained on existing checkout. No order was created and no payment was initiated.
+
+Remaining risks: checkout and payment previously displayed whole-rupee amounts, so ₹49.01 could appear as ₹49. Restricted live checkout is not activated. Order creation and Razorpay payment still need explicit owner approval.
+
+Deployment status: UAT recorded against live SHA `7f02c0f06b298393e509f36da3abca5aa7f76c81`. Checkout shipping remains OFF. PR #8 remains draft and unmerged.
+
+## [Deploy] Controlled checkout payment pilot for customer 161
+
+1 January 2027. Owner-approved SHA-direct deploy of `7f02c0f06b298393e509f36da3abca5aa7f76c81` using `/opt/goldencreation/deploy.sh`. GitHub CI run `53125582676` was successful. No pending production migration was applied. Global checkout shipping remains OFF. Approved test customer ID 161 and SKU 17804 were preserved. Pickup, official finance runtime, NDR and Android remain OFF/HOLD. Historical orders, finance records, packing row 11 for order 135, order 108 and order 134 were unchanged. PR #8 remains draft and unmerged. No order was created and no payment was initiated. Live checkout shipping was not activated.
+
+Files: no additional source files. Production used the existing SHA-direct release workflow. `CHANGELOG.md` records the deploy.
+
+Tests: GitHub CI on the deployed SHA succeeded. Production `deploy.sh` isolated tests 1711 tests, 1630 pass, 0 fail, 81 skip. Storefront deploy tests 32/32. Post-deploy health, unauthorized payment-preview 401s, unauthorized customer 166 with 0 provider calls, authorized customer 161 destination serviceability for PIN 122001, fresh 15-minute quote, server total ₹49.01, Razorpay payable 4901 paise, closed-gate billing, unchanged schema fingerprint, operational fingerprints, and protected records passed.
+
+Prior behavior verified: closed-gate checkout still bills ₹99 below ₹1,000 and free Standard from ₹1,000. Public quote of SKU 17804 remains `legacy_flat` at ₹99, total ₹106, with no courier charge. Unauthenticated public quote remains 401. Cart, checkout and the private pilot page redirect unsigned visitors to login. Shipping Policy still shows ₹99 Standard below ₹1,000 and free Standard from ₹1,000. Order Detail packing for shipment 11 remains 25000 g.
+
+Remaining risks: authenticated payment preview UAT is now recorded as successful. `PEN-BOX-001` remains unverified. Custom allowance save still needs a separately approved migration. Creating an order or initiating Razorpay payment still needs explicit owner approval. Live checkout shipping stays OFF until separate owner approval. Code rollback does not restore the database.
+
+Deployment status: deployed as `7f02c0f06b298393e509f36da3abca5aa7f76c81` at `/opt/goldencreation/releases/20270101T103749Z`. Rollback release `/opt/goldencreation/releases/20270101T100329Z` SHA `ece229be0bae44fdcec7920a481fdd0bde81ee41`. Checkout shipping remains OFF. Private pilot customer ID remains 161. Allowance columns remain absent. PR #8 remains draft and unmerged.
+
 ## [Release] Controlled checkout payment pilot for customer 161
 
 1 January 2027. Finalized the controlled checkout payment pilot restricted to customer 161 and SKU 17804. Authenticated browser UAT remains recorded as successful, and the packaging underestimation warning remains resolved. The private payment preview now verifies destination serviceability, quote freshness, server-calculated customer shipping, checkout totals and Razorpay paise without creating an order or initiating payment. The live checkout payment path now keeps the volumetric divisor on the quote so fingerprint revalidation can succeed, and Razorpay plus COD payment checks compare server totals. Missing destination serviceability, a stale quote or stale serviceability evidence, and a mismatched payable amount fail closed. Duplicate checkout keys and already-paid Razorpay captures remain protected. If source checkout shipping gates later open, live shipping stays limited to customer 161 and SKU 17804 so every other customer remains on existing checkout. Global checkout shipping remains OFF. No production deploy, migration, activation, order or payment was performed.
@@ -10,9 +66,9 @@ Tests: focused backend pilot scope, quote, quote-only registration, payment prev
 
 Prior behavior verified: closed-gate checkout still bills ₹99 below ₹1,000 and free Standard from ₹1,000. Public quote of SKU 17804 remains `legacy_flat` at ₹99, total ₹106. Unauthorized customers cannot request the private payment preview. Activation and execution constants remain false. Public Surface checkout registration stays withheld.
 
-Remaining risks: live production still runs SHA `ece229be0bae44fdcec7920a481fdd0bde81ee41` until a separately approved deploy. Creating an order or initiating Razorpay payment still needs explicit owner approval. `PEN-BOX-001` remains unverified. Custom allowance save still needs a separately approved migration. Live checkout shipping stays OFF.
+Remaining risks: creating an order or initiating Razorpay payment still needs explicit owner approval. `PEN-BOX-001` remains unverified. Custom allowance save still needs a separately approved migration. Live checkout shipping stays OFF.
 
-Deployment status: release candidate for GitHub CI only after push. Live SHA remains `ece229be0bae44fdcec7920a481fdd0bde81ee41`. Checkout shipping remains OFF. Private pilot customer ID remains 161. PR #8 remains draft and unmerged.
+Deployment status: later deployed as SHA `7f02c0f06b298393e509f36da3abca5aa7f76c81`. Checkout shipping remains OFF. Private pilot customer ID remains 161. PR #8 remains draft and unmerged.
 
 ## [Deploy] Checkout packaging weight allowance
 

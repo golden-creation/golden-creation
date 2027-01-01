@@ -3,6 +3,7 @@ import {
   DELHIVERY_CHECKOUT_SHIPPING_PILOT_PRODUCT_ID,
   DELHIVERY_CHECKOUT_SHIPPING_PILOT_RESTRICTION_ENABLED,
   DELHIVERY_CHECKOUT_SHIPPING_PILOT_SKU,
+  readApprovedCheckoutShippingPilotCustomerId,
 } from "./delhivery-checkout-shipping-pilot-scope.js";
 
 /** Confirmed Golden Creation shipping contribution settings. */
@@ -330,6 +331,28 @@ export function isCheckoutShippingGateClosed(env = {}) {
   );
 }
 
+/** Restricted live checkout runtime. Default OFF. Does not open global shipping. */
+export const DELHIVERY_CHECKOUT_SHIPPING_PILOT_RUNTIME_ENV =
+  "DELHIVERY_CHECKOUT_SHIPPING_PILOT_RUNTIME_ENABLED";
+
+function flagOn(value) {
+  return ["1", "true", "yes", "on"].includes(String(value ?? "").trim().toLowerCase());
+}
+
+/**
+ * Restricted live checkout for the approved pilot customer and SKU only.
+ * Requires an explicit runtime flag, configured customer ID, global checkout OFF,
+ * source activation/execution OFF, and a clear kill-switch.
+ */
+export function checkoutShippingPilotRuntimeEnabled(env = process.env) {
+  return flagOn(env?.[DELHIVERY_CHECKOUT_SHIPPING_PILOT_RUNTIME_ENV])
+    && readApprovedCheckoutShippingPilotCustomerId(env) > 0
+    && DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED !== true
+    && DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED !== true
+    && !checkoutEnabled(env)
+    && !isCheckoutShippingGateClosed(env);
+}
+
 /**
  * Effective live checkout shipping integration.
  * Requires source activation + execution, env DELHIVERY_CHECKOUT_ENABLED, and a clear kill-switch.
@@ -341,15 +364,21 @@ export function checkoutShippingIntegrationEnabled(env = process.env) {
     && !isCheckoutShippingGateClosed(env);
 }
 
+export function checkoutShippingLiveQuotesEnabled(env = process.env) {
+  return checkoutShippingIntegrationEnabled(env) || checkoutShippingPilotRuntimeEnabled(env);
+}
+
 export function describeCheckoutShippingClosure(env = {}) {
   return {
-    immediate: `Set ${DELHIVERY_CHECKOUT_SHIPPING_GATE_CLOSED_ENV}=true on the production host/process and restart Node workers. No code redeploy required.`,
-    durable: "Set DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED and DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED to false in delhivery-shipping-policy.js, commit, push, and redeploy. Keep DELHIVERY_CHECKOUT_ENABLED unset/false.",
+    immediate: `Set ${DELHIVERY_CHECKOUT_SHIPPING_GATE_CLOSED_ENV}=true on the production host/process and restart Node workers. Unset ${DELHIVERY_CHECKOUT_SHIPPING_PILOT_RUNTIME_ENV} to close the restricted pilot. No code redeploy required.`,
+    durable: "Set DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED and DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED to false in delhivery-shipping-policy.js, commit, push, and redeploy. Keep DELHIVERY_CHECKOUT_ENABLED unset/false. Keep the restricted pilot runtime unset/false.",
     gateClosedEnv: DELHIVERY_CHECKOUT_SHIPPING_GATE_CLOSED_ENV,
+    pilotRuntimeEnv: DELHIVERY_CHECKOUT_SHIPPING_PILOT_RUNTIME_ENV,
     activationEnabled: DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED === true,
     executionEnabled: DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED === true,
     checkoutEnabled: checkoutEnabled(env),
     liveEnabled: checkoutShippingIntegrationEnabled(env),
+    pilotRuntimeEnabled: checkoutShippingPilotRuntimeEnabled(env),
   };
 }
 
@@ -377,7 +406,9 @@ export function describeCheckoutShippingReadiness(env = process.env, packagingSt
     checkoutShippingExecutionEnabled: DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED === true,
     checkoutShippingGateClosed: isCheckoutShippingGateClosed(env),
     checkoutShippingLiveEnabled: live,
-    activationWithheld: !live,
+    checkoutShippingPilotRuntimeEnabled: checkoutShippingPilotRuntimeEnabled(env),
+    checkoutShippingPilotLiveEnabled: checkoutShippingPilotRuntimeEnabled(env),
+    activationWithheld: !live && !checkoutShippingPilotRuntimeEnabled(env),
     registeredProvider: false,
     expressCheckoutProviderRegistered: false,
     packagingMasterRequired: true,
@@ -437,6 +468,7 @@ export function describeCheckoutShippingVerification(quote = {}, env = process.e
     String(env.DELHIVERY_CHECKOUT_SHIPPING_VERIFICATION_TEST || "").trim().toLowerCase()
   );
   const commercialRequired = checkoutShippingIntegrationEnabled(env)
+    || quote.commercialShippingActive === true
     || (testCommercial && checkoutEnabled(env) && !isCheckoutShippingGateClosed(env));
 
   if (!commercialRequired) {

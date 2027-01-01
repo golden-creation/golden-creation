@@ -3,11 +3,11 @@ import { Link } from "react-router-dom";
 import Navbar from "../components/Navbar";
 import Footer from "../components/Footer";
 import { useAppStore } from "../context/AppContext";
-import { formatCurrency, getCheckoutShippingPilotPaymentPreview, getCheckoutShippingPilotQuote } from "../lib/api";
+import { formatCheckoutCurrency, getCheckoutShippingPilotPaymentPreview, getCheckoutShippingPilotQuote } from "../lib/api";
 
 function money(value) {
   if (value == null || value === "") return "—";
-  return formatCurrency(Number(value));
+  return formatCheckoutCurrency(Number(value));
 }
 
 function QuoteTable({ title, rows }) {

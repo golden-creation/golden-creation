@@ -14,7 +14,7 @@ import {
 import { eligiblePinSet, pinIsEligible } from "./ncr-pins.js";
 import {
   attachCheckoutShippingVerification,
-  checkoutShippingIntegrationEnabled,
+  checkoutShippingLiveQuotesEnabled,
   SHIPPING_VERIFICATION_MESSAGE,
 } from "./delhivery-shipping-policy.js";
 import { checkoutShippingLiveForCart } from "./delhivery-checkout-shipping-pilot-scope.js";
@@ -642,7 +642,7 @@ export async function buildCheckoutQuote(payload, connection = db, options = {})
     env,
     items,
     checkoutShippingLive: options.checkoutShippingLive === true,
-    integrationEnabled: checkoutShippingIntegrationEnabled(env),
+    integrationEnabled: checkoutShippingLiveQuotesEnabled(env),
     customerId: options.customerId,
     approvedCustomerId: options.approvedCustomerId,
   });
@@ -957,7 +957,11 @@ export async function buildCheckoutQuote(payload, connection = db, options = {})
     paymentOption: payload.paymentOption || payload.paymentMethod || payload.paymentMode || null,
     env,
   });
-  const verifiedQuote = attachCheckoutShippingVerification(quote, env);
+  const verifiedQuote = attachCheckoutShippingVerification(
+    quote,
+    env,
+    typeof options.now === "function" ? options.now() : Date.now()
+  );
   if (deliveryMethod === "Porter" || !delhiveryCheckoutOn) return verifiedQuote;
   if (commercialShipping?.ok !== true) {
     return {

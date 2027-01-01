@@ -223,6 +223,7 @@ test("private pilot quote routes require customer auth and dedicated rate limiti
   assert.match(checkoutControllerSource, /readPrivatePilotQuoteTransport/);
   assert.match(checkoutControllerSource, /serviceabilityProvider: transport\.serviceabilityProvider/);
   assert.match(checkoutControllerSource, /paymentAmount: quote\.totalAmount/);
+  assert.match(checkoutControllerSource, /assertConfirmedCheckoutPayable/);
   assert.match(checkoutControllerSource, /beginCheckoutAttempt/);
   assert.match(checkoutControllerSource, /createHmac\("sha256"/);
   assert.match(checkoutControllerSource, /applyCapturedPayment/);
@@ -571,6 +572,18 @@ test("live checkout payment path requires destination serviceability and rejects
     paymentMode: "prepaid",
   }, { ...ENV, DELHIVERY_CHECKOUT_ENABLED: "true" }, 1_700_000_000_000);
   assert.equal(freshQuoteCheck.ok, true, freshQuoteCheck.reason);
+  const restrictedFreshQuoteCheck = verifyCheckoutShippingQuote(liveQuote, {
+    cartItems: liveQuote.items,
+    merchandise: liveQuote.discountedSubtotal,
+    discountAmount: liveQuote.discountAmount,
+    destinationPin: CUSTOMER.zipCode,
+    mode: liveQuote.shippingMode,
+    chargeableWeightGrams: liveQuote.chargeableWeightGrams,
+    providerTotal: liveQuote.providerTotal,
+    customerCharge: liveQuote.customerShipping,
+    paymentMode: "prepaid",
+  }, ENV, 1_700_000_000_000);
+  assert.equal(restrictedFreshQuoteCheck.ok, true, restrictedFreshQuoteCheck.reason);
   assert.equal(String(liveQuote.volumetricDivisor), "5000");
   const staleQuoteCheck = verifyCheckoutShippingQuote(liveQuote, {
     cartItems: liveQuote.items,

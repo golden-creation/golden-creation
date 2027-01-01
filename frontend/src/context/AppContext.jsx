@@ -731,6 +731,8 @@ export function AppProvider({ children }) {
         totals.discountCode ?? discountState.appliedDiscount?.code ?? "",
       discountAmount: Number(totals.discountAmount ?? discountAmount),
       totalAmount: orderTotal,
+      confirmedTotalAmount: totals.confirmedTotalAmount ?? orderTotal,
+      confirmedAmountOnline: totals.confirmedAmountOnline ?? 0,
       idempotencyKey: checkoutDetails.idempotencyKey,
     });
 

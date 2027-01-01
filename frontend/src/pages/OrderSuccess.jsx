@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import Footer from "../components/Footer";
 import Navbar from "../components/Navbar";
 import verifyIcon from "../assets/verify.png";
-import { formatCurrency } from "../lib/api";
+import { formatCheckoutCurrency } from "../lib/api";
 import { useAppStore } from "../context/AppContext";
 
 function OrderSuccess() {
@@ -36,8 +36,8 @@ function OrderSuccess() {
                 <Info label="Order No" value={order.sequentialOrderNo || order.sequential_order_no || "-"} />
                 <Info label="Order ID" value={order.orderNumber || order.order_number || order.id || "-"} />
                 <Info label="Status" value={order.status || "Processing"} />
-                <Info label="Total" value={formatCurrency(order.total ?? order.totalAmount ?? 0)} />
-                <Info label="COD Due" value={formatCurrency(order.codDue || 0)} />
+                <Info label="Total" value={formatCheckoutCurrency(order.total ?? order.totalAmount ?? 0)} />
+                <Info label="COD Due" value={formatCheckoutCurrency(order.codDue || 0)} />
               </div>
             </div>
           )}

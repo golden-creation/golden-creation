@@ -17,7 +17,7 @@ import {
   sendOrderSuccessEmail,
   sendPaymentSuccessEmail,
 } from "../services/email.service.js";
-import { razorpayAmountPaise } from "../services/checkout-totals.js";
+import { assertConfirmedCheckoutPayable, razorpayAmountPaise } from "../services/checkout-totals.js";
 import { applyCapturedPayment } from "../services/payment-finalizer.js";
 import { assessRazorpayCheckoutVerifyStatus } from "../services/razorpay-verify-status.js";
 import { sendIncompletePaymentReminders } from "../services/payment-reminder.service.js";
@@ -45,8 +45,7 @@ import {
 } from "../services/payment-webhook-recovery.js";
 import {
   assertCheckoutShippingPaymentAllowed,
-  checkoutEnabled,
-  checkoutShippingIntegrationEnabled,
+  checkoutShippingLiveQuotesEnabled,
 } from "../services/delhivery-shipping-policy.js";
 import {
   assertCheckoutPaymentReconciliation,
@@ -96,7 +95,7 @@ async function assertShippingReadyForPayment(quote, context = {}) {
   const env = context.env || process.env;
   assertCheckoutWeightLimit(quote?.weightLimit);
   assertCheckoutShippingPaymentAllowed(quote, env);
-  if (checkoutShippingIntegrationEnabled(env) && quote.deliveryMethod !== "Porter") {
+  if ((checkoutShippingLiveQuotesEnabled(env) || quote.commercialShippingActive === true) && quote.deliveryMethod !== "Porter") {
     let packagingCheck;
     if (context.packagingTrustMode === "staff" && context.trustedPackaging) {
       packagingCheck = assertTrustedPackagingForPayment({
@@ -354,6 +353,7 @@ export async function createCodOrder(payload) {
         paymentAmount: quoted.totalAmount,
         amountOnline: quoted.paymentOptions?.fullOnline?.amountOnline,
       });
+      assertConfirmedCheckoutPayable(payload, quoted, "Full COD");
       if (!quoted.paymentOptions.fullCod.enabled) {
         const error = new Error("Cash on Delivery is currently unavailable");
         error.statusCode = 422;
@@ -380,6 +380,7 @@ export async function createCodOrder(payload) {
       paymentAmount: quote.totalAmount,
       amountOnline: quote.paymentOptions?.fullOnline?.amountOnline,
     });
+    assertConfirmedCheckoutPayable(payload, quote, "Full COD");
     connection = await getConnection();
     await beginTransaction(connection);
     const created = await insertQuotedOrder(connection, {
@@ -558,6 +559,7 @@ export async function createRazorpayOrder(req, res) {
           paymentAmount: quote.totalAmount,
           amountOnline: (mode === "Partial COD" ? quote.paymentOptions?.partialCod : quote.paymentOptions?.fullOnline)?.amountOnline,
         });
+        assertConfirmedCheckoutPayable(body, quote, mode);
         const option = mode === "Partial COD" ? quote.paymentOptions.partialCod : quote.paymentOptions.fullOnline;
         if (!option.enabled) {
           throw Object.assign(new Error(`${mode} is unavailable for this cart`), { statusCode: 422 });
@@ -587,6 +589,7 @@ export async function createRazorpayOrder(req, res) {
           paymentAmount: quote.totalAmount,
           amountOnline: option.amountOnline,
         });
+        assertConfirmedCheckoutPayable(body, quote, mode);
         if (replayOrderId) {
           const rows = await connectionQuery(connection, "SELECT id, order_number FROM orders WHERE id = ? FOR UPDATE", [replayOrderId]);
           return { orderId: rows[0].id, orderNumber: rows[0].order_number, quote, option, expiresAt };

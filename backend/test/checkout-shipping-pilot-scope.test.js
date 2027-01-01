@@ -14,6 +14,7 @@ import {
   DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED,
   DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED,
   checkoutShippingIntegrationEnabled,
+  checkoutShippingPilotRuntimeEnabled,
   describeCheckoutShippingReadiness,
 } from "../services/delhivery-shipping-policy.js";
 
@@ -33,6 +34,8 @@ test("checkout shipping pilot stays restricted to product 4260 / SKU 17804 while
   assert.equal(readiness.checkoutShippingPilotSku, "17804");
   assert.equal(readiness.checkoutShippingPilotCustomerRestrictionEnabled, true);
   assert.equal(readiness.checkoutShippingLiveEnabled, false);
+  assert.equal(checkoutShippingPilotRuntimeEnabled({ DELHIVERY_CHECKOUT_ENABLED: "false" }), false);
+  assert.equal(readiness.checkoutShippingPilotRuntimeEnabled, false);
 });
 
 test("pilot customer access stays server-side and fails closed without an approved test customer", () => {

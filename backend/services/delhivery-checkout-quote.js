@@ -960,7 +960,8 @@ export function assertCheckoutPaymentReconciliation(quote = {}, payment = {}, en
   ) {
     throw reconciliationError("CLIENT_SNAPSHOT_REJECTED");
   }
-  const courierCheckout = checkoutEnabled(env) && (
+  const liveCommercial = checkoutEnabled(env) || quote.commercialShippingActive === true;
+  const courierCheckout = liveCommercial && (
     quote.surfaceCheckoutProvider === true
     || quote.serviceabilityEvidence != null
     || quote.deliveryPolicy != null
@@ -988,8 +989,11 @@ export function assertCheckoutPaymentReconciliation(quote = {}, payment = {}, en
   if (payment.amount != null && amountPaise(payment.amount) !== amountPaise(quote.totalAmount)) {
     throw reconciliationError("PAYMENT_AMOUNT_MISMATCH");
   }
-  if (!checkoutEnabled(env) || String(quote.deliveryMethod || "Standard") === "Porter") {
-    return { ok: true, reason: String(quote.deliveryMethod || "") === "Porter" ? "porter" : "legacy_flat" };
+  if (String(quote.deliveryMethod || "Standard") === "Porter") {
+    return { ok: true, reason: "porter" };
+  }
+  if (!checkoutEnabled(env) && quote.commercialShippingActive !== true) {
+    return { ok: true, reason: "legacy_flat" };
   }
   if (quote.shippingVerified !== true || quote.shippingQuoteRequired === true || quote.commercialShippingActive !== true) {
     throw reconciliationError("QUOTE_INCOMPLETE");
@@ -1068,7 +1072,8 @@ export function verifyCheckoutShippingQuote(quote = {}, context = {}, env = proc
   if (String(quote.deliveryMethod || "Standard") === "Porter") {
     return { ok: true, accepted: true, reason: "porter_buyer_pays" };
   }
-  const courierCheckout = checkoutEnabled(env) && (
+  const liveCommercial = checkoutEnabled(env) || quote.commercialShippingActive === true;
+  const courierCheckout = liveCommercial && (
     quote.surfaceCheckoutProvider === true
     || quote.serviceabilityEvidence != null
     || quote.deliveryPolicy != null
@@ -1082,7 +1087,7 @@ export function verifyCheckoutShippingQuote(quote = {}, context = {}, env = proc
   if (context.destinationPin && quote.destinationPin && String(context.destinationPin) !== String(quote.destinationPin)) {
     return { ok: false, accepted: false, reason: "serviceability_pin_mismatch" };
   }
-  if (!checkoutEnabled(env)) {
+  if (!checkoutEnabled(env) && quote.commercialShippingActive !== true) {
     return { ok: true, accepted: true, reason: "legacy_flat" };
   }
   if (!quote.shippingVerified || quote.shippingQuoteRequired) {

@@ -63,6 +63,45 @@ export function paymentAmountConsistent(orderTotal, gatewayRupees) {
   return Math.abs(toMoney(orderTotal) - toMoney(gatewayRupees)) <= 0.01;
 }
 
+function payableChangedError() {
+  const error = new Error("Checkout totals changed. Review the updated amount before paying.");
+  error.statusCode = 409;
+  error.code = "CHECKOUT_PAYABLE_CHANGED";
+  return error;
+}
+
+export function expectedCheckoutAmountOnline(quote = {}, paymentMode = "") {
+  const mode = String(paymentMode || "").trim();
+  if (mode === "Partial COD") return quote.paymentOptions?.partialCod?.amountOnline;
+  if (mode === "Full COD" || mode === "COD" || mode === "Cash on Delivery") return 0;
+  return quote.paymentOptions?.fullOnline?.amountOnline ?? quote.totalAmount;
+}
+
+/**
+ * Payment may use only the server-rebuilt quote. The confirmed amounts are a
+ * consistency check so a gate close cannot silently replace a live payable
+ * amount with the legacy checkout total.
+ */
+export function assertConfirmedCheckoutPayable(payload = {}, quote = {}, paymentMode = "") {
+  if (payload.confirmedTotalAmount == null || payload.confirmedTotalAmount === "") {
+    throw payableChangedError();
+  }
+  if (payload.confirmedAmountOnline == null || payload.confirmedAmountOnline === "") {
+    throw payableChangedError();
+  }
+  if (razorpayAmountPaise(payload.confirmedTotalAmount) !== razorpayAmountPaise(quote.totalAmount)) {
+    throw payableChangedError();
+  }
+  if (razorpayAmountPaise(payload.confirmedAmountOnline) !== razorpayAmountPaise(expectedCheckoutAmountOnline(quote, paymentMode))) {
+    throw payableChangedError();
+  }
+  return {
+    ok: true,
+    totalAmount: toMoney(quote.totalAmount),
+    amountOnline: toMoney(expectedCheckoutAmountOnline(quote, paymentMode)),
+  };
+}
+
 export function acceptLatestQuote(requestId, latestRequestId, quote) {
   if (requestId !== latestRequestId) return null;
   return quote || null;

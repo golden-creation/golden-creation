@@ -11,7 +11,7 @@ import infoIcon from "../assets/information.png";
 import { useAppStore } from "../context/AppContext";
 import {
   createRazorpayCheckoutOrder,
-  formatCurrency,
+  formatCheckoutCurrency,
   getCheckoutQuote,
   getCheckoutWeightPreview,
   analyticsItem,
@@ -438,11 +438,26 @@ function ConnectedCheckout() {
       delete checkoutCustomer.shipmentEmailUpdates;
       delete checkoutCustomer.shipmentSmsUpdates;
       Object.assign(checkoutCustomer, readShipmentUpdatePermission(form, permissionAvailable));
+      const confirmedTotalAmount = quote.totalAmount;
+      const confirmedAmountOnline = form.paymentMethod === "Partial COD"
+        ? quote.paymentOptions?.partialCod?.amountOnline
+        : form.paymentMethod === "Full COD"
+          ? 0
+          : quote.paymentOptions?.fullOnline?.amountOnline;
       if (form.paymentMethod === "Full COD") {
         order = await placeOrder({
           ...checkoutCustomer,
           paymentMethod: "Full COD",
           idempotencyKey,
+        }, {
+          subtotal: quote.subtotal,
+          shippingFee: quote.shippingFee,
+          taxAmount: quote.taxAmount,
+          discountAmount: quote.discountAmount,
+          discountCode: discountState.appliedDiscount?.code || "",
+          totalAmount: confirmedTotalAmount,
+          confirmedTotalAmount,
+          confirmedAmountOnline,
         });
       } else {
         const razorpayOrder = await createRazorpayCheckoutOrder({
@@ -453,6 +468,8 @@ function ConnectedCheckout() {
           discountCode: discountState.appliedDiscount?.code || "",
           paymentMode: form.paymentMethod,
           idempotencyKey,
+          confirmedTotalAmount,
+          confirmedAmountOnline,
         });
         const loaded = await loadRazorpayCheckout();
         if (!loaded) throw new Error("Unable to load secure payment checkout");
@@ -735,7 +752,7 @@ function ConnectedCheckout() {
               {quote?.paymentOptions?.eligibility?.message && (
                 <p className="mt-2 text-xs text-gray-500">{quote.paymentOptions.eligibility.message}</p>
               )}
-              {form.paymentMethod === "Partial COD" && quote?.paymentOptions?.partialCod && <p className="mt-2 text-xs text-gray-500">Pay {formatCurrency(quote.paymentOptions.partialCod.amountOnline)} now through Razorpay and {formatCurrency(quote.paymentOptions.partialCod.amountCod)} on delivery. You can still choose Full Online for the entire amount.</p>}
+              {form.paymentMethod === "Partial COD" && quote?.paymentOptions?.partialCod && <p className="mt-2 text-xs text-gray-500">Pay {formatCheckoutCurrency(quote.paymentOptions.partialCod.amountOnline)} now through Razorpay and {formatCheckoutCurrency(quote.paymentOptions.partialCod.amountCod)} on delivery. You can still choose Full Online for the entire amount.</p>}
               {form.paymentMethod === "Full COD" && <p className="mt-2 text-xs text-gray-500">No advance is collected. The full amount stays unpaid until it is collected on delivery.</p>}
               {form.paymentMethod === "Full Online" && <p className="mt-2 text-xs text-gray-500">Pay 100% now. RuPay, UPI, debit cards, and credit cards stay available in Razorpay.</p>}
               {form.deliveryMethod === "Porter" && <p className="mt-2 text-xs text-gray-500">{quote?.delivery?.porter?.message}</p>}
@@ -808,7 +825,7 @@ function ConnectedCheckout() {
                   </div>
                 </div>
                 <span className="text-sm text-[#1B332F]">
-                  <PriceOffer price={item.price * item.quantity} comparePrice={item.comparePrice ? item.comparePrice * item.quantity : null} mrp={item.mrp ? item.mrp * item.quantity : null} percent={item.discountPercent} />
+                  <PriceOffer price={item.price * item.quantity} comparePrice={item.comparePrice ? item.comparePrice * item.quantity : null} mrp={item.mrp ? item.mrp * item.quantity : null} percent={item.discountPercent} fractionDigits={2} />
                 </span>
               </div>
             ))}
@@ -823,14 +840,14 @@ function ConnectedCheckout() {
             <div className="space-y-2 border-t pt-4 text-sm">
               <div className="flex justify-between">
                 <span>Subtotal</span>
-                <span>{formatCurrency(checkoutSubtotal)}</span>
+                <span>{formatCheckoutCurrency(checkoutSubtotal)}</span>
               </div>
               {checkoutDiscount > 0 && (
                 <div className="flex justify-between text-green-700">
                   <span>
                     Discount{discountState.appliedDiscount?.code ? ` (${discountState.appliedDiscount.code})` : ""}
                   </span>
-                  <span>-{formatCurrency(checkoutDiscount)}</span>
+                  <span>-{formatCheckoutCurrency(checkoutDiscount)}</span>
                 </div>
               )}
               <div className="flex justify-between">
@@ -845,7 +862,7 @@ function ConnectedCheckout() {
                   {form.deliveryMethod === "Porter"
                     ? "Paid by you to Porter"
                     : amounts.shippingConfirmed
-                      ? formatCurrency(amounts.customerShipping ?? amounts.shippingAmount)
+                      ? formatCheckoutCurrency(amounts.customerShipping ?? amounts.shippingAmount)
                       : "Unconfirmed"}
                 </span>
               </div>
@@ -854,7 +871,7 @@ function ConnectedCheckout() {
                 && Number(amounts.expressSurcharge) > 0 && (
                 <div className="flex justify-between">
                   <span>Express delivery surcharge</span>
-                  <span>{formatCurrency(amounts.expressSurcharge)}</span>
+                  <span>{formatCheckoutCurrency(amounts.expressSurcharge)}</span>
                 </div>
               )}
               {shippingPending && (
@@ -862,11 +879,11 @@ function ConnectedCheckout() {
               )}
               <div className="flex justify-between border-b pb-2">
                 <span>GST</span>
-                <span>{amounts.taxLabel || (amounts.taxAmount > 0 ? formatCurrency(amounts.taxAmount) : "Included")}</span>
+                <span>{amounts.taxLabel || (amounts.taxAmount > 0 ? formatCheckoutCurrency(amounts.taxAmount) : "Included")}</span>
               </div>
               <div className="flex justify-between pt-2 font-semibold">
                 <span>Total</span>
-                <span>{amounts.ready ? formatCurrency(amounts.totalAmount) : amounts.totalLabel}</span>
+                <span>{amounts.ready ? formatCheckoutCurrency(amounts.totalAmount) : amounts.totalLabel}</span>
               </div>
             </div>
 

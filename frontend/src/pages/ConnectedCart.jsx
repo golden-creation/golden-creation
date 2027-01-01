@@ -11,7 +11,7 @@ import undo from "../assets/undo.png";
 import { useAppStore } from "../context/AppContext";
 import PriceOffer from "../components/PriceOffer";
 import PaymentEligibility from "../components/PaymentEligibility";
-import { formatCurrency, getCheckoutWeightPreview } from "../lib/api";
+import { formatCheckoutCurrency, getCheckoutWeightPreview } from "../lib/api";
 import {
   checkoutWeightBlocked,
   checkoutWeightMessage,
@@ -205,7 +205,7 @@ function ConnectedCart() {
                   </div>
                   <div className="text-left sm:text-right">
                     <p className="text-sm font-semibold text-black">
-                      <PriceOffer price={item.price * item.quantity} comparePrice={item.comparePrice ? item.comparePrice * item.quantity : null} mrp={item.mrp ? item.mrp * item.quantity : null} percent={item.discountPercent} />
+                      <PriceOffer price={item.price * item.quantity} comparePrice={item.comparePrice ? item.comparePrice * item.quantity : null} mrp={item.mrp ? item.mrp * item.quantity : null} percent={item.discountPercent} fractionDigits={2} />
                     </p>
                   </div>
                 </div>
@@ -218,14 +218,14 @@ function ConnectedCart() {
             <div className="mb-4 space-y-3 text-sm">
               <div className="flex justify-between">
                 <span>Subtotal</span>
-                <span className="text-[color:var(--gc-price,#1B332F)]">{formatCurrency(cartSubtotal)}</span>
+                <span className="text-[color:var(--gc-price,#1B332F)]">{formatCheckoutCurrency(cartSubtotal)}</span>
               </div>
               {discountAmount > 0 && (
                 <div className="flex justify-between text-green-700">
                   <span>
                     Discount{discountState.appliedDiscount?.code ? ` (${discountState.appliedDiscount.code})` : ""}
                   </span>
-                  <span>-{formatCurrency(discountAmount)}</span>
+                  <span>-{formatCheckoutCurrency(discountAmount)}</span>
                 </div>
               )}
               <div className="flex justify-between">
@@ -238,7 +238,7 @@ function ConnectedCart() {
               </div>
               <div className="flex justify-between border-t pt-3 text-base font-semibold">
                 <span>Merchandise total</span>
-                <span className="text-[color:var(--gc-price,#1B332F)]">{formatCurrency(discountedSubtotal)}</span>
+                <span className="text-[color:var(--gc-price,#1B332F)]">{formatCheckoutCurrency(discountedSubtotal)}</span>
               </div>
               <PaymentEligibility items={cartItems.map((item) => ({ productId: item.productId || item.id, variantId: item.variantId || 0, quantity: item.quantity }))} />
             </div>
@@ -283,7 +283,7 @@ function ConnectedCart() {
               )}
               {discountAmount > 0 && (
                 <p className="mt-1 text-xs text-green-700">
-                  Savings applied on taxable subtotal: {formatCurrency(discountedSubtotal)}
+                  Savings applied on taxable subtotal: {formatCheckoutCurrency(discountedSubtotal)}
                 </p>
               )}
             </div>

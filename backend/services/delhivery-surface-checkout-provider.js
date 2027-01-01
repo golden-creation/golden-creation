@@ -135,8 +135,12 @@ export function resetSurfaceCheckoutRegistration() {
  */
 export function createSurfaceCheckoutQuoteProvider(deps = {}) {
   const env = deps.env || {};
-  if (!flagOn(env.DELHIVERY_ENABLED) || !flagOn(env.DELHIVERY_CHECKOUT_ENABLED)) {
+  const restrictedPilot = deps.restrictedPilot === true;
+  if (!flagOn(env.DELHIVERY_ENABLED) || (!restrictedPilot && !flagOn(env.DELHIVERY_CHECKOUT_ENABLED))) {
     return { ok: false, registered: false, quoteProvider: null, reason: "flags_required" };
+  }
+  if (restrictedPilot && flagOn(env.DELHIVERY_CHECKOUT_ENABLED)) {
+    return { ok: false, registered: false, quoteProvider: null, reason: "global_checkout_must_stay_off" };
   }
   if (typeof deps.fetchImpl !== "function") {
     return { ok: false, registered: false, quoteProvider: null, reason: "fetch_required" };

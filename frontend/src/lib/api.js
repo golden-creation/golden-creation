@@ -785,16 +785,23 @@ export function sanitiseUser(
 }
 
 export function formatCurrency(
-  amount
+  amount,
+  { fractionDigits } = {}
 ) {
+  const digits = Number.isInteger(fractionDigits) ? fractionDigits : 0;
   return new Intl.NumberFormat(
     "en-IN",
     {
       style: "currency",
       currency: "INR",
-      maximumFractionDigits: 0,
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits,
     }
   ).format(Number(amount) || 0);
+}
+
+export function formatCheckoutCurrency(amount) {
+  return formatCurrency(amount, { fractionDigits: 2 });
 }
 
 export function formatDate(value) {
