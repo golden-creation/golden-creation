@@ -1,6 +1,7 @@
 import express from "express";
 import {
   createCheckoutQuote,
+  createCheckoutShippingPilotPaymentPreview,
   createCheckoutShippingPilotQuote,
   createRazorpayOrder,
   getPaymentStatus,
@@ -22,6 +23,15 @@ router.post(
   (req, res) => {
     bindCustomerCheckout(req);
     return createCheckoutShippingPilotQuote(req, res);
+  }
+);
+router.post(
+  "/pilot-payment-preview",
+  requireCustomer,
+  pilotQuoteRateLimit,
+  (req, res) => {
+    bindCustomerCheckout(req);
+    return createCheckoutShippingPilotPaymentPreview(req, res);
   }
 );
 router.post("/weight-preview", previewCheckoutWeight);

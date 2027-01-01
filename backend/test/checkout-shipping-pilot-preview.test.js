@@ -5,8 +5,16 @@ import { fileURLToPath } from "node:url";
 import db from "../config/db.js";
 import { checkoutShippingPilotQuoteRateLimit } from "../middleware/rate-limit.js";
 import { buildCheckoutQuote } from "../services/commerce.service.js";
-import { createMockCheckoutQuoteProvider } from "../services/delhivery-checkout-quote.js";
-import { previewCheckoutShippingPilotQuote } from "../services/delhivery-checkout-shipping-pilot-preview.js";
+import {
+  assertCheckoutPaymentReconciliation,
+  createMockCheckoutQuoteProvider,
+  verifyCheckoutShippingQuote,
+} from "../services/delhivery-checkout-quote.js";
+import { assessServiceabilityEvidence } from "../services/delhivery-surface-checkout-provider.js";
+import {
+  previewCheckoutShippingPilotPayment,
+  previewCheckoutShippingPilotQuote,
+} from "../services/delhivery-checkout-shipping-pilot-preview.js";
 import {
   DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED,
   DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED,
@@ -166,6 +174,22 @@ function mockDiscounts(t) {
   });
 }
 
+function serviceabilityEvidence(pin = CUSTOMER.zipCode, overrides = {}) {
+  const nowMs = 1_700_000_000_000;
+  return {
+    source: "injected-evidence",
+    checkedAt: new Date(nowMs).toISOString(),
+    originPin: "122011",
+    destinationPin: pin,
+    paymentMode: "prepaid",
+    expiresAt: new Date(nowMs + 15 * 60 * 1000).toISOString(),
+    prepaid: true,
+    embargo: false,
+    temporaryRestriction: false,
+    ...overrides,
+  };
+}
+
 function previewOptions(overrides = {}) {
   const calls = overrides.calls || { count: 0 };
   return {
@@ -176,6 +200,11 @@ function previewOptions(overrides = {}) {
     packagingRepository: packagingRepository(),
     env: ENV,
     now: () => 1_700_000_000_000,
+    serviceabilityEvidence: assessServiceabilityEvidence(serviceabilityEvidence(), {
+      originPin: "122011",
+      destinationPin: CUSTOMER.zipCode,
+      nowMs: 1_700_000_000_000,
+    }).evidence,
     calls,
     ...overrides,
     quoteProvider: overrides.quoteProvider || quoteProvider(calls),
@@ -188,11 +217,19 @@ test("private pilot quote routes require customer auth and dedicated rate limiti
   assert.match(checkoutRoutesSource, /pilotQuoteRateLimit/);
   assert.match(customerRoutesSource, /router\.use\(requireCustomer\)/);
   assert.match(customerRoutesSource, /\/checkout\/pilot-quote", pilotQuoteRateLimit/);
+  assert.match(checkoutRoutesSource, /pilot-payment-preview/);
+  assert.match(customerRoutesSource, /\/checkout\/pilot-payment-preview", pilotQuoteRateLimit/);
   assert.match(checkoutControllerSource, /customerId: Number\(req\.customer\?\.id\) \|\| 0/);
   assert.match(checkoutControllerSource, /readPrivatePilotQuoteTransport/);
+  assert.match(checkoutControllerSource, /serviceabilityProvider: transport\.serviceabilityProvider/);
+  assert.match(checkoutControllerSource, /paymentAmount: quote\.totalAmount/);
+  assert.match(checkoutControllerSource, /beginCheckoutAttempt/);
+  assert.match(checkoutControllerSource, /createHmac\("sha256"/);
+  assert.match(checkoutControllerSource, /applyCapturedPayment/);
   assert.equal(checkoutControllerSource.includes("approvedCustomerId: req.body"), false);
   assert.match(checkoutRoutesSource, /router\.post\("\/quote", \.\.\.customerCheckout\(createCheckoutQuote\)\)/);
   assert.match(checkoutRoutesSource, /router\.post\("\/payments\/razorpay\/order", \.\.\.customerCheckout\(createRazorpayOrder\)\)/);
+  assert.match(checkoutRoutesSource, /router\.post\("\/payments\/razorpay\/verify", requireCustomer, verifyRazorpayPayment\)/);
 });
 
 test("unauthorized customers cannot access the pilot or trigger live provider quotes", async () => {
@@ -391,4 +428,192 @@ test("unrelated closed-gate checkout for SKU 17804 still bills legacy shipping w
   assert.equal(quote.shippingStatus, "legacy_flat");
   assert.equal(quote.courierCharge, null);
   assert.equal(quote.booksShipment, false);
+});
+
+test("private payment preview matches server totals and Razorpay paise without creating an order", async (t) => {
+  mockDiscounts(t);
+  const calls = { count: 0 };
+  const preview = await previewCheckoutShippingPilotPayment({
+    items: [{ productId: 4260, quantity: 1 }],
+    customer: CUSTOMER,
+    paymentMethod: "Full Online",
+  }, connectionFor([productRow()]), previewOptions({ calls }));
+
+  assert.equal(preview.privatePilotPaymentPreview, true);
+  assert.equal(preview.orderCreationAllowed, false);
+  assert.equal(preview.paymentInitiationAllowed, false);
+  assert.equal(preview.liveCheckoutShippingEnabled, false);
+  assert.equal(preview.quoteFresh, true);
+  assert.equal(preview.destinationServiceable, true);
+  assert.equal(preview.customerShipping, "228.27");
+  assert.equal(preview.totalAmount, "235.27");
+  assert.equal(preview.razorpay.amountOnline, "235.27");
+  assert.equal(preview.razorpay.amountPaise, 23527);
+  assert.equal(preview.closedGateCheckout.shippingStatus, "legacy_flat");
+  assert.equal(preview.closedGateCheckout.totalAmount, "106.00");
+  assert.equal(preview.closedGateCheckout.amountPaise, 10600);
+  assert.ok(calls.count >= 2);
+});
+
+test("private payment preview requires destination serviceability and a fresh quote", async (t) => {
+  mockDiscounts(t);
+  await assert.rejects(
+    () => previewCheckoutShippingPilotPayment({
+      items: [{ productId: 4260, quantity: 1 }],
+      customer: CUSTOMER,
+    }, connectionFor([productRow()]), previewOptions({
+      serviceabilityEvidence: null,
+      serviceabilityProvider: async () => null,
+    })),
+    (error) => error.statusCode === 422 && error.code === "SERVICEABILITY_UNRESOLVED"
+  );
+
+  await assert.rejects(
+    () => previewCheckoutShippingPilotPayment({
+      items: [{ productId: 4260, quantity: 1 }],
+      customer: CUSTOMER,
+    }, connectionFor([productRow()]), previewOptions({
+      serviceabilityEvidence: serviceabilityEvidence(CUSTOMER.zipCode, {
+        checkedAt: new Date(1_700_000_000_000 - 16 * 60 * 1000).toISOString(),
+        expiresAt: new Date(1_700_000_000_000 - 60 * 1000).toISOString(),
+      }),
+    })),
+    (error) => error.statusCode === 422 && error.code === "SERVICEABILITY_STALE"
+  );
+
+  await assert.rejects(
+    () => previewCheckoutShippingPilotPayment({
+      items: [{ productId: 4260, quantity: 1 }],
+      customer: CUSTOMER,
+    }, connectionFor([productRow()]), previewOptions({
+      quoteTtlMs: -1,
+    })),
+    (error) => error.statusCode === 422 && error.code === "SHIPPING_QUOTE_STALE"
+  );
+});
+
+test("live checkout payment path requires destination serviceability and rejects stale quotes", async (t) => {
+  mockDiscounts(t);
+  const liveQuoteProvider = async (request) => {
+    const inner = quoteProvider({ count: 0 });
+    const quoted = await inner(request);
+    return {
+      ...quoted,
+      quotedAt: new Date(1_700_000_000_000).toISOString(),
+      preserveQuotedAt: true,
+      surfaceCheckoutProvider: true,
+      serviceabilityEvidence: assessServiceabilityEvidence(serviceabilityEvidence(request.destinationPin), {
+        originPin: "122011",
+        destinationPin: request.destinationPin,
+        nowMs: 1_700_000_000_000,
+      }).evidence,
+    };
+  };
+
+  await assert.rejects(
+    () => buildCheckoutQuote({
+      items: [{ productId: 4260, quantity: 1 }],
+      customer: CUSTOMER,
+      deliveryMethod: "Standard",
+      paymentMethod: "Full Online",
+    }, connectionFor([productRow()]), {
+      env: ENV,
+      checkoutShippingLive: true,
+      customerId: APPROVED_CUSTOMER_ID,
+      approvedCustomerId: APPROVED_CUSTOMER_ID,
+      quoteProvider: quoteProvider({ count: 0 }),
+      packagingRepository: packagingRepository(),
+      now: () => 1_700_000_000_000,
+    }),
+    (error) => error.statusCode === 422 && error.code === "SERVICEABILITY_UNRESOLVED"
+  );
+
+  const liveQuote = await buildCheckoutQuote({
+    items: [{ productId: 4260, quantity: 1 }],
+    customer: CUSTOMER,
+    deliveryMethod: "Standard",
+    paymentMethod: "Full Online",
+    shippingFee: 1,
+    totalAmount: 1,
+  }, connectionFor([productRow()]), {
+    env: ENV,
+    checkoutShippingLive: true,
+    customerId: APPROVED_CUSTOMER_ID,
+    approvedCustomerId: APPROVED_CUSTOMER_ID,
+    quoteProvider: liveQuoteProvider,
+    packagingRepository: packagingRepository(),
+    now: () => 1_700_000_000_000,
+    serviceabilityEvidence: assessServiceabilityEvidence(serviceabilityEvidence(), {
+      originPin: "122011",
+      destinationPin: CUSTOMER.zipCode,
+      nowMs: 1_700_000_000_000,
+    }).evidence,
+  });
+
+  assert.equal(liveQuote.commercialShippingActive, true);
+  assert.equal(Number(liveQuote.courierCharge), 228.27);
+  assert.equal(Number(liveQuote.customerShipping), 228.27);
+  assert.equal(Number(liveQuote.shippingFee), 228.27);
+  assert.equal(Number(liveQuote.totalAmount), 235.27);
+  assert.equal(Number(liveQuote.paymentOptions.fullOnline.amountOnline), 235.27);
+  assert.equal(liveQuote.deliveryEligible, true);
+  assert.equal(liveQuote.serviceabilityEvidence.destinationPin, CUSTOMER.zipCode);
+  assert.notEqual(Number(liveQuote.shippingFee), 99);
+  const freshQuoteCheck = verifyCheckoutShippingQuote(liveQuote, {
+    cartItems: liveQuote.items,
+    merchandise: liveQuote.discountedSubtotal,
+    discountAmount: liveQuote.discountAmount,
+    destinationPin: CUSTOMER.zipCode,
+    mode: liveQuote.shippingMode,
+    chargeableWeightGrams: liveQuote.chargeableWeightGrams,
+    providerTotal: liveQuote.providerTotal,
+    customerCharge: liveQuote.customerShipping,
+    paymentMode: "prepaid",
+  }, { ...ENV, DELHIVERY_CHECKOUT_ENABLED: "true" }, 1_700_000_000_000);
+  assert.equal(freshQuoteCheck.ok, true, freshQuoteCheck.reason);
+  assert.equal(String(liveQuote.volumetricDivisor), "5000");
+  const staleQuoteCheck = verifyCheckoutShippingQuote(liveQuote, {
+    cartItems: liveQuote.items,
+    merchandise: liveQuote.discountedSubtotal,
+    discountAmount: liveQuote.discountAmount,
+    destinationPin: CUSTOMER.zipCode,
+    paymentMode: "prepaid",
+  }, { ...ENV, DELHIVERY_CHECKOUT_ENABLED: "true" }, 1_700_000_000_000 + 16 * 60 * 1000);
+  assert.equal(staleQuoteCheck.ok, false);
+  assert.equal(
+    ["expired_quote", "serviceability_expired"].includes(staleQuoteCheck.reason),
+    true,
+    staleQuoteCheck.reason
+  );
+  assert.equal(
+    assertCheckoutPaymentReconciliation(liveQuote, {
+      paymentMethod: "Full Online",
+      amountOnline: 235.27,
+      nowMs: 1_700_000_000_000,
+    }, { ...ENV, DELHIVERY_CHECKOUT_ENABLED: "true" }).ok,
+    true
+  );
+  assert.throws(
+    () => assertCheckoutPaymentReconciliation(liveQuote, {
+      paymentMethod: "Full Online",
+      amountOnline: 106,
+      nowMs: 1_700_000_000_000,
+    }, { ...ENV, DELHIVERY_CHECKOUT_ENABLED: "true" }),
+    (error) => error.code === "PAYMENT_AMOUNT_MISMATCH"
+  );
+});
+
+test("unauthorized customers cannot request the private payment preview", async () => {
+  const otherCustomer = { count: 0 };
+  await assert.rejects(
+    () => previewCheckoutShippingPilotPayment({
+      items: [{ productId: 4260, quantity: 1 }],
+      customer: CUSTOMER,
+    }, connectionFor([productRow()]), previewOptions({
+      customerId: 99,
+      calls: otherCustomer,
+    })),
+    (error) => error.statusCode === 403 && error.reason === "customer_not_authorized"
+  );
+  assert.equal(otherCustomer.count, 0);
 });

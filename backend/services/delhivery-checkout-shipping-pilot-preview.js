@@ -6,9 +6,13 @@
  * Source checkout shipping gates stay OFF.
  */
 
-import { dbQuery, normalizeCartItems } from "./commerce.service.js";
+import { buildCheckoutQuote, dbQuery, normalizeCartItems } from "./commerce.service.js";
+import { composeCheckoutTotal, razorpayAmountPaise } from "./checkout-totals.js";
+import { buildPaymentPlan } from "./payment-policy.js";
 import { validateDiscountCart } from "./discount.service.js";
 import { assertCheckoutCustomerContact } from "./checkout-contact.js";
+import { resolveCheckoutDeliveryDecision } from "./delhivery-checkout-quote.js";
+import { assessServiceabilityEvidence } from "./delhivery-surface-checkout-provider.js";
 import {
   buildCheckoutParcelFromCatalog,
   PACKAGING_TRUST_CUSTOMER,
@@ -319,5 +323,177 @@ export async function previewCheckoutShippingPilotQuote(payload = {}, connection
     shippingContributionEnabled: paymentSettings?.shipping_contribution_enabled == null
       ? true
       : Boolean(Number(paymentSettings.shipping_contribution_enabled)),
+  };
+}
+
+function quoteIsFresh(expiresAt, nowMs) {
+  const expiresMs = new Date(expiresAt || "").getTime();
+  return Number.isFinite(expiresMs) && expiresMs > nowMs;
+}
+
+async function verifyPilotDestinationServiceability({
+  pin,
+  env,
+  options = {},
+  nowMs,
+  shippingQuoteAvailable,
+  eligiblePins = null,
+} = {}) {
+  const originPin = String(env?.DELHIVERY_ORIGIN_PIN || "122011");
+  let evidence = options.serviceabilityEvidence || null;
+  if (!evidence && typeof options.serviceabilityProvider === "function") {
+    try {
+      const produced = await options.serviceabilityProvider({
+        originPin,
+        destinationPin: pin,
+        nowMs,
+      });
+      evidence = produced?.evidence ?? produced ?? null;
+    } catch {
+      evidence = null;
+    }
+  }
+  const assessed = assessServiceabilityEvidence(evidence, {
+    originPin,
+    destinationPin: pin,
+    nowMs,
+  });
+  if (!assessed.ok) {
+    fail(422, "Delivery is unavailable because destination serviceability could not be verified.", {
+      code: assessed.reason === "serviceability_expired" || assessed.reason === "serviceability_time_future"
+        ? "SERVICEABILITY_STALE"
+        : "SERVICEABILITY_UNRESOLVED",
+      reason: assessed.reason || "serviceability_missing",
+    });
+  }
+  const delivery = resolveCheckoutDeliveryDecision({
+    pin,
+    eligiblePins,
+    evidence: assessed.evidence,
+    shippingQuoteAvailable: shippingQuoteAvailable === true,
+    shippingMode: "surface",
+    originPin,
+    nowMs,
+  });
+  if (!delivery.ok) {
+    fail(422, delivery.message || "Delivery is unavailable because destination serviceability could not be verified.", {
+      code: delivery.code || "SERVICEABILITY_UNRESOLVED",
+      reason: delivery.reason || "serviceability_missing",
+    });
+  }
+  return {
+    destinationServiceable: true,
+    serviceabilityCheckedAt: assessed.evidence?.checkedAt || evidence?.checkedAt || null,
+    serviceabilityExpiresAt: assessed.evidence?.expiresAt || evidence?.expiresAt || null,
+    deliveryPolicy: delivery.policy,
+  };
+}
+
+export async function previewCheckoutShippingPilotPayment(payload = {}, connection = null, options = {}) {
+  const quotePreview = await previewCheckoutShippingPilotQuote(payload, connection, options);
+  const env = options.env || process.env;
+  const nowMs = typeof options.now === "function" ? options.now() : Date.now();
+  const customerId = Number(options.customerId) || 0;
+  const surface = quotePreview.actualCart?.surface;
+  if (surface?.ok !== true || surface.customerShipping == null || surface.courierCharge == null) {
+    fail(422, "A verified shipping quote is required before the private payment preview.", {
+      code: "SHIPPING_QUOTE_REQUIRED",
+      reason: surface?.reason || "pending_verification",
+    });
+  }
+  if (!quoteIsFresh(surface.shippingQuoteExpiresAt, nowMs)) {
+    fail(422, "The private shipping quote is stale. Request a fresh quote before reviewing payment totals.", {
+      code: "SHIPPING_QUOTE_STALE",
+      reason: "stale_quote",
+    });
+  }
+  const [paymentSettingsForPin] = await dbQuery("SELECT eligible_pins FROM payment_settings WHERE id = 1", [], connection || undefined);
+  const destination = await verifyPilotDestinationServiceability({
+    pin: quotePreview.destinationPin,
+    env,
+    options,
+    nowMs,
+    shippingQuoteAvailable: true,
+    eligiblePins: paymentSettingsForPin?.eligible_pins ?? null,
+  });
+  const closedGateQuote = await buildCheckoutQuote(payload, connection, {
+    env,
+    customerId,
+    packagingRepository: options.packagingRepository,
+  });
+  const items = await normalizeCartItems(payload.items, connection || undefined);
+  const [paymentSettings] = await dbQuery("SELECT * FROM payment_settings WHERE id = 1", [], connection || undefined);
+  const priced = composeCheckoutTotal({
+    subtotal: closedGateQuote.subtotal,
+    productDiscountAmount: closedGateQuote.productDiscountAmount,
+    shippingFee: Number(surface.customerShipping),
+    taxAmount: closedGateQuote.taxAmount,
+  });
+  const paymentPlan = buildPaymentPlan({
+    lines: items.map((item) => ({
+      productId: item.productId,
+      name: item.productName,
+      quantity: item.quantity,
+      lineTotal: item.lineTotal,
+    })),
+    shippingFee: priced.shippingFee,
+    taxAmount: priced.taxAmount,
+    settings: paymentSettings || {},
+    pin: quotePreview.destinationPin,
+    razorpayConfigured: true,
+    deliveryMethod: "Standard",
+  });
+  const amountOnline = Number(paymentPlan.fullOnline?.amountOnline);
+  const amountPaise = razorpayAmountPaise(amountOnline);
+  if (razorpayAmountPaise(priced.totalAmount) !== amountPaise) {
+    fail(422, "Server checkout total and Razorpay payable amount do not match.", {
+      code: "CHECKOUT_PAYMENT_TOTAL_MISMATCH",
+    });
+  }
+  if (Number(priced.shippingFee) !== Number(surface.customerShipping)) {
+    fail(422, "Customer shipping does not match the verified checkout shipping fee.", {
+      code: "CHECKOUT_CUSTOMER_SHIPPING_MISMATCH",
+    });
+  }
+  return {
+    privatePilotPaymentPreview: true,
+    authenticated: true,
+    approvedTestCustomer: true,
+    booksShipment: false,
+    orderCreationAllowed: false,
+    paymentInitiationAllowed: false,
+    checkoutBillingChanged: false,
+    liveCheckoutShippingEnabled: false,
+    destinationPin: quotePreview.destinationPin,
+    chargeableWeightGrams: quotePreview.chargeableWeightGrams,
+    packagingWeightSource: quotePreview.packagingWeightSource,
+    packagingWeightEstimate: quotePreview.packagingWeightEstimate,
+    quoteFresh: true,
+    shippingQuoteExpiresAt: surface.shippingQuoteExpiresAt,
+    quoteTtlMs: options.quoteTtlMs || 15 * 60 * 1000,
+    destinationServiceable: destination.destinationServiceable === true,
+    serviceabilityCheckedAt: destination.serviceabilityCheckedAt,
+    serviceabilityExpiresAt: destination.serviceabilityExpiresAt,
+    merchandise: money(priced.discountedSubtotal),
+    customerShipping: money(surface.customerShipping),
+    courierCharge: money(surface.courierCharge),
+    gcContribution: money(surface.gcContribution),
+    shippingFee: money(priced.shippingFee),
+    taxAmount: money(priced.taxAmount),
+    totalAmount: money(priced.totalAmount),
+    razorpay: {
+      currency: "INR",
+      amountOnline: money(amountOnline),
+      amountPaise,
+    },
+    closedGateCheckout: {
+      shippingStatus: closedGateQuote.shippingStatus,
+      shippingFee: money(closedGateQuote.shippingFee),
+      totalAmount: money(closedGateQuote.totalAmount),
+      amountOnline: money(closedGateQuote.paymentOptions?.fullOnline?.amountOnline),
+      amountPaise: razorpayAmountPaise(closedGateQuote.paymentOptions?.fullOnline?.amountOnline),
+    },
+    surface,
+    express: quotePreview.actualCart?.express || null,
   };
 }

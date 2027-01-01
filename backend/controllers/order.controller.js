@@ -84,6 +84,7 @@ export async function createOrder(req, res) {
     }
     const order = await createCodOrder({
       ...(req.body || {}),
+      userId: Number(req.customer?.id) || Number(req.body?.userId) || 0,
       idempotencyKey: req.get("Idempotency-Key") || req.body?.idempotencyKey || req.body?.idempotency_key,
     });
     res.status(201).json({ order });

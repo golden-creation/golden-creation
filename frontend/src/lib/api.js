@@ -1620,6 +1620,15 @@ export async function getCheckoutShippingPilotQuote(payload) {
   return response.preview;
 }
 
+export async function getCheckoutShippingPilotPaymentPreview(payload) {
+  const response = await request("/customer/checkout/pilot-payment-preview", {
+    method: "POST",
+    authenticated: true,
+    body: JSON.stringify(payload),
+  });
+  return response.preview;
+}
+
 export async function createRazorpayCheckoutOrder(payload) {
   const response = await request("/customer/checkout/payments/razorpay/order", {
     method: "POST",

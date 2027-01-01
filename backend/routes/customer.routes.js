@@ -33,6 +33,7 @@ import {
 import { createProductReview } from "../controllers/review.controller.js";
 import {
   createCheckoutQuote,
+  createCheckoutShippingPilotPaymentPreview,
   createCheckoutShippingPilotQuote,
   createRazorpayOrder,
   getPaymentStatus,
@@ -169,6 +170,10 @@ router.post("/checkout/quote", (req, res) => {
 router.post("/checkout/pilot-quote", pilotQuoteRateLimit, (req, res) => {
   attachCustomerToCheckout(req);
   return createCheckoutShippingPilotQuote(req, res);
+});
+router.post("/checkout/pilot-payment-preview", pilotQuoteRateLimit, (req, res) => {
+  attachCustomerToCheckout(req);
+  return createCheckoutShippingPilotPaymentPreview(req, res);
 });
 router.post("/checkout/payments/razorpay/order", (req, res) => {
   attachCustomerToCheckout(req);

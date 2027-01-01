@@ -70,7 +70,15 @@ test("forged client pilot fields cannot widen live scope after source gates open
   assert.equal(checkoutShippingLiveForCart({
     items: [{ productId: 4260, sku: "17804" }],
     integrationEnabled: true,
+    customerId: 161,
+    env: { DELHIVERY_CHECKOUT_SHIPPING_PILOT_CUSTOMER_ID: "161" },
   }), true);
+  assert.equal(checkoutShippingLiveForCart({
+    items: [{ productId: 4260, sku: "17804" }],
+    integrationEnabled: true,
+    customerId: 166,
+    env: { DELHIVERY_CHECKOUT_SHIPPING_PILOT_CUSTOMER_ID: "161" },
+  }), false);
   assert.equal(checkoutShippingLiveForCart({
     items: [{ productId: 4260, sku: "17804" }],
     checkoutShippingLive: true,

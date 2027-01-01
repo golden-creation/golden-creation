@@ -72,10 +72,10 @@ test("quote-only pilot registration reuses the guarded adapter while global chec
   assert.equal(serverSource.includes("prepareProductionCheckoutStartup"), true);
   assert.equal(serverSource.includes("activate: true"), false);
   assert.equal(controllerSource.includes("readPrivatePilotQuoteTransport"), true);
-  assert.equal(controllerSource.includes("checkoutQuoteOptions()"), true);
+  assert.equal(controllerSource.includes("checkoutQuoteOptions("), true);
   const pilotHandler = controllerSource.slice(
     controllerSource.indexOf("export async function createCheckoutShippingPilotQuote"),
-    controllerSource.indexOf("export async function createCodOrder")
+    controllerSource.indexOf("export async function createCheckoutShippingPilotPaymentPreview")
   );
   assert.match(pilotHandler, /readPrivatePilotQuoteTransport/);
   assert.equal(pilotHandler.includes("checkoutQuoteOptions()"), false);
@@ -96,6 +96,7 @@ test("quote-only pilot registration reuses the guarded adapter while global chec
   assert.equal(pilot.automaticPickup, false);
   assert.equal(getPrivatePilotQuoteRegistration()?.quoteOnly, true);
   assert.equal(readPrivatePilotQuoteTransport().fetchImpl, fetchImpl);
+  assert.equal(typeof readPrivatePilotQuoteTransport().serviceabilityProvider, "function");
   assert.equal(calls.length, 0);
 });
 

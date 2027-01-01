@@ -14,9 +14,14 @@ test("authenticated shipping pilot page stays separate from public checkout bill
   assert.match(appSource, /path="\/checkout\/shipping-pilot"/);
   assert.match(appSource, /CheckoutShippingPilot/);
   assert.match(apiSource, /\/customer\/checkout\/pilot-quote/);
+  assert.match(apiSource, /\/customer\/checkout\/pilot-payment-preview/);
   assert.match(pageSource, /getCheckoutShippingPilotQuote/);
+  assert.match(pageSource, /getCheckoutShippingPilotPaymentPreview/);
   assert.match(pageSource, /Actual cart totals/);
   assert.match(pageSource, /Separate policy examples/);
+  assert.match(pageSource, /Private payment preview/);
+  assert.match(pageSource, /Destination serviceable/);
+  assert.match(pageSource, /Razorpay payable/);
   assert.match(pageSource, /Chargeable weight/);
   assert.match(pageSource, /underestimated/);
   assert.match(pageSource, /Do not enable live checkout until this underestimation is reviewed/);
@@ -25,4 +30,5 @@ test("authenticated shipping pilot page stays separate from public checkout bill
   assert.equal(pageSource.includes("placeOrder"), false);
   assert.match(checkoutSource, /getCheckoutQuote/);
   assert.equal(checkoutSource.includes("getCheckoutShippingPilotQuote"), false);
+  assert.equal(checkoutSource.includes("getCheckoutShippingPilotPaymentPreview"), false);
 });

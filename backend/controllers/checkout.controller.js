@@ -63,7 +63,10 @@ import {
   checkoutWeightLimitPublic,
   evaluateCheckoutCartWeight,
 } from "../services/checkout-weight-limit.js";
-import { previewCheckoutShippingPilotQuote } from "../services/delhivery-checkout-shipping-pilot-preview.js";
+import {
+  previewCheckoutShippingPilotPayment,
+  previewCheckoutShippingPilotQuote,
+} from "../services/delhivery-checkout-shipping-pilot-preview.js";
 import { readPrivatePilotQuoteTransport } from "../services/delhivery-checkout-shipping-pilot-quote.js";
 import {
   holdUncertaintySummary,
@@ -74,7 +77,7 @@ import {
 } from "../services/payment-hold-expiry.js";
 import { withPaymentHoldLock } from "../services/payment-hold-lock.js";
 
-function checkoutQuoteOptions() {
+function checkoutQuoteOptions(req = {}) {
   const transport = readCheckoutQuoteTransport();
   return {
     quoteProvider: transport.quoteProvider || undefined,
@@ -85,6 +88,7 @@ function checkoutQuoteOptions() {
     volumetricDivisor: transport.volumetricDivisor,
     packagingTrustMode: transport.packagingTrustMode,
     trustedPackaging: transport.trustedPackaging,
+    customerId: Number(req?.customer?.id || req?.body?.userId || req?.customerId) || 0,
   };
 }
 
@@ -267,7 +271,7 @@ function publicQuote(quote) {
 
 export async function createCheckoutQuote(req, res) {
   try {
-    const quote = await buildCheckoutQuote(req.body || {}, null, checkoutQuoteOptions());
+    const quote = await buildCheckoutQuote(req.body || {}, null, checkoutQuoteOptions(req));
     const shipmentUpdatePermissionAvailable = await ordersHaveShipmentUpdatePermissionColumns(dbQuery);
     res.json({ quote: publicQuote({ ...quote, shipmentUpdatePermissionAvailable }) });
   } catch (error) {
@@ -285,11 +289,32 @@ export async function createCheckoutShippingPilotQuote(req, res) {
       env: transport.env || process.env,
       authenticatedCustomer: Boolean(req.customer?.id),
       customerId: Number(req.customer?.id) || 0,
+      serviceabilityProvider: transport.serviceabilityProvider || undefined,
     });
     res.json({ preview });
   } catch (error) {
     res.status(error.statusCode || 400).json({
       message: error.message || "Unable to prepare the private checkout shipping quote",
+      code: error.code || undefined,
+      reason: error.reason || undefined,
+    });
+  }
+}
+
+export async function createCheckoutShippingPilotPaymentPreview(req, res) {
+  try {
+    const transport = readPrivatePilotQuoteTransport();
+    const preview = await previewCheckoutShippingPilotPayment(req.body || {}, null, {
+      fetchImpl: transport.fetchImpl || undefined,
+      env: transport.env || process.env,
+      authenticatedCustomer: Boolean(req.customer?.id),
+      customerId: Number(req.customer?.id) || 0,
+      serviceabilityProvider: transport.serviceabilityProvider || undefined,
+    });
+    res.json({ preview });
+  } catch (error) {
+    res.status(error.statusCode || 400).json({
+      message: error.message || "Unable to prepare the private checkout payment preview",
       code: error.code || undefined,
       reason: error.reason || undefined,
     });
@@ -310,7 +335,10 @@ export async function createCodOrder(payload) {
     query: dbQuery,
     attemptId: started.attemptId,
     buildQuote: async () => {
-      const quoted = await buildCheckoutQuote(payload, null, checkoutQuoteOptions());
+      const quoted = await buildCheckoutQuote(payload, null, checkoutQuoteOptions({
+        customerId: Number(payload?.userId || payload?.customer?.userId) || 0,
+        body: payload,
+      }));
       await assertShippingReadyForPayment(quoted, {
         cartItems: quoted.items,
         merchandise: quoted.discountedSubtotal,
@@ -323,6 +351,8 @@ export async function createCodOrder(payload) {
         paymentMode: "Full COD",
         packagingId: quoted.packagingId,
         measurementVersion: quoted.measurementVersion,
+        paymentAmount: quoted.totalAmount,
+        amountOnline: quoted.paymentOptions?.fullOnline?.amountOnline,
       });
       if (!quoted.paymentOptions.fullCod.enabled) {
         const error = new Error("Cash on Delivery is currently unavailable");
@@ -347,6 +377,8 @@ export async function createCodOrder(payload) {
       paymentMode: "Full COD",
       packagingId: quote.packagingId,
       measurementVersion: quote.measurementVersion,
+      paymentAmount: quote.totalAmount,
+      amountOnline: quote.paymentOptions?.fullOnline?.amountOnline,
     });
     connection = await getConnection();
     await beginTransaction(connection);
@@ -510,7 +542,7 @@ export async function createRazorpayOrder(req, res) {
       rollback,
       release: (active) => active.release(),
       prepare: async () => {
-        const quote = await buildCheckoutQuote(body, connection, checkoutQuoteOptions());
+        const quote = await buildCheckoutQuote(body, connection, checkoutQuoteOptions(req));
         await assertShippingReadyForPayment(quote, {
           cartItems: quote.items,
           merchandise: quote.discountedSubtotal,
@@ -523,6 +555,8 @@ export async function createRazorpayOrder(req, res) {
           paymentMode: mode,
           packagingId: quote.packagingId,
           measurementVersion: quote.measurementVersion,
+          paymentAmount: quote.totalAmount,
+          amountOnline: (mode === "Partial COD" ? quote.paymentOptions?.partialCod : quote.paymentOptions?.fullOnline)?.amountOnline,
         });
         const option = mode === "Partial COD" ? quote.paymentOptions.partialCod : quote.paymentOptions.fullOnline;
         if (!option.enabled) {
@@ -550,6 +584,8 @@ export async function createRazorpayOrder(req, res) {
           paymentMode: mode,
           packagingId: quote.packagingId,
           measurementVersion: quote.measurementVersion,
+          paymentAmount: quote.totalAmount,
+          amountOnline: option.amountOnline,
         });
         if (replayOrderId) {
           const rows = await connectionQuery(connection, "SELECT id, order_number FROM orders WHERE id = ? FOR UPDATE", [replayOrderId]);

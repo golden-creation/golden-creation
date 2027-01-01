@@ -643,6 +643,8 @@ export async function buildCheckoutQuote(payload, connection = db, options = {})
     items,
     checkoutShippingLive: options.checkoutShippingLive === true,
     integrationEnabled: checkoutShippingIntegrationEnabled(env),
+    customerId: options.customerId,
+    approvedCustomerId: options.approvedCustomerId,
   });
   const subtotal = toMoney(items.reduce((sum, item) => sum + item.lineTotal, 0));
   const customer = payload.customer || payload;
@@ -885,6 +887,7 @@ export async function buildCheckoutQuote(payload, connection = db, options = {})
     weightLimit: checkoutWeightLimitPublic(weightLimit),
     packagingWeight: commercialShipping?.packagingWeight ?? checkoutParcel?.parcel?.packagingWeight,
     packedDimensions: commercialShipping?.packedDimensions ?? checkoutParcel?.parcel?.packedDimensions,
+    volumetricDivisor: commercialShipping?.volumetricDivisor ?? checkoutParcel?.volumetricDivisor ?? checkoutParcel?.parcel?.divisor ?? options.volumetricDivisor ?? null,
     shippingMode: commercialShipping?.mode || payload.shippingMode || null,
     destinationPin: pin,
     measurementStatus: checkoutParcel?.status || null,

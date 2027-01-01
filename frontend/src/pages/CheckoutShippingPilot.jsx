@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import Navbar from "../components/Navbar";
 import Footer from "../components/Footer";
 import { useAppStore } from "../context/AppContext";
-import { formatCurrency, getCheckoutShippingPilotQuote } from "../lib/api";
+import { formatCurrency, getCheckoutShippingPilotPaymentPreview, getCheckoutShippingPilotQuote } from "../lib/api";
 
 function money(value) {
   if (value == null || value === "") return "—";
@@ -47,6 +47,7 @@ function QuoteTable({ title, rows }) {
 function CheckoutShippingPilot() {
   const { cartItems, addresses, currentUser } = useAppStore();
   const [preview, setPreview] = useState(null);
+  const [paymentPreview, setPaymentPreview] = useState(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -67,6 +68,7 @@ function CheckoutShippingPilot() {
     setLoading(true);
     setError("");
     setPreview(null);
+    setPaymentPreview(null);
     try {
       if (!quoteItems.length) {
         throw new Error("Add product 4260 / SKU 17804 to the cart before requesting a private quote.");
@@ -74,16 +76,23 @@ function CheckoutShippingPilot() {
       if (!selectedAddress) {
         throw new Error("Save a delivery address before requesting a private quote.");
       }
+      const customer = {
+        state: selectedAddress.state || "",
+        city: selectedAddress.city || "",
+        zipCode: selectedAddress.postalCode || selectedAddress.zipCode || "",
+        phoneNumber: selectedAddress.phone || currentUser?.phone || "",
+      };
       const nextPreview = await getCheckoutShippingPilotQuote({
         items: quoteItems,
-        customer: {
-          state: selectedAddress.state || "",
-          city: selectedAddress.city || "",
-          zipCode: selectedAddress.postalCode || selectedAddress.zipCode || "",
-          phoneNumber: selectedAddress.phone || currentUser?.phone || "",
-        },
+        customer,
+      });
+      const nextPaymentPreview = await getCheckoutShippingPilotPaymentPreview({
+        items: quoteItems,
+        customer,
+        paymentMethod: "Full Online",
       });
       setPreview(nextPreview);
+      setPaymentPreview(nextPaymentPreview);
     } catch (previewError) {
       setError(previewError.message || "Unable to prepare the private checkout shipping quote");
     } finally {
@@ -120,7 +129,8 @@ function CheckoutShippingPilot() {
             This page is limited to the approved test customer and product 4260 / SKU 17804.
             It shows live Surface and Express quotes for the actual cart, then a separate table of
             policy examples. Public checkout billing stays unchanged. This preview does not create
-            an order or start a payment.
+            an order or start a payment. Payment totals are calculated on the server
+            and shown only for review.
           </p>
         </div>
 
@@ -162,6 +172,19 @@ function CheckoutShippingPilot() {
               ) : null}
             </p>
             <QuoteTable title="Separate policy examples" rows={simulatedRows} />
+            {paymentPreview ? (
+              <div className="rounded-2xl border border-[#E7E1CF] bg-white p-4 text-sm text-[#1B332F]">
+                <h2 className="text-lg font-semibold">Private payment preview</h2>
+                <p className="mt-2">Quote fresh: {paymentPreview.quoteFresh ? "yes" : "no"}</p>
+                <p>Quote expires at: {paymentPreview.shippingQuoteExpiresAt || "—"}</p>
+                <p>Destination serviceable: {paymentPreview.destinationServiceable ? "yes" : "no"}</p>
+                <p>Customer shipping: {money(paymentPreview.customerShipping)}</p>
+                <p>Server total: {money(paymentPreview.totalAmount)}</p>
+                <p>Razorpay payable: {money(paymentPreview.razorpay?.amountOnline)} ({paymentPreview.razorpay?.amountPaise} paise)</p>
+                <p>Closed-gate checkout payable: {money(paymentPreview.closedGateCheckout?.amountOnline)}</p>
+                <p className="mt-2 text-[#4B5563]">This preview does not create an order or start a payment.</p>
+              </div>
+            ) : null}
           </>
         ) : null}
       </main>

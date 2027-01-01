@@ -141,9 +141,16 @@ export function checkoutShippingLiveForCart({
   items = [],
   checkoutShippingLive = false,
   integrationEnabled = false,
+  customerId = 0,
+  approvedCustomerId,
 } = {}) {
   const liveRequested = checkoutShippingLive === true || integrationEnabled === true;
   if (!liveRequested) return false;
   if (checkoutShippingLive === true && integrationEnabled !== true) return true;
-  return evaluateCheckoutShippingPilotScope(items).ok === true;
+  if (evaluateCheckoutShippingPilotScope(items).ok !== true) return false;
+  return evaluateCheckoutShippingPilotCustomer({
+    customerId,
+    env,
+    approvedCustomerId,
+  }).ok === true;
 }

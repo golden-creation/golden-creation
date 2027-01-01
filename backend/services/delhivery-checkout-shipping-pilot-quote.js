@@ -6,6 +6,7 @@
  */
 
 import { CHECKOUT_DELHIVERY_FETCH } from "./checkout-delhivery-fetch.js";
+import { createGuardedPinServiceabilityProvider } from "./checkout-pin-serviceability.js";
 import { readDelhiveryConfig } from "./delhivery-client.js";
 import {
   DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED,
@@ -69,13 +70,19 @@ export function readPrivatePilotQuoteTransport() {
       fetchImpl: null,
       env: null,
       quoteOnly: true,
+      serviceabilityProvider: null,
     };
   }
+  const serviceability = createGuardedPinServiceabilityProvider({
+    env: registration.env,
+    fetchImpl: registration.fetchImpl,
+  });
   return {
     quoteProvider: null,
     fetchImpl: registration.fetchImpl,
     env: registration.env,
     quoteOnly: true,
+    serviceabilityProvider: serviceability.ok ? serviceability.provider : null,
   };
 }
 
