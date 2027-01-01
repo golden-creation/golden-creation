@@ -1,5 +1,47 @@
 # Changelog
 
+## [Release] Private checkout shipping quote pilot for SKU 17804
+
+1 January 2027. Finalized the private checkout shipping quote pilot for in-stock product 4260 / SKU 17804. Restricted live-quote scope accepts only that product and refuses SKU 30203, mixed carts, other products and bundles. Private quote testing at `/api/customer/checkout/pilot-quote` and `/api/checkout/pilot-quote` requires a signed-in customer, a server-side match to `DELHIVERY_CHECKOUT_SHIPPING_PILOT_CUSTOMER_ID`, and a dedicated rate limit of 10 requests per 15 minutes. Unauthorized customers, unauthenticated requests, and an unset approved customer ID fail closed before any provider quote. Actual cart totals are calculated from stored catalog prices, quantity and server discounts. Simulated merchandise ₹999, ₹1000, ₹1001 and ₹2000 stay in a separate policy table and cannot replace the cart total. The preview uses stored product measurements 20 g and 14 × 1 × 1 cm, and stored `PEN-BOX-001` measurements inner 14 × 1.5 × 1.5 cm, outer 20 × 6 × 4 cm and empty weight 2150 g. Public checkout, Razorpay order creation and payment verification stay on the existing closed-gate path. The preview does not create orders or initiate payments. Global live checkout shipping stays OFF. PR #8 remains draft and unmerged. No production deploy or activation was performed.
+
+Files: `CHANGELOG.md`, `backend/middleware/rate-limit.js`, `backend/services/delhivery-checkout-shipping-pilot-scope.js`, `backend/services/delhivery-checkout-shipping-pilot-preview.js`, `backend/services/delhivery-shipping-policy.js`, `backend/services/commerce.service.js`, `backend/controllers/checkout.controller.js`, `backend/routes/checkout.routes.js`, `backend/routes/customer.routes.js`, `backend/test/checkout-shipping-pilot-scope.test.js`, `backend/test/checkout-shipping-pilot-preview.test.js`, `saas-panel/src/pages/DelhiveryManagement.jsx`.
+
+Tests: focused pilot scope, private preview, unauthorized access, rate limit, closed-gate quote regression, B75 and runtime-safety tests 33 pass / 0 fail. Admin lint on the updated Delhivery Management page reported 0 errors and 1 pre-existing hook warning. Previously completed packaging, contribution, 20 kg, live-quote preview, F81 and B108–B112 results were reused. Full local backend MySQL/MariaDB suites were not restarted. GitHub CI on the pushed release commit is the remaining full-suite check.
+
+Prior behavior verified: closed-gate checkout still bills ₹99 below ₹1,000 and free Standard from ₹1,000. Incomplete-measurement carts can still quote legacy shipping. Public quote and Razorpay routes are unchanged. Activation and execution constants remain false.
+
+Remaining risks: `PEN-BOX-001` measurement status remains unverified, although stored complete measurements were used. Empty weight 2150 g still dominates parcel weight. The approved test customer ID must be set in `DELHIVERY_CHECKOUT_SHIPPING_PILOT_CUSTOMER_ID` before a later approved deploy can run private quotes. Live checkout shipping stays OFF until separate owner approval.
+
+Deployment status: release candidate for GitHub CI only after push. Live SHA remains `3b698cafe4a22e5f031461f34624b7b4e2aab998`. Checkout shipping remains OFF. PR #8 remains draft and unmerged.
+
+## [Read-only] Live Delhivery shipping charge preview
+
+1 January 2027. Ran a production read-only shipping charge preview on live SHA `3b698cafe4a22e5f031461f34624b7b4e2aab998` for in-stock product 4260 / SKU 17804. Catalog weight is 20 g and dimensions are 14 × 1 × 1 cm. Quantity 1 fits active `PEN-BOX-001`. Actual parcel weight is 2170 g, volumetric weight is 96 g, chargeable weight is 2170 g. Prepaid Surface to PIN 711106 is GST-inclusive ₹228.27. Prepaid Express is GST-inclusive ₹356.64. Merchandise ₹999 and ₹1000 keep the customer paying the full shipping charge. Merchandise ₹1001 and ₹2000 apply Golden Creation contribution ₹99.00. Closed-gate checkout still bills ₹99 below ₹1,000 and free Standard from ₹1,000. Checkout shipping, pickup, finance runtime and NDR stayed OFF. No order, payment or catalog write was performed.
+
+Files: `CHANGELOG.md`, `outputs/delhivery-shipping/LIVE-SHIPPING-CHARGE-PREVIEW-4260.md`.
+
+Tests: no unrelated suites were rerun. Production evaluation used the live release services, stored measurements, and read-only Delhivery serviceability and charge quotes.
+
+Prior behavior verified: live SHA remains `3b698cafe4a22e5f031461f34624b7b4e2aab998`. Orders 120 / 178476.00 and order 134 remain unchanged. `DELHIVERY_CHECKOUT_ENABLED=false`.
+
+Remaining risks: `PEN-BOX-001` empty weight 2150 g still dominates parcel weight. Product 5173 remains out of stock. Live checkout shipping stays OFF until separate owner approval.
+
+Deployment status: read-only. Live checkout shipping was not activated.
+
+## [Deploy] Strict 20 kg checkout shipping weight limit
+
+1 January 2027. Owner-approved SHA-direct deploy of `3b698cafe4a22e5f031461f34624b7b4e2aab998` using `/opt/goldencreation/deploy.sh`. GitHub CI run `53103642438` was successful. No production migration was applied. Checkout shipping activation and execution remain false. Pickup, official finance runtime, NDR and Android remain OFF/HOLD. Historical orders, packing row 11 for order 135, and the six stored finance batches were unchanged. PR #8 remains draft and unmerged. Live checkout shipping was not activated.
+
+Files: no additional source files. Production used the existing SHA-direct release workflow.
+
+Tests: GitHub CI on the deployed SHA succeeded. Production `deploy.sh` isolated tests 1687 tests, 1606 pass, 0 fail, 81 skip. Storefront deploy tests 31/31. Post-deploy health, closed-gate billing, 20 kg weight preview, payment-preview overweight rejection, quantity-reduction restore, missing-measurement non-zero handling, unchanged schema fingerprint, operational fingerprints, and protected records passed.
+
+Prior behavior verified: closed-gate checkout still bills ₹99 below ₹1,000 and free Standard from ₹1,000. Incomplete-measurement carts can still quote legacy shipping. Order 134 remains Processing / Full Online / 2000.00 / shipping 0.00.
+
+Remaining risks: authenticated cart and checkout click-through needs a customer session. Live COD and Razorpay orders were not placed. While shipping gates stay OFF, carts that cannot be fully weighed can still check out unless known catalog weight already exceeds 20 kg. Production still has incomplete catalog measurements and a small active `PEN-BOX-001`. Code rollback does not restore the database.
+
+Deployment status: deployed as `3b698cafe4a22e5f031461f34624b7b4e2aab998` at `/opt/goldencreation/releases/20270101T070434Z`. Rollback release `/opt/goldencreation/releases/20270101T051503Z` SHA `34ce2a696ccd40f611ba16d7576f86f9f3b666ac`. Checkout shipping remains OFF.
+
 ## [Release] Strict 20 kg checkout shipping weight limit
 
 1 January 2027. Prepared a checkout shipping weight limit of 20 kg / 20000 g for GitHub release. When catalog and packaging measurements are complete, chargeable weight includes every product quantity and packaging and uses the greater of actual and volumetric weight. Exactly 20000 g is allowed. Above 20000 g is blocked across quote, payment preview, Full COD, Full Online, Partial COD, Razorpay order creation and direct order insert. Reducing quantity restores eligibility. Missing measurements are never treated as zero. Closed-gate / legacy checkout is not blocked solely because product, variant or packaging measurements are incomplete, or because the active box does not fit. Known overweight carts stay blocked even when packaging cannot be confirmed. Cart and checkout show live weight validation, revalidate after quantity changes, and disable Proceed to Checkout, Continue to Payment and Place Order only for overweight carts. Client weight claims and parcel splitting cannot bypass the cart total. The approved ₹99 contribution rule is unchanged. Historical orders were not modified. Production checkout shipping gates remain OFF. No deployment was performed.

@@ -621,7 +621,7 @@ export async function buildCheckoutQuote(payload, connection = db, options = {})
   const env = options.env || process.env;
   // Live commercial checkout shipping requires activation + execution + env flag + clear kill-switch.
   // Focused tests may opt in via options.checkoutShippingLive without opening durable source gates.
-  // After source gates open, live quotes stay restricted to product 5173 / SKU 30203.
+  // After source gates open, live quotes stay restricted to product 4260 / SKU 17804.
   const items = await normalizeCartItems(payload.items, connection);
   const packagingRepository =
     options.packagingRepository ||

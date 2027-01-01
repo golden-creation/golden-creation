@@ -62,6 +62,7 @@ import {
   checkoutWeightLimitPublic,
   evaluateCheckoutCartWeight,
 } from "../services/checkout-weight-limit.js";
+import { previewCheckoutShippingPilotQuote } from "../services/delhivery-checkout-shipping-pilot-preview.js";
 import {
   holdUncertaintySummary,
   PAYMENT_STATUS_TIMEOUT_MS,
@@ -270,6 +271,23 @@ export async function createCheckoutQuote(req, res) {
   } catch (error) {
     res.status(error.statusCode || 400).json({
       message: error.message || "Unable to calculate checkout",
+    });
+  }
+}
+
+export async function createCheckoutShippingPilotQuote(req, res) {
+  try {
+    const preview = await previewCheckoutShippingPilotQuote(req.body || {}, null, {
+      ...checkoutQuoteOptions(),
+      authenticatedCustomer: Boolean(req.customer?.id),
+      customerId: Number(req.customer?.id) || 0,
+    });
+    res.json({ preview });
+  } catch (error) {
+    res.status(error.statusCode || 400).json({
+      message: error.message || "Unable to prepare the private checkout shipping quote",
+      code: error.code || undefined,
+      reason: error.reason || undefined,
     });
   }
 }

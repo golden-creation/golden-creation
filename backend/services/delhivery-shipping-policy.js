@@ -1,3 +1,10 @@
+import {
+  DELHIVERY_CHECKOUT_SHIPPING_PILOT_CUSTOMER_RESTRICTION_ENABLED,
+  DELHIVERY_CHECKOUT_SHIPPING_PILOT_PRODUCT_ID,
+  DELHIVERY_CHECKOUT_SHIPPING_PILOT_RESTRICTION_ENABLED,
+  DELHIVERY_CHECKOUT_SHIPPING_PILOT_SKU,
+} from "./delhivery-checkout-shipping-pilot-scope.js";
+
 /** Confirmed Golden Creation shipping contribution settings. */
 export const DEFAULT_SHIPPING_CONTRIBUTION = {
   enabled: true,
@@ -380,9 +387,11 @@ export function describeCheckoutShippingReadiness(env = process.env, packagingSt
     packagingIncompleteCount: incomplete,
     packagingTotalCount: total,
     measurementImportApproved: false,
-    checkoutShippingPilotRestrictionEnabled: true,
-    checkoutShippingPilotProductId: 5173,
-    checkoutShippingPilotSku: "30203",
+    checkoutShippingPilotRestrictionEnabled: DELHIVERY_CHECKOUT_SHIPPING_PILOT_RESTRICTION_ENABLED === true,
+    checkoutShippingPilotProductId: DELHIVERY_CHECKOUT_SHIPPING_PILOT_PRODUCT_ID,
+    checkoutShippingPilotSku: DELHIVERY_CHECKOUT_SHIPPING_PILOT_SKU,
+    checkoutShippingPilotCustomerRestrictionEnabled:
+      DELHIVERY_CHECKOUT_SHIPPING_PILOT_CUSTOMER_RESTRICTION_ENABLED === true,
     policy: {
       merchandiseAtOrBelowThreshold: "customer_pays_full_verified_charge",
       merchandiseAboveThreshold: "gc_contribution_min_99",

@@ -1,13 +1,16 @@
 /**
  * Server-authorized scope for the first live checkout shipping pilot.
- * Live commercial quotes may run only for product 5173 / SKU 30203.
+ * Live commercial quotes may run only for product 4260 / SKU 17804.
  * Client payloads cannot widen this scope. Source checkout gates stay OFF
  * until a separate owner approval.
  */
 
 export const DELHIVERY_CHECKOUT_SHIPPING_PILOT_RESTRICTION_ENABLED = true;
-export const DELHIVERY_CHECKOUT_SHIPPING_PILOT_PRODUCT_ID = 5173;
-export const DELHIVERY_CHECKOUT_SHIPPING_PILOT_SKU = "30203";
+export const DELHIVERY_CHECKOUT_SHIPPING_PILOT_PRODUCT_ID = 4260;
+export const DELHIVERY_CHECKOUT_SHIPPING_PILOT_SKU = "17804";
+export const DELHIVERY_CHECKOUT_SHIPPING_PILOT_CUSTOMER_RESTRICTION_ENABLED = true;
+export const DELHIVERY_CHECKOUT_SHIPPING_PILOT_CUSTOMER_ID_ENV =
+  "DELHIVERY_CHECKOUT_SHIPPING_PILOT_CUSTOMER_ID";
 
 const clean = (value) => String(value ?? "").trim();
 
@@ -32,6 +35,53 @@ export function describeCheckoutShippingPilotScope() {
     sku: DELHIVERY_CHECKOUT_SHIPPING_PILOT_SKU,
     mixedCartAllowed: false,
     bundleAllowed: false,
+    customerRestrictionEnabled: DELHIVERY_CHECKOUT_SHIPPING_PILOT_CUSTOMER_RESTRICTION_ENABLED === true,
+  };
+}
+
+export function readApprovedCheckoutShippingPilotCustomerId(env = process.env) {
+  const raw = clean(env?.[DELHIVERY_CHECKOUT_SHIPPING_PILOT_CUSTOMER_ID_ENV]);
+  const id = Number(raw);
+  return Number.isSafeInteger(id) && id > 0 ? id : 0;
+}
+
+export function evaluateCheckoutShippingPilotCustomer({
+  customerId = 0,
+  env = process.env,
+  approvedCustomerId,
+} = {}) {
+  if (DELHIVERY_CHECKOUT_SHIPPING_PILOT_CUSTOMER_RESTRICTION_ENABLED !== true) {
+    return {
+      ok: false,
+      restricted: true,
+      code: "CHECKOUT_SHIPPING_PILOT_CUSTOMER_REQUIRED",
+      reason: "customer_restriction_required",
+    };
+  }
+  const approved = Number(approvedCustomerId) > 0
+    ? Number(approvedCustomerId)
+    : readApprovedCheckoutShippingPilotCustomerId(env);
+  const actual = Number(customerId) || 0;
+  if (!approved) {
+    return {
+      ok: false,
+      restricted: true,
+      code: "CHECKOUT_SHIPPING_PILOT_CUSTOMER_REQUIRED",
+      reason: "approved_customer_unconfigured",
+    };
+  }
+  if (actual !== approved) {
+    return {
+      ok: false,
+      restricted: true,
+      code: "CHECKOUT_SHIPPING_PILOT_CUSTOMER_NOT_AUTHORIZED",
+      reason: "customer_not_authorized",
+    };
+  }
+  return {
+    ok: true,
+    restricted: true,
+    customerId: actual,
   };
 }
 

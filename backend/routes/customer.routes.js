@@ -18,6 +18,7 @@ import {
   upsertCartItem,
 } from "../controllers/customer.controller.js";
 import { requireCustomer } from "../middleware/customer-auth.middleware.js";
+import { checkoutShippingPilotQuoteRateLimit } from "../middleware/rate-limit.js";
 import { requireRecaptcha } from "../middleware/recaptcha.middleware.js";
 import { startFreePenRegistration, verifyFreePenRegistration } from "../controllers/free-pen.controller.js";
 import {
@@ -32,6 +33,7 @@ import {
 import { createProductReview } from "../controllers/review.controller.js";
 import {
   createCheckoutQuote,
+  createCheckoutShippingPilotQuote,
   createRazorpayOrder,
   getPaymentStatus,
   previewCheckoutWeight,
@@ -55,6 +57,7 @@ import {
 } from "../controllers/referral-affiliate.controller.js";
 
 const router = express.Router();
+const pilotQuoteRateLimit = checkoutShippingPilotQuoteRateLimit();
 
 router.post("/session/refresh", refreshSession);
 router.use(requireCustomer);
@@ -162,6 +165,10 @@ router.post("/checkout/payment-preview", (req, res) => {
 router.post("/checkout/quote", (req, res) => {
   attachCustomerToCheckout(req);
   return createCheckoutQuote(req, res);
+});
+router.post("/checkout/pilot-quote", pilotQuoteRateLimit, (req, res) => {
+  attachCustomerToCheckout(req);
+  return createCheckoutShippingPilotQuote(req, res);
 });
 router.post("/checkout/payments/razorpay/order", (req, res) => {
   attachCustomerToCheckout(req);
