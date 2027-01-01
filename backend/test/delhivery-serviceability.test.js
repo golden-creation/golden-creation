@@ -357,7 +357,17 @@ test("checkout policy keeps NCR COD, serviceability, route, and rate separate", 
     shippingQuoteAvailable: true,
   });
   assert.equal(ncr.fullCodAllowed, true);
+  assert.equal(ncr.providerCodServiceability.verified, true);
   assert.equal(ncr.shippingRate.provesServiceability, false);
+  const ncrWithoutProviderCod = evaluateCheckoutDeliveryPolicy({
+    pin: "110001",
+    eligiblePins: "110001",
+    evidence: { found: true, prepaid: true, cod: false, documentedPinDecision: "serviceable", routeVerified: true },
+    shippingQuoteAvailable: true,
+  });
+  assert.equal(ncrWithoutProviderCod.prepaidAllowed, true);
+  assert.equal(ncrWithoutProviderCod.fullCodAllowed, false);
+  assert.equal(ncrWithoutProviderCod.partialCodAllowed, false);
   const outside = evaluateCheckoutDeliveryPolicy({
     pin: "560001",
     eligiblePins: "110001",

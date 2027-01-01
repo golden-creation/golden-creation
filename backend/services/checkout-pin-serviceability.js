@@ -95,6 +95,8 @@ export function evaluateCheckoutDeliveryPolicy({ pin = "", eligiblePins = null, 
   const destination = checkoutDestinationState(evidence);
   const routeVerified = evidence?.routeVerified === true;
   const deliveryAvailable = destination.state === "serviceable" && routeVerified && shippingQuoteAvailable === true;
+  const providerCodServiceable = evidence?.cod === true;
+  const codAllowed = deliveryAvailable && ncrCodEligible && providerCodServiceable;
   return {
     geographicPayment: {
       ncrCodEligible,
@@ -103,12 +105,13 @@ export function evaluateCheckoutDeliveryPolicy({ pin = "", eligiblePins = null, 
       outsideNcr: ncrCodEligible ? "cod-eligible" : "prepaid-only",
     },
     providerDestinationServiceability: destination,
+    providerCodServiceability: { verified: providerCodServiceable },
     routeEligibility: { verified: routeVerified, eligible: routeVerified && destination.state === "serviceable" },
     shippingRate: { available: shippingQuoteAvailable === true, provesServiceability: false },
     deliveryAvailable,
     prepaidAllowed: deliveryAvailable,
-    fullCodAllowed: deliveryAvailable && ncrCodEligible,
-    partialCodAllowed: deliveryAvailable && ncrCodEligible,
+    fullCodAllowed: codAllowed,
+    partialCodAllowed: codAllowed,
     covidZoneUnrestricted: false,
   };
 }

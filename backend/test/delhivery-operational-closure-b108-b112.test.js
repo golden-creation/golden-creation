@@ -437,7 +437,7 @@ test("B112 disabled checkout calc has zero side effects; fake path preserves pol
   assert.equal(express.expressAvailable, true);
   assert.equal(express.expressSurcharge, "50.00");
   assert.equal(express.customerShipping, "150.00");
-  assert.equal(express.codCourierExpenseBearer, "golden_creation");
+  assert.equal(express.codCourierExpenseBearer, "included_in_applicable_charge");
   assert.equal(express.volumetricDivisorSurface, 5000);
 });
 

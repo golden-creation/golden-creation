@@ -159,6 +159,14 @@ export function resetSurfaceCheckoutRegistration() {
   registration = null;
 }
 
+function surfaceQuotePaymentMode(value) {
+  const mode = String(value ?? "").trim().toLowerCase();
+  if (mode === "cod" || mode === "full cod" || mode === "full_cod" || mode === "partial-cod" || mode === "partial cod" || mode === "partial_cod") {
+    return "cod";
+  }
+  return "prepaid";
+}
+
 /**
  * Build a Surface quote provider. Does not register it and does not read process credentials.
  * serviceabilityEvidence is independent of the commercial rate response.
@@ -215,7 +223,7 @@ export function createSurfaceCheckoutQuoteProvider(deps = {}) {
       {
         mode: "surface",
         shipmentType: "forward",
-        paymentMode: "prepaid",
+        paymentMode: surfaceQuotePaymentMode(request.paymentMode),
         destinationPin: request.destinationPin,
         chargeableWeightGrams: request.chargeableWeightGrams,
       },

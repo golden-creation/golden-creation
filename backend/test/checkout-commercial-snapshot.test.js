@@ -351,6 +351,8 @@ test("snapshot stores the verified Surface fields and keeps legacy keys", async 
   assert.equal(snapshot.shippingSnapshot.serviceability.prepaid, true);
   assert.equal(snapshot.shippingSnapshot.reconciliation.grandTotal, 1500);
   assert.equal(snapshot.shippingSnapshot.reconciliation.courierTaxIncludedInCourierTotal, true);
+  assert.equal(snapshot.shippingSnapshot.reconciliation.codHandlingIncludedInCourierTotal, true);
+  assert.equal(snapshot.shippingSnapshot.contributionIncludesCodHandlingAndGst, true);
   assert.equal(snapshot.shippingSnapshot.booksShipment, false);
 });
 

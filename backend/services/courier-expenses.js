@@ -75,6 +75,7 @@ export function normalizeCourierExpense(body = {}) {
       ...amounts,
       rtoIncludesForward: body.rtoIncludesForward === true,
       gstIncluded: body.gstIncluded === true,
+      codHandlingIncluded: body.codHandlingIncluded === true,
       verified: true,
       source,
       expenseDate,

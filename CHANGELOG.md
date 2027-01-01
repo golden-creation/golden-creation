@@ -1,5 +1,61 @@
 # Changelog
 
+## [Policy] Strict ₹99 total contribution cap
+
+1 January 2027. Owner-confirmed checkout shipping policy: merchandise of ₹1,000 or less pays the full applicable Delhivery commercial charge; merchandise above ₹1,000 receives Golden Creation contribution of `min(₹99, applicable charge)`. The applicable charge is the prepaid total for Full Online and the COD commercial total for Full COD and Partial COD. COD handling and GST are included once in that total and are not absorbed separately beyond the ₹99 cap. Full COD and Partial COD also require verified provider COD serviceability in addition to the Delhi-NCR allowlist. Payment bands, Partial COD 20/80 allocation, the 20 kg limit and Porter policy are unchanged. Displayed charges, stored snapshots, finance reconciliation and activated shipping-policy copy now follow this rule. Historical orders were not rewritten. Production checkout remains on closed-gate billing while shipping stays OFF. No deployment, activation, paid order or new module was performed. PR #8 remains draft. Android remains HOLD.
+
+Files: `backend/services/delhivery-checkout-quote.js`, `backend/services/delhivery-surface-checkout-provider.js`, `backend/services/checkout-pin-serviceability.js`, `backend/services/delhivery-shipping-policy.js`, `backend/services/commerce.service.js`, `backend/services/courier-expenses.js`, `frontend/src/lib/shippingPolicyCopy.js`, `saas-panel/src/pages/DelhiveryManagement.jsx`, `backend/test/checkout-rs99-total-cap.test.js`, related focused tests, `CHANGELOG.md`.
+
+Tests: focused backend unit tests 121 pass / 0 fail, storefront policy tests 5 pass / 0 fail, isolated MySQL focused tests 55 pass / 0 fail, isolated MariaDB focused tests 55 pass / 0 fail, courier expense tests 1 pass / 0 fail. Full local backend suites were not rerun.
+
+Prior behavior verified: closed-gate checkout remains ₹99 Standard below ₹1,000 and free Standard from ₹1,000. Payment bands, Partial COD allocation, 20 kg limit, Porter buyer-paid delivery, kill-switch legacy checkout, and historical order 138 snapshot presentation are unchanged. Global source gates remain OFF.
+
+Remaining risks: global activation remains NO-GO. Live production checkout still uses closed-gate billing until a separately approved activation. Closed-gate Full COD still follows the NCR allowlist because provider quotes stay OFF. Catalog measurement gaps and packed-versus-estimate weight differences remain.
+
+Deployment status: live SHA remains `41476060b2f40bd37ce64ae31b6f28587f4d1dd8`. Restricted pilot runtime is OFF. Global checkout shipping remains OFF. This change is not deployed. PR #8 remains draft and unmerged. Android remains HOLD.
+
+## [Readiness] Final quote-only checkout shipping verification
+
+1 January 2027. Completed final quote-only verification on live SHA `41476060b2f40bd37ce64ae31b6f28587f4d1dd8`. Authorized Delhivery prepaid, COD and Partial COD commercial rates and PIN serviceability were read. Checkout continues to use the prepaid commercial rate, and COD handling remains with Golden Creation. Live checkout did not enable COD for provider-ineligible or unserviceable PIN 201103, or for outside-NCR PIN 400001. Packed and estimated chargeable weights were compared. Current production checkout remains working legacy checkout. No paid order, deployment or global activation was performed. PR #8 remains draft. Android remains HOLD.
+
+Files: `CHANGELOG.md`. Local report: `outputs/delhivery-shipping/FINAL-QUOTE-ONLY-VERIFICATION-REPORT.md`.
+
+Tests: production identity, closed gates, Delhivery prepaid/COD/Partial COD quotes, NCR allowlist PIN scan, live diagnostic quotes for NCR and outside-NCR PINs, packed chargeable comparison, current legacy checkout, in-process kill-switch env copy, isolated MySQL focused tests 25 pass / 0 fail, isolated MariaDB focused tests 25 pass / 0 fail, and live Shipping Policy. Full local backend suites were not rerun.
+
+Prior behavior verified: production checkout stays on closed-gate ₹99 Standard below ₹1,000 and free Standard from ₹1,000. Restricted runtime remains OFF. Global source gates remain OFF. Shared env SHA-256 remains `cb17ad89414686dbbabbf8dbbf922572fd27252bb5fc4417ea4df8eb4d531af9`.
+
+Remaining risks: global activation remains NO-GO. Order 118 estimate quotes ₹192.78 against packed ₹42.01. Order 121 estimate chargeable 501 g is 279 g below packed chargeable 780 g. PIN 201103 is on the NCR allowlist and is not found by Delhivery; closed-gate checkout still enables Full COD for that PIN. 339 in-stock scopes still fail closed.
+
+Deployment status: live SHA remains `41476060b2f40bd37ce64ae31b6f28587f4d1dd8` at `/opt/goldencreation/releases/20270101T154647Z`. Restricted pilot runtime is OFF. Global checkout shipping remains OFF. PR #8 remains draft and unmerged. Android remains HOLD.
+
+## [Readiness] Global checkout shipping activation review
+
+1 January 2027. Completed a read-only global checkout shipping activation readiness review on live SHA `41476060b2f40bd37ce64ae31b6f28587f4d1dd8`. Estimated chargeable weight was compared with packed chargeable weight, including volumetric weight. Catalog measurements were not invented or rewritten. Diagnostic live quotes covered Prepaid, Full COD and Partial COD, merchandise below, at and above ₹1000, quantity and mixed carts, missing measurements, invalid PIN, and the 20 kg limit. Closed-gate billing, policy copy and kill-switch availability remained in place. No global activation, paid order, payment, refund, shipment booking or catalog write was performed. PR #8 remains draft. Android remains HOLD.
+
+Files: `CHANGELOG.md`. Local report: `outputs/delhivery-shipping/GLOBAL-CHECKOUT-SHIPPING-ACTIVATION-READINESS-REPORT.md`.
+
+Tests: production identity, closed gates, closed-gate quotes, diagnostic live quotes on PIN 122001, packed chargeable comparison, catalog coverage, 20 kg weight-limit payload, policy API, and live announcement/Shipping Policy. Full local backend suites were not rerun.
+
+Prior behavior verified: production checkout stays on closed-gate ₹99 Standard below ₹1,000 and free Standard from ₹1,000. Restricted runtime remains OFF. Global source gates remain OFF. Shared env SHA-256 remains `cb17ad89414686dbbabbf8dbbf922572fd27252bb5fc4417ea4df8eb4d531af9`.
+
+Remaining risks: 339 in-stock scopes still fail closed. Packed samples show catalog measurement errors on SKUs 40457, 30004, 8646, 8568 and 21143. Order 118 estimate quotes ₹192.78 against packed ₹42.01. Order 121 estimate chargeable 501 g is 279 g below packed chargeable 780 g. Seven quantity-1 carts already exceed 20 kg. Global shipping activation was not performed.
+
+Deployment status: live SHA remains `41476060b2f40bd37ce64ae31b6f28587f4d1dd8` at `/opt/goldencreation/releases/20270101T154647Z`. Restricted pilot runtime is OFF. Global checkout shipping remains OFF. PR #8 remains draft and unmerged. Android remains HOLD.
+
+## [Deploy] Simple checkout shipping estimate SHA 4147606
+
+1 January 2027. Owner-approved code-only production deployment of `41476060b2f40bd37ce64ae31b6f28587f4d1dd8` using verified backup, dry-run, and rollback workflow. No migration was applied. Global checkout shipping and restricted pilot runtime stayed OFF. Checkout now estimates parcel weight and dimensions from stored product measurements without requiring a packaging box. Missing measurements still fail closed. Exactly 20 kg remains allowed and anything above 20 kg is blocked. The ₹99 contribution rule is unchanged. Live announcement and Shipping Policy remain on closed-gate copy while shipping is OFF. If the policy API is unresolved or fails, the storefront shows neutral shipping text. Order Detail packing and booking remain. Historical orders 138, 134, and 108, variant 186 stock, and product 4260 stock were unchanged. No payment, refund, or shipment booking was performed. PR #8 remains draft. Android remains HOLD.
+
+Files: `CHANGELOG.md`. Local report: `outputs/delhivery-shipping/SIMPLE-CHECKOUT-CODE-DEPLOY-4147606-REPORT.md`.
+
+Tests: production preflight, verified DB backup, `deploy.sh --dry-run`, isolated deploy tests 1742 total / 1661 pass / 0 fail / 81 skip, storefront deploy tests 39/39, GitHub CI run `53160002046` SUCCESS, post-deploy health, policy API closed-gate, live announcement and Shipping Policy, catalog parcel estimates for single, quantity and mixed carts, 20 kg and ₹99 checks, packed-sample comparison, and operational fingerprint comparison. Full local backend suites were not rerun.
+
+Prior behavior verified: production checkout stays on closed-gate ₹99 Standard below ₹1,000 and free Standard from ₹1,000. Restricted runtime remains OFF. Global source gates remain OFF. Order 138 sequential number 35 and snapshot presentation are unchanged.
+
+Remaining risks: products without stored weight or dimensions still cannot receive a live quote. Checkout estimates are not a substitute for actual packed measurements at dispatch. Quantity stacking can make volumetric estimates much larger than a tightly packed sample, as with order 118. Order 121 estimate was 3 g below the packed sample. Global shipping activation was not performed.
+
+Deployment status: live SHA is `41476060b2f40bd37ce64ae31b6f28587f4d1dd8` at `/opt/goldencreation/releases/20270101T154647Z`. Rollback release is `/opt/goldencreation/releases/20270101T142435Z` SHA `133ab44e2c39ead759c078a758f3a1b91f601ca5`. Pre-deploy backup `/opt/goldencreation/backups/db/goldencreation_db-20270101T154613Z-pre-4147606.sql`. Restricted pilot runtime is OFF. Global checkout shipping remains OFF. PR #8 remains draft and unmerged. Android remains HOLD.
+
 ## [Fix] Simple checkout shipping estimate without mandatory packaging boxes
 
 1 January 2027. Checkout now estimates parcel weight and dimensions from stored product measurements and quantities. The existing 10% packaging allowance with a 50 gram minimum is applied. Common Packaging and box assignment are no longer required for live checkout quotes. Missing product measurements still fail closed and are not invented. The ₹99 contribution rule and 20 kg checkout limit stay in place. Dispatch remains: staff physically pack the order, enter actual weight, length, width and height in Order Detail, save packing, book the shipment, print the label, create the manifest and request pickup. Existing packaging tables and records are retained. If the public checkout shipping policy API fails, the announcement and Shipping Policy show neutral shipping text that does not claim ₹99 delivery, free Standard delivery, or Golden Creation contribution. Payment, inventory and finance behavior are unchanged. No deployment, activation or migration was performed. PR #8 remains draft. Android remains HOLD.

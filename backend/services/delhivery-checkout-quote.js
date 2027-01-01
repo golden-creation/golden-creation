@@ -212,6 +212,12 @@ function fingerprintPaymentMode(value) {
   return "prepaid";
 }
 
+/** Delhivery invoices Full COD and Partial COD with the same COD commercial rate. */
+export function providerCheckoutPaymentMode(value) {
+  const mode = fingerprintPaymentMode(value);
+  return mode === "prepaid" ? "prepaid" : "cod";
+}
+
 export function buildCheckoutShippingFingerprintInput({
   items,
   merchandise,
@@ -346,6 +352,7 @@ export async function resolveCheckoutCommercialShipping(input = {}, deps = {}) {
   const merchandise = moneyText(input.merchandiseAfterDiscount ?? input.merchandise ?? 0);
   const discountAmount = moneyText(input.discountAmount || 0);
   const quotePaymentMode = fingerprintPaymentMode(input.paymentMode || "prepaid");
+  const providerPaymentMode = providerCheckoutPaymentMode(quotePaymentMode);
 
   let providerPayload;
   if (typeof deps.quoteProvider === "function") {
@@ -354,7 +361,7 @@ export async function resolveCheckoutCommercialShipping(input = {}, deps = {}) {
       originPin: origin.pin,
       destinationPin: destination.pin,
       chargeableWeightGrams,
-      paymentMode: "prepaid",
+      paymentMode: providerPaymentMode,
       merchandise,
       shipmentType: "forward",
     });
@@ -363,7 +370,7 @@ export async function resolveCheckoutCommercialShipping(input = {}, deps = {}) {
       {
         mode,
         shipmentType: "forward",
-        paymentMode: "prepaid",
+        paymentMode: providerPaymentMode,
         destinationPin: destination.pin,
         chargeableWeightGrams,
         parcel: {
@@ -428,7 +435,7 @@ export async function resolveCheckoutCommercialShipping(input = {}, deps = {}) {
     originPin: origin.pin,
     destinationPin: destination.pin,
     chargeableWeightGrams,
-    paymentMode: "prepaid",
+    paymentMode: providerPaymentMode,
     shipmentType: "forward",
     environment: clean(env.DELHIVERY_ENV) === "staging" ? "staging" : "production",
     quotedAt: providerPayload.preserveQuotedAt
@@ -537,15 +544,20 @@ export async function resolveCheckoutCommercialShipping(input = {}, deps = {}) {
     shippingFingerprintExpiresAt: fingerprintInput.expiresAt,
     storedShippingFingerprint: fingerprint,
     fingerprintInput,
+    paymentMode: quotePaymentMode,
     chargeComponents: {
       freight: commercial.amounts?.freight ?? null,
       fuel: commercial.amounts?.fuel ?? null,
       lastMile: commercial.amounts?.lastMile ?? null,
       peak: commercial.amounts?.peak ?? null,
       dph: commercial.amounts?.dph ?? null,
+      codFee: commercial.amounts?.codFee ?? null,
       gst: commercial.amounts?.gst ?? null,
       total: commercial.amounts?.total ?? null,
     },
+    contributionIncludesCodHandlingAndGst: true,
+    codHandlingIncludedInCourierTotal: true,
+    courierTaxIncludedInCourierTotal: true,
     providerQuotedAt: providerPayload.preserveQuotedAt
       ? providerPayload.quotedAt
       : commercial.quotedAt || providerPayload.quotedAt || new Date(nowMs).toISOString(),
@@ -663,10 +675,14 @@ export function buildPersistedCheckoutSnapshot(quote = {}, payment = {}) {
       volumetricWeightGrams: quote.volumetricWeightGrams ?? null,
       chargeableWeightGrams: quote.chargeableWeightGrams ?? null,
       packedDimensions: quote.packedDimensions || null,
+      paymentMode: quote.shippingFingerprintPaymentMode || quote.paymentMode || null,
       courierTotal: quote.courierCharge ?? null,
       chargeComponents: quote.shippingChargeComponents || null,
       gcContribution: quote.gcContribution ?? null,
       customerShipping: quote.customerShipping ?? null,
+      contributionCap: "99.00",
+      contributionIncludesCodHandlingAndGst: true,
+      codHandlingIncludedInCourierTotal: true,
       fingerprint: quote.shippingFingerprint || null,
       quotedAt: quote.providerQuotedAt || null,
       expiresAt: quote.shippingQuoteExpiresAt || null,
@@ -678,6 +694,8 @@ export function buildPersistedCheckoutSnapshot(quote = {}, payment = {}) {
         customerShipping: quote.customerShipping ?? null,
         grandTotal: quote.totalAmount ?? null,
         courierTaxIncludedInCourierTotal: true,
+        codHandlingIncludedInCourierTotal: true,
+        contributionIncludesCodHandlingAndGst: true,
       },
       booksShipment: false,
     },

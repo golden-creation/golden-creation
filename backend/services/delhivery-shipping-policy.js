@@ -66,10 +66,12 @@ export function closedGateStandardCustomerShipping(merchandise = 0) {
 }
 
 /**
- * Confirmed contribution split for a verified applicable shipping charge.
- * Merchandise <= ₹1000: customer pays the full charge; GC contribution = 0.
- * Merchandise > ₹1000: GC contribution = min(99, charge); customer = charge − contribution.
- * Shipping coupons cannot bypass this split.
+ * Confirmed contribution split for a verified applicable courier charge.
+ * The applicable charge is the Delhivery commercial total and already includes
+ * courier shipping, COD handling and GST exactly once.
+ * Merchandise <= ₹1000: customer pays the full applicable charge; GC contribution = 0.
+ * Merchandise > ₹1000: GC contribution = min(99, applicable charge); customer = charge − contribution.
+ * Shipping coupons cannot bypass this split. COD handling is not added again.
  */
 export function splitConfirmedShippingContribution({
   merchandise = 0,
@@ -123,7 +125,8 @@ export function calculateApprovedCustomerShipping(input = {}) {
       gcContribution: "0.00",
       expressAvailable: false,
       quoteRequired: false,
-      codHandlingBorneByGoldenCreation: true,
+      codHandlingBorneByGoldenCreation: false,
+      codHandlingIncludedInApplicableCharge: true,
     };
   }
 
@@ -143,7 +146,8 @@ export function calculateApprovedCustomerShipping(input = {}) {
         expressAvailable: false,
         quoteRequired: true,
         message: "A verified shipping quote is required.",
-        codHandlingBorneByGoldenCreation: true,
+        codHandlingBorneByGoldenCreation: false,
+        codHandlingIncludedInApplicableCharge: true,
       };
     }
     const split = splitConfirmedShippingContribution({ merchandise, shippingCharge: charge, settings });
@@ -155,7 +159,8 @@ export function calculateApprovedCustomerShipping(input = {}) {
       gcContribution: split.gcContribution,
       expressAvailable: false,
       quoteRequired: false,
-      codHandlingBorneByGoldenCreation: true,
+      codHandlingBorneByGoldenCreation: false,
+      codHandlingIncludedInApplicableCharge: true,
     };
   }
 
@@ -169,7 +174,8 @@ export function calculateApprovedCustomerShipping(input = {}) {
       expressAvailable: false,
       quoteRequired: true,
       message: "Express is unavailable for this PIN.",
-      codHandlingBorneByGoldenCreation: true,
+      codHandlingBorneByGoldenCreation: false,
+      codHandlingIncludedInApplicableCharge: true,
     };
   }
   if (input.surfaceCost == null || input.expressCost == null || input.surfaceCost === "" || input.expressCost === "") {
@@ -182,7 +188,8 @@ export function calculateApprovedCustomerShipping(input = {}) {
       expressAvailable: false,
       quoteRequired: true,
       message: "Express is unavailable because a verified quote is missing.",
-      codHandlingBorneByGoldenCreation: true,
+      codHandlingBorneByGoldenCreation: false,
+      codHandlingIncludedInApplicableCharge: true,
     };
   }
   if (input.surfaceNonCommercial || input.expressNonCommercial || input.divisorMismatch || input.unreliableQuote) {
@@ -195,7 +202,8 @@ export function calculateApprovedCustomerShipping(input = {}) {
       expressAvailable: false,
       quoteRequired: true,
       message: "Express is unavailable until the courier quotes are verified.",
-      codHandlingBorneByGoldenCreation: true,
+      codHandlingBorneByGoldenCreation: false,
+      codHandlingIncludedInApplicableCharge: true,
     };
   }
   if (input.codHandlingSeparated !== true && ["cod", "partial-cod"].includes(String(input.paymentMode || ""))) {
@@ -208,7 +216,8 @@ export function calculateApprovedCustomerShipping(input = {}) {
       expressAvailable: false,
       quoteRequired: true,
       message: "Express is unavailable until COD handling can be separated from the courier quote.",
-      codHandlingBorneByGoldenCreation: true,
+      codHandlingBorneByGoldenCreation: false,
+      codHandlingIncludedInApplicableCharge: true,
     };
   }
 
@@ -226,7 +235,8 @@ export function calculateApprovedCustomerShipping(input = {}) {
     gcContribution: split.gcContribution,
     expressAvailable: true,
     quoteRequired: false,
-    codHandlingBorneByGoldenCreation: true,
+    codHandlingBorneByGoldenCreation: false,
+    codHandlingIncludedInApplicableCharge: true,
   };
 }
 
@@ -424,8 +434,8 @@ export function describeCheckoutShippingReadiness(env = process.env, packagingSt
     checkoutShippingPilotCustomerRestrictionEnabled:
       DELHIVERY_CHECKOUT_SHIPPING_PILOT_CUSTOMER_RESTRICTION_ENABLED === true,
     policy: {
-      merchandiseAtOrBelowThreshold: "customer_pays_full_verified_charge",
-      merchandiseAboveThreshold: "gc_contribution_min_99",
+      merchandiseAtOrBelowThreshold: "customer_pays_full_applicable_charge",
+      merchandiseAboveThreshold: "gc_contribution_min_99_including_cod_handling_and_gst",
       contributionThreshold: APPROVED_CONTRIBUTION_THRESHOLD_RUPEES,
       maximumContribution: APPROVED_MAX_CONTRIBUTION_RUPEES,
       closedGateStandardBelowThousand: "99.00",
@@ -433,7 +443,8 @@ export function describeCheckoutShippingReadiness(env = process.env, packagingSt
       porterEligibleCharge: "0.00",
       expressApplicableCharge: "verified_express_quote",
       shippingCouponsBypassCap: false,
-      codCourierExpenseBearer: "golden_creation",
+      applicableChargeIncludesCodHandlingAndGst: true,
+      codCourierExpenseBearer: "included_in_applicable_charge",
       volumetricDivisorSurface: 5000,
       volumetricDivisorExpress: 5000,
     },
@@ -594,7 +605,8 @@ export function customerShippingOffer(input = {}, env = process.env) {
       courierCharge: input.courierCharge ?? null,
       surfaceCost: input.surfaceCost ?? null,
       expressCost: input.expressCost ?? null,
-      codHandlingBorneByGoldenCreation: true,
+      codHandlingBorneByGoldenCreation: false,
+      codHandlingIncludedInApplicableCharge: true,
       expressAvailable: false,
       changesCheckout: false,
       automaticExpress: false,
@@ -615,7 +627,8 @@ export function customerShippingOffer(input = {}, env = process.env) {
       courierCharge: null,
       surfaceCost: input.surfaceCost ?? null,
       expressCost: input.expressCost ?? null,
-      codHandlingBorneByGoldenCreation: true,
+      codHandlingBorneByGoldenCreation: false,
+      codHandlingIncludedInApplicableCharge: true,
       expressAvailable: false,
       changesCheckout: false,
       automaticExpress: false,
@@ -667,7 +680,8 @@ export function customerShippingOffer(input = {}, env = process.env) {
     courierCharge: economics?.courierCharge ?? input.courierCharge ?? null,
     surfaceCost: input.surfaceCost ?? null,
     expressCost: input.expressCost ?? null,
-    codHandlingBorneByGoldenCreation: true,
+    codHandlingBorneByGoldenCreation: false,
+    codHandlingIncludedInApplicableCharge: true,
     expressAvailable: false,
     changesCheckout: false,
     automaticExpress: false,
@@ -734,6 +748,7 @@ export function stateExpenseReport(rows = []) {
     }
     current.actual += money(row.actual || 0);
     current.codHandling += money(row.codHandling || 0);
+    current.codHandlingForNet = (current.codHandlingForNet || 0) + (row.codHandlingIncluded ? 0 : money(row.codHandling || 0));
     current.expressRecovered += money(row.expressRecovered || 0);
     current.rto += row.rtoIncludesForward ? 0 : money(row.rto || 0);
     current.reverse += money(row.reverse || 0);
@@ -752,8 +767,10 @@ export function stateExpenseReport(rows = []) {
     customerShipping: rupees(row.customerShipping),
     seenOrders: undefined,
     seenExpenses: undefined,
+    codHandlingForNet: undefined,
     estimateDifference: rupees(row.actual - row.estimated),
-    netBorne: rupees(row.actual + row.codHandling + row.rto + row.reverse + row.gst - row.customerShipping),
+    netBorne: rupees(row.actual + (row.codHandlingForNet || 0) + row.rto + row.reverse + row.gst - row.customerShipping),
+    codHandlingIncluded: (row.codHandlingForNet || 0) === 0 && Number(row.codHandling) > 0,
   }));
 }
 
@@ -846,7 +863,7 @@ export function executeGuardedCheckoutShippingCalculation(input = {}, deps = {})
       shippingStatus: verification.shippingStatus,
       shippingVerificationMessage: verification.shippingVerificationMessage,
       razorpayCompatible: false,
-      codCourierExpenseBearer: "golden_creation",
+      codCourierExpenseBearer: "included_in_applicable_charge",
       volumetricDivisorSurface: 5000,
       policy,
     };
@@ -931,7 +948,7 @@ export function executeGuardedCheckoutShippingCalculation(input = {}, deps = {})
     paymentAllowed: verification.paymentAllowed === true,
     shippingStatus: verification.shippingStatus,
     razorpayCompatible: verification.paymentAllowed === true && customerShipping != null,
-    codCourierExpenseBearer: "golden_creation",
+    codCourierExpenseBearer: "included_in_applicable_charge",
     volumetricDivisorSurface: 5000,
     policy,
   };

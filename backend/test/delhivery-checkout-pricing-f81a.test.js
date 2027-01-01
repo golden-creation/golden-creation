@@ -87,10 +87,11 @@ test("Express uses the verified express charge", () => {
   assert.equal(cheaper.gcContribution, "99.00");
 });
 
-test("Porter ₹0 and COD handling not charged to customer", () => {
+test("Porter ₹0 and COD handling stays inside the applicable courier charge", () => {
   const porter = calculateApprovedCustomerShipping({ deliveryMethod: "Porter" });
   assert.equal(porter.customerShipping, "0.00");
-  assert.equal(porter.codHandlingBorneByGoldenCreation, true);
+  assert.equal(porter.codHandlingBorneByGoldenCreation, false);
+  assert.equal(porter.codHandlingIncludedInApplicableCharge, true);
 
   const offer = customerShippingOffer({
     subtotal: "1500.00",
@@ -99,7 +100,8 @@ test("Porter ₹0 and COD handling not charged to customer", () => {
   }, ON);
   assert.equal(offer.customerCharge, "101.00");
   assert.equal(offer.gcContribution, "99.00");
-  assert.equal(offer.codHandlingBorneByGoldenCreation, true);
+  assert.equal(offer.codHandlingBorneByGoldenCreation, false);
+  assert.equal(offer.codHandlingIncludedInApplicableCharge, true);
   assert.equal(offer.courierCharge, "200.00");
 });
 

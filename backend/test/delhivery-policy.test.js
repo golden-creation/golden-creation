@@ -52,3 +52,23 @@ test("state expenses do not repeat GST or included forward RTO charges", () => {
   assert.equal(row.gst, "0.00");
   assert.equal(row.netBorne, "69.14");
 });
+
+test("inclusive courier totals do not add COD handling or GST a second time", () => {
+  const [row] = stateExpenseReport([{
+    state: "Haryana",
+    pin: "122001",
+    zone: "C",
+    mode: "surface",
+    paymentMode: "cod",
+    estimated: "89.21",
+    actual: "89.21",
+    codHandling: "40.00",
+    codHandlingIncluded: true,
+    customerShipping: "0.00",
+    gst: "13.61",
+    gstIncluded: true,
+  }]);
+  assert.equal(row.codHandling, "40.00");
+  assert.equal(row.gst, "0.00");
+  assert.equal(row.netBorne, "89.21");
+});

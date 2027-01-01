@@ -39,8 +39,9 @@ test("website shipping copy matches the active closed-gate billing policy", () =
   assert.match(policySource, /useCheckoutShippingPolicyCopy/);
   assert.match(copySource, /Orders below ₹1,000 pay ₹99 Standard delivery/);
   assert.match(copySource, /Orders of ₹1,000 and above receive free Standard delivery/);
-  assert.match(copySource, /Orders above ₹1,000 receive Golden Creation shipping support of up to ₹99/);
+  assert.match(copySource, /Orders above ₹1,000 receive Golden Creation contribution of up to ₹99/);
   assert.match(copySource, /ORDERS ABOVE ₹1,000 — GOLDEN CREATION CONTRIBUTES UP TO ₹99/);
+  assert.match(copySource, /COD handling and GST/);
   assert.equal(copySource.includes("ORDERS OF ₹1,000 AND ABOVE — GOLDEN CREATION CONTRIBUTES UP TO ₹99"), false);
   assert.equal(homeSource.includes("Up to Rs 99 shipping support above Rs 1000"), false);
   assert.equal(productSource.includes("Up to Rs 99 above Rs 1000"), false);
