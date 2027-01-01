@@ -181,6 +181,7 @@ test("quoted order persistence stores only explicit checkout shipment permission
       discountCode: null,
       discountAmount: 0,
       totalAmount: 840,
+      weightLimit: { allowed: true, chargeableWeightGrams: 600 },
       paymentOptions: {
         lines: [{ lineTotal: 800, amountOnline: 800, amountCod: 0 }],
         fullOnline: { enabled: true, amountOnline: 840, amountCod: 0 },

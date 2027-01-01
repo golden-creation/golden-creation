@@ -13,6 +13,7 @@ import {
   createRazorpayCheckoutOrder,
   formatCurrency,
   getCheckoutQuote,
+  getCheckoutWeightPreview,
   analyticsItem,
   pushDataLayer,
   verifyRazorpayCheckoutPayment,
@@ -23,6 +24,11 @@ import {
   shippingVerificationPending,
   SHIPPING_VERIFICATION_MESSAGE,
 } from "../lib/checkoutTotals";
+import {
+  checkoutWeightBlocked,
+  checkoutWeightMessage,
+  formatCheckoutChargeableWeight,
+} from "../lib/checkoutWeightLimit";
 import { SkeletonBlock } from "../components/Skeleton";
 import { checkoutContactError } from "../lib/checkoutContact";
 import {
@@ -74,6 +80,8 @@ function ConnectedCheckout() {
   const [placingOrder, setPlacingOrder] = useState(false);
   const [quote, setQuote] = useState(null);
   const [quoteLoading, setQuoteLoading] = useState(false);
+  const [weightLimit, setWeightLimit] = useState(null);
+  const [weightLoading, setWeightLoading] = useState(false);
   const quoteRequest = useRef(0);
   const placingLock = useRef(false);
   const checkoutAttempt = useRef({ hash: "", key: "" });
@@ -196,6 +204,30 @@ function ConnectedCheckout() {
   };
 
   useEffect(() => {
+    if (!cartItems.length) {
+      setWeightLimit(null);
+      setWeightLoading(false);
+      return undefined;
+    }
+    let cancelled = false;
+    setWeightLoading(true);
+    const timer = window.setTimeout(async () => {
+      try {
+        const nextLimit = await getCheckoutWeightPreview({ items: cartItems });
+        if (!cancelled) setWeightLimit(nextLimit);
+      } catch {
+        if (!cancelled) setWeightLimit(null);
+      } finally {
+        if (!cancelled) setWeightLoading(false);
+      }
+    }, 250);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [cartItems]);
+
+  useEffect(() => {
     if (!cartItems.length) return undefined;
     const contactError = checkoutContactError(quoteCustomer);
     if (contactError) {
@@ -269,6 +301,10 @@ function ConnectedCheckout() {
   const amounts = presentCheckoutAmounts(quote, { loading: quoteLoading, error: validationMessage });
   const checkoutSubtotal = amounts.ready ? amounts.subtotal : subtotal;
   const checkoutDiscount = amounts.ready ? amounts.discountAmount : Number(discountAmount || 0);
+  const activeWeightLimit = quote?.weightLimit || weightLimit;
+  const weightBlocked = checkoutWeightBlocked(activeWeightLimit);
+  const weightMessage = checkoutWeightMessage(activeWeightLimit);
+  const chargeableWeightLabel = formatCheckoutChargeableWeight(activeWeightLimit);
   const shippingPending = shippingVerificationPending(quote) || amounts.shippingVerificationPending;
   const shippingPendingMessage =
     amounts.shippingVerificationMessage ||
@@ -338,6 +374,11 @@ function ConnectedCheckout() {
     if (nextValidationMessage) {
       setValidationMessage(nextValidationMessage);
       setStep("address");
+      return;
+    }
+
+    if (checkoutWeightBlocked(quote?.weightLimit || weightLimit) || weightLoading) {
+      setValidationMessage(checkoutWeightMessage(quote?.weightLimit || weightLimit));
       return;
     }
 
@@ -700,13 +741,25 @@ function ConnectedCheckout() {
               {form.deliveryMethod === "Porter" && <p className="mt-2 text-xs text-gray-500">{quote?.delivery?.porter?.message}</p>}
             </div>
 
+            <p className="mt-4 text-sm text-gray-600">
+              {weightLoading
+                ? "Checking checkout weight..."
+                : chargeableWeightLabel
+                  ? `Checkout chargeable weight: ${chargeableWeightLabel} of 20 kg`
+                  : "Checkout chargeable weight will be confirmed from stored measurements."}
+            </p>
+
+            {weightBlocked && !weightLoading && (
+              <p className="mt-2 text-sm text-red-700">{weightMessage}</p>
+            )}
+
             {shippingPending && (
               <p className="mt-4 text-sm text-[#1B332F]">{shippingPendingMessage}</p>
             )}
 
             <button
               onClick={handlePlaceOrder}
-              disabled={placingOrder || quoteLoading || !quote || shippingPending || !hasPaymentOptions || outOfStockItems.length > 0}
+              disabled={placingOrder || quoteLoading || weightLoading || weightBlocked || !quote || shippingPending || !hasPaymentOptions || outOfStockItems.length > 0}
               className="mobile-touch-target mt-6 w-full rounded-md bg-[#1B332F] px-6 py-2.5 text-white disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto"
             >
               {placingOrder ? "Placing Order..." : "Continue to Payment"}
@@ -863,9 +916,13 @@ function ConnectedCheckout() {
               Safe & secure payments. Your order details stay protected.
             </div>
 
+            {weightBlocked && !weightLoading && (
+              <p className="mt-3 text-sm text-red-700">{weightMessage}</p>
+            )}
+
             <button
               onClick={handlePlaceOrder}
-              disabled={placingOrder || quoteLoading || !quote || shippingPending || !hasPaymentOptions || outOfStockItems.length > 0}
+              disabled={placingOrder || quoteLoading || weightLoading || weightBlocked || !quote || shippingPending || !hasPaymentOptions || outOfStockItems.length > 0}
               className="mobile-touch-target mt-3 w-full rounded-md bg-[#93C57287] py-3 font-semibold disabled:cursor-not-allowed disabled:opacity-60"
             >
               {placingOrder ? "Placing Order..." : "Place Order"}

@@ -1591,6 +1591,14 @@ export async function getPaymentPreview(payload) {
   });
 }
 
+export async function getCheckoutWeightPreview(payload) {
+  const response = await request("/checkout/weight-preview", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+  return response.weightLimit || null;
+}
+
 export async function getCheckoutQuote(payload) {
   const response = await request("/customer/checkout/quote", {
     method: "POST",

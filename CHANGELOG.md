@@ -1,5 +1,47 @@
 # Changelog
 
+## [Release] Strict 20 kg checkout shipping weight limit
+
+1 January 2027. Prepared a checkout shipping weight limit of 20 kg / 20000 g for GitHub release. When catalog and packaging measurements are complete, chargeable weight includes every product quantity and packaging and uses the greater of actual and volumetric weight. Exactly 20000 g is allowed. Above 20000 g is blocked across quote, payment preview, Full COD, Full Online, Partial COD, Razorpay order creation and direct order insert. Reducing quantity restores eligibility. Missing measurements are never treated as zero. Closed-gate / legacy checkout is not blocked solely because product, variant or packaging measurements are incomplete, or because the active box does not fit. Known overweight carts stay blocked even when packaging cannot be confirmed. Cart and checkout show live weight validation, revalidate after quantity changes, and disable Proceed to Checkout, Continue to Payment and Place Order only for overweight carts. Client weight claims and parcel splitting cannot bypass the cart total. The approved ₹99 contribution rule is unchanged. Historical orders were not modified. Production checkout shipping gates remain OFF. No deployment was performed.
+
+Files: `CHANGELOG.md`, `backend/services/checkout-weight-limit.js`, `backend/services/commerce.service.js`, `backend/controllers/checkout.controller.js`, `backend/routes/checkout.routes.js`, `backend/routes/customer.routes.js`, `backend/test/checkout-weight-limit.test.js`, `backend/test/checkout-quote-regression.test.js`, `backend/test/order-insert-compatibility.test.js`, `backend/test/shipment-update-permission.test.js`, `frontend/src/lib/checkoutWeightLimit.js`, `frontend/src/lib/api.js`, `frontend/src/pages/ConnectedCart.jsx`, `frontend/src/pages/ConnectedCheckout.jsx`, `frontend/test/checkout-weight-limit.test.js`.
+
+Tests: focused backend weight-limit, parcel, auto-selection, closed-gate quote regression, order insert and shipment-permission tests 45 pass / 0 fail. Storefront tests 31 pass / 0 fail. Storefront lint 0 errors / 1 pre-existing Profile warning. Storefront production build passed. Full backend MySQL/MariaDB suites were not restarted.
+
+Prior behavior verified: closed-gate checkout still bills ₹99 below ₹1,000 and free Standard from ₹1,000. Incomplete-measurement carts can still quote legacy shipping. Checkout shipping activation and execution remain false.
+
+Remaining risks: while shipping gates stay OFF, carts that cannot be fully weighed are not treated as 0 g, but they can still check out unless known catalog weight already exceeds 20 kg. Production still has incomplete catalog measurements and a small active `PEN-BOX-001`. Live checkout shipping activation still requires complete measurements. Browser click-through needs a local API. Full local backend suites were not rerun.
+
+Deployment status: GitHub release candidate only after CI. Live SHA remains `34ce2a696ccd40f611ba16d7576f86f9f3b666ac`. Checkout shipping activation and execution remain false. PR #8 remains draft and unmerged.
+
+## [Read-only] Product 5173 checkout shipping pilot preflight
+
+1 January 2027. Ran a production read-only checkout shipping pilot preflight for product 5173 / SKU 30203 on live SHA `34ce2a696ccd40f611ba16d7576f86f9f3b666ac`. Saved catalog weight is 215 g and dimensions are 14 × 1.5 × 1.5 cm. `PEN-BOX-001` is active with inner 14 × 1.5 × 1.5 cm, outer 20 × 6 × 4 cm and empty weight 2150 g. Quantity 1 physically fits. Actual parcel weight is 2365 g, volumetric weight is 96 g, chargeable weight is 2365 g. Production prepaid Surface quote to PIN 711106 is ₹228.27. Merchandise ₹1000 customer shipping ₹228.27 and Golden Creation contribution ₹0.00. Merchandise ₹2000 customer shipping ₹129.27 and Golden Creation contribution ₹99.00. Closed-gate checkout still bills ₹0 from ₹1,000. Checkout shipping, pickup, finance runtime and NDR stayed OFF. No order, payment or catalog write was performed.
+
+Files: `CHANGELOG.md`, `outputs/delhivery-shipping/PRODUCT-5173-CHECKOUT-PILOT-PREFLIGHT.md`.
+
+Tests: no unrelated suites were rerun. Production evaluation used the live release services, stored measurements, and read-only Delhivery serviceability and charge quotes.
+
+Prior behavior verified: live SHA remains `34ce2a696ccd40f611ba16d7576f86f9f3b666ac`. Orders 120 / 178476.00, payments 232 / 39556, and order 134 remain unchanged. `DELHIVERY_CHECKOUT_ENABLED=false`. Activation and execution constants remain false.
+
+Remaining risks: `PEN-BOX-001` empty weight 2150 g needs owner confirmation before activation. Inner box equals product dimensions with no spare clearance. Packaging measurement status remains unverified. Live checkout shipping stays OFF until separate owner approval.
+
+Deployment status: read-only. Live checkout shipping was not activated.
+
+## [Deploy] Simplified packaging and checkout shipping code deployment
+
+1 January 2027. Owner-approved SHA-direct deploy of `34ce2a696ccd40f611ba16d7576f86f9f3b666ac` using `/opt/goldencreation/deploy.sh`. GitHub CI run `53092124605` was successful. No production migration was applied. Checkout shipping activation and execution remain false. Pickup, official finance runtime, NDR and Android remain OFF/HOLD. Historical orders, packing row 11 for order 135, and the six stored finance batches were unchanged. PR #8 remains draft and unmerged. Live checkout shipping was not activated.
+
+Files: no additional source files. Production used the existing SHA-direct release workflow.
+
+Tests: GitHub CI on the deployed SHA succeeded. Production `deploy.sh` isolated tests 1678 tests, 1597 pass, 0 fail, 81 skip. Storefront deploy tests 28/28. Post-deploy health, closed-gate billing, packaging and packing authentication, unchanged schema fingerprint, operational fingerprints, and protected records passed.
+
+Prior behavior verified: closed-gate checkout still bills ₹99 below ₹1,000 and free Standard from ₹1,000. Order 134 remains Processing / Full Online / 2000.00 / shipping 0.00.
+
+Remaining risks: production still has no complete active common packaging. Product 5173 dimensions remain NULL. Authenticated Shipping Settings and Order Detail packing click-through need an admin session. Code rollback does not restore the database.
+
+Deployment status: deployed as `34ce2a696ccd40f611ba16d7576f86f9f3b666ac` at `/opt/goldencreation/releases/20270101T051503Z`. Rollback release `/opt/goldencreation/releases/20261231T145631Z` SHA `da824e4eb9efbb2e5e60e4d715aacd0173f55884`. Checkout shipping remains OFF.
+
 ## [Release] Simplified packaging and checkout shipping prepared for GitHub CI
 
 1 January 2027. Prepared the accumulated checkout shipping and simplified packaging work for GitHub release on `release/step49-inventory-g1`. Removed the standalone Packaging Master menu and moved common packaging configuration into Shipping Settings. Checkout automatically selects the smallest suitable active box from stored product dimensions, weight and quantity. Mixed-cart quantity fit now fails closed when any SKU exceeds that box's empty-box quantity capacity. Manual per-product packaging assignment and the separate verification step are no longer required. Existing packaging tables, records, measurement history and audit history were kept. Parcel actual weight remains catalog item weight times quantity plus packaging empty weight; chargeable weight is the greater of actual and volumetric weight from the selected box outer dimensions. Confirmed contribution remains merchandise `<= ₹1000` customer pays the full verified charge, merchandise `> ₹1000` Golden Creation contributes `min(99, charge)`. Closed-gate checkout still bills ₹99 below ₹1,000 and free Standard from ₹1,000. Production checkout shipping activation and execution remain false. Historical orders, including order 134, were not changed. PR #8 stays draft and unmerged. No production deploy or shipping activation was performed.

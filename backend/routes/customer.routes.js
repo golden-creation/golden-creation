@@ -34,6 +34,7 @@ import {
   createCheckoutQuote,
   createRazorpayOrder,
   getPaymentStatus,
+  previewCheckoutWeight,
   previewPaymentEligibility,
   verifyRazorpayPayment,
 } from "../controllers/checkout.controller.js";
@@ -150,6 +151,10 @@ router.post(
     return createProductReview(req, res);
   }
 );
+router.post("/checkout/weight-preview", (req, res) => {
+  attachCustomerToCheckout(req);
+  return previewCheckoutWeight(req, res);
+});
 router.post("/checkout/payment-preview", (req, res) => {
   attachCustomerToCheckout(req);
   return previewPaymentEligibility(req, res);

@@ -14,7 +14,6 @@ import {
 import { eligiblePinSet, pinIsEligible } from "./ncr-pins.js";
 import {
   attachCheckoutShippingVerification,
-  checkoutEnabled,
   checkoutShippingIntegrationEnabled,
   SHIPPING_VERIFICATION_MESSAGE,
 } from "./delhivery-shipping-policy.js";
@@ -37,6 +36,11 @@ import {
 import { resolveServerPackagingAssignment } from "./packaging-eligibility.js";
 import { createMysqlPackagingRepository } from "./packaging-master-repository.js";
 import { assertCheckoutCustomerContact } from "./checkout-contact.js";
+import {
+  assertCheckoutWeightLimit,
+  checkoutWeightLimitPublic,
+  evaluateCheckoutCartWeight,
+} from "./checkout-weight-limit.js";
 import {
   ordersHaveShipmentUpdatePermissionColumns,
   readCheckoutShipmentUpdatePermission,
@@ -202,7 +206,7 @@ async function normalizeProductLine(item, connection = db) {
   const variantId = Number(item.variantId || item.variant_id) || null;
   if (!productId) throw new Error("A cart product is missing its product ID");
 
-  const product = await loadProduct(productId, variantId, connection, checkoutEnabled());
+  const product = await loadProduct(productId, variantId, connection, true);
   const price = toMoney(variantId ? product.variant_price : product.price);
   const stock = Number(variantId ? product.variant_stock : product.stock_quantity);
   if (stock < quantity) {
@@ -294,7 +298,7 @@ async function normalizeBundleLine(item, connection = db) {
       Number(bundleItem.productId || bundleItem.product_id),
       Number(bundleItem.variantId || bundleItem.variant_id) || null,
       connection,
-      checkoutEnabled()
+      true
     );
     const unitPrice = toMoney(product.variant_id ? product.variant_price : product.price);
     const requiredQuantity = unitQuantity * quantity;
@@ -308,6 +312,7 @@ async function normalizeBundleLine(item, connection = db) {
       variantId: Number(product.variant_id) || null,
       quantity: requiredQuantity,
     });
+    const useVariantMeasurement = Boolean(product.variant_id);
     resolvedItems.push({
       productId: Number(product.id),
       variantId: Number(product.variant_id) || null,
@@ -316,6 +321,16 @@ async function normalizeBundleLine(item, connection = db) {
       price: unitPrice,
       categoryId: Number(product.category_id) || null,
       gstInclusive: Boolean(Number(product.gst_inclusive ?? 1)),
+      weight: useVariantMeasurement ? null : product.product_weight,
+      weightUnit: useVariantMeasurement ? null : product.product_weight_unit,
+      dimensions: useVariantMeasurement
+        ? null
+        : parseJson(product.product_dimensions, product.product_dimensions || null),
+      variantWeight: useVariantMeasurement ? product.variant_weight : null,
+      variantWeightUnit: useVariantMeasurement ? product.variant_weight_unit : null,
+      variantDimensions: useVariantMeasurement
+        ? parseJson(product.variant_dimensions, product.variant_dimensions || null)
+        : null,
     });
   }
 
@@ -608,6 +623,17 @@ export async function buildCheckoutQuote(payload, connection = db, options = {})
   // Focused tests may opt in via options.checkoutShippingLive without opening durable source gates.
   // After source gates open, live quotes stay restricted to product 5173 / SKU 30203.
   const items = await normalizeCartItems(payload.items, connection);
+  const packagingRepository =
+    options.packagingRepository ||
+    createMysqlPackagingRepository({
+      query: (sql, values = []) => dbQuery(sql, values, connection),
+    });
+  const weightLimit = await evaluateCheckoutCartWeight({
+    items,
+    repository: packagingRepository,
+    env,
+    divisor: options.volumetricDivisor,
+  });
   const delhiveryCheckoutOn = checkoutShippingLiveForCart({
     env,
     items,
@@ -726,11 +752,6 @@ export async function buildCheckoutQuote(payload, connection = db, options = {})
         divisor: options.volumetricDivisor,
       });
     } else {
-      const packagingRepository =
-        options.packagingRepository ||
-        createMysqlPackagingRepository({
-          query: (sql, values = []) => dbQuery(sql, values, connection),
-        });
       const assignment = await resolveServerPackagingAssignment({
         items,
         repository: packagingRepository,
@@ -853,9 +874,10 @@ export async function buildCheckoutQuote(payload, connection = db, options = {})
     gcContribution: commercialShipping?.ok ? commercialShipping.gcContribution : null,
     customerShipping: commercialShipping?.ok ? commercialShipping.customerShipping : null,
     providerTotal: commercialShipping?.ok ? commercialShipping.providerTotal : null,
-    chargeableWeightGrams: commercialShipping?.chargeableWeightGrams ?? checkoutParcel?.chargeableWeightGrams ?? null,
-    actualWeightGrams: commercialShipping?.actualWeightGrams ?? checkoutParcel?.actualWeightGrams ?? null,
-    volumetricWeightGrams: commercialShipping?.volumetricWeightGrams ?? checkoutParcel?.volumetricWeightGrams ?? null,
+    chargeableWeightGrams: weightLimit.chargeableWeightGrams ?? commercialShipping?.chargeableWeightGrams ?? checkoutParcel?.chargeableWeightGrams ?? null,
+    actualWeightGrams: weightLimit.actualWeightGrams ?? commercialShipping?.actualWeightGrams ?? checkoutParcel?.actualWeightGrams ?? null,
+    volumetricWeightGrams: weightLimit.volumetricWeightGrams ?? commercialShipping?.volumetricWeightGrams ?? checkoutParcel?.volumetricWeightGrams ?? null,
+    weightLimit: checkoutWeightLimitPublic(weightLimit),
     packagingWeight: commercialShipping?.packagingWeight ?? checkoutParcel?.parcel?.packagingWeight,
     packedDimensions: commercialShipping?.packedDimensions ?? checkoutParcel?.parcel?.packedDimensions,
     shippingMode: commercialShipping?.mode || payload.shippingMode || null,
@@ -1059,6 +1081,7 @@ export async function insertQuotedOrder(
     error.statusCode = 422;
     throw error;
   }
+  assertCheckoutWeightLimit(quote?.weightLimit);
   assertCapturedQuote({ quote, paymentMethod, codDue, amountPaid });
   const persistedSnapshot = serverCheckoutSnapshotForOrder(quote, {
     paymentMethod,

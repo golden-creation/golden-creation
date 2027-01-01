@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import Footer from "../components/Footer";
 import Navbar from "../components/Navbar";
@@ -11,7 +11,12 @@ import undo from "../assets/undo.png";
 import { useAppStore } from "../context/AppContext";
 import PriceOffer from "../components/PriceOffer";
 import PaymentEligibility from "../components/PaymentEligibility";
-import { formatCurrency } from "../lib/api";
+import { formatCurrency, getCheckoutWeightPreview } from "../lib/api";
+import {
+  checkoutWeightBlocked,
+  checkoutWeightMessage,
+  formatCheckoutChargeableWeight,
+} from "../lib/checkoutWeightLimit";
 
 function ConnectedCart() {
   const navigate = useNavigate();
@@ -29,6 +34,9 @@ function ConnectedCart() {
   const [couponCode, setCouponCode] = useState(discountState.code || "");
   const [couponMessage, setCouponMessage] = useState("");
   const [couponLoading, setCouponLoading] = useState(false);
+  const [weightLimit, setWeightLimit] = useState(null);
+  const [weightLoading, setWeightLoading] = useState(false);
+  const [weightError, setWeightError] = useState("");
   const outOfStockItems = cartItems.filter((item) => {
     if (item.isBundle) return false;
     if (item.stock === undefined || item.stock === null || item.stock === "") return false;
@@ -37,6 +45,42 @@ function ConnectedCart() {
   const stockWarning = outOfStockItems.length
     ? `${outOfStockItems[0].name} has only ${Math.max(0, Number(outOfStockItems[0].stock || 0))} unit(s) available`
     : "";
+  const weightBlocked = checkoutWeightBlocked(weightLimit);
+  const weightMessage = weightError || checkoutWeightMessage(weightLimit);
+  const chargeableWeightLabel = formatCheckoutChargeableWeight(weightLimit);
+
+  useEffect(() => {
+    if (!cartItems.length) {
+      setWeightLimit(null);
+      setWeightError("");
+      setWeightLoading(false);
+      return undefined;
+    }
+
+    let cancelled = false;
+    setWeightLoading(true);
+    const timer = window.setTimeout(async () => {
+      try {
+        const nextLimit = await getCheckoutWeightPreview({ items: cartItems });
+        if (!cancelled) {
+          setWeightLimit(nextLimit);
+          setWeightError("");
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setWeightLimit(null);
+          setWeightError(error.message || "Unable to check checkout weight");
+        }
+      } finally {
+        if (!cancelled) setWeightLoading(false);
+      }
+    }, 250);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [cartItems]);
 
   const handleApplyCoupon = async () => {
     setCouponLoading(true);
@@ -250,9 +294,23 @@ function ConnectedCart() {
               </div>
             )}
 
+            <div className="mb-4 rounded-lg border border-gray-200 bg-white px-4 py-3 text-sm text-gray-700">
+              {weightLoading
+                ? "Checking checkout weight..."
+                : chargeableWeightLabel
+                  ? `Checkout chargeable weight: ${chargeableWeightLabel} of 20 kg`
+                  : "Checkout chargeable weight will be confirmed from stored measurements."}
+            </div>
+
+            {weightBlocked && !weightLoading && (
+              <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+                {weightMessage}
+              </div>
+            )}
+
             <button
               onClick={() => navigate("/checkout")}
-              disabled={outOfStockItems.length > 0}
+              disabled={outOfStockItems.length > 0 || weightLoading || weightBlocked}
               className="mobile-touch-target flex w-full items-center justify-center gap-2 rounded-lg bg-[#1B332F] py-3 text-sm font-medium text-white hover:bg-[#142621] disabled:cursor-not-allowed disabled:opacity-60"
             >
               Proceed to Checkout

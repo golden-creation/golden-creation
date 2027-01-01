@@ -58,6 +58,11 @@ import { assertTrustedPackagingForPayment } from "../services/checkout-parcel.js
 import { revalidateServerPackagingAssignment } from "../services/packaging-eligibility.js";
 import { createMysqlPackagingRepository } from "../services/packaging-master-repository.js";
 import {
+  assertCheckoutWeightLimit,
+  checkoutWeightLimitPublic,
+  evaluateCheckoutCartWeight,
+} from "../services/checkout-weight-limit.js";
+import {
   holdUncertaintySummary,
   PAYMENT_STATUS_TIMEOUT_MS,
   presentUncertainHold,
@@ -82,6 +87,7 @@ function checkoutQuoteOptions() {
 
 async function assertShippingReadyForPayment(quote, context = {}) {
   const env = context.env || process.env;
+  assertCheckoutWeightLimit(quote?.weightLimit);
   assertCheckoutShippingPaymentAllowed(quote, env);
   if (checkoutShippingIntegrationEnabled(env) && quote.deliveryMethod !== "Porter") {
     let packagingCheck;
@@ -247,6 +253,9 @@ function publicQuote(quote) {
     shippingMode: quote.shippingMode || quote.delivery?.shippingMode || null,
     shippingQuoteExpiresAt: quote.shippingQuoteExpiresAt || null,
     chargeableWeightGrams: quote.chargeableWeightGrams ?? null,
+    actualWeightGrams: quote.actualWeightGrams ?? null,
+    volumetricWeightGrams: quote.volumetricWeightGrams ?? null,
+    weightLimit: quote.weightLimit || null,
     packagingId: quote.packagingId || null,
     measurementVersion: quote.measurementVersion ?? null,
     shipmentUpdatePermissionAvailable: quote.shipmentUpdatePermissionAvailable === true,
@@ -942,12 +951,42 @@ export async function markCodCollected(req, res) {
   }
 }
 
+export async function previewCheckoutWeight(req, res) {
+  try {
+    const items = await normalizeCartItems(req.body?.items || []);
+    if (!items.length) {
+      return res.status(400).json({ message: "Add a product to check checkout weight" });
+    }
+    const packagingRepository = createMysqlPackagingRepository({
+      query: (sql, values = []) => dbQuery(sql, values),
+    });
+    const weightLimit = checkoutWeightLimitPublic(await evaluateCheckoutCartWeight({
+      items,
+      repository: packagingRepository,
+      env: process.env,
+    }));
+    res.json({ weightLimit });
+  } catch (error) {
+    res.status(error.statusCode || 400).json({
+      message: error.message || "Unable to check checkout weight",
+    });
+  }
+}
+
 export async function previewPaymentEligibility(req, res) {
   try {
     const items = await normalizeCartItems(req.body?.items || []);
     if (!items.length) {
       return res.status(400).json({ message: "Add a product to preview payment eligibility" });
     }
+    const packagingRepository = createMysqlPackagingRepository({
+      query: (sql, values = []) => dbQuery(sql, values),
+    });
+    assertCheckoutWeightLimit(await evaluateCheckoutCartWeight({
+      items,
+      repository: packagingRepository,
+      env: process.env,
+    }));
     const [settings] = await dbQuery("SELECT * FROM payment_settings WHERE id = 1");
     const customer = req.body?.customer || {};
     const pin = customer.zipCode || customer.pin || "";
