@@ -396,7 +396,7 @@ function OrderDetail() {
 
           <section className="rounded-xl bg-white p-5 shadow">
             <h2 className="text-lg font-semibold">Shipment Packing Details</h2>
-            <p className="mt-1 text-xs text-gray-500">Packed carton measurements. These do not change the product master and do not book a shipment.</p>
+            <p className="mt-1 text-xs text-gray-500">Enter the actual packed weight, length, width and height after physically packing the order. These do not change the product master and do not book a shipment.</p>
             {packingFrozen ? <p className="mt-2 text-xs text-amber-800">{packingLockMessage || "Packing is read-only after an active booking."}</p> : null}
             <div className="mt-4 grid gap-3">
               <label className="text-xs text-gray-500">Packed weight (grams)<input disabled={packingFrozen} value={packing.packedWeightGrams} onChange={(event) => setPacking({ ...packing, packedWeightGrams: event.target.value })} placeholder="Actual packed weight (grams)" className="mt-1 w-full rounded border px-3 py-2 text-sm" /></label>

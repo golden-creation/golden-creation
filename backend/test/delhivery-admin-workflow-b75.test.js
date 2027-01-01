@@ -294,7 +294,7 @@ test("B75 execution gates and admin reasons stay disabled", () => {
   assert.match(managementSource, /downloadOfficialLabel\(id, "4R", "print"\)/);
   assert.match(managementSource, /downloadOfficialLabel\(id, "A4", "preview"\)/);
   assert.match(managementSource, /Print Thermal Label – 4x6/);
-  assert.match(managementSource, /Checkout packaging is selected automatically from common packaging in Shipping Settings/);
+  assert.match(managementSource, /Checkout quotes estimate weight and dimensions from stored product measurements/);
   // Booking disable wiring uses evaluateBookShipmentUi → disabled={bookShipmentDisabled}
   // with colocated #book-shipment-feedback for the exact blocking reason.
   assert.equal(managementSource.includes("evaluateBookShipmentUi"), true);

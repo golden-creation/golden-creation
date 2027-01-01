@@ -318,16 +318,18 @@ test("approved test customer receives actual cart quotes separate from simulated
   assert.equal(preview.liveCheckoutShippingEnabled, false);
   assert.equal(preview.scope.productId, 4260);
   assert.equal(preview.scope.sku, "17804");
-  assert.equal(preview.packaging.id, "PEN-BOX-001");
-  assert.equal(preview.packaging.emptyWeight, 2150);
+  assert.equal(preview.packaging.id, null);
+  assert.equal(preview.packaging.source, "catalog_estimate");
+  assert.equal(preview.packaging.storedMeasurementsUsed, true);
+  assert.equal(preview.packaging.packedDimensions.length, 14);
+  assert.equal(preview.packaging.packedDimensions.width, 1);
+  assert.equal(preview.packaging.packedDimensions.height, 1);
   assert.equal(preview.packagingWeightSource, "allowance");
   assert.equal(preview.actualWeightGrams, 70);
-  assert.equal(preview.volumetricWeightGrams, 96);
-  assert.equal(preview.chargeableWeightGrams, 96);
-  assert.equal(preview.packagingWeightEstimate.underestimated, true);
+  assert.equal(preview.volumetricWeightGrams, 2.8);
+  assert.equal(preview.chargeableWeightGrams, 70);
+  assert.equal(preview.packagingWeightEstimate.underestimated, false);
   assert.equal(preview.packagingWeightEstimate.estimatedPackedWeightGrams, 70);
-  assert.equal(preview.packagingWeightEstimate.measuredPackedWeightGrams, 2170);
-  assert.equal(preview.packagingWeightEstimate.shortfallGrams, 2100);
   assert.equal(calls.count, 2);
 
   assert.equal(preview.actualCart.source, "server_catalog");

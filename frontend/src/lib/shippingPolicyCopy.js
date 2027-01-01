@@ -1,3 +1,11 @@
+export const NEUTRAL_SHIPPING_ANNOUNCEMENT =
+  "SHIPPING CHARGES, IF APPLICABLE, ARE SHOWN BEFORE CHECKOUT IS COMPLETED | ₹1,000–₹3,000 — FULL COD OR ONLINE PAYMENT | ABOVE ₹3,000 — 20% ADVANCE PAYMENT AND 80% COD OR FULL ONLINE PAYMENT | COD AND PARTIAL COD AVAILABLE FOR APPROVED DELHI-NCR PIN CODES ONLY | PORTER AVAILABLE IN APPROVED DELHI-NCR AREAS WITH FULL ADVANCE PAYMENT, DELIVERY CHARGES EXTRA.";
+
+export const NEUTRAL_SHIPPING_POLICY_ITEMS = [
+  "Shipping charges, if applicable, are shown before checkout is completed.",
+  "Porter charges are paid by the customer to Porter.",
+];
+
 export const CLOSED_GATE_ANNOUNCEMENT =
   "ORDERS BELOW ₹1,000 — ONLINE PAYMENT ONLY, ₹99 STANDARD DELIVERY | ₹1,000–₹3,000 — FULL COD OR ONLINE PAYMENT | ABOVE ₹3,000 — 20% ADVANCE PAYMENT AND 80% COD OR FULL ONLINE PAYMENT | FREE STANDARD DELIVERY ON ORDERS OF ₹1,000 AND ABOVE | COD AND PARTIAL COD AVAILABLE FOR APPROVED DELHI-NCR PIN CODES ONLY | PORTER AVAILABLE IN APPROVED DELHI-NCR AREAS WITH FULL ADVANCE PAYMENT, DELIVERY CHARGES EXTRA.";
 
@@ -18,7 +26,13 @@ export const ACTIVATED_SHIPPING_POLICY_ITEMS = [
   "Porter charges are paid by the customer to Porter.",
 ];
 
-export function shippingPolicyCopy({ liveCheckoutShipping = false } = {}) {
+export function shippingPolicyCopy({ liveCheckoutShipping = false, policyUnavailable = false } = {}) {
+  if (policyUnavailable) {
+    return {
+      announcement: NEUTRAL_SHIPPING_ANNOUNCEMENT,
+      shippingCharges: NEUTRAL_SHIPPING_POLICY_ITEMS,
+    };
+  }
   return liveCheckoutShipping
     ? {
         announcement: ACTIVATED_SHIPPING_ANNOUNCEMENT,

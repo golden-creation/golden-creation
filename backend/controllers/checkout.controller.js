@@ -54,14 +54,17 @@ import {
   verifyCheckoutShippingQuote,
 } from "../services/delhivery-checkout-quote.js";
 import { productionRazorpayFetch, requestRazorpayOrder } from "../services/razorpay-checkout-transport.js";
-import { assertTrustedPackagingForPayment } from "../services/checkout-parcel.js";
-import { revalidateServerPackagingAssignment } from "../services/packaging-eligibility.js";
+import {
+  assertTrustedPackagingForPayment,
+  buildCheckoutParcelFromCatalog,
+} from "../services/checkout-parcel.js";
 import { createMysqlPackagingRepository } from "../services/packaging-master-repository.js";
 import { loadPackagingAllowanceSettings, readPackagingAllowanceSettings } from "../services/checkout-packaging-allowance.js";
 import {
   assertCheckoutWeightLimit,
   checkoutWeightLimitPublic,
   evaluateCheckoutCartWeight,
+  flattenCheckoutWeightItems,
 } from "../services/checkout-weight-limit.js";
 import {
   previewCheckoutShippingPilotPayment,
@@ -108,18 +111,18 @@ async function assertShippingReadyForPayment(quote, context = {}) {
         trustedPackaging: context.trustedPackaging,
       });
     } else {
-      const packagingRepository =
-        context.packagingRepository ||
-        createMysqlPackagingRepository({
-          query: (sql, values = []) => dbQuery(sql, values),
-        });
-      packagingCheck = await revalidateServerPackagingAssignment({
-        items: context.cartItems || quote.items || [],
-        repository: packagingRepository,
-        expectedPackagingId: quote.packagingId || context.packagingId || null,
-        expectedMeasurementVersion:
-          quote.measurementVersion ?? context.measurementVersion ?? null,
-      });
+      const flattened = flattenCheckoutWeightItems(context.cartItems || quote.items || []);
+      const parcel = flattened.ok
+        ? buildCheckoutParcelFromCatalog({
+            items: flattened.items,
+            env,
+            divisor: context.volumetricDivisor,
+            packagingAllowance: context.packagingAllowance,
+          })
+        : { ok: false, reason: flattened.reason || "pending_measurement" };
+      packagingCheck = parcel.ok
+        ? { ok: true, reason: "" }
+        : { ok: false, reason: parcel.reason || "pending_measurement" };
     }
     if (!packagingCheck.ok) {
       const error = new Error(

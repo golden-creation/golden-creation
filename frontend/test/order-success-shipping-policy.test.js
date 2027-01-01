@@ -7,6 +7,7 @@ const orderSuccessSource = readFileSync(new URL("../src/pages/OrderSuccess.jsx",
 const checkoutSource = readFileSync(new URL("../src/pages/ConnectedCheckout.jsx", import.meta.url), "utf8");
 const announcementSource = readFileSync(new URL("../src/components/AnnouncementBar.jsx", import.meta.url), "utf8");
 const policySource = readFileSync(new URL("../src/pages/PolicyPage.jsx", import.meta.url), "utf8");
+const hookSource = readFileSync(new URL("../src/lib/useCheckoutShippingPolicyCopy.js", import.meta.url), "utf8");
 
 test("confirmation page shows the stored sequential order number for COD and online orders", () => {
   assert.match(orderSuccessSource, /sequentialOrderNo \|\| order\?\.sequential_order_no/);
@@ -27,4 +28,16 @@ test("live website copy stays on the closed-gate policy until shipping is activa
   assert.match(announcementSource, /useCheckoutShippingPolicyCopy/);
   assert.match(policySource, /useCheckoutShippingPolicyCopy/);
   assert.equal(announcementSource.includes("ACTIVATED_SHIPPING_ANNOUNCEMENT"), false);
+});
+
+test("policy API failure shows neutral shipping text", () => {
+  const unavailable = shippingPolicyCopy({ policyUnavailable: true });
+  assert.match(unavailable.announcement, /SHIPPING CHARGES, IF APPLICABLE, ARE SHOWN BEFORE CHECKOUT IS COMPLETED/);
+  assert.equal(unavailable.announcement.includes("₹99"), false);
+  assert.equal(unavailable.announcement.includes("FREE STANDARD DELIVERY"), false);
+  assert.equal(unavailable.announcement.includes("CONTRIBUTES UP TO ₹99"), false);
+  assert.equal(unavailable.shippingCharges.join(" ").includes("₹99"), false);
+  assert.equal(unavailable.shippingCharges.join(" ").includes("verified Standard delivery charge"), false);
+  assert.match(hookSource, /setPolicyState\("unknown"\)/);
+  assert.match(hookSource, /policyUnavailable: policyState !== "live" && policyState !== "closed"/);
 });

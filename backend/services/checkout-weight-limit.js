@@ -11,7 +11,6 @@ import {
   PENDING_MEASUREMENT,
   resolveLineCatalogMeasurement,
 } from "./checkout-parcel.js";
-import { resolveServerPackagingAssignment } from "./packaging-eligibility.js";
 import { weightToGrams } from "./shipping-weight.js";
 
 export const MAX_CHECKOUT_CHARGEABLE_WEIGHT_GRAMS = 20000;
@@ -20,7 +19,7 @@ export const CHECKOUT_WEIGHT_MEASUREMENT_INCOMPLETE = "checkout_weight_measureme
 export const CHECKOUT_WEIGHT_LIMIT_MESSAGE =
   "This cart exceeds the 20 kg checkout shipping limit. Please reduce product quantities.";
 export const CHECKOUT_WEIGHT_MEASUREMENT_MESSAGE =
-  "Checkout shipping weight cannot be confirmed because product or packaging measurements are incomplete. Missing measurements are not treated as zero.";
+  "Checkout shipping weight cannot be confirmed because product measurements are incomplete. Missing measurements are not treated as zero.";
 
 function clean(value) {
   return String(value ?? "").trim();
@@ -200,22 +199,9 @@ export async function evaluateCheckoutCartWeight({
     });
   }
 
-  const assignment = await resolveServerPackagingAssignment({
-    items: flattened.items,
-    repository,
-  });
-  if (!assignment.ok) {
-    return incompleteResult(assignment.reason || CHECKOUT_WEIGHT_MEASUREMENT_INCOMPLETE, {
-      packagingId: assignment.packagingId,
-      measurementVersion: assignment.measurementVersion,
-      knownCatalogWeight,
-    });
-  }
-
+  void repository;
   const parcel = buildCheckoutParcelFromCatalog({
     items: flattened.items,
-    packagingId: assignment.packagingId,
-    packagingCatalog: assignment.packaging ? [assignment.packaging] : [],
     env,
     divisor,
     mode: "surface",
@@ -223,8 +209,8 @@ export async function evaluateCheckoutCartWeight({
   });
   if (!parcel.ok || parcel.chargeableWeightGrams == null) {
     return incompleteResult(parcel.reason || CHECKOUT_WEIGHT_MEASUREMENT_INCOMPLETE, {
-      packagingId: assignment.packagingId,
-      measurementVersion: assignment.measurementVersion,
+      packagingId: parcel.packagingId,
+      measurementVersion: parcel.measurementVersion,
       knownCatalogWeight,
     });
   }

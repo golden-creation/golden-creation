@@ -1,6 +1,8 @@
 /**
- * Build checkout parcels from product/variant catalog measurements + explicit packaging.
- * Never invents missing weights, dimensions, or packaging. Fail-closed → pending_measurement.
+ * Build checkout parcels from stored product/variant catalog measurements.
+ * Customer quotes estimate packed dimensions from those measurements and use
+ * the packaging allowance. Explicit packaging is used only when requested.
+ * Never invents missing weights or dimensions. Fail-closed → pending_measurement.
  */
 
 import {
@@ -251,7 +253,57 @@ export function roundChargeableWeightGrams(grams) {
 }
 
 /**
- * Build order-level parcel from catalog cart lines + explicit packaging.
+ * Estimate packed parcel dimensions from stored catalog measurements only.
+ * Each unit is oriented length >= width >= height. Parcel length and width are
+ * the largest unit faces; height stacks every unit. Missing measurements fail closed.
+ */
+export function estimatePackedDimensionsFromCatalog(weightItems = []) {
+  let lengthCm = 0;
+  let widthCm = 0;
+  let heightCm = 0;
+  for (const item of Array.isArray(weightItems) ? weightItems : []) {
+    const dims = item?.catalogDimensions;
+    const quantity = Number(item?.quantity);
+    if (!dims || !Number.isSafeInteger(quantity) || quantity < 1) {
+      return { ok: false, reason: "dimensions_missing", packedDimensions: null };
+    }
+    const sides = [Number(dims.lengthCm), Number(dims.widthCm), Number(dims.heightCm)]
+      .filter((value) => Number.isFinite(value) && value > 0)
+      .sort((left, right) => right - left);
+    if (sides.length !== 3) {
+      return { ok: false, reason: "dimensions_invalid", packedDimensions: null };
+    }
+    lengthCm = Math.max(lengthCm, sides[0]);
+    widthCm = Math.max(widthCm, sides[1]);
+    heightCm += sides[2] * quantity;
+  }
+  if (!lengthCm || !widthCm || !heightCm) {
+    return { ok: false, reason: "dimensions_missing", packedDimensions: null };
+  }
+  const round = (value) => Math.round(value * 1000) / 1000;
+  lengthCm = round(lengthCm);
+  widthCm = round(widthCm);
+  heightCm = round(heightCm);
+  return {
+    ok: true,
+    reason: "",
+    packedDimensions: {
+      length: lengthCm,
+      width: widthCm,
+      height: heightCm,
+      unit: "cm",
+      lengthCm,
+      widthCm,
+      heightCm,
+    },
+  };
+}
+
+/**
+ * Build order-level parcel from catalog cart lines.
+ * Customer checkout estimates dimensions from stored product measurements.
+ * Staff may still supply trusted packaging. Explicit packagingId keeps the
+ * retained packaging-master path for existing records.
  */
 export function buildCheckoutParcelFromCatalog({
   items = [],
@@ -318,28 +370,63 @@ export function buildCheckoutParcelFromCatalog({
     };
   }
 
-  const pack = resolveCheckoutPackaging({
-    packagingId,
-    packagingCatalog,
-    trustMode,
-    trustedPackaging,
-  });
-  if (!pack.ok) {
-    return {
-      ok: false,
-      status: PENDING_MEASUREMENT,
-      reason: pack.reason || "packaging_incomplete",
-      errors: pack.errors,
-      shippingStatus: PENDING_MEASUREMENT,
-      weightItems: measured.map((row) => row.weightItem),
-      parcel: null,
-      chargeableWeightGrams: null,
-      actualWeightGrams: null,
-      volumetricWeightGrams: null,
-      lineMeasurements: measured,
-      packaging: pack,
-      packagingId: pack.packagingId,
-      measurementVersion: pack.measurementVersion,
+  const staffTrust =
+    trustMode === PACKAGING_TRUST_STAFF && trustedPackaging && typeof trustedPackaging === "object";
+  const explicitPackaging = staffTrust || Boolean(clean(packagingId));
+  let pack;
+  if (explicitPackaging) {
+    pack = resolveCheckoutPackaging({
+      packagingId,
+      packagingCatalog,
+      trustMode,
+      trustedPackaging,
+    });
+    if (!pack.ok) {
+      return {
+        ok: false,
+        status: PENDING_MEASUREMENT,
+        reason: pack.reason || "packaging_incomplete",
+        errors: pack.errors,
+        shippingStatus: PENDING_MEASUREMENT,
+        weightItems: measured.map((row) => row.weightItem),
+        parcel: null,
+        chargeableWeightGrams: null,
+        actualWeightGrams: null,
+        volumetricWeightGrams: null,
+        lineMeasurements: measured,
+        packaging: pack,
+        packagingId: pack.packagingId,
+        measurementVersion: pack.measurementVersion,
+      };
+    }
+  } else {
+    const estimated = estimatePackedDimensionsFromCatalog(measured.map((row) => row.weightItem));
+    if (!estimated.ok) {
+      return {
+        ok: false,
+        status: PENDING_MEASUREMENT,
+        reason: estimated.reason || "dimensions_missing",
+        errors: [estimated.reason || "dimensions_missing"],
+        shippingStatus: PENDING_MEASUREMENT,
+        weightItems: measured.map((row) => row.weightItem),
+        parcel: null,
+        chargeableWeightGrams: null,
+        actualWeightGrams: null,
+        volumetricWeightGrams: null,
+        lineMeasurements: measured,
+      };
+    }
+    pack = {
+      ok: true,
+      status: "ready",
+      errors: [],
+      reason: "",
+      packagingId: null,
+      measurementVersion: null,
+      measurementStatus: "",
+      packagingWeight: null,
+      packagingWeightUnit: "g",
+      packedDimensions: estimated.packedDimensions,
     };
   }
 

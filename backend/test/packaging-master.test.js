@@ -98,8 +98,9 @@ test("checkout parcel uses verified packaging master and blocks without it", () 
     mode: "surface",
     env: ENV,
   });
-  assert.equal(missing.ok, false);
-  assert.equal(missing.status, PENDING_MEASUREMENT);
+  assert.equal(missing.ok, true);
+  assert.equal(missing.packagingId, null);
+  assert.equal(missing.packagingWeightSource, "allowance");
 
   const inactive = buildCheckoutParcelFromCatalog({
     items,

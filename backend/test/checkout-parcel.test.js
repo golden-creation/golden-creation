@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   buildCheckoutParcelFromCatalog,
+  estimatePackedDimensionsFromCatalog,
   parseCatalogDimensions,
   PACKAGING_TRUST_STAFF,
   PENDING_MEASUREMENT,
@@ -315,9 +316,114 @@ test("missing or zero measurements fail closed as pending_measurement", () => {
     packagingCatalog: CATALOG,
     env: ENV,
   });
-  assert.equal(noPack.ok, false);
-  assert.equal(noPack.shippingStatus, PENDING_MEASUREMENT);
-  assert.equal(noPack.chargeableWeightGrams, null);
+  assert.equal(noPack.ok, true);
+  assert.equal(noPack.packagingId, null);
+  assert.equal(noPack.packagingWeightSource, "allowance");
+  assert.equal(noPack.actualWeightGrams, 150);
+  assert.equal(noPack.parcel.packedDimensions.length, 8);
+  assert.equal(noPack.parcel.packedDimensions.width, 6);
+  assert.equal(noPack.parcel.packedDimensions.height, 4);
+  assert.equal(noPack.chargeableWeightGrams, 150);
+});
+
+test("checkout estimates parcel dimensions from stored product measurements without a box", () => {
+  const stacked = estimatePackedDimensionsFromCatalog([
+    { quantity: 2, catalogDimensions: { lengthCm: 8, widthCm: 6, heightCm: 4 } },
+    { quantity: 1, catalogDimensions: { lengthCm: 10, widthCm: 3, heightCm: 2 } },
+  ]);
+  assert.equal(stacked.ok, true);
+  assert.equal(stacked.packedDimensions.length, 10);
+  assert.equal(stacked.packedDimensions.width, 6);
+  assert.equal(stacked.packedDimensions.height, 10);
+
+  const parcel = buildCheckoutParcelFromCatalog({
+    items: [
+      { productId: 1, quantity: 2, weight: 100, weightUnit: "g", dimensions: { length: 8, width: 6, height: 4, unit: "cm" } },
+    ],
+    env: ENV,
+  });
+  assert.equal(parcel.ok, true);
+  assert.equal(parcel.productWeightGrams, 200);
+  assert.equal(parcel.packagingWeightSource, "allowance");
+  assert.equal(parcel.actualWeightGrams, 250);
+  assert.equal(parcel.parcel.packedDimensions.height, 8);
+  assert.equal(parcel.volumetricWeightGrams, 76.8);
+  assert.equal(parcel.chargeableWeightGrams, 250);
+
+  const missing = buildCheckoutParcelFromCatalog({
+    items: [{ productId: 1, quantity: 1, weight: 100, weightUnit: "g", dimensions: null }],
+    env: ENV,
+  });
+  assert.equal(missing.ok, false);
+  assert.equal(missing.status, PENDING_MEASUREMENT);
+  assert.equal(missing.chargeableWeightGrams, null);
+});
+
+test("single, quantity and mixed carts keep conservative stored-dimension estimates", () => {
+  const single = buildCheckoutParcelFromCatalog({
+    items: [{ productId: 1, quantity: 1, weight: 100, weightUnit: "g", dimensions: { length: 4, width: 8, height: 6, unit: "cm" } }],
+    env: ENV,
+  });
+  assert.equal(single.ok, true);
+  assert.equal(single.parcel.packedDimensions.length, 8);
+  assert.equal(single.parcel.packedDimensions.width, 6);
+  assert.equal(single.parcel.packedDimensions.height, 4);
+  assert.equal(single.actualWeightGrams, 150);
+  assert.equal(single.volumetricWeightGrams, 38.4);
+  assert.equal(single.chargeableWeightGrams, 150);
+  assert.equal(single.chargeableWeightGrams, Math.ceil(Math.max(single.actualWeightGrams, single.volumetricWeightGrams)));
+
+  const quantity = buildCheckoutParcelFromCatalog({
+    items: [{ productId: 1, quantity: 3, weight: 40, weightUnit: "g", dimensions: { length: 10, width: 4, height: 2, unit: "cm" } }],
+    env: ENV,
+  });
+  assert.equal(quantity.ok, true);
+  assert.equal(quantity.productWeightGrams, 120);
+  assert.equal(quantity.actualWeightGrams, 170);
+  assert.equal(quantity.parcel.packedDimensions.length, 10);
+  assert.equal(quantity.parcel.packedDimensions.width, 4);
+  assert.equal(quantity.parcel.packedDimensions.height, 6);
+  const quantityVolume = 10 * 4 * 6;
+  assert.ok(quantityVolume >= 10 * 4 * 2 * 3);
+  assert.equal(quantity.volumetricWeightGrams, 48);
+  assert.equal(quantity.chargeableWeightGrams, 170);
+
+  const mixed = buildCheckoutParcelFromCatalog({
+    items: [
+      { productId: 1, quantity: 2, weight: 100, weightUnit: "g", dimensions: { length: 8, width: 6, height: 4, unit: "cm" } },
+      { productId: 2, quantity: 1, weight: 50, weightUnit: "g", dimensions: { length: 10, width: 3, height: 2, unit: "cm" } },
+    ],
+    env: ENV,
+  });
+  assert.equal(mixed.ok, true);
+  assert.equal(mixed.productWeightGrams, 250);
+  assert.equal(mixed.actualWeightGrams, 300);
+  assert.equal(mixed.parcel.packedDimensions.length, 10);
+  assert.equal(mixed.parcel.packedDimensions.width, 6);
+  assert.equal(mixed.parcel.packedDimensions.height, 10);
+  const mixedVolume = 10 * 6 * 10;
+  assert.ok(mixedVolume >= (8 * 6 * 4 * 2) + (10 * 3 * 2));
+  assert.equal(mixed.volumetricWeightGrams, 120);
+  assert.equal(mixed.chargeableWeightGrams, 300);
+
+  const bulky = buildCheckoutParcelFromCatalog({
+    items: [{ productId: 3, quantity: 1, weight: 80, weightUnit: "g", dimensions: { length: 30, width: 20, height: 20, unit: "cm" } }],
+    env: ENV,
+  });
+  assert.equal(bulky.actualWeightGrams, 130);
+  assert.equal(bulky.volumetricWeightGrams, 2400);
+  assert.equal(bulky.chargeableWeightGrams, 2400);
+
+  const mixedMissing = buildCheckoutParcelFromCatalog({
+    items: [
+      { productId: 1, quantity: 1, weight: 100, weightUnit: "g", dimensions: { length: 8, width: 6, height: 4, unit: "cm" } },
+      { productId: 2, quantity: 1, weight: 50, weightUnit: "g", dimensions: null },
+    ],
+    env: ENV,
+  });
+  assert.equal(mixedMissing.ok, false);
+  assert.equal(mixedMissing.status, PENDING_MEASUREMENT);
+  assert.equal(mixedMissing.chargeableWeightGrams, null);
 });
 
 test("packaging weight is required and never assumed", () => {

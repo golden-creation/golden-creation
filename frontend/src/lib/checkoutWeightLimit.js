@@ -2,7 +2,7 @@ export const MAX_CHECKOUT_CHARGEABLE_WEIGHT_GRAMS = 20000;
 export const CHECKOUT_WEIGHT_LIMIT_MESSAGE =
   "This cart exceeds the 20 kg checkout shipping limit. Please reduce product quantities.";
 export const CHECKOUT_WEIGHT_MEASUREMENT_MESSAGE =
-  "Checkout shipping weight cannot be confirmed because product or packaging measurements are incomplete. Missing measurements are not treated as zero.";
+  "Checkout shipping weight cannot be confirmed because product measurements are incomplete. Missing measurements are not treated as zero.";
 
 export function checkoutWeightLimitExceeded(weightLimit) {
   if (!weightLimit) return false;

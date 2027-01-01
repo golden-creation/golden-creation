@@ -15,13 +15,13 @@ import { resolveCheckoutDeliveryDecision } from "./delhivery-checkout-quote.js";
 import { assessServiceabilityEvidence } from "./delhivery-surface-checkout-provider.js";
 import {
   buildCheckoutParcelFromCatalog,
-  PACKAGING_TRUST_CUSTOMER,
   PENDING_MEASUREMENT,
 } from "./checkout-parcel.js";
 import {
   assertCheckoutWeightLimit,
   checkoutWeightLimitPublic,
   evaluateCheckoutCartWeight,
+  flattenCheckoutWeightItems,
 } from "./checkout-weight-limit.js";
 import {
   discardClientShippingClaims,
@@ -40,9 +40,7 @@ import {
   DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED,
   splitConfirmedShippingContribution,
 } from "./delhivery-shipping-policy.js";
-import { resolveServerPackagingAssignment } from "./packaging-eligibility.js";
 import { createMysqlPackagingRepository } from "./packaging-master-repository.js";
-import { packagingAllowsCheckoutQuote } from "./packaging-master.js";
 import { readPackagingAllowanceSettings } from "./checkout-packaging-allowance.js";
 
 export const PILOT_SIMULATED_MERCHANDISE_VALUES = Object.freeze(["999.00", "1000.00", "1001.00", "2000.00"]);
@@ -184,45 +182,30 @@ export async function previewCheckoutShippingPilotQuote(payload = {}, connection
     packagingAllowance,
   });
   if (weightLimit?.chargeableWeightGrams == null) {
-    fail(422, "Private pilot quote testing requires complete stored product and packaging measurements.", {
+    fail(422, "Private pilot quote testing requires complete stored product measurements.", {
       code: "CHECKOUT_SHIPPING_PILOT_MEASUREMENTS_REQUIRED",
       weightLimit: checkoutWeightLimitPublic(weightLimit),
     });
   }
   assertCheckoutWeightLimit(weightLimit);
 
-  const assignment = await resolveServerPackagingAssignment({
-    items,
-    repository: packagingRepository,
-    customerPackagingId: payload.packagingId,
-  });
-  if (!assignment.ok) {
-    fail(422, "Private pilot quote testing requires a suitable active packaging box with complete stored measurements.", {
-      code: "CHECKOUT_SHIPPING_PILOT_PACKAGING_REQUIRED",
-      reason: assignment.reason || PENDING_MEASUREMENT,
-    });
-  }
-
-  const packagingGate = packagingAllowsCheckoutQuote(assignment.packaging);
-  if (!packagingGate.ok) {
-    fail(422, "Private pilot quote testing requires complete stored packaging measurements.", {
-      code: "CHECKOUT_SHIPPING_PILOT_PACKAGING_REQUIRED",
-      reason: packagingGate.reason,
+  const flattenedItems = flattenCheckoutWeightItems(items);
+  if (!flattenedItems.ok) {
+    fail(422, "Private pilot quote testing requires complete stored product measurements.", {
+      code: "CHECKOUT_SHIPPING_PILOT_MEASUREMENTS_REQUIRED",
+      reason: flattenedItems.reason || PENDING_MEASUREMENT,
     });
   }
 
   const checkoutParcel = buildCheckoutParcelFromCatalog({
-    items,
-    packagingId: assignment.packagingId,
-    packagingCatalog: [assignment.packaging],
-    trustMode: PACKAGING_TRUST_CUSTOMER,
+    items: flattenedItems.items,
     mode: "surface",
     env,
     divisor: options.volumetricDivisor,
     packagingAllowance,
   });
   if (!checkoutParcel.ok) {
-    fail(422, "Private pilot quote testing cannot invent missing product or packaging measurements.", {
+    fail(422, "Private pilot quote testing cannot invent missing product measurements.", {
       code: "CHECKOUT_SHIPPING_PILOT_MEASUREMENTS_REQUIRED",
       reason: checkoutParcel.reason || PENDING_MEASUREMENT,
     });
@@ -284,19 +267,9 @@ export async function previewCheckoutShippingPilotQuote(payload = {}, connection
     })),
     destinationPin: pin,
     packaging: {
-      id: assignment.packagingId,
-      innerLength: assignment.packaging.innerLength,
-      innerWidth: assignment.packaging.innerWidth,
-      innerHeight: assignment.packaging.innerHeight,
-      outerLength: assignment.packaging.outerLength,
-      outerWidth: assignment.packaging.outerWidth,
-      outerHeight: assignment.packaging.outerHeight,
-      emptyWeight: assignment.packaging.emptyWeight,
-      dimensionUnit: assignment.packaging.dimensionUnit,
-      weightUnit: assignment.packaging.weightUnit,
-      status: assignment.packaging.status,
-      measurementStatus: assignment.packaging.measurementStatus,
-      measurementVersion: assignment.packaging.measurementVersion,
+      id: checkoutParcel.packagingId,
+      source: "catalog_estimate",
+      packedDimensions: checkoutParcel.parcel?.packedDimensions || null,
       storedMeasurementsUsed: true,
     },
     chargeableWeightGrams: checkoutParcel.chargeableWeightGrams,

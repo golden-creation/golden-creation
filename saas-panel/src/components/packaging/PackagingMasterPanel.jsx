@@ -140,7 +140,7 @@ export default function PackagingMasterPanel({ admin: adminProp = null, onNotice
     setModeNote(
       nextBackend === "mysql"
         ? settingsMode
-          ? "Common packaging is stored in MySQL. Hard delete is disabled; use deactivate. Checkout selects a suitable box automatically."
+          ? "Common packaging is stored in MySQL. Hard delete is disabled; use deactivate. Checkout quotes do not require a box assignment."
           : verifyOnly
           ? "MySQL Packaging Master — verification workspace. Manage/eligibility controls are hidden without shipping manage permission."
           : "MySQL Packaging Master admin is active for this session response. Hard delete is disabled; use deactivate."

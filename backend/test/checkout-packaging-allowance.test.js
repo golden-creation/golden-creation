@@ -241,6 +241,16 @@ test("20 kg restriction, 99 contribution and Order Detail packed measurements st
   assert.match(adminRoutes, /\/shipping\/packaging-allowance/);
   assert.match(commerce, /readPackagingAllowanceSettings/);
   assert.match(commerce, /packagingAllowance/);
+  assert.equal(commerce.includes("resolveServerPackagingAssignment"), false);
+  assert.match(orderDetail, /actual packed weight/);
+  assert.match(orderDetail, /saveOrderPacking/);
+  assert.match(orderDetail, /bookDelhiveryShipment/);
+  assert.match(orderDetail, /downloadDelhiveryLabel/);
+  assert.match(shippingSettings, /Checkout quotes no longer require a box assignment/);
+  const management = fs.readFileSync(path.join(root, "../../saas-panel/src/pages/DelhiveryManagement.jsx"), "utf8");
+  assert.match(management, /saveDelhiveryManifest/);
+  assert.match(management, /submitDelhiveryPickup/);
+  assert.match(management, /Save packing/);
 
   const migration = fs.readFileSync(path.join(root, "../scripts/packaging-allowance-migration.sql"), "utf8");
   const executable = migration

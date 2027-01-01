@@ -100,16 +100,17 @@ test("maximum checkout chargeable weight is 20000 grams and exactly 20 kg is all
   assert.equal(over.message, CHECKOUT_WEIGHT_LIMIT_MESSAGE);
 
   const allowed = await evaluateCheckoutCartWeight({
-    items: [item({ weight: 19980 })],
+    items: [item({ weight: 18181 })],
     repository: repository([BOX]),
     env: ENV,
   });
-  assert.equal(allowed.actualWeightGrams, 20000);
+  // 18181 g + 10% allowance = 19999.1 g, rounded up to 20000 g
+  assert.equal(allowed.actualWeightGrams, 19999.1);
   assert.equal(allowed.chargeableWeightGrams, 20000);
   assert.equal(allowed.allowed, true);
 
   const blocked = await evaluateCheckoutCartWeight({
-    items: [item({ weight: 19981 })],
+    items: [item({ weight: 18182 })],
     repository: repository([BOX]),
     env: ENV,
   });
@@ -118,31 +119,26 @@ test("maximum checkout chargeable weight is 20000 grams and exactly 20 kg is all
   assert.equal(blocked.message, CHECKOUT_WEIGHT_LIMIT_MESSAGE);
 });
 
-test("chargeable weight uses quantity, packaging and the greater of actual or volumetric weight", async () => {
+test("chargeable weight uses quantity, allowance and the greater of actual or volumetric weight", async () => {
   const quantity = await evaluateCheckoutCartWeight({
     items: [item({ quantity: 2, weight: 100 })],
     repository: repository([BOX]),
     env: ENV,
   });
-  // actual = 100*2 + 20 = 220; volumetric = (20*15*10)/5000*1000 = 600
-  assert.equal(quantity.actualWeightGrams, 220);
-  assert.equal(quantity.volumetricWeightGrams, 600);
-  assert.equal(quantity.chargeableWeightGrams, 600);
+  // actual = 100*2 + 50 allowance = 250; volumetric = (8*6*8)/5000*1000 = 76.8
+  assert.equal(quantity.actualWeightGrams, 250);
+  assert.equal(quantity.volumetricWeightGrams, 76.8);
+  assert.equal(quantity.chargeableWeightGrams, 250);
 
   const volumetricOver = await evaluateCheckoutCartWeight({
     items: [item({
       weight: 100,
-      dimensions: { length: 20, width: 15, height: 10, unit: "cm" },
+      dimensions: { length: 50, width: 40, height: 50.1, unit: "cm" },
     })],
-    repository: repository([{
-      ...BULKY,
-      outerLength: 50,
-      outerWidth: 40,
-      outerHeight: 50.1,
-    }]),
+    repository: repository([BULKY]),
     env: ENV,
   });
-  assert.equal(volumetricOver.actualWeightGrams, 120);
+  assert.equal(volumetricOver.actualWeightGrams, 150);
   assert.ok(volumetricOver.volumetricWeightGrams > 20000);
   assert.equal(volumetricOver.chargeableWeightGrams, Math.ceil(volumetricOver.volumetricWeightGrams));
   assert.equal(volumetricOver.allowed, false);
@@ -162,8 +158,8 @@ test("reducing quantity restores checkout eligibility", async () => {
     repository: repository([BOX]),
     env: ENV,
   });
-  assert.equal(restored.actualWeightGrams, 12020);
-  assert.equal(restored.chargeableWeightGrams, 12020);
+  assert.equal(restored.actualWeightGrams, 13200);
+  assert.equal(restored.chargeableWeightGrams, 13200);
   assert.equal(restored.allowed, true);
   assert.doesNotThrow(() => assertCheckoutWeightLimit(restored));
 });
@@ -177,7 +173,7 @@ test("missing measurements are never treated as zero and do not block closed-gat
   assert.equal(missingWeight.chargeableWeightGrams, null);
   assert.notEqual(missingWeight.chargeableWeightGrams, 0);
   assert.equal(missingWeight.allowed, true);
-  assert.match(missingWeight.reason, /weight_missing_or_invalid|checkout_weight_measurement_incomplete|dimensions_missing/);
+  assert.match(missingWeight.reason, /weight_missing_or_invalid|catalog_weight_incomplete|checkout_weight_measurement_incomplete|dimensions_missing/);
   assert.doesNotThrow(() => assertCheckoutWeightLimit(missingWeight));
 
   const missingDimensions = await evaluateCheckoutCartWeight({
@@ -196,12 +192,12 @@ test("missing measurements are never treated as zero and do not block closed-gat
     env: ENV,
   });
   assert.equal(missingPackagingWeight.allowed, true);
-  assert.equal(missingPackagingWeight.chargeableWeightGrams, null);
-  assert.notEqual(missingPackagingWeight.chargeableWeightGrams, 0);
+  assert.equal(missingPackagingWeight.actualWeightGrams, 150);
+  assert.equal(missingPackagingWeight.chargeableWeightGrams, 150);
 });
 
-test("known overweight carts stay blocked even when packaging cannot be confirmed", async () => {
-  const noFit = await evaluateCheckoutCartWeight({
+test("known overweight carts stay blocked even when stored dimensions are missing", async () => {
+  const noBoxNeeded = await evaluateCheckoutCartWeight({
     items: [item({
       productId: 86,
       weight: 670,
@@ -210,10 +206,10 @@ test("known overweight carts stay blocked even when packaging cannot be confirme
     repository: repository([PEN_BOX]),
     env: ENV,
   });
-  assert.equal(noFit.allowed, true);
-  assert.equal(noFit.chargeableWeightGrams, null);
-  assert.equal(noFit.actualWeightGrams, 670);
-  assert.equal(noFit.reason, "packaging_no_suitable_fit");
+  assert.equal(noBoxNeeded.allowed, true);
+  assert.equal(noBoxNeeded.actualWeightGrams, 737);
+  assert.equal(noBoxNeeded.chargeableWeightGrams, 737);
+  assert.equal(noBoxNeeded.reason, "");
 
   const knownOver = await evaluateCheckoutCartWeight({
     items: [item({
@@ -228,16 +224,16 @@ test("known overweight carts stay blocked even when packaging cannot be confirme
   assert.equal(knownOver.chargeableWeightGrams, 21000);
 });
 
-test("unverified packaging uses the checkout allowance instead of stored empty weight", async () => {
+test("checkout allowance is used instead of stored packaging empty weight", async () => {
   const estimated = await evaluateCheckoutCartWeight({
     items: [item({ quantity: 2, weight: 100 })],
     repository: repository([{ ...BOX, measurementStatus: "unverified" }]),
     env: ENV,
   });
-  // product 200 g + max(10%, 50 g) = 250; volumetric remains 600
+  // product 200 g + max(10%, 50 g) = 250; volumetric uses stored product dimensions
   assert.equal(estimated.actualWeightGrams, 250);
-  assert.equal(estimated.volumetricWeightGrams, 600);
-  assert.equal(estimated.chargeableWeightGrams, 600);
+  assert.equal(estimated.volumetricWeightGrams, 76.8);
+  assert.equal(estimated.chargeableWeightGrams, 250);
 });
 
 test("parcel splitting and client weight claims cannot bypass the cart limit", async () => {
@@ -295,6 +291,7 @@ test("quote, payment and order insert paths enforce the weight limit", () => {
   const cart = fs.readFileSync(path.join(root, "../../frontend/src/pages/ConnectedCart.jsx"), "utf8");
   const checkoutPage = fs.readFileSync(path.join(root, "../../frontend/src/pages/ConnectedCheckout.jsx"), "utf8");
   assert.match(commerce, /evaluateCheckoutCartWeight/);
+  assert.equal(commerce.includes("resolveServerPackagingAssignment"), false);
   assert.match(commerce, /assertCheckoutWeightLimit\(quote\?\.weightLimit\)/);
   assert.match(checkout, /assertCheckoutWeightLimit\(quote\?\.weightLimit\)/);
   assert.match(checkout, /createCodOrder/);

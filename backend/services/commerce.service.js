@@ -35,7 +35,6 @@ import {
   PACKAGING_TRUST_STAFF,
   PENDING_MEASUREMENT,
 } from "./checkout-parcel.js";
-import { resolveServerPackagingAssignment } from "./packaging-eligibility.js";
 import { readPackagingAllowanceSettings } from "./checkout-packaging-allowance.js";
 import { createMysqlPackagingRepository } from "./packaging-master-repository.js";
 import { assertCheckoutCustomerContact } from "./checkout-contact.js";
@@ -43,6 +42,7 @@ import {
   assertCheckoutWeightLimit,
   checkoutWeightLimitPublic,
   evaluateCheckoutCartWeight,
+  flattenCheckoutWeightItems,
 } from "./checkout-weight-limit.js";
 import {
   ordersHaveShipmentUpdatePermissionColumns,
@@ -747,16 +747,29 @@ export async function buildCheckoutQuote(payload, connection = db, options = {})
   let checkoutParcel = null;
   if (delhiveryCheckoutOn && deliveryMethod !== "Porter") {
     const shippingMode = serverCheckoutSurfaceMode();
-    // Customer path: server automatically selects suitable packaging from stored
-    // product dimensions, weight and quantity. Never trust client packagingId,
-    // packaging objects, dims, weight, status, measurementVersion, or chargeable weight.
-    // JSON Packaging Master is not an authoritative checkout fallback.
+    // Customer path: estimate parcel weight and dimensions from stored product
+    // measurements and quantities. Never trust client packagingId, packaging
+    // objects, dims, weight, status, measurementVersion, or chargeable weight.
+    // Common packaging is not required for checkout quotes.
     const packagingTrustMode =
       options.packagingTrustMode === PACKAGING_TRUST_STAFF ? PACKAGING_TRUST_STAFF : PACKAGING_TRUST_CUSTOMER;
+    const flattenedItems = flattenCheckoutWeightItems(items);
 
-    if (packagingTrustMode === PACKAGING_TRUST_STAFF && options.trustedPackaging) {
+    if (!flattenedItems.ok) {
+      checkoutParcel = {
+        ok: false,
+        status: PENDING_MEASUREMENT,
+        reason: flattenedItems.reason || PENDING_MEASUREMENT,
+        errors: [flattenedItems.reason || PENDING_MEASUREMENT],
+        shippingStatus: PENDING_MEASUREMENT,
+        packagingId: null,
+        measurementVersion: null,
+        parcel: null,
+        chargeableWeightGrams: null,
+      };
+    } else if (packagingTrustMode === PACKAGING_TRUST_STAFF && options.trustedPackaging) {
       checkoutParcel = buildCheckoutParcelFromCatalog({
-        items,
+        items: flattenedItems.items,
         trustMode: PACKAGING_TRUST_STAFF,
         trustedPackaging: options.trustedPackaging,
         mode: shippingMode,
@@ -765,35 +778,13 @@ export async function buildCheckoutQuote(payload, connection = db, options = {})
         packagingAllowance,
       });
     } else {
-      const assignment = await resolveServerPackagingAssignment({
-        items,
-        repository: packagingRepository,
-        customerPackagingId: payload.packagingId,
+      checkoutParcel = buildCheckoutParcelFromCatalog({
+        items: flattenedItems.items,
+        mode: shippingMode,
+        env,
+        divisor: options.volumetricDivisor,
+        packagingAllowance,
       });
-      if (!assignment.ok) {
-        checkoutParcel = {
-          ok: false,
-          status: PENDING_MEASUREMENT,
-          reason: assignment.reason || PENDING_MEASUREMENT,
-          errors: assignment.errors || [],
-          shippingStatus: PENDING_MEASUREMENT,
-          packagingId: assignment.packagingId,
-          measurementVersion: assignment.measurementVersion,
-          parcel: null,
-          chargeableWeightGrams: null,
-        };
-      } else {
-        checkoutParcel = buildCheckoutParcelFromCatalog({
-          items,
-          packagingId: assignment.packagingId,
-          packagingCatalog: [assignment.packaging],
-          trustMode: PACKAGING_TRUST_CUSTOMER,
-          mode: shippingMode,
-          env,
-          divisor: options.volumetricDivisor,
-          packagingAllowance,
-        });
-      }
     }
 
     if (!checkoutParcel.ok) {

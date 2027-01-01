@@ -424,7 +424,7 @@ test("B112 disabled checkout calc has zero side effects; fake path preserves pol
   }, { isolatedFakeCheckout: ISOLATED_FAKE_CHECKOUT });
   assert.equal(missing.code, "PACKAGING_MEASUREMENT_REQUIRED");
   assert.equal(missing.paymentAllowed, false);
-  assert.equal(missing.packagingMasterRequired, true);
+  assert.equal(missing.packagingMasterRequired, false);
 
   const express = executeGuardedCheckoutShippingCalculation({
     merchandise: "500.00",

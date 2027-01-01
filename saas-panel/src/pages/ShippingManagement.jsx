@@ -283,7 +283,7 @@ function ShippingManagement() {
           <section className="rounded-xl bg-white p-4 shadow">
             <h2 className="mb-2 text-lg font-semibold">Checkout packaging allowance</h2>
             <p className="mb-4 text-sm text-gray-500">
-              Checkout quotes use total product weight plus this allowance, unless packaging empty weight is verified. Verified measured packaging weight is used instead of the allowance and is never added twice. Parcel outer dimensions still set volumetric weight.
+              Checkout quotes use total product weight plus this allowance. Parcel dimensions are estimated from stored product measurements and quantities. Staff enter actual packed weight and size in Order Detail at dispatch.
             </p>
             {data.packagingAllowance?.schemaReady === false ? (
               <p className="mb-4 text-sm text-amber-700">
@@ -340,7 +340,7 @@ function ShippingManagement() {
           <section className="rounded-xl bg-white p-4 shadow">
             <h2 className="mb-2 text-lg font-semibold">Common packaging</h2>
             <p className="mb-4 text-sm text-gray-500">
-              Enter complete inner and outer measurements for each real box. Checkout automatically selects a suitable active box from stored product dimensions, weight and quantity. Per-product packaging assignment is not required.
+              Existing common packaging records are retained. Checkout quotes no longer require a box assignment. Dispatch still uses the actual packed measurements saved in Order Detail.
             </p>
             <PackagingMasterPanel mode="settings" />
           </section>

@@ -411,8 +411,8 @@ export function describeCheckoutShippingReadiness(env = process.env, packagingSt
     activationWithheld: !live && !checkoutShippingPilotRuntimeEnabled(env),
     registeredProvider: false,
     expressCheckoutProviderRegistered: false,
-    packagingMasterRequired: true,
-    packagingAutoSelectionEnabled: true,
+    packagingMasterRequired: false,
+    packagingAutoSelectionEnabled: false,
     packagingManualAssignmentRequired: false,
     packagingVerifiedCount: verified,
     packagingIncompleteCount: incomplete,
@@ -818,7 +818,7 @@ export function executeGuardedCheckoutShippingCalculation(input = {}, deps = {})
       shippingStatus: verification.shippingStatus,
       shippingVerificationMessage: verification.shippingVerificationMessage,
       changesCheckout: false,
-      packagingMasterRequired: true,
+      packagingMasterRequired: false,
       policy,
     };
   }

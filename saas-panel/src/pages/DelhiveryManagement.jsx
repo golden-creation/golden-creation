@@ -441,7 +441,7 @@ export default function DelhiveryManagement() {
       </div>
       <section className="space-y-3 rounded-xl border p-4">
         <h2 className="text-lg font-semibold">Shipment workflow</h2>
-        <p className="text-sm text-gray-500">Manual booking uses the saved parcel measurements. Checkout packaging is selected automatically from common packaging in Shipping Settings. Checkout shipping, automatic booking, cancellation, and returns stay off.</p>
+        <p className="text-sm text-gray-500">Manual booking uses the saved parcel measurements. Checkout quotes estimate weight and dimensions from stored product measurements. Checkout shipping, automatic booking, cancellation, and returns stay off.</p>
         <ol className="space-y-2 text-sm">
           {(workflow?.steps || []).map((step, index) => (
             <li key={step.id} className="rounded-lg border p-3">

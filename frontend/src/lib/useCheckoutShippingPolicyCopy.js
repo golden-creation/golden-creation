@@ -3,21 +3,24 @@ import { getCheckoutShippingPolicy } from "./api";
 import { shippingPolicyCopy } from "./shippingPolicyCopy.js";
 
 export function useCheckoutShippingPolicyCopy() {
-  const [liveCheckoutShipping, setLiveCheckoutShipping] = useState(false);
+  const [policyState, setPolicyState] = useState("unknown");
 
   useEffect(() => {
     let cancelled = false;
     getCheckoutShippingPolicy()
       .then((payload) => {
-        if (!cancelled) setLiveCheckoutShipping(payload?.liveCheckoutShipping === true);
+        if (!cancelled) setPolicyState(payload?.liveCheckoutShipping === true ? "live" : "closed");
       })
       .catch(() => {
-        if (!cancelled) setLiveCheckoutShipping(false);
+        if (!cancelled) setPolicyState("unknown");
       });
     return () => {
       cancelled = true;
     };
   }, []);
 
-  return shippingPolicyCopy({ liveCheckoutShipping });
+  return shippingPolicyCopy({
+    liveCheckoutShipping: policyState === "live",
+    policyUnavailable: policyState !== "live" && policyState !== "closed",
+  });
 }
