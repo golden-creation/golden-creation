@@ -12,6 +12,7 @@ const policySource = readFileSync(new URL("../src/pages/PolicyPage.jsx", import.
 
 test("the store announcement is one fixed bottom ribbon", () => {
   assert.match(componentSource, /CLOSED_GATE_ANNOUNCEMENT/);
+  assert.match(componentSource, /useCheckoutShippingPolicyCopy/);
   assert.match(copySource, /ORDERS BELOW ₹1,000/);
   assert.match(copySource, /₹99 STANDARD DELIVERY/);
   assert.match(copySource, /FREE STANDARD DELIVERY ON ORDERS OF ₹1,000 AND ABOVE/);
@@ -35,10 +36,12 @@ test("the store announcement is one fixed bottom ribbon", () => {
 test("website shipping copy matches the active closed-gate billing policy", () => {
   assert.match(homeSource, /Fast Shipping/);
   assert.match(productSource, /Fast Express Delivery/);
-  assert.match(policySource, /CLOSED_GATE_SHIPPING_POLICY_ITEMS/);
+  assert.match(policySource, /useCheckoutShippingPolicyCopy/);
   assert.match(copySource, /Orders below ₹1,000 pay ₹99 Standard delivery/);
   assert.match(copySource, /Orders of ₹1,000 and above receive free Standard delivery/);
   assert.match(copySource, /Orders above ₹1,000 receive Golden Creation shipping support of up to ₹99/);
+  assert.match(copySource, /ORDERS ABOVE ₹1,000 — GOLDEN CREATION CONTRIBUTES UP TO ₹99/);
+  assert.equal(copySource.includes("ORDERS OF ₹1,000 AND ABOVE — GOLDEN CREATION CONTRIBUTES UP TO ₹99"), false);
   assert.equal(homeSource.includes("Up to Rs 99 shipping support above Rs 1000"), false);
   assert.equal(productSource.includes("Up to Rs 99 above Rs 1000"), false);
   assert.equal(policySource.includes("CUSTOMER PAYS THE FULL VERIFIED SHIPPING CHARGE"), false);

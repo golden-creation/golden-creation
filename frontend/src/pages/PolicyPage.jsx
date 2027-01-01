@@ -2,7 +2,7 @@ import React from "react";
 import { Link } from "react-router-dom";
 import Footer from "../components/Footer";
 import Navbar from "../components/Navbar";
-import { CLOSED_GATE_SHIPPING_POLICY_ITEMS } from "../lib/shippingPolicyCopy.js";
+import { useCheckoutShippingPolicyCopy } from "../lib/useCheckoutShippingPolicyCopy.js";
 
 const policyContent = {
   shipping: {
@@ -29,7 +29,7 @@ const policyContent = {
       },
       {
         title: "Shipping Charges",
-        items: CLOSED_GATE_SHIPPING_POLICY_ITEMS,
+        items: [],
       },
     ],
   },
@@ -127,7 +127,17 @@ const policyContent = {
 };
 
 function PolicyPage({ type }) {
-  const content = policyContent[type] || policyContent.shipping;
+  const { shippingCharges } = useCheckoutShippingPolicyCopy();
+  const baseContent = policyContent[type] || policyContent.shipping;
+  const content =
+    type === "shipping" || !type
+      ? {
+          ...baseContent,
+          sections: baseContent.sections.map((section) =>
+            section.title === "Shipping Charges" ? { ...section, items: shippingCharges } : section
+          ),
+        }
+      : baseContent;
 
   return (
     <div className="min-h-screen bg-[#93c57287]">

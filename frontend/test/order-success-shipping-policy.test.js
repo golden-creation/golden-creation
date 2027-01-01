@@ -19,10 +19,12 @@ test("live website copy stays on the closed-gate policy until shipping is activa
   const activated = shippingPolicyCopy({ liveCheckoutShipping: true });
   assert.match(closed.announcement, /FREE STANDARD DELIVERY ON ORDERS OF ₹1,000 AND ABOVE/);
   assert.match(closed.shippingCharges.join(" "), /₹99 Standard delivery/);
-  assert.match(activated.announcement, /CONTRIBUTES UP TO ₹99/);
+  assert.match(activated.announcement, /ORDERS ABOVE ₹1,000 — GOLDEN CREATION CONTRIBUTES UP TO ₹99/);
+  assert.equal(activated.announcement.includes("ORDERS OF ₹1,000 AND ABOVE — GOLDEN CREATION CONTRIBUTES UP TO ₹99"), false);
   assert.match(activated.shippingCharges.join(" "), /verified Standard delivery charge/);
+  assert.match(activated.shippingCharges.join(" "), /Orders of ₹1,000 or less pay the verified Standard delivery charge/);
   assert.match(activated.shippingCharges.join(" "), /up to ₹99/);
-  assert.match(announcementSource, /CLOSED_GATE_ANNOUNCEMENT/);
-  assert.match(policySource, /CLOSED_GATE_SHIPPING_POLICY_ITEMS/);
+  assert.match(announcementSource, /useCheckoutShippingPolicyCopy/);
+  assert.match(policySource, /useCheckoutShippingPolicyCopy/);
   assert.equal(announcementSource.includes("ACTIVATED_SHIPPING_ANNOUNCEMENT"), false);
 });

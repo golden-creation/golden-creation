@@ -1252,6 +1252,14 @@ export async function getStoreTaxRules() {
     : [];
 }
 
+export async function getCheckoutShippingPolicy() {
+  const payload = await request("/store/checkout-shipping-policy");
+  return {
+    liveCheckoutShipping: payload?.liveCheckoutShipping === true,
+    billingPolicy: payload?.billingPolicy === "verified_courier" ? "verified_courier" : "closed_gate",
+  };
+}
+
 export async function sendEmailOtp(
   email
 ) {
