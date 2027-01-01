@@ -4,6 +4,7 @@ import {
   assertCheckoutShippingPaymentAllowed,
   checkoutEnabled,
   describeCheckoutShippingVerification,
+  SHIPPING_CALCULATION_ERROR,
   SHIPPING_VERIFICATION_MESSAGE,
 } from "../services/delhivery-shipping-policy.js";
 import { checkoutShippingDecision } from "../services/payment-policy.js";
@@ -214,6 +215,42 @@ test("frontend surfaces shipping-verification message and never shows ₹0 fallb
   assert.equal(amounts.totalAmount, null);
   assert.equal(amounts.shippingVerificationMessage, SHIPPING_VERIFICATION_MESSAGE);
   assert.match(amounts.shippingLabel, /Shipping charges are being verified/);
+});
+
+test("restricted live shipping failure blocks payment and never treats fee 0 as payable", () => {
+  const quote = {
+    deliveryMethod: "Standard",
+    shippingFee: 0,
+    totalAmount: 7,
+    courierCharge: null,
+    customerShipping: null,
+    commercialShippingRequired: true,
+    commercialShippingActive: false,
+    shippingQuoteRequired: true,
+    shippingVerified: false,
+    shippingStatus: "pending_verification",
+  };
+  const env = {
+    DELHIVERY_CHECKOUT_ENABLED: "false",
+    DELHIVERY_CHECKOUT_SHIPPING_PILOT_RUNTIME_ENABLED: "true",
+    DELHIVERY_CHECKOUT_SHIPPING_PILOT_CUSTOMER_ID: "161",
+  };
+  const status = describeCheckoutShippingVerification(quote, env);
+  assert.equal(status.paymentAllowed, false);
+  assert.equal(status.shippingStatus, "pending_verification");
+  assert.equal(status.shippingVerificationMessage, SHIPPING_CALCULATION_ERROR);
+  assert.throws(
+    () => assertCheckoutShippingPaymentAllowed(quote, env),
+    (error) => error.message === SHIPPING_CALCULATION_ERROR
+  );
+  const amounts = presentCheckoutAmounts({
+    ...quote,
+    subtotal: 7,
+    shippingVerificationMessage: status.shippingVerificationMessage,
+  });
+  assert.equal(amounts.ready, false);
+  assert.equal(amounts.shippingAmount, null);
+  assert.equal(amounts.totalAmount, null);
 });
 
 test("Porter and verified commercial quotes remain payable when Delhivery flag is ON", () => {

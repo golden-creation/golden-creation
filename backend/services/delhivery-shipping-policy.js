@@ -446,6 +446,9 @@ export function describeCheckoutShippingReadiness(env = process.env, packagingSt
 export const SHIPPING_VERIFICATION_MESSAGE =
   "Shipping charges are being verified. Please try again.";
 
+export const SHIPPING_CALCULATION_ERROR =
+  "Unable to calculate shipping charges. Please try again.";
+
 /**
  * Fail-closed shipping verification for checkout payment/order creation.
  * Live commercial verification requires source activation + execution + env flag.
@@ -467,8 +470,11 @@ export function describeCheckoutShippingVerification(quote = {}, env = process.e
   const testCommercial = ["1", "true", "yes", "on"].includes(
     String(env.DELHIVERY_CHECKOUT_SHIPPING_VERIFICATION_TEST || "").trim().toLowerCase()
   );
+  const liveCheckoutRequired = quote.commercialShippingRequired === true
+    || checkoutShippingLiveQuotesEnabled(env) && quote.liveCheckoutShipping === true;
   const commercialRequired = checkoutShippingIntegrationEnabled(env)
     || quote.commercialShippingActive === true
+    || liveCheckoutRequired
     || (testCommercial && checkoutEnabled(env) && !isCheckoutShippingGateClosed(env));
 
   if (!commercialRequired) {
@@ -538,7 +544,7 @@ export function describeCheckoutShippingVerification(quote = {}, env = process.e
     shippingQuoteRequired: true,
     shippingVerified: false,
     shippingStatus,
-    shippingVerificationMessage: SHIPPING_VERIFICATION_MESSAGE,
+    shippingVerificationMessage: liveCheckoutRequired ? SHIPPING_CALCULATION_ERROR : SHIPPING_VERIFICATION_MESSAGE,
     paymentAllowed: false,
   };
 }
@@ -546,7 +552,10 @@ export function describeCheckoutShippingVerification(quote = {}, env = process.e
 export function assertCheckoutShippingPaymentAllowed(quote = {}, env = process.env, nowMs = Date.now()) {
   const status = describeCheckoutShippingVerification(quote, env, nowMs);
   if (!status.paymentAllowed) {
-    const error = new Error(status.shippingVerificationMessage || SHIPPING_VERIFICATION_MESSAGE);
+    const error = new Error(
+      status.shippingVerificationMessage
+      || (quote.commercialShippingRequired === true ? SHIPPING_CALCULATION_ERROR : SHIPPING_VERIFICATION_MESSAGE)
+    );
     error.statusCode = 422;
     error.code = "SHIPPING_QUOTE_REQUIRED";
     error.shippingStatus = status.shippingStatus;

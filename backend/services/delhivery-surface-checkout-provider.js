@@ -40,6 +40,36 @@ export function assessProviderQuotedAt(quotedAt, atMs = Date.now(), ttlMs = SURF
   return { ok: true, reason: "", quotedAt: new Date(time).toISOString() };
 }
 
+function hasQuotedAt(value) {
+  return value != null && String(value).trim() !== "";
+}
+
+/**
+ * Prefer a provider quoted_at when present. A missing timestamp on a fresh
+ * successful Delhivery response may use the trusted server receipt time.
+ * Cached quotes keep their original timestamp and are never refreshed.
+ */
+export function resolveSurfaceQuotedAt({
+  providerQuotedAt,
+  receivedAt,
+  fromCache = false,
+  successfulResponse = false,
+} = {}, atMs = Date.now(), ttlMs = SURFACE_QUOTE_TTL_MS) {
+  if (hasQuotedAt(providerQuotedAt)) {
+    return { ...assessProviderQuotedAt(providerQuotedAt, atMs, ttlMs), source: "provider" };
+  }
+  if (fromCache) {
+    if (!hasQuotedAt(receivedAt)) {
+      return { ok: false, reason: "provider_quoted_at_missing", quotedAt: null, source: "cache" };
+    }
+    return { ...assessProviderQuotedAt(receivedAt, atMs, ttlMs), source: "cache" };
+  }
+  if (successfulResponse && hasQuotedAt(receivedAt)) {
+    return { ...assessProviderQuotedAt(receivedAt, atMs, ttlMs), source: "server_receipt" };
+  }
+  return { ok: false, reason: "provider_quoted_at_missing", quotedAt: null, source: "missing" };
+}
+
 export function buildServiceabilityEvidence(input = {}) {
   const embargo = input.embargo === true ? true : input.embargo === false ? false : null;
   const temporaryRestriction = input.temporaryRestriction === true ? true : input.temporaryRestriction === false ? false : null;
@@ -147,16 +177,29 @@ export function createSurfaceCheckoutQuoteProvider(deps = {}) {
   }
 
   let capturedQuotedAt = null;
+  let capturedReceivedAt = null;
+  let capturedFromCache = false;
+  let capturedSuccessful = false;
   const guardedFetch = async (url, init) => {
     assertCheckoutQuoteRequestAllowed(url);
     const response = await deps.fetchImpl(url, init);
+    const receivedAtMs = nowMs(deps.now);
     const text = typeof response?.text === "function" ? await response.text() : "";
+    capturedSuccessful = response?.ok !== false;
+    capturedFromCache = response?.fromCache === true;
     try {
       const body = text ? JSON.parse(text) : null;
       const record = Array.isArray(body) ? body[0] : body;
       capturedQuotedAt = record?.quoted_at ?? record?.quotedAt ?? null;
+      capturedFromCache = capturedFromCache || record?.fromCache === true || body?.fromCache === true;
+      if (capturedFromCache) {
+        capturedReceivedAt = record?.receivedAt ?? record?.quoted_at ?? record?.quotedAt ?? body?.receivedAt ?? null;
+      } else {
+        capturedReceivedAt = new Date(receivedAtMs).toISOString();
+      }
     } catch {
       capturedQuotedAt = null;
+      capturedReceivedAt = capturedFromCache ? null : new Date(receivedAtMs).toISOString();
     }
     return {
       ok: response.ok !== false,
@@ -168,6 +211,9 @@ export function createSurfaceCheckoutQuoteProvider(deps = {}) {
   const quoteProvider = async (request = {}) => {
     const at = nowMs(deps.now);
     capturedQuotedAt = null;
+    capturedReceivedAt = null;
+    capturedFromCache = false;
+    capturedSuccessful = false;
     const quoted = await quoteDelhiveryShipping(
       {
         mode: "surface",
@@ -178,8 +224,12 @@ export function createSurfaceCheckoutQuoteProvider(deps = {}) {
       },
       { env, fetchImpl: guardedFetch, now: () => new Date(at) }
     );
-    const originalQuotedAt = capturedQuotedAt;
-    const freshness = assessProviderQuotedAt(originalQuotedAt, at);
+    const freshness = resolveSurfaceQuotedAt({
+      providerQuotedAt: capturedQuotedAt,
+      receivedAt: capturedReceivedAt,
+      fromCache: capturedFromCache,
+      successfulResponse: quoted.ok === true && capturedSuccessful,
+    }, at);
     let evidenceInput = deps.serviceabilityEvidence;
     if (typeof deps.serviceabilityProvider === "function") {
       try {

@@ -121,7 +121,11 @@ async function assertShippingReadyForPayment(quote, context = {}) {
       });
     }
     if (!packagingCheck.ok) {
-      const error = new Error("Shipping charges are being verified. Please try again.");
+      const error = new Error(
+        quote.commercialShippingRequired === true
+          ? "Unable to calculate shipping charges. Please try again."
+          : "Shipping charges are being verified. Please try again."
+      );
       error.statusCode = 422;
       error.code = "SHIPPING_QUOTE_REQUIRED";
       error.shippingStatus = packagingCheck.reason || "packaging_untrusted";
@@ -130,7 +134,11 @@ async function assertShippingReadyForPayment(quote, context = {}) {
   }
   const verified = verifyCheckoutShippingQuote(quote, context);
   if (!verified.ok) {
-    const error = new Error("Shipping charges are being verified. Please try again.");
+    const error = new Error(
+      quote.commercialShippingRequired === true
+        ? "Unable to calculate shipping charges. Please try again."
+        : "Shipping charges are being verified. Please try again."
+    );
     error.statusCode = 422;
     error.code = "SHIPPING_QUOTE_REQUIRED";
     error.shippingStatus = verified.reason || "stale_quote";
@@ -256,6 +264,7 @@ function publicQuote(quote) {
     shippingVerified: quote.shippingVerified === true,
     shippingStatus: quote.shippingStatus || null,
     shippingVerificationMessage: quote.shippingVerificationMessage || null,
+    commercialShippingRequired: quote.commercialShippingRequired === true,
     shippingMode: quote.shippingMode || quote.delivery?.shippingMode || null,
     shippingQuoteExpiresAt: quote.shippingQuoteExpiresAt || null,
     chargeableWeightGrams: quote.chargeableWeightGrams ?? null,

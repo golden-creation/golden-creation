@@ -4,6 +4,7 @@ import {
   acceptLatestQuote,
   presentCheckoutAmounts,
   shippingVerificationPending,
+  SHIPPING_CALCULATION_ERROR,
   SHIPPING_VERIFICATION_MESSAGE,
 } from "../src/lib/checkoutTotals.js";
 
@@ -53,4 +54,24 @@ test("unverified Delhivery shipping shows verification message instead of ₹0",
   assert.equal(pending.totalAmount, null);
   assert.equal(pending.shippingVerificationMessage, SHIPPING_VERIFICATION_MESSAGE);
   assert.equal(pending.shippingLabel, SHIPPING_VERIFICATION_MESSAGE);
+});
+
+test("restricted live quote failure shows the shipping calculation error instead of ₹0", () => {
+  const pending = presentCheckoutAmounts({
+    subtotal: 7,
+    discountAmount: 0,
+    shippingFee: 0,
+    taxAmount: 0,
+    totalAmount: 7,
+    shippingQuoteRequired: true,
+    shippingVerified: false,
+    shippingStatus: "pending_verification",
+    commercialShippingRequired: true,
+    shippingVerificationMessage: SHIPPING_CALCULATION_ERROR,
+  });
+  assert.equal(pending.ready, false);
+  assert.equal(pending.shippingAmount, null);
+  assert.equal(pending.totalAmount, null);
+  assert.equal(pending.shippingVerificationMessage, SHIPPING_CALCULATION_ERROR);
+  assert.equal(pending.shippingLabel, "Unable to calculate shipping charges. Please try again.");
 });

@@ -15,6 +15,7 @@ import { eligiblePinSet, pinIsEligible } from "./ncr-pins.js";
 import {
   attachCheckoutShippingVerification,
   checkoutShippingLiveQuotesEnabled,
+  SHIPPING_CALCULATION_ERROR,
   SHIPPING_VERIFICATION_MESSAGE,
 } from "./delhivery-shipping-policy.js";
 import { checkoutShippingLiveForCart } from "./delhivery-checkout-shipping-pilot-scope.js";
@@ -927,9 +928,13 @@ export async function buildCheckoutQuote(payload, connection = db, options = {})
     shippingVerificationMessage: commercialShipping?.ok
       ? null
       : shippingDecision.shippingQuoteRequired
-        ? commercialShipping?.shippingVerificationMessage || SHIPPING_VERIFICATION_MESSAGE
+        ? (delhiveryCheckoutOn
+          ? SHIPPING_CALCULATION_ERROR
+          : commercialShipping?.shippingVerificationMessage || SHIPPING_VERIFICATION_MESSAGE)
         : null,
     booksShipment: false,
+    commercialShippingRequired: Boolean(delhiveryCheckoutOn && deliveryMethod !== "Porter"),
+    liveCheckoutShipping: Boolean(delhiveryCheckoutOn && deliveryMethod !== "Porter"),
     commercialShippingActive: Boolean(delhiveryCheckoutOn && deliveryMethod !== "Porter" && commercialShipping?.ok),
     shippingChargeComponents: commercialShipping?.chargeComponents || null,
     providerQuotedAt: commercialShipping?.providerQuotedAt || null,
@@ -964,14 +969,27 @@ export async function buildCheckoutQuote(payload, connection = db, options = {})
   );
   if (deliveryMethod === "Porter" || !delhiveryCheckoutOn) return verifiedQuote;
   if (commercialShipping?.ok !== true) {
+    const blockedPaymentOptions = { ...verifiedQuote.paymentOptions };
+    if (blockedPaymentOptions.fullCod) {
+      blockedPaymentOptions.fullCod = { ...blockedPaymentOptions.fullCod, enabled: false, amountCod: 0 };
+    }
+    if (blockedPaymentOptions.partialCod) {
+      blockedPaymentOptions.partialCod = { ...blockedPaymentOptions.partialCod, enabled: false };
+    }
+    if (blockedPaymentOptions.fullOnline) {
+      blockedPaymentOptions.fullOnline = { ...blockedPaymentOptions.fullOnline, enabled: false };
+    }
     return {
       ...verifiedQuote,
+      paymentOptions: blockedPaymentOptions,
       destinationPin: pin,
       eligiblePins: paymentSettings?.eligible_pins ?? null,
       deliveryEligible: false,
       covidZoneUnrestricted: false,
       surfaceOffered: false,
       expressOffered: false,
+      shippingFee: verifiedQuote.shippingFee,
+      shippingVerificationMessage: SHIPPING_CALCULATION_ERROR,
     };
   }
   const trustedEvidence = options.serviceabilityEvidence || options.destinationEvidence || verifiedQuote.serviceabilityEvidence || null;

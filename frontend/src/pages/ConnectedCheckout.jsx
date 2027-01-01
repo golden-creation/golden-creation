@@ -22,6 +22,7 @@ import {
   presentCheckoutAmounts,
   acceptLatestQuote,
   shippingVerificationPending,
+  SHIPPING_CALCULATION_ERROR,
   SHIPPING_VERIFICATION_MESSAGE,
 } from "../lib/checkoutTotals";
 import {
@@ -309,7 +310,7 @@ function ConnectedCheckout() {
   const shippingPendingMessage =
     amounts.shippingVerificationMessage ||
     quote?.shippingVerificationMessage ||
-    SHIPPING_VERIFICATION_MESSAGE;
+    (quote?.commercialShippingRequired ? SHIPPING_CALCULATION_ERROR : SHIPPING_VERIFICATION_MESSAGE);
   const enabledPaymentMethods = quote?.paymentOptions
     ? [
         quote.paymentOptions.fullCod?.enabled && "Full COD",
@@ -384,7 +385,8 @@ function ConnectedCheckout() {
 
     if (!quote || shippingVerificationPending(quote)) {
       setValidationMessage(
-        quote?.shippingVerificationMessage || SHIPPING_VERIFICATION_MESSAGE
+        quote?.shippingVerificationMessage
+        || (quote?.commercialShippingRequired ? SHIPPING_CALCULATION_ERROR : SHIPPING_VERIFICATION_MESSAGE)
       );
       return;
     }

@@ -13,7 +13,12 @@ import {
   verifyCheckoutShippingQuote,
 } from "../services/delhivery-checkout-quote.js";
 import { createCheckoutDelhiveryFetch } from "../services/checkout-delhivery-fetch.js";
-import { assessServiceabilityEvidence, getSurfaceCheckoutRegistration, resetSurfaceCheckoutRegistration } from "../services/delhivery-surface-checkout-provider.js";
+import {
+  assessServiceabilityEvidence,
+  createSurfaceCheckoutQuoteProvider,
+  getSurfaceCheckoutRegistration,
+  resetSurfaceCheckoutRegistration,
+} from "../services/delhivery-surface-checkout-provider.js";
 import {
   assessRestrictedPilotCheckoutConfig,
   prepareRestrictedPilotCheckoutStartup,
@@ -26,7 +31,11 @@ import {
   checkoutShippingLiveQuotesEnabled,
   checkoutShippingPilotRuntimeEnabled,
   describeCheckoutShippingClosure,
+  describeCheckoutShippingVerification,
+  assertCheckoutShippingPaymentAllowed,
+  SHIPPING_CALCULATION_ERROR,
 } from "../services/delhivery-shipping-policy.js";
+import { presentCheckoutAmounts } from "../../frontend/src/lib/checkoutTotals.js";
 import { checkoutShippingLiveForCart } from "../services/delhivery-checkout-shipping-pilot-scope.js";
 
 const NOW = 1_700_000_000_000;
@@ -422,4 +431,118 @@ test("kill switch cannot silently change an in-progress payable amount", async (
     total_amount: 49.01,
     cod_due: 0,
   }), 49.01);
+});
+
+test("missing provider quoted_at still quotes customer 161 with a fresh server receipt timestamp", async (t) => {
+  mockDiscounts(t);
+  const prepared = createSurfaceCheckoutQuoteProvider({
+    env: RUNTIME_ON,
+    restrictedPilot: true,
+    now: () => NOW,
+    serviceabilityEvidence: {
+      source: "injected-evidence",
+      checkedAt: new Date(NOW).toISOString(),
+      originPin: "122011",
+      destinationPin: CUSTOMER.zipCode,
+      paymentMode: "prepaid",
+      expiresAt: new Date(NOW + 15 * 60 * 1000).toISOString(),
+      prepaid: true,
+      embargo: false,
+      temporaryRestriction: false,
+    },
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify([{
+        charge_DL: 35.60,
+        gross_amount: 35.60,
+        total_amount: 42.01,
+        tax_data: { IGST: 6.41 },
+        zone: "C",
+        charged_weight: 96,
+      }]),
+    }),
+  });
+  assert.equal(prepared.ok, true);
+  const quote = await buildCheckoutQuote({
+    items: [{ productId: 4260, quantity: 1 }],
+    customer: CUSTOMER,
+    deliveryMethod: "Standard",
+    paymentMethod: "Full Online",
+  }, connectionFor(), quoteOptions({ quoteProvider: prepared.quoteProvider }));
+  assert.equal(quote.commercialShippingActive, true);
+  assert.equal(quote.shippingStatus, "verified");
+  assert.equal(Number(quote.subtotal), 7);
+  assert.equal(Number(quote.customerShipping), 42.01);
+  assert.equal(Number(quote.totalAmount), 49.01);
+  assert.equal(razorpayAmountPaise(quote.paymentOptions.fullOnline.amountOnline), 4901);
+  assert.equal(quote.providerQuotedAt, new Date(NOW).toISOString());
+  const fresh = verifyCheckoutShippingQuote(quote, {
+    cartItems: quote.items,
+    merchandise: quote.discountedSubtotal,
+    destinationPin: CUSTOMER.zipCode,
+    paymentMode: "prepaid",
+    providerTotal: quote.providerTotal,
+    customerCharge: quote.customerShipping,
+  }, RUNTIME_ON, NOW);
+  assert.equal(fresh.ok, true, fresh.reason);
+  const expired = verifyCheckoutShippingQuote(quote, {
+    cartItems: quote.items,
+    merchandise: quote.discountedSubtotal,
+    destinationPin: CUSTOMER.zipCode,
+    paymentMode: "prepaid",
+  }, RUNTIME_ON, NOW + 16 * 60 * 1000);
+  assert.equal(expired.ok, false);
+});
+
+test("restricted live quote failure blocks checkout payment and never falls back to ₹0 shipping", async (t) => {
+  mockDiscounts(t);
+  const quote = await buildCheckoutQuote({
+    items: [{ productId: 4260, quantity: 1 }],
+    customer: CUSTOMER,
+    deliveryMethod: "Standard",
+    paymentMethod: "Full Online",
+  }, connectionFor(), quoteOptions({
+    quoteProvider: async () => ({
+      ok: false,
+      prepaidServiceable: false,
+      commercialRateReceived: false,
+      reason: "provider_quote_failed",
+      surfaceCheckoutProvider: true,
+    }),
+  }));
+  assert.equal(quote.commercialShippingRequired, true);
+  assert.equal(quote.commercialShippingActive, false);
+  assert.equal(quote.deliveryEligible, false);
+  assert.notEqual(quote.shippingStatus, "legacy_flat");
+  assert.equal(quote.shippingVerificationMessage, SHIPPING_CALCULATION_ERROR);
+  assert.equal(quote.paymentOptions.fullOnline.enabled, false);
+  const verification = describeCheckoutShippingVerification(quote, RUNTIME_ON, NOW);
+  assert.equal(verification.paymentAllowed, false);
+  assert.equal(verification.shippingVerificationMessage, SHIPPING_CALCULATION_ERROR);
+  assert.throws(
+    () => assertCheckoutShippingPaymentAllowed(quote, RUNTIME_ON, NOW),
+    (error) => error.statusCode === 422 && error.message === SHIPPING_CALCULATION_ERROR
+  );
+  assert.equal(
+    verifyCheckoutShippingQuote(quote, {
+      cartItems: quote.items,
+      destinationPin: CUSTOMER.zipCode,
+      paymentMode: "prepaid",
+    }, RUNTIME_ON, NOW).ok,
+    false
+  );
+  const amounts = presentCheckoutAmounts(quote);
+  assert.equal(amounts.ready, false);
+  assert.equal(amounts.shippingAmount, null);
+  assert.equal(amounts.totalAmount, null);
+  assert.equal(amounts.shippingVerificationMessage, SHIPPING_CALCULATION_ERROR);
+  assert.throws(
+    () => assertCheckoutPaymentReconciliation(quote, {
+      paymentMethod: "Full Online",
+      amountOnline: 7,
+      nowMs: NOW,
+    }, RUNTIME_ON),
+    (error) => error.code === "QUOTE_INCOMPLETE" || error.code === "SERVICEABILITY_MISSING"
+  );
 });

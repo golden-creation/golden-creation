@@ -63,3 +63,9 @@ test("checkout payment sends the confirmed payable amount", () => {
   assert.match(checkoutSource, /confirmedTotalAmount/);
   assert.match(checkoutSource, /confirmedAmountOnline/);
 });
+
+test("restricted live checkout shows the shipping calculation error", () => {
+  const totalsSource = fs.readFileSync(path.join(root, "../src/lib/checkoutTotals.js"), "utf8");
+  assert.match(totalsSource, /Unable to calculate shipping charges/);
+  assert.match(checkoutSource, /SHIPPING_CALCULATION_ERROR/);
+});

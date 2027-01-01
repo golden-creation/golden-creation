@@ -1,6 +1,9 @@
 export const SHIPPING_VERIFICATION_MESSAGE =
   "Shipping charges are being verified. Please try again.";
 
+export const SHIPPING_CALCULATION_ERROR =
+  "Unable to calculate shipping charges. Please try again.";
+
 export function shippingVerificationPending(quote) {
   if (!quote) return false;
   return (

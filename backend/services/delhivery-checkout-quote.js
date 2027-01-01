@@ -992,6 +992,9 @@ export function assertCheckoutPaymentReconciliation(quote = {}, payment = {}, en
   if (String(quote.deliveryMethod || "Standard") === "Porter") {
     return { ok: true, reason: "porter" };
   }
+  if (quote.commercialShippingRequired === true && quote.commercialShippingActive !== true) {
+    throw reconciliationError("QUOTE_INCOMPLETE");
+  }
   if (!checkoutEnabled(env) && quote.commercialShippingActive !== true) {
     return { ok: true, reason: "legacy_flat" };
   }
@@ -1086,6 +1089,9 @@ export function verifyCheckoutShippingQuote(quote = {}, context = {}, env = proc
   }
   if (context.destinationPin && quote.destinationPin && String(context.destinationPin) !== String(quote.destinationPin)) {
     return { ok: false, accepted: false, reason: "serviceability_pin_mismatch" };
+  }
+  if (quote.commercialShippingRequired === true && quote.commercialShippingActive !== true) {
+    return { ok: false, accepted: false, reason: "missing_verified_quote" };
   }
   if (!checkoutEnabled(env) && quote.commercialShippingActive !== true) {
     return { ok: true, accepted: true, reason: "legacy_flat" };

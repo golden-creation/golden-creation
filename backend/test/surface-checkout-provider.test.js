@@ -18,6 +18,7 @@ import {
   getSurfaceCheckoutRegistration,
   registerSurfaceCheckoutProvider,
   resetSurfaceCheckoutRegistration,
+  resolveSurfaceQuotedAt,
 } from "../services/delhivery-surface-checkout-provider.js";
 
 const NOW = Date.parse("2026-12-11T08:00:00.000Z");
@@ -149,12 +150,61 @@ test("valid Surface quote keeps the provider timestamp and separate serviceabili
   assert.equal(calls.some((url) => url.includes("/api/cmu/create.json")), false);
 });
 
-test("missing, stale, and future provider timestamps are rejected without being rewritten", async () => {
+test("missing provider timestamps use the trusted server receipt time of a fresh successful response", async () => {
   const missing = await quoteWith(providerFor([], { omitQuotedAt: true }));
-  assert.equal(missing.ok, false);
-  assert.equal(missing.reason, "provider_quoted_at_missing");
-  assert.equal(missing.providerQuotedAt, null);
+  assert.equal(missing.ok, true);
+  assert.equal(missing.providerQuotedAt, new Date(NOW).toISOString());
+  assert.equal(missing.customerShipping, "0.00");
+  assert.equal(missing.gcContribution, "42.74");
 
+  const later = resolveSurfaceQuotedAt({
+    providerQuotedAt: null,
+    receivedAt: new Date(NOW).toISOString(),
+    successfulResponse: true,
+  }, NOW + 16 * 60 * 1000);
+  assert.equal(later.ok, false);
+  assert.equal(later.reason, "provider_quoted_at_stale");
+  assert.equal(later.quotedAt, new Date(NOW).toISOString());
+  assert.equal(later.source, "server_receipt");
+});
+
+test("cached quotes keep the original timestamp and are never refreshed", async () => {
+  const originalAt = new Date(NOW - 16 * 60 * 1000).toISOString();
+  const cachedStale = await quoteWith(providerFor([], {
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      fromCache: true,
+      text: async () => JSON.stringify([{ ...CHARGE, quoted_at: originalAt, receivedAt: originalAt }]),
+    }),
+  }));
+  assert.equal(cachedStale.ok, false);
+  assert.equal(cachedStale.reason, "provider_quoted_at_stale");
+  assert.equal(cachedStale.providerQuotedAt, originalAt);
+
+  const cachedMissing = resolveSurfaceQuotedAt({
+    providerQuotedAt: null,
+    receivedAt: null,
+    fromCache: true,
+    successfulResponse: true,
+  }, NOW);
+  assert.equal(cachedMissing.ok, false);
+  assert.equal(cachedMissing.reason, "provider_quoted_at_missing");
+  assert.equal(cachedMissing.quotedAt, null);
+
+  const cachedOriginal = resolveSurfaceQuotedAt({
+    providerQuotedAt: null,
+    receivedAt: originalAt,
+    fromCache: true,
+    successfulResponse: true,
+  }, NOW);
+  assert.equal(cachedOriginal.ok, false);
+  assert.equal(cachedOriginal.reason, "provider_quoted_at_stale");
+  assert.equal(cachedOriginal.quotedAt, originalAt);
+  assert.notEqual(cachedOriginal.quotedAt, new Date(NOW).toISOString());
+});
+
+test("stale and future provider timestamps are rejected without being rewritten", async () => {
   const staleAt = new Date(NOW - 16 * 60 * 1000).toISOString();
   const stale = await quoteWith(providerFor([], { quotedAt: staleAt }));
   assert.equal(stale.ok, false);
