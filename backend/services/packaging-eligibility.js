@@ -1,11 +1,14 @@
 /**
- * Server-owned Packaging Master eligibility resolver (Step 350A).
- * Customers never choose packaging IDs. Multi-item/bundle without a single
- * approved assignment → pending_measurement (no auto box-fit).
+ * Server-owned packaging resolver.
+ * Customers never choose packaging IDs. Checkout automatically selects a
+ * suitable active box from stored product dimensions, weight and quantity.
+ * Missing measurements, missing packaging, or a failed physical fit fail closed.
  */
 
 import { packagingAllowsCheckoutQuote } from "./packaging-master.js";
-import { PENDING_MEASUREMENT } from "./checkout-parcel.js";
+import { PENDING_MEASUREMENT, resolveLineCatalogMeasurement } from "./checkout-parcel.js";
+import { cartFitsCompletePackaging, packagingInnerVolumeCm3 } from "./packaging-readiness.js";
+import { weightToGrams } from "./shipping-weight.js";
 
 function cleanId(value) {
   return String(value ?? "").trim().toUpperCase();
@@ -73,9 +76,36 @@ function uniqueScopes(scopes) {
   return [...map.values()];
 }
 
+function packagingEmptyWeightGrams(packaging = {}) {
+  return weightToGrams(packaging.emptyWeight ?? packaging.empty_weight, packaging.weightUnit || packaging.weight_unit || "g");
+}
+
+function compareSuitablePackaging(left, right) {
+  const leftVolume = packagingInnerVolumeCm3(left) ?? Number.POSITIVE_INFINITY;
+  const rightVolume = packagingInnerVolumeCm3(right) ?? Number.POSITIVE_INFINITY;
+  if (leftVolume !== rightVolume) return leftVolume - rightVolume;
+  const leftWeight = packagingEmptyWeightGrams(left) ?? Number.POSITIVE_INFINITY;
+  const rightWeight = packagingEmptyWeightGrams(right) ?? Number.POSITIVE_INFINITY;
+  if (leftWeight !== rightWeight) return leftWeight - rightWeight;
+  return cleanId(left.id).localeCompare(cleanId(right.id));
+}
+
+function failAssignment(reason, extras = {}) {
+  return {
+    ok: false,
+    status: PENDING_MEASUREMENT,
+    reason,
+    errors: extras.errors || [reason],
+    packagingId: extras.packagingId ?? null,
+    measurementVersion: extras.measurementVersion ?? null,
+    packaging: extras.packaging ?? null,
+    ...extras,
+  };
+}
+
 /**
- * Resolve a single staff-approved packaging assignment for the whole cart.
- * Ignores any customer packagingId / dims / verification flags.
+ * Automatically select the smallest suitable common packaging for the cart.
+ * Ignores any customer packagingId. Existing per-product assignment rows are not required.
  */
 export async function resolveServerPackagingAssignment({
   items = [],
@@ -85,120 +115,61 @@ export async function resolveServerPackagingAssignment({
 } = {}) {
   void customerPackagingId;
 
-  if (!repository || typeof repository.getDefaultEligibility !== "function") {
-    return {
-      ok: false,
-      status: PENDING_MEASUREMENT,
-      reason: "packaging_repository_unavailable",
-      errors: ["packaging_repository_unavailable"],
-      packagingId: null,
-      measurementVersion: null,
-      packaging: null,
-    };
+  if (!repository || typeof repository.listAllPackaging !== "function") {
+    return failAssignment("packaging_repository_unavailable");
   }
 
   const extracted = extractCartPackagingScopes(items);
   if (!extracted.ok) {
-    return {
-      ok: false,
-      status: PENDING_MEASUREMENT,
-      reason: extracted.reason || PENDING_MEASUREMENT,
-      errors: extracted.errors,
-      packagingId: null,
-      measurementVersion: null,
-      packaging: null,
-    };
+    return failAssignment(extracted.reason || PENDING_MEASUREMENT, { errors: extracted.errors });
   }
 
-  const scopes = uniqueScopes(extracted.scopes);
-  const packagingIds = [];
+  const measured = (Array.isArray(items) ? items : []).map((line) => resolveLineCatalogMeasurement(line));
+  const measurementErrors = [...new Set(measured.flatMap((row) => row.errors || []))];
+  if (measured.some((row) => row.ok !== true)) {
+    return failAssignment(measurementErrors[0] || "dimensions_missing", { errors: measurementErrors });
+  }
 
   try {
-    for (const scope of scopes) {
-      const eligibility = await repository.getDefaultEligibility(scope.productId, scope.variantId);
-      if (!eligibility || eligibility.status !== "active" || !eligibility.isDefault) {
-        return {
-          ok: false,
-          status: PENDING_MEASUREMENT,
-          reason: "packaging_eligibility_missing",
-          errors: ["packaging_eligibility_missing"],
-          packagingId: null,
-          measurementVersion: null,
-          packaging: null,
-          scope,
-        };
+    const catalog = await repository.listAllPackaging();
+    const rows = Array.isArray(catalog) ? catalog : [];
+    const usable = rows.filter((row) => packagingAllowsCheckoutQuote(row).ok);
+    if (!usable.length) {
+      if (rows.some((row) => String(row.status || "").toLowerCase() === "inactive")) {
+        return failAssignment("packaging_inactive");
       }
-      packagingIds.push(cleanId(eligibility.packagingId));
+      if (rows.length) return failAssignment("packaging_incomplete");
+      return failAssignment("packaging_missing");
     }
 
-    const distinct = [...new Set(packagingIds.filter(Boolean))];
-    if (distinct.length !== 1) {
-      return {
-        ok: false,
-        status: PENDING_MEASUREMENT,
-        reason: "packaging_multi_assignment",
-        errors: ["packaging_multi_assignment"],
-        packagingId: null,
-        measurementVersion: null,
-        packaging: null,
-        packagingIds: distinct,
-      };
+    const measuredItems = (Array.isArray(items) ? items : []).map((line, index) => ({
+      ...line,
+      catalogDimensions: measured[index].weightItem.catalogDimensions,
+    }));
+    const suitable = usable
+      .filter((row) => cartFitsCompletePackaging(measuredItems, row).fits)
+      .sort(compareSuitablePackaging);
+    if (!suitable.length) {
+      return failAssignment("packaging_no_suitable_fit");
     }
 
-    const packagingId = distinct[0];
-    const packaging = await repository.getPackagingById(packagingId);
-    if (!packaging) {
-      return {
-        ok: false,
-        status: PENDING_MEASUREMENT,
-        reason: "packaging_not_found",
-        errors: ["packaging_not_found"],
-        packagingId,
-        measurementVersion: null,
-        packaging: null,
-      };
-    }
-
-    const gate = packagingAllowsCheckoutQuote(packaging);
-    if (!gate.ok) {
-      return {
-        ok: false,
-        status: PENDING_MEASUREMENT,
-        reason: gate.reason || "packaging_unverified",
-        errors: gate.errors || ["packaging_unverified"],
-        packagingId,
-        measurementVersion: packaging.measurementVersion,
-        packaging,
-      };
-    }
-
+    const packaging = suitable[0];
     return {
       ok: true,
       status: "ready",
       reason: "",
       errors: [],
-      packagingId,
+      packagingId: cleanId(packaging.id),
       measurementVersion: packaging.measurementVersion,
       packaging,
-      scopes,
+      scopes: uniqueScopes(extracted.scopes),
     };
   } catch (error) {
-    return {
-      ok: false,
-      status: PENDING_MEASUREMENT,
-      reason:
-        error?.code === "PACKAGING_REPOSITORY_UNAVAILABLE"
-          ? "packaging_repository_unavailable"
-          : "packaging_repository_error",
-      errors: [
-        error?.code === "PACKAGING_REPOSITORY_UNAVAILABLE"
-          ? "packaging_repository_unavailable"
-          : "packaging_repository_error",
-      ],
-      packagingId: null,
-      measurementVersion: null,
-      packaging: null,
-    };
+    return failAssignment(
+      error?.code === "PACKAGING_REPOSITORY_UNAVAILABLE"
+        ? "packaging_repository_unavailable"
+        : "packaging_repository_error"
+    );
   }
 }
 

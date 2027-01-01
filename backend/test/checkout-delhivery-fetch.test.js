@@ -148,8 +148,8 @@ test("Surface charge and PIN serviceability are separate allowed GET requests", 
     parcel: { packagingId: "BOX-S", measurementVersion: 2, packagingWeight: 20, packedDimensions: { length: 20, width: 15, height: 10, unit: "cm" } },
   }, { quoteProvider: prepared.quoteProvider, env: ENV, now: () => NOW });
   assert.equal(quoted.ok, true);
-  assert.equal(quoted.customerShipping, "99.00");
-  assert.equal(quoted.gcContribution, "-56.26");
+  assert.equal(quoted.customerShipping, "42.74");
+  assert.equal(quoted.gcContribution, "0.00");
   assert.equal(calls.some((url) => url.includes(SHIPPING_CHARGE_PATH)), true);
   assert.equal(calls.some((url) => url.includes(PINCODE_PATH)), false);
 

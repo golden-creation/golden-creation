@@ -23,8 +23,6 @@ import InventoryManagement from "./pages/InventoryManagement";
 import PaymentIntegrations from "./pages/PaymentIntegrations";
 import ShippingManagement from "./pages/ShippingManagement";
 import DelhiveryManagement from "./pages/DelhiveryManagement";
-import PackagingMaster from "./pages/PackagingMaster";
-import { canAccessPackagingMasterPage } from "./lib/packagingMasterUi";
 import StoreManagement from "./pages/StoreManagement";
 import StaffForm from "./pages/StaffForm";
 import StaffProfile from "./pages/StaffProfile";
@@ -254,16 +252,7 @@ function AppShell() {
               <Route path="/returns" element={guarded("returns", <ReturnsManagement />)} />
               <Route path="/shipping" element={guarded("shipping", <ShippingManagement />)} />
               <Route path="/delhivery" element={guarded("shipping", <DelhiveryManagement />)} />
-              <Route
-                path="/packaging-master"
-                element={
-                  canAccessPackagingMasterPage(admin) ? (
-                    <PackagingMaster />
-                  ) : (
-                    <Navigate to={firstAllowedPath} replace />
-                  )
-                }
-              />
+              <Route path="/packaging-master" element={<Navigate to="/shipping" replace />} />
               <Route path="/payments" element={guarded("payments", <PaymentIntegrations />)} />
               <Route path="/referrals" element={guarded("referral_affiliate", <ReferralAffiliate />)} />
               <Route path="/seo" element={guarded("seo_marketing", <SeoMarketing />)} />

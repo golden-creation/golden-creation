@@ -82,9 +82,8 @@ function measurementFieldMissing(packaging = {}) {
 }
 
 /**
- * Activation requires independently verified measurements for the current
- * measurement version. Verification is current only when status is verified,
- * verified_by/verified_at are present, and measurements are complete and valid.
+ * Activation requires complete valid stored measurements for the current
+ * measurement version. A separate independent verification step is not required.
  */
 export function assessPackagingActivationReadiness(packaging = {}, { expectedMeasurementVersion } = {}) {
   if (measurementFieldMissing(packaging)) {
@@ -108,21 +107,11 @@ export function assessPackagingActivationReadiness(packaging = {}, { expectedMea
   const measurementStatus = String(packaging.measurementStatus || packaging.measurement_status || "")
     .trim()
     .toLowerCase();
-  if (measurementStatus !== "verified") {
+  if (measurementStatus === "incomplete") {
     return {
       ok: false,
-      code: "PACKAGING_NOT_VERIFIED",
-      message: "Activation requires independently verified measurements",
-    };
-  }
-
-  const verifiedBy = packaging.verifiedBy ?? packaging.verified_by;
-  const verifiedAt = packaging.verifiedAt ?? packaging.verified_at;
-  if (verifiedBy == null || verifiedBy === "" || !verifiedAt) {
-    return {
-      ok: false,
-      code: "PACKAGING_VERIFICATION_STALE",
-      message: "Verification is missing for the current measurement version",
+      code: "PACKAGING_MEASUREMENT_INCOMPLETE",
+      message: "Activation requires complete stored measurements",
     };
   }
 

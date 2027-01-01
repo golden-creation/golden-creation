@@ -143,16 +143,14 @@ export function resolveLineCatalogMeasurement(line = {}) {
   const dimSource = variantPresent ? variantRaw : productRaw;
   const dims = parseCatalogDimensions(dimSource);
   // Present variant conflicts and invalid measurements must not inherit product dimensions.
-  // Absent variant measurements may inherit. Product-only missing dimensions stay informational.
+  // Absent variant measurements may inherit. Missing or invalid dimensions fail closed.
   if (!dims.ok) errors.push(dims.reason || "dimensions_missing");
-  const dimensionBlock = variantPresent && !dims.ok
-    ? (dims.reason || "dimensions_invalid")
-    : dims.reason === "dimensions_conflict"
-      ? "dimensions_conflict"
-      : null;
+  const dimensionBlock = !dims.ok
+    ? (dims.reason || "dimensions_missing")
+    : null;
 
   return {
-    ok: dimensionBlock ? false : errors.length === 0 || (grams && quantity >= 1),
+    ok: Boolean(grams) && quantity >= 1 && dims.ok === true,
     weightOk: Boolean(grams) && quantity >= 1,
     dimensionsOk: dims.ok,
     dimensionBlock,

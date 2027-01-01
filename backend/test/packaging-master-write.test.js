@@ -761,16 +761,17 @@ test("unverified inactive incomplete packaging cannot authorize checkout assignm
   assert.equal(packagingAllowsCheckoutQuote(packaging).ok, false);
 
   const assignment = await resolveServerPackagingAssignment({
-    items: [{ productId: 9101, itemType: "Product" }],
+    items: [{
+      productId: 9101,
+      itemType: "Product",
+      quantity: 1,
+      weight: 100,
+      weightUnit: "g",
+      dimensions: { length: 8, width: 6, height: 4, unit: "cm" },
+    }],
     repository: {
-      async getDefaultEligibility() {
-        return {
-          productId: 9101,
-          variantId: null,
-          packagingId: "BOX-X",
-          isDefault: true,
-          status: "active",
-        };
+      async listAllPackaging() {
+        return [packaging];
       },
       async getPackagingById() {
         return packaging;
@@ -820,7 +821,7 @@ function activateAuditCount(db, packagingId = "BOX-ACT") {
   ).length;
 }
 
-test("assessPackagingActivationReadiness enforces verified measurements", () => {
+test("assessPackagingActivationReadiness requires complete measurements and ignores separate verification", () => {
   const base = {
     ...COMPLETE_DIMS,
     status: "inactive",
@@ -830,7 +831,7 @@ test("assessPackagingActivationReadiness enforces verified measurements", () => 
     verifiedAt: "now",
   };
   assert.equal(assessPackagingActivationReadiness(base).ok, true);
-  assert.equal(assessPackagingActivationReadiness({ ...base, measurementStatus: "unverified" }).code, "PACKAGING_NOT_VERIFIED");
+  assert.equal(assessPackagingActivationReadiness({ ...base, measurementStatus: "unverified" }).ok, true);
   assert.equal(
     assessPackagingActivationReadiness({ ...base, innerLength: null }).code,
     "PACKAGING_MEASUREMENT_INCOMPLETE"
@@ -840,8 +841,8 @@ test("assessPackagingActivationReadiness enforces verified measurements", () => 
     "PACKAGING_MEASUREMENT_INVALID"
   );
   assert.equal(
-    assessPackagingActivationReadiness({ ...base, verifiedBy: null, verifiedAt: null }).code,
-    "PACKAGING_VERIFICATION_STALE"
+    assessPackagingActivationReadiness({ ...base, verifiedBy: null, verifiedAt: null }).ok,
+    true
   );
   assert.equal(
     assessPackagingActivationReadiness(base, { expectedMeasurementVersion: 1 }).code,
@@ -849,7 +850,7 @@ test("assessPackagingActivationReadiness enforces verified measurements", () => 
   );
 });
 
-test("activate rejects unverified packaging without mutating row history or audit", async () => {
+test("activate succeeds for complete unverified packaging", async () => {
   const db = createFakeDb();
   const service = db.createService();
   await service.createDraft({
@@ -864,32 +865,19 @@ test("activate rejects unverified packaging without mutating row history or audi
     actor: MEASURER,
   });
   row = db.state.packaging.get("BOX-UV-ACT");
-  const snapshot = {
-    row_version: row.row_version,
-    history: db.state.history.length,
-    audit: db.state.audit.length,
-    status: row.status,
-  };
-  await assert.rejects(
-    () =>
-      service.setPackagingStatus({
-        packagingId: "BOX-UV-ACT",
-        status: "active",
-        expectedRowVersion: row.row_version,
-        expectedMeasurementVersion: row.measurement_version,
-        actor: MEASURER,
-      }),
-    (error) => error.code === "PACKAGING_NOT_VERIFIED"
-  );
-  const after = db.state.packaging.get("BOX-UV-ACT");
-  assert.equal(after.row_version, snapshot.row_version);
-  assert.equal(after.status, snapshot.status);
-  assert.equal(db.state.history.length, snapshot.history);
-  assert.equal(db.state.audit.length, snapshot.audit);
-  assert.equal(activateAuditCount(db, "BOX-UV-ACT"), 0);
+  const activated = await service.setPackagingStatus({
+    packagingId: "BOX-UV-ACT",
+    status: "active",
+    expectedRowVersion: row.row_version,
+    expectedMeasurementVersion: row.measurement_version,
+    actor: MEASURER,
+  });
+  assert.equal(activated.ok, true);
+  assert.equal(db.state.packaging.get("BOX-UV-ACT").status, "active");
+  assert.equal(activateAuditCount(db, "BOX-UV-ACT"), 1);
 });
 
-test("activate rejects stale measurement version and missing verification metadata", async () => {
+test("activate rejects stale measurement version", async () => {
   const db = createFakeDb();
   const service = db.createService();
   const row = await seedVerifiedInactive(db, service, "BOX-STALE-ACT");
@@ -908,17 +896,14 @@ test("activate rejects stale measurement version and missing verification metada
   const staleMeta = db.state.packaging.get("BOX-STALE-ACT");
   staleMeta.verified_by = null;
   staleMeta.verified_at = null;
-  await assert.rejects(
-    () =>
-      service.setPackagingStatus({
-        packagingId: "BOX-STALE-ACT",
-        status: "active",
-        expectedRowVersion: staleMeta.row_version,
-        expectedMeasurementVersion: staleMeta.measurement_version,
-        actor: MEASURER,
-      }),
-    (error) => error.code === "PACKAGING_VERIFICATION_STALE"
-  );
+  const activated = await service.setPackagingStatus({
+    packagingId: "BOX-STALE-ACT",
+    status: "active",
+    expectedRowVersion: staleMeta.row_version,
+    expectedMeasurementVersion: staleMeta.measurement_version,
+    actor: MEASURER,
+  });
+  assert.equal(activated.ok, true);
 });
 
 test("verified inactive packaging activates once and repeated activate is idempotent", async () => {

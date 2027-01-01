@@ -663,7 +663,7 @@ async function seedHttpVerifiedInactive(injected, packagingId = "BOX-HTTP-ACT") 
   return injected.state.packaging.get(String(packagingId).toUpperCase());
 }
 
-test("activate endpoint rejects unverified packaging with 400", async () => {
+test("activate endpoint succeeds for complete unverified packaging", async () => {
   const injected = createInjectedMysql();
   setPackagingMysqlAdminServicesForTests(injected);
   const env = { PACKAGING_MASTER_MYSQL_ADMIN_ENABLED: "1" };
@@ -696,10 +696,9 @@ test("activate endpoint rejects unverified packaging with 400", async () => {
     }),
     res
   );
-  assert.equal(res.statusCode, 400);
-  assert.equal(res.body.code, "PACKAGING_NOT_VERIFIED");
-  assert.equal(injected.state.audit.length, auditBefore);
-  assert.equal(injected.state.packaging.get("BOX-UNVER").status, "inactive");
+  assert.equal(res.statusCode, 200);
+  assert.equal(injected.state.packaging.get("BOX-UNVER").status, "active");
+  assert.equal(injected.state.audit.length > auditBefore, true);
 });
 
 test("activate endpoint succeeds for verified packaging and blocks stale measurement version", async () => {

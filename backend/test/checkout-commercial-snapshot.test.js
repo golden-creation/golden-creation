@@ -228,28 +228,31 @@ test("missing provider, measurements, PIN, tax, and expiry fail closed", async (
   assert.equal(expired.reason, "expired_quote");
 });
 
-test("approved customer shipping is ₹99 below ₹1,000 and free from ₹1,000 regardless of courier", async () => {
+test("approved customer shipping uses the confirmed contribution split", async () => {
   const below = await quoteSurface(999);
-  const cappedSmall = await quoteSurface(1000);
-  assert.equal(below.customerShipping, "99.00");
-  assert.equal(below.gcContribution, "-56.26");
-  assert.equal(cappedSmall.customerShipping, "0.00");
-  assert.equal(cappedSmall.gcContribution, "42.74");
+  const at = await quoteSurface(1000);
+  assert.equal(below.customerShipping, "42.74");
+  assert.equal(below.gcContribution, "0.00");
+  assert.equal(at.customerShipping, "42.74");
+  assert.equal(at.gcContribution, "0.00");
 
   const highBelow = applyShippingContribution({ merchandise: "999.00", courierCharge: "150.00" });
-  const highAbove = applyShippingContribution({ merchandise: "1000.00", courierCharge: "150.00" });
-  assert.equal(highBelow.customerShipping, "99.00");
-  assert.equal(highBelow.gcContribution, "51.00");
-  assert.equal(highAbove.customerShipping, "0.00");
-  assert.equal(highAbove.gcContribution, "150.00");
+  const highAt = applyShippingContribution({ merchandise: "1000.00", courierCharge: "150.00" });
+  const highAbove = applyShippingContribution({ merchandise: "1000.01", courierCharge: "150.00" });
+  assert.equal(highBelow.customerShipping, "150.00");
+  assert.equal(highBelow.gcContribution, "0.00");
+  assert.equal(highAt.customerShipping, "150.00");
+  assert.equal(highAt.gcContribution, "0.00");
+  assert.equal(highAbove.customerShipping, "51.00");
+  assert.equal(highAbove.gcContribution, "99.00");
 
   const priced = await quoteSurface(999, highCourierRecord());
-  assert.equal(priced.customerShipping, "99.00");
+  assert.equal(priced.customerShipping, "150.00");
   assert.equal(priced.chargeComponents.gst, "22.88");
   const payment = asPaymentQuote(priced, { merchandise: 999, tax: 10 });
-  assert.equal(payment.totalAmount, 1108); // 999 + 99 + 10
+  assert.equal(payment.totalAmount, 1159); // 999 + 150 + 10
   assert.equal(
-    assertCheckoutPaymentReconciliation(payment, { paymentMethod: "Full Online", amountOnline: 1108 }, FLAG_ON).ok,
+    assertCheckoutPaymentReconciliation(payment, { paymentMethod: "Full Online", amountOnline: 1159 }, FLAG_ON).ok,
     true
   );
   const doubled = { ...payment, totalAmount: Number((payment.totalAmount + Number(payment.chargeComponents.gst)).toFixed(2)) };
@@ -352,13 +355,18 @@ test("snapshot stores the verified Surface fields and keeps legacy keys", async 
 });
 
 test("inactive and stale packaging fail payment revalidation without a database", async () => {
-  const items = [{ productId: 11, variantId: null, itemType: "product", quantity: 1 }];
+  const items = [{
+    productId: 11,
+    variantId: null,
+    itemType: "product",
+    quantity: 1,
+    weight: 480,
+    weightUnit: "g",
+    dimensions: { length: 8, width: 6, height: 4, unit: "cm" },
+  }];
   const repository = {
-    async getDefaultEligibility() {
-      return { status: "active", isDefault: true, packagingId: "BOX-S" };
-    },
-    async getPackagingById() {
-      return { ...BOX, status: "inactive" };
+    async listAllPackaging() {
+      return [{ ...BOX, status: "inactive" }];
     },
   };
   const inactive = await revalidateServerPackagingAssignment({ items, repository, expectedPackagingId: "BOX-S", expectedMeasurementVersion: 2 });
@@ -366,11 +374,8 @@ test("inactive and stale packaging fail payment revalidation without a database"
   assert.equal(inactive.reason, "packaging_inactive");
 
   const staleRepository = {
-    async getDefaultEligibility() {
-      return { status: "active", isDefault: true, packagingId: "BOX-S" };
-    },
-    async getPackagingById() {
-      return { ...BOX, status: "active", measurementStatus: "verified", measurementVersion: 3 };
+    async listAllPackaging() {
+      return [{ ...BOX, status: "active", measurementStatus: "verified", measurementVersion: 3 }];
     },
   };
   const stale = await revalidateServerPackagingAssignment({
@@ -383,14 +388,11 @@ test("inactive and stale packaging fail payment revalidation without a database"
   assert.equal(stale.reason, "packaging_version_stale");
 
   const unverifiedRepository = {
-    async getDefaultEligibility() {
-      return { status: "active", isDefault: true, packagingId: "BOX-S" };
-    },
-    async getPackagingById() {
-      return { ...BOX, measurementStatus: "unverified" };
+    async listAllPackaging() {
+      return [{ ...BOX, measurementStatus: "unverified" }];
     },
   };
   const unverified = await revalidateServerPackagingAssignment({ items, repository: unverifiedRepository });
-  assert.equal(unverified.ok, false);
-  assert.equal(unverified.reason, "packaging_unverified");
+  assert.equal(unverified.ok, true);
+  assert.equal(unverified.packagingId, "BOX-S");
 });

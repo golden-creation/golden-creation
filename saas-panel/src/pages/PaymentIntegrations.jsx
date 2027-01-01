@@ -161,7 +161,7 @@ function PaymentIntegrations() {
             </form>
             <div className="mt-4 grid gap-3 text-sm text-gray-600 sm:grid-cols-2">
               <p>Full Online stays available for every deliverable address.</p>
-              <p>The cart merchandise total after product discounts and coupons decides the option, before shipping and extra tax. Below ₹1,000: online only. ₹1,000 to ₹3,000: full COD or online. Above ₹3,000: 20% online and 80% COD, or full online. Shipping follows the courier charge. Orders of ₹1,000 and above receive up to ₹99 towards that charge. There is no extra prepaid discount.</p>
+              <p>The cart merchandise total after product discounts and coupons decides the option, before shipping and extra tax. Below ₹1,000: online only, and Standard delivery is ₹99. ₹1,000 to ₹3,000: full COD or online, with free Standard delivery. Above ₹3,000: 20% online and 80% COD, or full online, with free Standard delivery. The confirmed contribution rule stays inactive until checkout shipping is approved. There is no extra prepaid discount. Live checkout shipping remains off.</p>
               <p className="text-xs text-gray-500">Checkout always uses the approved Delhi-NCR PIN list below. The older 40 km road-distance check stays in the codebase and is not used for payment, Porter, or delivery eligibility.</p>
               <Field label="Stock hold minutes" type="number" value={paymentConfig.stock_hold_minutes} onChange={(value) => setPaymentConfig({ ...paymentConfig, stock_hold_minutes: value })} />
             </div>

@@ -392,23 +392,26 @@ test("B112 disabled checkout calc has zero side effects; fake path preserves pol
 
   const belowBand = executeGuardedCheckoutShippingCalculation({
     merchandise: "500.00",
+    courierCharge: "120.00",
   }, { isolatedFakeCheckout: ISOLATED_FAKE_CHECKOUT });
   assert.equal(belowBand.executed, true);
-  assert.equal(belowBand.customerShipping, "99.00");
+  assert.equal(belowBand.customerShipping, "120.00");
   assert.equal(belowBand.booksShipment, false);
   assert.equal(belowBand.razorpayCompatible, true);
 
-  const freeBand = executeGuardedCheckoutShippingCalculation({
-    merchandise: "1000.00",
-  }, { isolatedFakeCheckout: ISOLATED_FAKE_CHECKOUT });
-  assert.equal(freeBand.customerShipping, "0.00");
-
-  const commercial = executeGuardedCheckoutShippingCalculation({
+  const atBand = executeGuardedCheckoutShippingCalculation({
     merchandise: "1000.00",
     courierCharge: "120.00",
   }, { isolatedFakeCheckout: ISOLATED_FAKE_CHECKOUT });
-  assert.equal(commercial.customerShipping, "0.00");
-  assert.equal(commercial.gcContribution, "120.00");
+  assert.equal(atBand.customerShipping, "120.00");
+  assert.equal(atBand.gcContribution, "0.00");
+
+  const commercial = executeGuardedCheckoutShippingCalculation({
+    merchandise: "1000.01",
+    courierCharge: "120.00",
+  }, { isolatedFakeCheckout: ISOLATED_FAKE_CHECKOUT });
+  assert.equal(commercial.customerShipping, "21.00");
+  assert.equal(commercial.gcContribution, "99.00");
 
   const porter = executeGuardedCheckoutShippingCalculation({
     deliveryMethod: "Porter",
@@ -433,7 +436,7 @@ test("B112 disabled checkout calc has zero side effects; fake path preserves pol
   }, { isolatedFakeCheckout: ISOLATED_FAKE_CHECKOUT });
   assert.equal(express.expressAvailable, true);
   assert.equal(express.expressSurcharge, "50.00");
-  assert.equal(express.customerShipping, "149.00"); // ₹99 + ₹50
+  assert.equal(express.customerShipping, "150.00");
   assert.equal(express.codCourierExpenseBearer, "golden_creation");
   assert.equal(express.volumetricDivisorSurface, 5000);
 });

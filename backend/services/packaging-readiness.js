@@ -1,6 +1,6 @@
 /**
- * Packaging readiness reporting and fit-gated bulk assignment.
- * Uses only stored product/variant measurements and verified packaging records.
+ * Packaging readiness reporting and physical fit helpers.
+ * Uses only stored product/variant measurements and complete active packaging.
  * Never invents weights, dimensions, or default assignments.
  */
 
@@ -91,6 +91,80 @@ export function quantityLimitForVerifiedPackaging(itemDimensions, packaging) {
     maxQuantity,
     reason: maxQuantity >= 1 ? "" : "physical_fit_failed",
   };
+}
+
+function unitVolumeCm3(dimensions) {
+  return Number(dimensions.lengthCm) * Number(dimensions.widthCm) * Number(dimensions.heightCm);
+}
+
+function innerVolumeCm3(packaging) {
+  const inner = innerBoxCm(packaging);
+  if (!inner) return null;
+  return inner.lengthCm * inner.widthCm * inner.heightCm;
+}
+
+/**
+ * Conservative cart fit: each stored item must fit, requested quantity must fit,
+ * and mixed-item volume cannot exceed the inner box. Never invents measurements.
+ */
+export function cartFitsCompletePackaging(items = [], packaging) {
+  const gate = packagingAllowsCheckoutQuote(packaging);
+  if (!gate.ok) {
+    return { ok: false, fits: false, reason: gate.reason || "packaging_incomplete" };
+  }
+  const innerVolume = innerVolumeCm3(packaging);
+  if (!innerVolume) {
+    return { ok: false, fits: false, reason: "packaging_incomplete" };
+  }
+
+  const lines = Array.isArray(items) ? items : [];
+  if (!lines.length) {
+    return { ok: false, fits: false, reason: "cart_empty" };
+  }
+
+  let usedVolume = 0;
+  const quantityByScope = new Map();
+  const dimensionsByScope = new Map();
+  for (const line of lines) {
+    const quantity = Number(line.quantity);
+    if (!Number.isSafeInteger(quantity) || quantity < 1) {
+      return { ok: false, fits: false, reason: "quantity_invalid" };
+    }
+    const measured = line.catalogDimensions
+      ? { ok: true, dimensions: line.catalogDimensions }
+      : parseCatalogDimensions(
+          line.variantDimensions && !catalogDimensionsAreAbsent(line.variantDimensions)
+            ? line.variantDimensions
+            : line.dimensions ?? line.productDimensions ?? line.product_dimensions
+        );
+    if (!measured.ok) {
+      return { ok: false, fits: false, reason: measured.reason || "dimensions_missing" };
+    }
+    const limit = quantityLimitForVerifiedPackaging(measured.dimensions, packaging);
+    if (!limit.fits) {
+      return { ok: false, fits: false, reason: limit.reason || "physical_fit_failed" };
+    }
+    const scope = `${line.productId || line.product_id || 0}:${line.variantId || line.variant_id || 0}`;
+    quantityByScope.set(scope, (quantityByScope.get(scope) || 0) + quantity);
+    dimensionsByScope.set(scope, measured.dimensions);
+    usedVolume += unitVolumeCm3(measured.dimensions) * quantity;
+  }
+
+  for (const [scope, quantity] of quantityByScope) {
+    const limit = quantityLimitForVerifiedPackaging(dimensionsByScope.get(scope), packaging);
+    if (quantity > limit.maxQuantity) {
+      return { ok: false, fits: false, reason: "quantity_exceeds_packaging" };
+    }
+  }
+
+  if (usedVolume > innerVolume) {
+    return { ok: false, fits: false, reason: "physical_fit_failed" };
+  }
+  return { ok: true, fits: true, reason: "" };
+}
+
+export function packagingInnerVolumeCm3(packaging) {
+  return innerVolumeCm3(packaging);
 }
 
 export function itemFitsVerifiedPackaging(itemDimensions, packaging) {

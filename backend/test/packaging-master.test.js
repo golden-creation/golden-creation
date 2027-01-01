@@ -48,7 +48,7 @@ test("verified packaging authorizes checkout inputs from outer dims", () => {
   assert.deepEqual(inputs.packedDimensions, { length: 20, width: 15, height: 10, unit: "cm" });
 });
 
-test("missing inactive and unverified packaging are rejected", () => {
+test("missing inactive and incomplete packaging are rejected", () => {
   assert.equal(selectPackagingForCheckout({ packagingId: "" }).ok, false);
   assert.equal(
     packagingAllowsCheckoutQuote({ ...VERIFIED_BOX, status: "inactive" }).ok,
@@ -56,7 +56,7 @@ test("missing inactive and unverified packaging are rejected", () => {
   );
   assert.equal(
     packagingAllowsCheckoutQuote({ ...VERIFIED_BOX, measurementStatus: "unverified" }).ok,
-    false
+    true
   );
   assert.equal(
     packagingAllowsCheckoutQuote({ ...VERIFIED_BOX, outerLength: null, measurementStatus: "incomplete" }).ok,
@@ -77,7 +77,7 @@ test("measurement changes bump version and clear verified status", () => {
 
 test("checkout parcel uses verified packaging master and blocks without it", () => {
   const catalog = [normalizePackagingDefinition(VERIFIED_BOX).packaging];
-  const items = [{ productId: 1, quantity: 2, weight: 100, weightUnit: "g" }];
+  const items = [{ productId: 1, quantity: 2, weight: 100, weightUnit: "g", dimensions: { length: 8, width: 6, height: 4, unit: "cm" } }];
   const ok = buildCheckoutParcelFromCatalog({
     items,
     packagingId: "BOX-S",
@@ -184,8 +184,8 @@ test("multiple products with verified packaging and no invented measurements", (
   const catalog = [normalizePackagingDefinition(VERIFIED_BOX).packaging];
   const parcel = buildCheckoutParcelFromCatalog({
     items: [
-      { productId: 1, quantity: 1, weight: 0.1, weightUnit: "kg" },
-      { productId: 2, variantId: 3, quantity: 2, variantWeight: 50, variantWeightUnit: "g" },
+      { productId: 1, quantity: 1, weight: 0.1, weightUnit: "kg", dimensions: { length: 8, width: 6, height: 4, unit: "cm" } },
+      { productId: 2, variantId: 3, quantity: 2, variantWeight: 50, variantWeightUnit: "g", dimensions: { length: 5, width: 4, height: 2, unit: "cm" } },
     ],
     packagingId: "BOX-S",
     packagingCatalog: catalog,

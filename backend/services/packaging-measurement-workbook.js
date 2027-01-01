@@ -3,6 +3,7 @@
  * Uses stored catalog values only. Never invents weights, dimensions, or consent.
  */
 
+import { auditCatalogMeasurement } from "./catalog-measurement-audit.js";
 import { planShippingUpdate } from "./product-import.js";
 import { loadPackagingReadinessReport } from "./packaging-readiness.js";
 
@@ -25,6 +26,34 @@ export const MEASUREMENT_WORKBOOK_HEADERS = Object.freeze([
   "Staff Breadth",
   "Staff Height",
   "Staff Dimension Unit",
+]);
+
+export const MEASUREMENT_AUDIT_HEADERS = Object.freeze([
+  "Priority",
+  "Scope",
+  "Product ID",
+  "Variant ID",
+  "SKU",
+  "Product Name",
+  "Current Weight",
+  "Current Weight Unit",
+  "Weight Status",
+  "Current Length",
+  "Current Breadth",
+  "Current Height",
+  "Current Dimension Unit",
+  "Missing Fields",
+  "Issue",
+  "Checkout Ready",
+  "Light Weight Review",
+  "Assumed Incorrect",
+  "Staff Weight",
+  "Staff Weight Unit",
+  "Staff Length",
+  "Staff Breadth",
+  "Staff Height",
+  "Staff Dimension Unit",
+  "Staff Notes",
 ]);
 
 function clean(value) {
@@ -132,11 +161,14 @@ export function previewMeasurementWorkbookImport(rows = [], catalog = {}) {
   const variants = new Map((catalog.variants || []).map((row) => [Number(row.id), row]));
   const preview = [];
   const problems = [];
+  const seenScopes = new Set();
+  const seenSkus = new Set();
 
   for (const [index, row] of (Array.isArray(rows) ? rows : []).entries()) {
     const productId = Number(row["Product ID"] ?? row.productId);
     const variantRaw = row["Variant ID"] ?? row.variantId;
     const variantId = variantRaw === "" || variantRaw == null ? null : Number(variantRaw);
+    const sku = clean(row.SKU ?? row.sku).toLowerCase();
     const staff = staffMeasurementRow(row);
     const hasStaffValue = Object.values(staff).some((value) => clean(value) !== "");
     if (!hasStaffValue) {
@@ -162,6 +194,19 @@ export function previewMeasurementWorkbookImport(rows = [], catalog = {}) {
     if (variantId != null && Number(existing.product_id) !== productId) {
       problems.push({ line: index + 2, reason: "variant_product_mismatch" });
       continue;
+    }
+    const scopeKey = `${productId}:${variantId == null ? 0 : variantId}`;
+    if (seenScopes.has(scopeKey)) {
+      problems.push({ line: index + 2, reason: "duplicate_product_or_variant" });
+      continue;
+    }
+    seenScopes.add(scopeKey);
+    if (sku) {
+      if (seenSkus.has(sku)) {
+        problems.push({ line: index + 2, reason: "duplicate_sku" });
+        continue;
+      }
+      seenSkus.add(sku);
     }
     const plan = planShippingUpdate(staff, existing || {});
     if (plan.problems.length) {
@@ -264,4 +309,73 @@ export async function applyMeasurementWorkbookImport({
     writesCatalog: updated > 0,
     inventedMeasurements: false,
   };
+}
+
+export function measurementAuditWorkbookRow(row = {}) {
+  const audited = auditCatalogMeasurement(row);
+  const dims = currentDimensions(
+    row.variantId || row.variant_id
+      ? (row.variantDimensions ?? row.variant_dimensions ?? row.dimensions)
+      : (row.dimensions ?? row.product_dimensions)
+  );
+  const missing = [];
+  if (audited.weightStatus !== "present") missing.push(`weight_${audited.weightStatus}`);
+  if (!audited.dimensionsOk) missing.push("dimensions");
+  return {
+    Priority: audited.priority,
+    Scope: audited.variantId ? "variant" : "product",
+    "Product ID": audited.productId || "",
+    "Variant ID": audited.variantId || "",
+    SKU: audited.sku || "",
+    "Product Name": audited.name || "",
+    "Current Weight": audited.currentWeight,
+    "Current Weight Unit": audited.currentWeightUnit,
+    "Weight Status": audited.weightStatus,
+    "Current Length": dims.length,
+    "Current Breadth": dims.breadth,
+    "Current Height": dims.height,
+    "Current Dimension Unit": dims.unit,
+    "Missing Fields": missing.join(", "),
+    Issue: audited.issues.join(", "),
+    "Checkout Ready": audited.checkoutReady ? "yes" : "no",
+    "Light Weight Review": audited.lightWeightReview ? "yes" : "no",
+    "Assumed Incorrect": audited.assumedIncorrect ? "yes" : "no",
+    "Staff Weight": "",
+    "Staff Weight Unit": "",
+    "Staff Length": "",
+    "Staff Breadth": "",
+    "Staff Height": "",
+    "Staff Dimension Unit": "",
+    "Staff Notes": "",
+  };
+}
+
+export function buildMeasurementAuditWorkbookRows({ products = [], variants = [] } = {}) {
+  const productRows = (Array.isArray(products) ? products : []).map((row) =>
+    measurementAuditWorkbookRow({
+      productId: row.id,
+      sku: row.sku,
+      name: row.name,
+      weight: row.weight,
+      weightUnit: row.weight_unit,
+      dimensions: row.dimensions,
+    })
+  );
+  const productById = new Map((Array.isArray(products) ? products : []).map((row) => [Number(row.id), row]));
+  const variantRows = (Array.isArray(variants) ? variants : []).map((row) => {
+    const product = productById.get(Number(row.product_id)) || {};
+    return measurementAuditWorkbookRow({
+      productId: row.product_id,
+      variantId: row.id,
+      sku: row.sku || product.sku,
+      name: product.name,
+      weight: product.weight,
+      weightUnit: product.weight_unit,
+      dimensions: product.dimensions,
+      variantWeight: row.weight,
+      variantWeightUnit: row.weight_unit,
+      variantDimensions: row.dimensions,
+    });
+  });
+  return [...productRows, ...variantRows];
 }

@@ -39,13 +39,14 @@ test("historical holds stay on cancel and new manifests while labels remain a se
   assert.equal(manifest.providerManifest, false);
 });
 
-test("checkout charges stay Rs 99 below 1000 and free from 1000 while live checkout remains gated", () => {
-  assert.equal(customerShippingOffer({ subtotal: "999.99", courierCharge: "40.00" }, {}).customerCharge, "99.00");
-  assert.equal(customerShippingOffer({ subtotal: "1000.00", courierCharge: "40.00" }, {}).customerCharge, "0.00");
+test("confirmed contribution applies to verified charges while live checkout remains gated", () => {
+  assert.equal(customerShippingOffer({ subtotal: "999.99", courierCharge: "40.00" }, {}).customerCharge, "40.00");
+  assert.equal(customerShippingOffer({ subtotal: "1000.00", courierCharge: "40.00" }, {}).customerCharge, "40.00");
+  assert.equal(customerShippingOffer({ subtotal: "1000.01", courierCharge: "40.00" }, {}).customerCharge, "0.00");
   const readiness = describeCheckoutShippingReadiness({}, {});
   assert.equal(readiness.checkoutShippingLiveEnabled, false);
-  assert.equal(readiness.policy.standardBelowThousand, "99.00");
-  assert.equal(readiness.policy.freeStandardFrom, "1000.00");
+  assert.equal(readiness.policy.maximumContribution, "99.00");
+  assert.equal(readiness.policy.contributionThreshold, "1000.00");
 });
 
 test("protected live expense cannot reuse estimate or omit invoice, and pickup execution stays off", () => {

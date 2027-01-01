@@ -1,7 +1,8 @@
 /**
- * Local Packaging Master for Delhivery checkout quotations.
- * Manual staff selection only — no automatic box-fit selection.
- * Unverified/incomplete/inactive definitions cannot authorize checkout quotes.
+ * Common packaging configuration for Delhivery checkout quotations.
+ * Checkout selects a suitable active box from complete stored measurements.
+ * Incomplete or inactive definitions cannot authorize checkout quotes.
+ * A separate staff verification status is not required once measurements are complete.
  */
 
 import { dimensionToCentimetres, weightToGrams } from "./shipping-weight.js";
@@ -176,13 +177,6 @@ export function packagingAllowsCheckoutQuote(packaging) {
   if (clean(packaging.status).toLowerCase() !== "active") {
     return { ok: false, reason: "packaging_inactive", errors: ["packaging_inactive"] };
   }
-  if (clean(packaging.measurementStatus).toLowerCase() !== "verified") {
-    return {
-      ok: false,
-      reason: packaging.measurementStatus === "incomplete" ? "packaging_incomplete" : "packaging_unverified",
-      errors: [packaging.measurementStatus === "incomplete" ? "packaging_incomplete" : "packaging_unverified"],
-    };
-  }
   const assessment = assessPackagingMeasurements(packaging);
   if (!assessment.complete) {
     return { ok: false, reason: "packaging_incomplete", errors: assessment.errors };
@@ -232,8 +226,9 @@ export function packagingToCheckoutInputs(packaging) {
 }
 
 /**
- * Manual selection only. Never auto-picks by volume.
- * Customer path: lookup packagingId in trusted catalog only — never trust a client packaging object.
+ * Resolve a packaging id from the trusted catalog only.
+ * Automatic checkout selection happens in packaging-eligibility.js.
+ * Customer path: never trust a client packaging object.
  * Staff path: may pass trustedPackaging already loaded server-side after authorization.
  */
 export function selectPackagingForCheckout({

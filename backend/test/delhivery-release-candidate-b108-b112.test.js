@@ -269,8 +269,8 @@ test("B112 checkout shipping readiness stays deactivated and preserves policy", 
   assert.equal(readiness.checkoutShippingEnabled, false);
   assert.equal(readiness.activationWithheld, true);
   assert.equal(readiness.registeredProvider, false);
-  assert.equal(readiness.policy.standardBelowThousand, "99.00");
-  assert.equal(readiness.policy.freeStandardFrom, "1000.00");
+  assert.equal(readiness.policy.maximumContribution, "99.00");
+  assert.equal(readiness.policy.contributionThreshold, "1000.00");
   assert.equal(readiness.policy.porterEligibleCharge, "0.00");
   assert.equal(readiness.policy.volumetricDivisorSurface, 5000);
   assert.equal(readiness.booksShipment, false);

@@ -63,9 +63,10 @@ function StatusBadge({ packaging, checkoutEligible }) {
  */
 export default function PackagingMasterPanel({ admin: adminProp = null, onNotice, mode = "full" } = {}) {
   const admin = useMemo(() => adminProp || getStoredAdmin() || {}, [adminProp]);
+  const settingsMode = mode === "settings";
   const canManage = mode !== "verify" && canManagePackagingUi(admin);
-  const canVerify = canVerifyPackagingUi(admin);
-  const verifyOnly = mode === "verify" || (canVerify && !canManagePackagingUi(admin));
+  const canVerify = !settingsMode && canVerifyPackagingUi(admin);
+  const verifyOnly = !settingsMode && (mode === "verify" || (canVerify && !canManagePackagingUi(admin)));
 
   const [backend, setBackend] = useState("json");
   const [items, setItems] = useState([]);
@@ -138,13 +139,15 @@ export default function PackagingMasterPanel({ admin: adminProp = null, onNotice
     setItems(Array.isArray(result.items) ? result.items : []);
     setModeNote(
       nextBackend === "mysql"
-        ? verifyOnly
+        ? settingsMode
+          ? "Common packaging is stored in MySQL. Hard delete is disabled; use deactivate. Checkout selects a suitable box automatically."
+          : verifyOnly
           ? "MySQL Packaging Master — verification workspace. Manage/eligibility controls are hidden without shipping manage permission."
           : "MySQL Packaging Master admin is active for this session response. Hard delete is disabled; use deactivate."
         : "JSON Packaging Master mode (MySQL admin flag OFF). Measure / verify / eligibility / history endpoints stay unavailable until the backend flag is enabled."
     );
     return result;
-  }, [verifyOnly]);
+  }, [settingsMode, verifyOnly]);
 
   const loadDetail = useCallback(
     async (id, { preserveMessage = false } = {}) => {
@@ -429,9 +432,11 @@ export default function PackagingMasterPanel({ admin: adminProp = null, onNotice
     <section className="space-y-4 rounded-xl border p-4" data-testid="packaging-master-panel">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-lg font-semibold">Packaging Master</h2>
+          <h2 className="text-lg font-semibold">{settingsMode ? "Packaging configuration" : "Packaging Master"}</h2>
           <p className="text-sm text-gray-500">
-            {verifyOnly
+            {settingsMode
+              ? "Save complete box measurements, then activate packaging that is ready for automatic checkout selection."
+              : verifyOnly
               ? "Approve or revoke measurements. Self-approval is blocked. Backend packaging_verify is mandatory."
               : "Measurement submission and verification are separate steps. Self-approval is blocked."}
           </p>
@@ -441,7 +446,8 @@ export default function PackagingMasterPanel({ admin: adminProp = null, onNotice
             Backend: <span className="font-semibold text-gray-800">{backend}</span>
           </p>
           <p>
-            Manage: {canManage ? "yes" : "no"} · Verify: {canVerify ? "yes (packaging_verify)" : "no"}
+            Manage: {canManage ? "yes" : "no"}
+            {settingsMode ? "" : ` · Verify: ${canVerify ? "yes (packaging_verify)" : "no"}`}
             {verifyOnly ? " · verify-only" : ""}
           </p>
         </div>
@@ -632,7 +638,9 @@ export default function PackagingMasterPanel({ admin: adminProp = null, onNotice
             <div className="space-y-3 rounded-lg border border-dashed p-3">
               <h4 className="text-sm font-semibold">Workflow actions</h4>
               <p className="text-xs text-gray-500">
-                Activation requires complete valid measurements and independent verification of the current measurement version. Unverified packaging cannot be activated.
+                {settingsMode
+                  ? "Activation requires complete valid measurements for the current measurement version."
+                  : "Activation requires complete valid measurements and independent verification of the current measurement version. Unverified packaging cannot be activated."}
               </p>
               <div className="flex flex-wrap gap-2">
                 <button
@@ -659,7 +667,7 @@ export default function PackagingMasterPanel({ admin: adminProp = null, onNotice
             </div>
           ) : null}
 
-          {mysqlMode && selectedId && canVerify ? (
+          {!settingsMode && mysqlMode && selectedId && canVerify ? (
             <div className="space-y-3 rounded-lg border border-emerald-200 p-3">
               <h4 className="text-sm font-semibold">Verification</h4>
               <p className="text-xs text-gray-500">Requires explicit packaging_verify. Role names never grant approval.</p>
@@ -681,13 +689,13 @@ export default function PackagingMasterPanel({ admin: adminProp = null, onNotice
             </div>
           ) : null}
 
-          {!canVerify && mysqlMode && selectedId ? (
+          {!settingsMode && !canVerify && mysqlMode && selectedId ? (
             <p className="text-xs text-amber-800">
               Verification controls hidden — session lacks explicit packaging_verify (Super Admin / Technical Developer alone is not enough).
             </p>
           ) : null}
 
-          {mysqlMode && selectedId && canManage ? (
+          {!settingsMode && mysqlMode && selectedId && canManage ? (
             <div className="space-y-3 rounded-lg border p-3">
               <h4 className="text-sm font-semibold">Product / variant eligibility</h4>
               <ul className="space-y-2 text-sm">

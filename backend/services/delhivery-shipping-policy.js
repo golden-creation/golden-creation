@@ -1,4 +1,4 @@
-/** Historical finance settings keys retained for expense reports. Not used for customer billing. */
+/** Confirmed Golden Creation shipping contribution settings. */
 export const DEFAULT_SHIPPING_CONTRIBUTION = {
   enabled: true,
   minimumOrderValue: "1000.00",
@@ -7,12 +7,35 @@ export const DEFAULT_SHIPPING_CONTRIBUTION = {
   expressEnabled: true,
 };
 
-/** Approved Golden Creation customer Standard shipping (authoritative). */
+/** Hard ceiling. Golden Creation never contributes more than this amount. */
+export const APPROVED_MAX_CONTRIBUTION_RUPEES = "99.00";
+export const APPROVED_CONTRIBUTION_THRESHOLD_RUPEES = "1000.00";
+/** Closed-gate legacy Standard charge retained only while live checkout shipping stays OFF. */
 export const APPROVED_STANDARD_SHIPPING_RUPEES = "99.00";
 export const APPROVED_FREE_SHIPPING_THRESHOLD_RUPEES = "1000.00";
 
 export function resolveShippingSettings(override = {}) {
-  return { ...DEFAULT_SHIPPING_CONTRIBUTION, ...override };
+  const merged = { ...DEFAULT_SHIPPING_CONTRIBUTION, ...override };
+  const configuredMax = moneySafe(merged.maximumContribution);
+  const hardCap = moneySafe(APPROVED_MAX_CONTRIBUTION_RUPEES);
+  const capped = configuredMax == null ? hardCap : Math.min(configuredMax, hardCap);
+  return {
+    ...merged,
+    minimumOrderValue: APPROVED_CONTRIBUTION_THRESHOLD_RUPEES,
+    maximumContribution: rupeesSafe(capped),
+  };
+}
+
+function moneySafe(value) {
+  try {
+    return money(value);
+  } catch {
+    return null;
+  }
+}
+
+function rupeesSafe(paise) {
+  return (Number(paise) / 100).toFixed(2);
 }
 
 const money = (value) => {
@@ -25,21 +48,61 @@ const money = (value) => {
 const rupees = (paise) => (paise / 100).toFixed(2);
 
 /**
- * Authoritative customer Standard charge.
+ * Closed-gate Standard charge used only while live checkout shipping stays OFF.
  * Merchandise below ₹1000 → ₹99; ₹1000 and above → ₹0.
- * Coupon free-shipping zeroes the customer charge. Porter is handled separately.
  */
-export function approvedStandardCustomerShipping(merchandise = 0, { couponShippingOff = false } = {}) {
-  if (couponShippingOff) return "0.00";
+export function closedGateStandardCustomerShipping(merchandise = 0) {
   return money(merchandise) < money(APPROVED_FREE_SHIPPING_THRESHOLD_RUPEES)
     ? APPROVED_STANDARD_SHIPPING_RUPEES
     : "0.00";
 }
 
 /**
+ * Confirmed contribution split for a verified applicable shipping charge.
+ * Merchandise <= ₹1000: customer pays the full charge; GC contribution = 0.
+ * Merchandise > ₹1000: GC contribution = min(99, charge); customer = charge − contribution.
+ * Shipping coupons cannot bypass this split.
+ */
+export function splitConfirmedShippingContribution({
+  merchandise = 0,
+  shippingCharge = 0,
+  settings = DEFAULT_SHIPPING_CONTRIBUTION,
+} = {}) {
+  const resolved = resolveShippingSettings(settings);
+  const charge = money(shippingCharge);
+  if (charge < 0) throw Object.assign(new Error("Courier charge cannot be negative."), { code: "COURIER_CHARGE_INVALID" });
+  const merch = money(merchandise);
+  const threshold = money(resolved.minimumOrderValue);
+  const maxContribution = resolved.enabled === false ? 0 : money(resolved.maximumContribution);
+  const contribution = merch <= threshold ? 0 : Math.min(maxContribution, charge);
+  return {
+    shippingCharge: rupees(charge),
+    customerShipping: rupees(charge - contribution),
+    gcContribution: rupees(contribution),
+    contributionApplied: contribution > 0,
+    merchandiseAtOrBelowThreshold: merch <= threshold,
+  };
+}
+
+/**
+ * Authoritative customer charge for a verified applicable shipping amount.
+ * Coupon flags are ignored. A missing charge returns null so callers can fail closed.
+ */
+export function approvedStandardCustomerShipping(merchandise = 0, { courierCharge = null, shippingCharge = null, settings } = {}) {
+  const charge = shippingCharge ?? courierCharge;
+  if (charge == null || charge === "") return null;
+  return splitConfirmedShippingContribution({ merchandise, shippingCharge: charge, settings }).customerShipping;
+}
+
+function verifiedApplicableCharge(input = {}, mode = "surface") {
+  if (mode === "express") return input.expressCost ?? input.courierCharge ?? null;
+  return input.surfaceCost ?? input.courierCharge ?? input.shippingCharge ?? null;
+}
+
+/**
  * Single authoritative customer shipping formula for checkout / commercial / Razorpay.
- * Express = Standard + max(0, verified Express − verified Surface). Never invents Express.
- * Courier totals stay separate; GC-borne expense is residual, not a billing contribution cap.
+ * Surface and Express both use the confirmed contribution split on the verified applicable charge.
+ * A missing or unverified quote fails closed. Porter stays buyer-paid. Coupons cannot bypass the cap.
  */
 export function calculateApprovedCustomerShipping(input = {}) {
   const deliveryMethod = String(input.deliveryMethod || "").trim();
@@ -49,23 +112,41 @@ export function calculateApprovedCustomerShipping(input = {}) {
       standardCharge: "0.00",
       expressSurcharge: "0.00",
       customerShipping: "0.00",
+      gcContribution: "0.00",
       expressAvailable: false,
+      quoteRequired: false,
       codHandlingBorneByGoldenCreation: true,
     };
   }
 
   const merchandise = input.merchandise ?? input.subtotal ?? 0;
-  const couponShippingOff = input.couponShippingOff === true || input.couponFreeShipping === true;
-  const standardCharge = approvedStandardCustomerShipping(merchandise, { couponShippingOff });
   const mode = String(input.mode || "surface").trim().toLowerCase() === "express" ? "express" : "surface";
+  const settings = input.settings || DEFAULT_SHIPPING_CONTRIBUTION;
 
   if (mode !== "express") {
+    const charge = verifiedApplicableCharge(input, "surface");
+    if (charge == null || charge === "" || input.surfaceNonCommercial || input.divisorMismatch || input.unreliableQuote) {
+      return {
+        mode: "surface",
+        standardCharge: null,
+        expressSurcharge: "0.00",
+        customerShipping: null,
+        gcContribution: null,
+        expressAvailable: false,
+        quoteRequired: true,
+        message: "A verified shipping quote is required.",
+        codHandlingBorneByGoldenCreation: true,
+      };
+    }
+    const split = splitConfirmedShippingContribution({ merchandise, shippingCharge: charge, settings });
     return {
       mode: "surface",
-      standardCharge,
+      standardCharge: split.customerShipping,
       expressSurcharge: "0.00",
-      customerShipping: standardCharge,
+      customerShipping: split.customerShipping,
+      gcContribution: split.gcContribution,
       expressAvailable: false,
+      quoteRequired: false,
       codHandlingBorneByGoldenCreation: true,
     };
   }
@@ -73,10 +154,12 @@ export function calculateApprovedCustomerShipping(input = {}) {
   if (input.serviceable === false || input.embargo) {
     return {
       mode: "express",
-      standardCharge,
+      standardCharge: null,
       expressSurcharge: null,
-      customerShipping: standardCharge,
+      customerShipping: null,
+      gcContribution: null,
       expressAvailable: false,
+      quoteRequired: true,
       message: "Express is unavailable for this PIN.",
       codHandlingBorneByGoldenCreation: true,
     };
@@ -84,21 +167,25 @@ export function calculateApprovedCustomerShipping(input = {}) {
   if (input.surfaceCost == null || input.expressCost == null || input.surfaceCost === "" || input.expressCost === "") {
     return {
       mode: "express",
-      standardCharge,
+      standardCharge: null,
       expressSurcharge: null,
-      customerShipping: standardCharge,
+      customerShipping: null,
+      gcContribution: null,
       expressAvailable: false,
+      quoteRequired: true,
       message: "Express is unavailable because a verified quote is missing.",
       codHandlingBorneByGoldenCreation: true,
     };
   }
-  if (input.surfaceNonCommercial || input.expressNonCommercial || input.divisorMismatch) {
+  if (input.surfaceNonCommercial || input.expressNonCommercial || input.divisorMismatch || input.unreliableQuote) {
     return {
       mode: "express",
-      standardCharge,
+      standardCharge: null,
       expressSurcharge: null,
-      customerShipping: standardCharge,
+      customerShipping: null,
+      gcContribution: null,
       expressAvailable: false,
+      quoteRequired: true,
       message: "Express is unavailable until the courier quotes are verified.",
       codHandlingBorneByGoldenCreation: true,
     };
@@ -106,29 +193,38 @@ export function calculateApprovedCustomerShipping(input = {}) {
   if (input.codHandlingSeparated !== true && ["cod", "partial-cod"].includes(String(input.paymentMode || ""))) {
     return {
       mode: "express",
-      standardCharge,
+      standardCharge: null,
       expressSurcharge: null,
-      customerShipping: standardCharge,
+      customerShipping: null,
+      gcContribution: null,
       expressAvailable: false,
+      quoteRequired: true,
       message: "Express is unavailable until COD handling can be separated from the courier quote.",
       codHandlingBorneByGoldenCreation: true,
     };
   }
 
   const surcharge = Math.max(0, money(input.expressCost) - money(input.surfaceCost));
+  const split = splitConfirmedShippingContribution({
+    merchandise,
+    shippingCharge: input.expressCost,
+    settings,
+  });
   return {
     mode: "express",
-    standardCharge,
+    standardCharge: split.customerShipping,
     expressSurcharge: rupees(surcharge),
-    customerShipping: rupees(money(standardCharge) + surcharge),
+    customerShipping: split.customerShipping,
+    gcContribution: split.gcContribution,
     expressAvailable: true,
+    quoteRequired: false,
     codHandlingBorneByGoldenCreation: true,
   };
 }
 
 /**
- * Separates courier expense from approved customer shipping for finance/snapshot fields.
- * gcContribution here means GC-borne residual (courier − customer), not a ₹99 billing cap.
+ * Separates a verified courier charge from the confirmed customer shipping amount.
+ * GC contribution is capped and never exceeds ₹99.
  */
 export function allocateShippingEconomics({
   merchandise = 0,
@@ -139,26 +235,42 @@ export function allocateShippingEconomics({
   surfaceCost,
   expressCost,
   deliveryMethod,
+  settings = DEFAULT_SHIPPING_CONTRIBUTION,
 } = {}) {
+  void couponShippingOff; // shipping coupons cannot bypass the confirmed cap
   const charge = money(courierCharge);
   if (charge < 0) throw Object.assign(new Error("Courier charge cannot be negative."), { code: "COURIER_CHARGE_INVALID" });
-  const priced = customerShipping != null
-    ? { customerShipping: rupees(money(customerShipping)), expressSurcharge: "0.00", standardCharge: null, expressAvailable: false }
-    : calculateApprovedCustomerShipping({
-      merchandise,
-      couponShippingOff,
-      mode,
-      surfaceCost: surfaceCost ?? (mode === "express" ? undefined : courierCharge),
-      expressCost: expressCost ?? (mode === "express" ? courierCharge : undefined),
-      deliveryMethod,
-    });
-  const customer = money(priced.customerShipping);
-  // Signed residual preserves courier = customer + gcContribution.
-  // Positive → GC bears courier above customer charge; negative → customer charge exceeds courier.
+  const priced = calculateApprovedCustomerShipping({
+    merchandise,
+    mode,
+    surfaceCost: surfaceCost ?? (mode === "express" ? undefined : courierCharge),
+    expressCost: expressCost ?? (mode === "express" ? courierCharge : undefined),
+    courierCharge,
+    deliveryMethod,
+    settings,
+  });
+  if (priced.customerShipping == null) {
+    throw Object.assign(new Error("A verified shipping quote is required."), { code: "SHIPPING_QUOTE_REQUIRED" });
+  }
+  const split = splitConfirmedShippingContribution({
+    merchandise,
+    shippingCharge: courierCharge,
+    settings,
+  });
+  if (customerShipping != null && rupees(money(customerShipping)) !== split.customerShipping) {
+    throw Object.assign(new Error("Customer shipping must follow the confirmed contribution formula."), { code: "SHIPPING_FORMULA_MISMATCH" });
+  }
+  const contribution = money(split.gcContribution);
+  if (contribution > money(APPROVED_MAX_CONTRIBUTION_RUPEES)) {
+    throw Object.assign(new Error("Golden Creation shipping contribution cannot exceed ₹99."), { code: "CONTRIBUTION_CAP" });
+  }
+  if (money(split.customerShipping) + contribution !== charge) {
+    throw Object.assign(new Error("Customer shipping and contribution must equal the verified charge."), { code: "SHIPPING_SPLIT_MISMATCH" });
+  }
   return {
     courierCharge: rupees(charge),
-    customerShipping: priced.customerShipping,
-    gcContribution: rupees(charge - customer),
+    customerShipping: split.customerShipping,
+    gcContribution: split.gcContribution,
     standardCharge: priced.standardCharge,
     expressSurcharge: priced.expressSurcharge,
     expressAvailable: priced.expressAvailable === true,
@@ -168,7 +280,7 @@ export function allocateShippingEconomics({
 
 /**
  * Compatibility wrapper for callers that still import applyShippingContribution.
- * Customer payable uses the approved ₹99 / free / Express-Δ formula — never courier − ₹99 cap.
+ * Customer payable uses the confirmed contribution formula.
  */
 export function applyShippingContribution({
   merchandise = 0,
@@ -180,11 +292,11 @@ export function applyShippingContribution({
   expressCost,
   deliveryMethod,
 } = {}) {
-  void settings; // historical settings retained; not used for customer billing
   return allocateShippingEconomics({
     merchandise,
     courierCharge,
     couponShippingOff,
+    settings,
     mode,
     surfaceCost,
     expressCost,
@@ -244,7 +356,7 @@ function checkoutExecutionAuthorized(deps = {}) {
 
 /**
  * B112 — Checkout shipping readiness without activating checkout Delhivery shipping.
- * Preserves Standard ₹99 / free at ₹1000, Porter ₹0, and Express-as-difference policy.
+ * Confirmed contribution split applies once a verified quote exists. Porter stays buyer-paid.
  */
 export function describeCheckoutShippingReadiness(env = process.env, packagingStats = {}) {
   const enabled = checkoutEnabled(env);
@@ -262,15 +374,25 @@ export function describeCheckoutShippingReadiness(env = process.env, packagingSt
     registeredProvider: false,
     expressCheckoutProviderRegistered: false,
     packagingMasterRequired: true,
+    packagingAutoSelectionEnabled: true,
+    packagingManualAssignmentRequired: false,
     packagingVerifiedCount: verified,
     packagingIncompleteCount: incomplete,
     packagingTotalCount: total,
     measurementImportApproved: false,
+    checkoutShippingPilotRestrictionEnabled: true,
+    checkoutShippingPilotProductId: 5173,
+    checkoutShippingPilotSku: "30203",
     policy: {
-      standardBelowThousand: "99.00",
-      freeStandardFrom: "1000.00",
+      merchandiseAtOrBelowThreshold: "customer_pays_full_verified_charge",
+      merchandiseAboveThreshold: "gc_contribution_min_99",
+      contributionThreshold: APPROVED_CONTRIBUTION_THRESHOLD_RUPEES,
+      maximumContribution: APPROVED_MAX_CONTRIBUTION_RUPEES,
+      closedGateStandardBelowThousand: "99.00",
+      closedGateFreeStandardFrom: "1000.00",
       porterEligibleCharge: "0.00",
-      expressSurcharge: "positive_difference_over_surface_only",
+      expressApplicableCharge: "verified_express_quote",
+      shippingCouponsBypassCap: false,
       codCourierExpenseBearer: "golden_creation",
       volumetricDivisorSurface: 5000,
       volumetricDivisorExpress: 5000,
@@ -450,26 +572,6 @@ export function customerShippingOffer(input = {}, env = process.env) {
     };
   }
 
-  // Coupon-only probe without courier still returns null customerCharge (legacy contract).
-  if (!hasCourier && input.couponFreeShipping === true && selected !== "express") {
-    return {
-      enabled,
-      defaultMode: "surface",
-      selectedMode: enabled || preview ? selected : "surface",
-      standardCharge: null,
-      expressSurcharge: null,
-      customerCharge: null,
-      gcContribution: null,
-      courierCharge: null,
-      surfaceCost: null,
-      expressCost: null,
-      codHandlingBorneByGoldenCreation: true,
-      expressAvailable: false,
-      changesCheckout: false,
-      automaticExpress: false,
-    };
-  }
-
   const surfaceCost = input.surfaceCost ?? (selected === "surface" ? input.courierCharge : null);
   const expressCost = input.expressCost ?? null;
   const priced = calculateApprovedCustomerShipping({
@@ -478,7 +580,6 @@ export function customerShippingOffer(input = {}, env = process.env) {
     surfaceCost,
     expressCost,
     courierCharge: input.courierCharge,
-    couponFreeShipping: input.couponFreeShipping === true,
     serviceable: input.serviceable,
     embargo: input.embargo,
     surfaceNonCommercial: input.surfaceNonCommercial,
@@ -486,17 +587,23 @@ export function customerShippingOffer(input = {}, env = process.env) {
     divisorMismatch: input.divisorMismatch,
     paymentMode: input.paymentMode,
     codHandlingSeparated: input.codHandlingSeparated,
+    settings: input.settings,
+    unreliableQuote: input.unreliableQuote,
   });
 
   const courierForExpense = selected === "express" && expressCost != null
     ? expressCost
     : (surfaceCost ?? input.courierCharge);
-  const economics = courierForExpense == null
+  const economics = courierForExpense == null || priced.customerShipping == null
     ? null
     : allocateShippingEconomics({
       merchandise,
       courierCharge: courierForExpense,
       customerShipping: priced.customerShipping,
+      mode: selected,
+      surfaceCost,
+      expressCost,
+      settings: input.settings,
     });
 
   const base = {
@@ -602,9 +709,9 @@ export function stateExpenseReport(rows = []) {
 
 /**
  * Guarded server-side checkout shipping calculation path.
- * Authoritative customer formula: ₹99 / free-at-₹1000, Porter ₹0,
- * Express = Standard + max(0, Express − Surface). COD handling borne by GC.
- * Does not invent product measurements. Missing measurements fail closed.
+ * Authoritative customer formula: confirmed contribution split on a verified charge,
+ * Porter ₹0. COD handling borne by GC. Does not invent product measurements.
+ * Missing measurements or quotes fail closed.
  * Disabled by default; isolated fake tests may authorize via ISOLATED_FAKE_CHECKOUT.
  */
 export function executeGuardedCheckoutShippingCalculation(input = {}, deps = {}) {
@@ -667,37 +774,28 @@ export function executeGuardedCheckoutShippingCalculation(input = {}, deps = {})
   }
 
   const merchandise = String(input.merchandise ?? input.subtotal ?? "0");
-  const customerFacingBand = approvedStandardCustomerShipping(merchandise, {
-    couponShippingOff: input.couponFreeShipping === true,
-  });
 
-  if (input.courierCharge == null && input.surfaceCost == null) {
-    const quote = {
-      deliveryMethod,
-      shippingVerified: true,
-      shippingQuoteRequired: false,
-      courierCharge: customerFacingBand,
-      customerShipping: customerFacingBand,
-      shippingFingerprintAccepted: true,
-      shippingServiceable: input.serviceable !== false,
-      shippingQuoteExpiresAt: input.shippingQuoteExpiresAt || new Date(Date.now() + 15 * 60 * 1000).toISOString(),
-    };
-    const verification = describeCheckoutShippingVerification(quote, { DELHIVERY_CHECKOUT_ENABLED: "1" });
+  if (input.courierCharge == null && input.surfaceCost == null && input.expressCost == null) {
+    const verification = describeCheckoutShippingVerification(
+      { deliveryMethod, shippingQuoteRequired: true, shippingVerified: false, courierCharge: null },
+      { DELHIVERY_CHECKOUT_ENABLED: "1" }
+    );
     return {
-      ok: verification.paymentAllowed === true,
+      ok: false,
       executed: true,
-      code: verification.paymentAllowed ? "" : "SHIPPING_QUOTE_REQUIRED",
+      code: "SHIPPING_QUOTE_REQUIRED",
       providerRequest: false,
       booksShipment: false,
       changesCheckout: false,
       deliveryMethod,
-      courierCharge: customerFacingBand,
-      gcContribution: "0.00",
-      customerShipping: customerFacingBand,
-      payableAmount: verification.paymentAllowed ? customerFacingBand : null,
-      paymentAllowed: verification.paymentAllowed === true,
+      courierCharge: null,
+      gcContribution: null,
+      customerShipping: null,
+      payableAmount: null,
+      paymentAllowed: false,
       shippingStatus: verification.shippingStatus,
-      razorpayCompatible: verification.paymentAllowed === true,
+      shippingVerificationMessage: verification.shippingVerificationMessage,
+      razorpayCompatible: false,
       codCourierExpenseBearer: "golden_creation",
       volumetricDivisorSurface: 5000,
       policy,
@@ -713,13 +811,36 @@ export function executeGuardedCheckoutShippingCalculation(input = {}, deps = {})
     mode: input.mode || "surface",
     paymentMode: input.paymentMode,
     codHandlingSeparated: input.codHandlingSeparated === true,
-    couponFreeShipping: input.couponFreeShipping === true,
     porter: false,
     serviceable: input.serviceable !== false,
+    surfaceNonCommercial: input.surfaceNonCommercial,
+    expressNonCommercial: input.expressNonCommercial,
+    divisorMismatch: input.divisorMismatch,
+    unreliableQuote: input.unreliableQuote,
     preview: true,
   }, { DELHIVERY_CHECKOUT_ENABLED: "1" });
 
-  const customerShipping = offer.customerCharge ?? customerFacingBand;
+  const customerShipping = offer.customerCharge;
+  if (customerShipping == null) {
+    return {
+      ok: false,
+      executed: true,
+      code: "SHIPPING_QUOTE_REQUIRED",
+      providerRequest: false,
+      booksShipment: false,
+      changesCheckout: false,
+      deliveryMethod,
+      courierCharge: surfaceCost ?? input.expressCost ?? null,
+      gcContribution: null,
+      customerShipping: null,
+      payableAmount: null,
+      paymentAllowed: false,
+      shippingStatus: "pending_verification",
+      shippingVerificationMessage: offer.message || SHIPPING_VERIFICATION_MESSAGE,
+      razorpayCompatible: false,
+      policy,
+    };
+  }
   const courierForExpense = String(input.mode || "surface").toLowerCase() === "express" && input.expressCost != null
     ? input.expressCost
     : surfaceCost;
@@ -727,6 +848,9 @@ export function executeGuardedCheckoutShippingCalculation(input = {}, deps = {})
     merchandise,
     courierCharge: courierForExpense,
     customerShipping,
+    mode: input.mode || "surface",
+    surfaceCost,
+    expressCost: input.expressCost,
   });
   const quote = {
     deliveryMethod,
@@ -759,7 +883,6 @@ export function executeGuardedCheckoutShippingCalculation(input = {}, deps = {})
     razorpayCompatible: verification.paymentAllowed === true && customerShipping != null,
     codCourierExpenseBearer: "golden_creation",
     volumetricDivisorSurface: 5000,
-    customerFacingBand,
     policy,
   };
 }

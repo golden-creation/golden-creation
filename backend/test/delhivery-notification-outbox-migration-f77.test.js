@@ -1,7 +1,7 @@
 /**
  * STEP 29-F77 — Notification outbox migration compatibility (MariaDB 10.11).
  * Uses isolated MariaDB only when GC_MARIADB_BIN is configured.
- * Never targets production databases.
+ * Authenticates with the isolated MariaDB root secret. Never targets production.
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -15,6 +15,34 @@ const migrationPath = path.join(root, "scripts/delhivery-notification-outbox-f76
 const basePath = path.join(root, "scripts/delhivery-lifecycle-migration.sql");
 const migration = fs.readFileSync(migrationPath, "utf8");
 const base = fs.readFileSync(basePath, "utf8");
+
+function isolatedMariaDbRootPassword(env = process.env) {
+  const explicit = String(env.GC_MARIADB_PASSWORD || "").trim();
+  if (explicit) return explicit;
+  const secretPath = String(env.GC_MARIADB_ROOT_SECRET || "").trim();
+  if (secretPath && fs.existsSync(secretPath)) {
+    return fs.readFileSync(secretPath, "utf8").trim();
+  }
+  const localDefault = "D:\\gc-test-environments\\mariadb-10.11.14-step370\\secrets\\root.txt";
+  if (fs.existsSync(localDefault)) {
+    return fs.readFileSync(localDefault, "utf8").trim();
+  }
+  const host = String(env.DB_HOST || "").trim().toLowerCase();
+  const dbName = String(env.DB_NAME || "").trim();
+  const dbUser = String(env.DB_USER || "").trim();
+  const isolatedHost = host === "127.0.0.1" || host === "localhost";
+  if (isolatedHost && dbName === "gc_ci" && dbUser === "root" && env.DB_PASSWORD) {
+    return String(env.DB_PASSWORD);
+  }
+  return "";
+}
+
+test("F77 isolated MariaDB credentials stay out of source and skip without a configured client", () => {
+  const source = fs.readFileSync(fileURLToPath(import.meta.url), "utf8");
+  assert.equal(/MYSQL_PWD:\s*["'][^"']+["']/.test(source), false);
+  assert.match(source, /isolatedMariaDbRootPassword/);
+  assert.match(source, /env\.DB_PASSWORD/);
+});
 
 test("F77 migration SQL is additive, idempotent, and preserves unique event_reference", () => {
   assert.match(migration, /information_schema\.COLUMNS/);
@@ -44,22 +72,34 @@ test("F77 isolated MariaDB 10.11 applies notification migration twice without da
     t.skip("isolated MariaDB 10.11 client is required");
     return;
   }
-  const port = process.env.GC_MARIADB_PORT || "3312";
+  const port = String(process.env.GC_MARIADB_PORT || process.env.DB_PORT || "3312");
+  const databaseName = String(process.env.DB_NAME || "").trim();
+  if (databaseName === "goldencreation_db" || databaseName === "goldencreation_local") {
+    throw new Error("F77 refuses a production or local catalog database");
+  }
+  if (port === "3306" && databaseName !== "gc_ci") {
+    throw new Error("F77 refuses port 3306 unless the isolated gc_ci database is selected");
+  }
+  const password = isolatedMariaDbRootPassword(process.env);
+  if (!password) {
+    throw new Error("isolated MariaDB root secret is required");
+  }
   const database = "gc_notif_f77_itest";
+  const clientEnv = { ...process.env, MYSQL_PWD: password };
   const runRoot = (sql) => spawnSync(
     mysql,
-    ["-h", "127.0.0.1", "-P", String(port), "-u", "root", "-e", sql],
-    { encoding: "utf8" }
+    ["-h", "127.0.0.1", "-P", port, "-u", "root", "-e", sql],
+    { encoding: "utf8", env: clientEnv }
   );
   const runDb = (sql) => spawnSync(
     mysql,
-    ["-h", "127.0.0.1", "-P", String(port), "-u", "root", "-D", database, "-N", "-e", sql],
-    { encoding: "utf8" }
+    ["-h", "127.0.0.1", "-P", port, "-u", "root", "-D", database, "-N", "-e", sql],
+    { encoding: "utf8", env: clientEnv }
   );
   const applyFile = (filePath) => spawnSync(
     mysql,
-    ["-h", "127.0.0.1", "-P", String(port), "-u", "root", database],
-    { input: fs.readFileSync(filePath, "utf8"), encoding: "utf8" }
+    ["-h", "127.0.0.1", "-P", port, "-u", "root", database],
+    { input: fs.readFileSync(filePath, "utf8"), encoding: "utf8", env: clientEnv }
   );
 
   const reset = runRoot(`DROP DATABASE IF EXISTS ${database}; CREATE DATABASE ${database};`);

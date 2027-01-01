@@ -82,18 +82,15 @@ export function packagingOperationalState(packaging = {}) {
   if (measurement === "incomplete") {
     return { key: "incomplete", label: "Pending measurement", tone: "amber" };
   }
-  if (measurement === "unverified") {
-    return { key: "unverified", label: "Awaiting verification", tone: "amber" };
-  }
-  if (measurement === "verified" && status === "active") {
+  if ((measurement === "unverified" || measurement === "verified") && status === "active") {
     return {
-      key: checkoutEligible ? "checkout_ready" : "verified_active",
-      label: checkoutEligible ? "Verified · active · checkout eligible" : "Verified · active",
+      key: checkoutEligible ? "checkout_ready" : "measured_active",
+      label: checkoutEligible ? "Active · checkout eligible" : "Measurements complete · active",
       tone: "green",
     };
   }
-  if (measurement === "verified" && status !== "active") {
-    return { key: "verified_inactive", label: "Verified · inactive", tone: "slate" };
+  if ((measurement === "unverified" || measurement === "verified") && status !== "active") {
+    return { key: "measured_inactive", label: "Measurements complete · inactive", tone: "slate" };
   }
   if (status === "inactive") {
     return { key: "inactive", label: "Inactive", tone: "slate" };
@@ -261,12 +258,6 @@ export function activateControlBlockedReason(packaging = {}) {
   }
   if (!packagingMeasurementsValid(packaging)) {
     return "Measurements are invalid. Correct them before activation.";
-  }
-  if (measurement !== "verified") {
-    return "Independent verification of the current measurement version is required before activation.";
-  }
-  if (!(packaging.verifiedBy ?? packaging.verified_by) || !(packaging.verifiedAt ?? packaging.verified_at)) {
-    return "Verification is missing for the current measurement version.";
   }
   if (status === "active") {
     return "Packaging is already active.";

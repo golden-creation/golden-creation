@@ -97,7 +97,7 @@ test("catalog breadth is a width alias and conflicts are rejected", () => {
   }
 });
 
-test("checkout accepts stored breadth measurements and still rejects unverified packaging", () => {
+test("checkout accepts stored breadth measurements and complete unverified packaging", () => {
   const parcel = buildCheckoutParcelFromCatalog({
     items: [{
       productId: 98,
@@ -128,9 +128,25 @@ test("checkout accepts stored breadth measurements and still rejects unverified 
     mode: "surface",
     env: ENV,
   });
-  assert.equal(unverified.ok, false);
-  assert.equal(unverified.status, PENDING_MEASUREMENT);
-  assert.equal(unverified.chargeableWeightGrams, null);
+  assert.equal(unverified.ok, true);
+  assert.equal(unverified.chargeableWeightGrams != null, true);
+
+  const incomplete = buildCheckoutParcelFromCatalog({
+    items: [{
+      productId: 99,
+      quantity: 1,
+      weight: 5,
+      weightUnit: "g",
+      dimensions: { length: 3.3, breadth: 1, height: 1, unit: "cm" },
+    }],
+    packagingId: "BOX-S",
+    packagingCatalog: [{ ...VERIFIED_BOX, outerLength: null, measurementStatus: "incomplete" }],
+    mode: "surface",
+    env: ENV,
+  });
+  assert.equal(incomplete.ok, false);
+  assert.equal(incomplete.status, PENDING_MEASUREMENT);
+  assert.equal(incomplete.chargeableWeightGrams, null);
 });
 
 test("conflicting variant dimensions do not inherit product measurements for checkout", () => {
@@ -224,7 +240,7 @@ test("multiple products and variant quantities with mixed units", () => {
   }).packaging;
   const parcel = buildCheckoutParcelFromCatalog({
     items: [
-      { productId: 1, quantity: 1, weight: 0.2, weightUnit: "kg" },
+      { productId: 1, quantity: 1, weight: 0.2, weightUnit: "kg", dimensions: { length: 8, width: 6, height: 4, unit: "cm" } },
       {
         productId: 2,
         variantId: 9,
@@ -258,7 +274,7 @@ test("volumetric weight greater than actual is selected", () => {
     measurementStatus: "verified",
   }).packaging;
   const parcel = buildCheckoutParcelFromCatalog({
-    items: [{ productId: 1, quantity: 1, weight: 100, weightUnit: "g" }],
+    items: [{ productId: 1, quantity: 1, weight: 100, weightUnit: "g", dimensions: { length: 8, width: 6, height: 4, unit: "cm" } }],
     packagingId: "BOX-BULK",
     packagingCatalog: [bulky],
     mode: "surface",
@@ -292,7 +308,7 @@ test("missing or zero measurements fail closed as pending_measurement", () => {
   assert.equal(zeroPack.ok, false);
 
   const noPack = buildCheckoutParcelFromCatalog({
-    items: [{ productId: 1, quantity: 1, weight: 100, weightUnit: "g" }],
+    items: [{ productId: 1, quantity: 1, weight: 100, weightUnit: "g", dimensions: { length: 8, width: 6, height: 4, unit: "cm" } }],
     packagingCatalog: CATALOG,
     env: ENV,
   });
@@ -304,6 +320,8 @@ test("missing or zero measurements fail closed as pending_measurement", () => {
 test("packaging weight is required and never assumed", () => {
   const line = resolveLineCatalogMeasurement({ quantity: 1, weight: 100, weightUnit: "g" });
   assert.equal(line.weightOk, true);
+  assert.equal(line.ok, false);
+  assert.equal(line.dimensionsOk, false);
   const pack = resolveCheckoutPackaging({});
   assert.equal(pack.ok, false);
   assert.ok(pack.errors.includes("packaging_missing"));
@@ -311,7 +329,7 @@ test("packaging weight is required and never assumed", () => {
 
 test("staff trust mode still accepts server-loaded packaging object", () => {
   const parcel = buildCheckoutParcelFromCatalog({
-    items: [{ productId: 1, quantity: 2, weight: 100, weightUnit: "g" }],
+    items: [{ productId: 1, quantity: 2, weight: 100, weightUnit: "g", dimensions: { length: 5, width: 5, height: 5, unit: "cm" } }],
     trustMode: PACKAGING_TRUST_STAFF,
     trustedPackaging: VERIFIED_BOX,
     mode: "surface",

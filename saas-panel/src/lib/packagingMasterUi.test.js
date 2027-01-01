@@ -103,7 +103,7 @@ test("activate payload and UI guardrails mirror verification requirements", () =
     emptyWeight: 50,
   };
   assert.equal(buildActivatePayload(measured).expectedMeasurementVersion, 2);
-  assert.match(activateControlBlockedReason(measured), /verification/i);
+  assert.equal(activateControlBlockedReason(measured), null);
 
   const verified = {
     ...measured,
@@ -209,6 +209,20 @@ test("packaging readiness panel exposes measurement workbook export and preview 
   assert.match(source, /confirm: false/);
 });
 
+test("standalone Packaging Master menu is removed and packaging config lives in Shipping Settings", async () => {
+  const fs = await import("node:fs");
+  const sidebar = fs.readFileSync(new URL("../components/Sidebar.jsx", import.meta.url), "utf8");
+  const shipping = fs.readFileSync(new URL("../pages/ShippingManagement.jsx", import.meta.url), "utf8");
+  const app = fs.readFileSync(new URL("../App.jsx", import.meta.url), "utf8");
+  assert.equal(sidebar.includes("Packaging Master"), false);
+  assert.equal(sidebar.includes("/packaging-master"), false);
+  assert.match(shipping, /Common packaging/);
+  assert.match(shipping, /PackagingMasterPanel/);
+  assert.match(shipping, /mode="settings"/);
+  assert.match(app, /path="\/packaging-master"/);
+  assert.match(app, /Navigate to="\/shipping"/);
+});
+
 test("verify-only staff can access Packaging Master page without shipping", () => {
   const verifierOnly = { id: 202, role: "Staff", permissions: ["packaging_verify"] };
   assert.equal(canAccessPackagingMasterPage(verifierOnly), true);
@@ -244,14 +258,14 @@ test("product/variant eligibility payload", () => {
 
 test("inactive and unverified operational states are distinct", () => {
   assert.equal(packagingOperationalState({ status: "inactive", measurementStatus: "incomplete" }).key, "incomplete");
-  assert.equal(packagingOperationalState({ status: "inactive", measurementStatus: "unverified" }).key, "unverified");
+  assert.equal(packagingOperationalState({ status: "inactive", measurementStatus: "unverified" }).key, "measured_inactive");
   assert.equal(
     packagingOperationalState({ status: "active", measurementStatus: "verified", checkoutEligible: true }).key,
     "checkout_ready"
   );
   assert.equal(
     packagingOperationalState({ status: "inactive", measurementStatus: "verified" }).key,
-    "verified_inactive"
+    "measured_inactive"
   );
 });
 
@@ -465,7 +479,7 @@ test("mock API workflow: draft → measure → deny self-verify → authorize ve
 
   assert.equal(
     packagingOperationalState({ status: "inactive", measurementStatus: "verified" }).key,
-    "verified_inactive"
+    "measured_inactive"
   );
 
   // History/audit remain append-only in the mock (UI treats as read-only).

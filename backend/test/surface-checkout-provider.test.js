@@ -194,10 +194,10 @@ test("GST mismatch, forged fee, contribution boundary, and booking paths", async
 
   const below = await quoteWith(providerFor([]), 999);
   const above = await quoteWith(providerFor([]), 1000);
-  assert.equal(below.customerShipping, "99.00");
-  assert.equal(below.gcContribution, "-56.26");
-  assert.equal(above.customerShipping, "0.00");
-  assert.equal(above.gcContribution, "42.74");
+  assert.equal(below.customerShipping, "42.74");
+  assert.equal(below.gcContribution, "0.00");
+  assert.equal(above.customerShipping, "42.74");
+  assert.equal(above.gcContribution, "0.00");
 
   assert.throws(() => assertCheckoutQuoteRequestAllowed("https://track.delhivery.com/api/cmu/create.json"), { code: "CHECKOUT_TRANSPORT_FORBIDDEN" });
   assert.throws(() => assertCheckoutQuoteRequestAllowed("https://track.delhivery.com/fm/request/new/"), { code: "CHECKOUT_TRANSPORT_FORBIDDEN" });
@@ -240,13 +240,18 @@ test("payment and snapshot require fresh provider and serviceability evidence", 
 
 test("inactive packaging is rejected and flag-on checkout still fails closed without registration", async () => {
   const inactive = await revalidateServerPackagingAssignment({
-    items: [{ productId: 11, variantId: null, itemType: "product", quantity: 1 }],
+    items: [{
+      productId: 11,
+      variantId: null,
+      itemType: "product",
+      quantity: 1,
+      weight: 100,
+      weightUnit: "g",
+      dimensions: { length: 8, width: 6, height: 4, unit: "cm" },
+    }],
     repository: {
-      async getDefaultEligibility() {
-        return { status: "active", isDefault: true, packagingId: "BOX-S" };
-      },
-      async getPackagingById() {
-        return {
+      async listAllPackaging() {
+        return [{
           id: "BOX-S",
           status: "inactive",
           measurementStatus: "verified",
@@ -260,7 +265,7 @@ test("inactive packaging is rejected and flag-on checkout still fails closed wit
           emptyWeight: 20,
           dimensionUnit: "cm",
           weightUnit: "g",
-        };
+        }];
       },
     },
     expectedPackagingId: "BOX-S",

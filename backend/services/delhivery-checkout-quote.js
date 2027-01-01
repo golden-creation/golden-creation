@@ -87,6 +87,9 @@ const CLIENT_SHIPPING_CLAIM_KEYS = [
   "codAllowed",
   "clientCodAllowed",
   "paymentEligible",
+  "pilotProductId",
+  "pilotSku",
+  "checkoutShippingPilot",
 ];
 
 /**
@@ -439,6 +442,11 @@ export async function resolveCheckoutCommercialShipping(input = {}, deps = {}) {
       discrepancies: commercial.discrepancies || [],
     });
   }
+  if (commercial.commercial === false || commercial.nonCommercial === true || commercial.inconsistent === true) {
+    return failed("pending_verification", "unreliable_quote", {
+      discrepancies: commercial.discrepancies || [],
+    });
+  }
 
   const courierCharge = commercial.amounts.total;
   // Express customer pricing requires a verified Surface quote as well. Website checkout is Surface-only.
@@ -450,10 +458,11 @@ export async function resolveCheckoutCommercialShipping(input = {}, deps = {}) {
   const contribution = applyShippingContribution({
     merchandise,
     courierCharge,
-    couponShippingOff: Boolean(input.couponFreeShipping),
+    couponShippingOff: false,
     mode,
     surfaceCost: mode === "express" ? input.surfaceCost : courierCharge,
     expressCost: mode === "express" ? courierCharge : input.expressCost,
+    settings: input.shippingSettings,
   });
 
   const expiresAt = new Date(nowMs + (deps.ttlMs || CHECKOUT_QUOTE_TTL_MS)).toISOString();
@@ -992,11 +1001,10 @@ export function assertCheckoutPaymentReconciliation(quote = {}, payment = {}, en
   const merchandise = amountPaise(quote.discountedSubtotal);
   const tax = amountPaise(quote.taxAmount || 0);
   const total = amountPaise(quote.totalAmount);
-  // gcContribution may be negative when approved customer charge exceeds courier cost.
-  if ([customer, fee, courier, merchandise, tax, total].some((value) => value == null || value < 0)
-    || contribution == null) {
+  if ([customer, fee, courier, contribution, merchandise, tax, total].some((value) => value == null || value < 0)) {
     throw reconciliationError("AMOUNT_INCOMPLETE");
   }
+  if (contribution > 9900) throw reconciliationError("CONTRIBUTION_CAP");
   if (customer !== fee) throw reconciliationError("CUSTOMER_SHIPPING_MISMATCH");
   if (quote.orderQuoteSnapshot) {
     const assessed = assessPersistedShippingSnapshot(quote.orderQuoteSnapshot);
@@ -1010,7 +1018,6 @@ export function assertCheckoutPaymentReconciliation(quote = {}, payment = {}, en
     }
   }
   if (merchandise + fee + tax !== total) throw reconciliationError("GRAND_TOTAL_MISMATCH");
-  // GC-borne residual must equal courier − customer (expense identity, not a billing cap).
   if (customer + contribution !== courier) throw reconciliationError("CONTRIBUTION_MISMATCH");
   const quoteMode = String(quote.shippingMode || quote.mode || "surface").toLowerCase() === "express"
     ? "express"

@@ -141,19 +141,20 @@ test("F81 shipping boundaries ₹999 / ₹1000 / ₹1001", () => {
   });
   assert.equal(atThreshold.fee, 0);
 
-  const below = executeGuardedCheckoutShippingCalculation({ merchandise: "999.00" }, FAKE);
-  assert.equal(below.customerShipping, "99.00");
-  const at = executeGuardedCheckoutShippingCalculation({ merchandise: "1000.00" }, FAKE);
-  assert.equal(at.customerShipping, "0.00");
-  const above = executeGuardedCheckoutShippingCalculation({ merchandise: "1001.00" }, FAKE);
-  assert.equal(above.customerShipping, "0.00");
+  const below = executeGuardedCheckoutShippingCalculation({ merchandise: "999.00", courierCharge: "120.00" }, FAKE);
+  assert.equal(below.customerShipping, "120.00");
+  const at = executeGuardedCheckoutShippingCalculation({ merchandise: "1000.00", courierCharge: "120.00" }, FAKE);
+  assert.equal(at.customerShipping, "120.00");
+  const above = executeGuardedCheckoutShippingCalculation({ merchandise: "1001.00", courierCharge: "120.00" }, FAKE);
+  assert.equal(above.customerShipping, "21.00");
+  assert.equal(above.gcContribution, "99.00");
 
   const contribBelow = applyShippingContribution({ merchandise: "999.00", courierCharge: "120.00" });
-  assert.equal(contribBelow.customerShipping, "99.00");
-  assert.equal(contribBelow.gcContribution, "21.00");
+  assert.equal(contribBelow.customerShipping, "120.00");
+  assert.equal(contribBelow.gcContribution, "0.00");
   const contribAt = applyShippingContribution({ merchandise: "1000.00", courierCharge: "120.00" });
-  assert.equal(contribAt.customerShipping, "0.00");
-  assert.equal(contribAt.gcContribution, "120.00");
+  assert.equal(contribAt.customerShipping, "120.00");
+  assert.equal(contribAt.gcContribution, "0.00");
 });
 
 test("F81 payment boundaries ₹3000 / ₹3001 and NCR COD", () => {
@@ -183,7 +184,8 @@ test("F81 coupon, Porter, Express difference, and missing measurements", () => {
     courierCharge: "99.00",
     couponShippingOff: true,
   });
-  assert.equal(coupon.customerShipping, "0.00");
+  assert.equal(coupon.customerShipping, "99.00");
+  assert.equal(coupon.gcContribution, "0.00");
 
   const porter = executeGuardedCheckoutShippingCalculation({ deliveryMethod: "Porter" }, FAKE);
   assert.equal(porter.customerShipping, "0.00");

@@ -58,12 +58,6 @@ function Sidebar({ admin, onLogout }) {
           : []),
         { name: "Shipping", icon: supplierIcon, path: "/shipping", permission: "shipping" },
         { name: "Delhivery", icon: supplierIcon, path: "/delhivery", permission: "shipping" },
-        {
-          name: "Packaging Master",
-          icon: productIcon,
-          path: "/packaging-master",
-          permissionAny: ["shipping", "packaging_verify"],
-        },
         { name: "Payment Management", icon: reportIcon, path: "/payments", permission: "payments" },
         { name: "Discount Management", icon: reportIcon, path: "/discounts", permission: "discounts" },
         { name: "Referral & Affiliate", icon: usersIcon, path: "/referrals", permission: "referral_affiliate" },

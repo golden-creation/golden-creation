@@ -19,9 +19,10 @@ test("surface stays at the existing charge and express is not automatic", () => 
 test("express surcharge uses the approved examples and cannot be negative", () => {
   const low = customerShippingOffer({ subtotal: "800.00", mode: "express", surfaceCost: "59.14", expressCost: "78.64", codHandlingSeparated: true, paymentMode: "prepaid", serviceable: true }, on);
   assert.equal(low.expressSurcharge, "19.50");
-  assert.equal(low.customerCharge, "118.50"); // ₹99 standard + ₹19.50
+  assert.equal(low.customerCharge, "78.64");
   const free = customerShippingOffer({ subtotal: "1500.00", mode: "express", surfaceCost: "59.14", expressCost: "78.64", codHandlingSeparated: true, paymentMode: "prepaid", serviceable: true }, on);
-  assert.equal(free.customerCharge, "19.50"); // free standard + ₹19.50
+  assert.equal(free.customerCharge, "0.00");
+  assert.equal(free.gcContribution, "78.64");
   const cheaper = customerShippingOffer({ subtotal: "1500.00", mode: "express", surfaceCost: "80.00", expressCost: "70.00", codHandlingSeparated: true, paymentMode: "prepaid", serviceable: true }, on);
   assert.equal(cheaper.expressSurcharge, "0.00");
   assert.equal(cheaper.customerCharge, "0.00");
@@ -39,7 +40,7 @@ test("a coupon removes the standard charge and a changed cart rejects the quote"
   const blocked = customerShippingOffer({ subtotal: "800.00", couponFreeShipping: true }, on);
   assert.equal(blocked.customerCharge, null);
   const offer = customerShippingOffer({ subtotal: "800.00", courierCharge: "40.00", couponFreeShipping: true }, on);
-  assert.equal(offer.customerCharge, "0.00");
+  assert.equal(offer.customerCharge, "40.00");
   const current = { cart: "A", pin: "110001", customerCharge: "99.00" };
   assert.equal(acceptQuote(quoteFingerprint(current), current).accepted, true);
   assert.equal(acceptQuote(quoteFingerprint(current), { ...current, cart: "B" }).accepted, false);

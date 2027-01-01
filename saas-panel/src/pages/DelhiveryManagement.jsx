@@ -441,7 +441,7 @@ export default function DelhiveryManagement() {
       </div>
       <section className="space-y-3 rounded-xl border p-4">
         <h2 className="text-lg font-semibold">Shipment workflow</h2>
-        <p className="text-sm text-gray-500">Manual booking uses the saved parcel measurements. Packaging Master assignment is not required. Checkout shipping, automatic booking, cancellation, and returns stay off.</p>
+        <p className="text-sm text-gray-500">Manual booking uses the saved parcel measurements. Checkout packaging is selected automatically from common packaging in Shipping Settings. Checkout shipping, automatic booking, cancellation, and returns stay off.</p>
         <ol className="space-y-2 text-sm">
           {(workflow?.steps || []).map((step, index) => (
             <li key={step.id} className="rounded-lg border p-3">
@@ -1183,8 +1183,8 @@ export default function DelhiveryManagement() {
       </section>
       <section className="space-y-3 rounded-xl border p-4">
         <h2 className="text-lg font-semibold">Approved shipping policy</h2>
-        <p className="text-sm text-gray-500">Surface is the default. Checkout integration stays disabled. Standard shipping remains ₹99 below ₹1000 and free standard shipping from ₹1000. Express is never selected automatically. COD handling stays with Golden Creation. PIN serviceability remains a documented admin check and does not by itself enable checkout.</p>
-        <p className="text-sm">Checkout shipping live: {status?.checkoutShippingReadiness?.checkoutShippingLiveEnabled ? "ON" : "OFF"}. Policy ₹{status?.checkoutShippingReadiness?.policy?.standardBelowThousand || "99.00"} below ₹{status?.checkoutShippingReadiness?.policy?.freeStandardFrom || "1000.00"}.</p>
+        <p className="text-sm text-gray-500">Surface is the default. Checkout integration stays disabled. Active checkout billing remains ₹99 below ₹1000 and free standard shipping from ₹1000. The confirmed contribution rule stays inactive until live checkout shipping is approved. After a later activation, live quotes stay restricted to product 5173 / SKU 30203. Express is never selected automatically. COD handling stays with Golden Creation. PIN serviceability remains a documented admin check and does not by itself enable checkout.</p>
+        <p className="text-sm">Checkout shipping live: {status?.checkoutShippingReadiness?.checkoutShippingLiveEnabled ? "ON" : "OFF"}. Active policy ₹{status?.checkoutShippingReadiness?.policy?.closedGateStandardBelowThousand || "99.00"} below ₹{status?.checkoutShippingReadiness?.policy?.closedGateFreeStandardFrom || "1000.00"}.</p>
         {financeAccess ? null : <p className="text-sm text-amber-800">Courier expense save, wallet, settlement, invoice, and COD reconciliation require the reports permission. Shipping staff can still preview labels, manifests, tracking, checkout policy, and returns.</p>}
         <ActionToolbar>
           <button className="rounded-lg border px-4 py-2" type="button" onClick={() => run(async () => setPolicyPreview(await previewDelhiveryPolicy({ preview: true, subtotal: "800.00", mode: "surface", surfaceCost: "59.14", expressCost: "78.64" })))}>Surface preview</button>

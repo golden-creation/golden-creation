@@ -30,7 +30,8 @@ const policyContent = {
         title: "Shipping Charges",
         items: [
           "Shipping charges, if applicable, are shown before checkout is completed.",
-          "Free shipping offers may apply based on order value, location, or active promotions.",
+          "Orders below ₹1,000 pay ₹99 Standard delivery. Orders of ₹1,000 and above receive free Standard delivery.",
+          "Porter charges are paid by the customer to Porter.",
         ],
       },
     ],

@@ -18,6 +18,7 @@ import {
   checkoutShippingIntegrationEnabled,
   SHIPPING_VERIFICATION_MESSAGE,
 } from "./delhivery-shipping-policy.js";
+import { checkoutShippingLiveForCart } from "./delhivery-checkout-shipping-pilot-scope.js";
 import {
   buildPersistedCheckoutSnapshot,
   discardClientShippingClaims,
@@ -115,6 +116,7 @@ async function loadProduct(productId, variantId, connection = db, includeMeasure
     `
       SELECT
         p.id,
+        p.sku,
         p.name,
         p.price,
         p.gst_inclusive,
@@ -210,6 +212,7 @@ async function normalizeProductLine(item, connection = db) {
   const useVariantMeasurement = Boolean(variantId && product.variant_id);
   return {
     productId,
+    sku: product.sku || "",
     variantId,
     variantSku: product.variant_sku || cleanString(item.variantSku || item.variant_sku),
     variantTitle: checkoutVariantTitle(item.variantTitle || item.variant_title),
@@ -603,9 +606,14 @@ export async function buildCheckoutQuote(payload, connection = db, options = {})
   const env = options.env || process.env;
   // Live commercial checkout shipping requires activation + execution + env flag + clear kill-switch.
   // Focused tests may opt in via options.checkoutShippingLive without opening durable source gates.
-  const delhiveryCheckoutOn = options.checkoutShippingLive === true
-    || checkoutShippingIntegrationEnabled(env);
+  // After source gates open, live quotes stay restricted to product 5173 / SKU 30203.
   const items = await normalizeCartItems(payload.items, connection);
+  const delhiveryCheckoutOn = checkoutShippingLiveForCart({
+    env,
+    items,
+    checkoutShippingLive: options.checkoutShippingLive === true,
+    integrationEnabled: checkoutShippingIntegrationEnabled(env),
+  });
   const subtotal = toMoney(items.reduce((sum, item) => sum + item.lineTotal, 0));
   const customer = payload.customer || payload;
   const deliveryMethod = cleanString(payload.deliveryMethod || customer.deliveryMethod) === "Porter" ? "Porter" : "Standard";
@@ -672,10 +680,6 @@ export async function buildCheckoutQuote(payload, connection = db, options = {})
     appliedDiscounts = discountResult.appliedDiscounts || [];
     discountCode = appliedDiscounts[0]?.code || discountCode || "";
   }
-  const returnedShipping = discountResult.valid
-    ? toMoney(discountResult.totals?.shippingFee ?? policyShippingBeforeDiscount)
-    : policyShippingBeforeDiscount;
-  const shippingReduction = Math.max(0, toMoney(policyShippingBeforeDiscount - returnedShipping));
   const merchandiseAfterDiscount = toMoney(Math.max(0, subtotal - productDiscountAmount));
   const shippingDecision = checkoutShippingDecision({
     deliveryMethod,
@@ -684,17 +688,29 @@ export async function buildCheckoutQuote(payload, connection = db, options = {})
     delhiveryCheckoutEnabled: delhiveryCheckoutOn,
   });
   const policyShipping = shippingDecision.fee;
-  shippingFee = toMoney(Math.max(0, policyShipping - shippingReduction));
-
-  const couponFreeShipping =
-    shippingReduction > 0 ||
-    Boolean(appliedDiscounts.some((row) => /shipping/i.test(String(row.type || row.discount_type || ""))));
+  // Merchandise discounts stay authoritative. Shipping coupons cannot bypass the contribution cap.
+  shippingFee = toMoney(Math.max(0, policyShipping));
+  const couponFreeShipping = false;
+  const shippingSettings = {
+    enabled: paymentSettings?.shipping_contribution_enabled == null
+      ? true
+      : Boolean(Number(paymentSettings.shipping_contribution_enabled)),
+    minimumOrderValue: paymentSettings?.shipping_contribution_minimum ?? "1000.00",
+    maximumContribution: paymentSettings?.shipping_contribution_maximum ?? "99.00",
+    surfaceEnabled: paymentSettings?.shipping_surface_enabled == null
+      ? true
+      : Boolean(Number(paymentSettings.shipping_surface_enabled)),
+    expressEnabled: paymentSettings?.shipping_express_enabled == null
+      ? true
+      : Boolean(Number(paymentSettings.shipping_express_enabled)),
+  };
 
   let commercialShipping = null;
   let checkoutParcel = null;
   if (delhiveryCheckoutOn && deliveryMethod !== "Porter") {
     const shippingMode = serverCheckoutSurfaceMode();
-    // Customer path: server-owned SKU eligibility only. Never trust client packagingId,
+    // Customer path: server automatically selects suitable packaging from stored
+    // product dimensions, weight and quantity. Never trust client packagingId,
     // packaging objects, dims, weight, status, measurementVersion, or chargeable weight.
     // JSON Packaging Master is not an authoritative checkout fallback.
     const packagingTrustMode =
@@ -770,6 +786,7 @@ export async function buildCheckoutQuote(payload, connection = db, options = {})
           merchandiseAfterDiscount,
           discountAmount,
           couponFreeShipping,
+          shippingSettings,
           paymentMode: payload.paymentMethod || payload.paymentMode || "prepaid",
           cartItems: items,
           items,

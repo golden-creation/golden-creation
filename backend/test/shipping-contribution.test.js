@@ -4,53 +4,55 @@ import {
   applyShippingContribution,
   calculateApprovedCustomerShipping,
   resolveShippingSettings,
+  splitConfirmedShippingContribution,
 } from "../services/delhivery-shipping-policy.js";
 import { nextTrackingState } from "../services/delhivery-shipment-lifecycle.js";
 
-// F81-A: customer payable is ₹99 / free — never courier − ₹99 cap.
-// Rows: [merchandise, courier, customerShipping, gcResidual=courier−customer]
 const rows = [
-  [500, 80, 99, -19],
-  [800, 150, 99, 51],
-  [800, 60, 99, -39],
-  [999, 150, 99, 51],
-  [1000, 150, 0, 150],
+  [500, 80, 80, 0],
+  [800, 150, 150, 0],
+  [800, 60, 60, 0],
+  [999.99, 150, 150, 0],
+  [1000, 150, 150, 0],
+  [1000.01, 150, 51, 99],
   [1500, 80, 0, 80],
-  [1500, 200, 0, 200],
-  [2000, 200, 0, 200],
+  [1500, 200, 101, 99],
+  [2000, 200, 101, 99],
+  [3080, 1076.71, 977.71, 99],
 ];
 
-test("approved customer shipping ignores courier amount and ₹99 contribution cap", () => {
-  for (const [merchandise, courier, customer, residual] of rows) {
+test("confirmed contribution split is authoritative for Surface charges", () => {
+  for (const [merchandise, courier, customer, contribution] of rows) {
     const result = applyShippingContribution({ merchandise, courierCharge: courier });
     assert.equal(Number(result.customerShipping), customer);
-    assert.equal(Number(result.gcContribution), residual);
+    assert.equal(Number(result.gcContribution), contribution);
     assert.equal(
       Number(result.customerShipping) + Number(result.gcContribution),
       Number(result.courierCharge)
     );
+    assert.ok(Number(result.gcContribution) <= 99);
     assert.equal(result.booksShipment, false);
   }
   const freeCourier = applyShippingContribution({ merchandise: 500, courierCharge: 0 });
-  assert.equal(freeCourier.customerShipping, "99.00");
-  assert.equal(freeCourier.gcContribution, "-99.00");
+  assert.equal(freeCourier.customerShipping, "0.00");
+  assert.equal(freeCourier.gcContribution, "0.00");
   const coupon = applyShippingContribution({ merchandise: 500, courierCharge: 80, couponShippingOff: true });
-  assert.equal(coupon.customerShipping, "0.00");
-  assert.equal(coupon.gcContribution, "80.00");
-  // Settings maximumContribution must not affect customer billing.
+  assert.equal(coupon.customerShipping, "80.00");
+  assert.equal(coupon.gcContribution, "0.00");
   const saved = resolveShippingSettings({ maximumContribution: "50.00" });
   const reloaded = resolveShippingSettings(saved);
   assert.equal(
-    applyShippingContribution({ merchandise: 1500, courierCharge: 150, settings: reloaded }).customerShipping,
-    "0.00"
+    applyShippingContribution({ merchandise: 1500, courierCharge: 150, settings: reloaded }).gcContribution,
+    "50.00"
   );
   assert.equal(
     applyShippingContribution({ merchandise: 800, courierCharge: 150, settings: reloaded }).customerShipping,
-    "99.00"
+    "150.00"
   );
+  assert.equal(resolveShippingSettings({ maximumContribution: "150.00" }).maximumContribution, "99.00");
 });
 
-test("express customer charge is standard plus positive surface/express difference", () => {
+test("express uses the verified express charge and the same contribution cap", () => {
   const below = calculateApprovedCustomerShipping({
     merchandise: "800.00",
     mode: "express",
@@ -60,12 +62,12 @@ test("express customer charge is standard plus positive surface/express differen
     paymentMode: "prepaid",
     serviceable: true,
   });
-  assert.equal(below.standardCharge, "99.00");
+  assert.equal(below.customerShipping, "220.00");
+  assert.equal(below.gcContribution, "0.00");
   assert.equal(below.expressSurcharge, "70.00");
-  assert.equal(below.customerShipping, "169.00");
   assert.equal(below.expressAvailable, true);
 
-  const free = calculateApprovedCustomerShipping({
+  const above = calculateApprovedCustomerShipping({
     merchandise: "1500.00",
     mode: "express",
     surfaceCost: "150.00",
@@ -74,9 +76,8 @@ test("express customer charge is standard plus positive surface/express differen
     paymentMode: "prepaid",
     serviceable: true,
   });
-  assert.equal(free.standardCharge, "0.00");
-  assert.equal(free.expressSurcharge, "70.00");
-  assert.equal(free.customerShipping, "70.00");
+  assert.equal(above.gcContribution, "99.00");
+  assert.equal(above.customerShipping, "121.00");
 
   const cheaper = calculateApprovedCustomerShipping({
     merchandise: "1500.00",
@@ -87,8 +88,25 @@ test("express customer charge is standard plus positive surface/express differen
     paymentMode: "prepaid",
     serviceable: true,
   });
-  assert.equal(cheaper.expressSurcharge, "0.00");
+  assert.equal(cheaper.gcContribution, "70.00");
   assert.equal(cheaper.customerShipping, "0.00");
+});
+
+test("threshold helper uses merchandise after discount and never exceeds ₹99", () => {
+  assert.deepEqual(
+    splitConfirmedShippingContribution({ merchandise: "1000.00", shippingCharge: "1076.71" }),
+    {
+      shippingCharge: "1076.71",
+      customerShipping: "1076.71",
+      gcContribution: "0.00",
+      contributionApplied: false,
+      merchandiseAtOrBelowThreshold: true,
+    }
+  );
+  assert.equal(
+    splitConfirmedShippingContribution({ merchandise: "1000.01", shippingCharge: "1076.71" }).gcContribution,
+    "99.00"
+  );
 });
 
 test("a delivered shipment records a later RTO correction without reversing the order", () => {

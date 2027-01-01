@@ -7,6 +7,7 @@ import {
 } from "../lib/adminApi";
 import useEditorScroll from "../hooks/useEditorScroll";
 import RemoteLookup from "../components/RemoteLookup";
+import PackagingMasterPanel from "../components/packaging/PackagingMasterPanel";
 
 const emptyRule = {
   name: "",
@@ -270,6 +271,14 @@ function ShippingManagement() {
                 </table>
               </div>
             </div>
+          </section>
+
+          <section className="rounded-xl bg-white p-4 shadow">
+            <h2 className="mb-2 text-lg font-semibold">Common packaging</h2>
+            <p className="mb-4 text-sm text-gray-500">
+              Enter complete inner and outer measurements for each real box. Checkout automatically selects a suitable active box from stored product dimensions, weight and quantity. Per-product packaging assignment is not required.
+            </p>
+            <PackagingMasterPanel mode="settings" />
           </section>
 
           <section className="grid grid-cols-1 gap-6 xl:grid-cols-2">

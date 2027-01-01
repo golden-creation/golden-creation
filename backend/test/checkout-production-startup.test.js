@@ -212,10 +212,10 @@ test("a valid Surface quote keeps independent PIN evidence and the shipping poli
 
   const below = await quoted(999);
   const boundary = await quoted(1000);
-  assert.equal(below.result.customerShipping, "99.00");
-  assert.equal(below.result.gcContribution, "-56.26");
-  assert.equal(boundary.result.customerShipping, "0.00");
-  assert.equal(boundary.result.gcContribution, "42.74");
+  assert.equal(below.result.customerShipping, "42.74");
+  assert.equal(below.result.gcContribution, "0.00");
+  assert.equal(boundary.result.customerShipping, "42.74");
+  assert.equal(boundary.result.gcContribution, "0.00");
 });
 
 test("missing embargo evidence, a stale rate, and the wrong PIN fail closed", async () => {
@@ -292,15 +292,15 @@ test("the stored snapshot, COD allowlist, and Razorpay paise come from the serve
     amountOnline: quote.totalAmount,
     nowMs: NOW,
   }, ENV);
-  // ₹999 merchandise + ₹99 approved Standard shipping
-  assert.equal(initiated.amountPaise, 109800);
-  assert.equal(initiated.amountPaise, razorpayAmountPaise(1098));
+  // ₹999 merchandise + full verified shipping charge ₹42.74
+  assert.equal(initiated.amountPaise, 104174);
+  assert.equal(initiated.amountPaise, razorpayAmountPaise(1041.74));
   assert.equal(
     assertCheckoutPaymentReconciliation(quote, { paymentMethod: "Full Online", amountOnline: quote.totalAmount, nowMs: NOW }, ENV).ok,
     true
   );
 
-  const paid = { payment_status: "Paid", payment_method: "Full Online", total_amount: 1098, razorpay_order_id: "order_test", razorpay_payment_id: "pay_test", order_status: "Processing" };
+  const paid = { payment_status: "Paid", payment_method: "Full Online", total_amount: 1041.74, razorpay_order_id: "order_test", razorpay_payment_id: "pay_test", order_status: "Processing" };
   const plan = planCapturedPayment({
     order: paid,
     providerOrderId: "order_test",
@@ -310,7 +310,7 @@ test("the stored snapshot, COD allowlist, and Razorpay paise come from the serve
   });
   assert.equal(plan.action, "already_paid");
   assert.equal(plan.amount, null);
-  assert.equal(paid.total_amount, 1098);
+  assert.equal(paid.total_amount, 1041.74);
 });
 
 test("bundles, mixed packaging, stale packaging, and booking paths fail closed", async () => {
@@ -319,47 +319,59 @@ test("bundles, mixed packaging, stale packaging, and booking paths fail closed",
   assert.equal(bundle.reason, "bundle_packaging_unassigned");
 
   const repository = {
-    async getDefaultEligibility(productId) {
-      return { status: "active", isDefault: true, packagingId: productId === 11 ? "BOX-S" : "BOX-L" };
-    },
-    async getPackagingById(id) {
-      return { id, measurementVersion: 2, status: "active" };
+    async listAllPackaging() {
+      return [
+        {
+          id: "BOX-S",
+          status: "active",
+          measurementStatus: "verified",
+          measurementVersion: 2,
+          innerLength: 18,
+          innerWidth: 12,
+          innerHeight: 8,
+          outerLength: 20,
+          outerWidth: 15,
+          outerHeight: 10,
+          emptyWeight: 20,
+          dimensionUnit: "cm",
+          weightUnit: "g",
+        },
+      ];
     },
   };
   const mixed = await revalidateServerPackagingAssignment({
     items: [
-      { itemType: "product", productId: 11, variantId: null, quantity: 1 },
-      { itemType: "product", productId: 12, variantId: null, quantity: 1 },
+      { itemType: "product", productId: 11, variantId: null, quantity: 1, weight: 100, weightUnit: "g", dimensions: { length: 8, width: 6, height: 4, unit: "cm" } },
+      { itemType: "product", productId: 12, variantId: null, quantity: 1, weight: 80, weightUnit: "g", dimensions: { length: 10, width: 8, height: 5, unit: "cm" } },
     ],
     repository,
   });
-  assert.equal(mixed.ok, false);
-  assert.equal(mixed.reason, "packaging_multi_assignment");
+  assert.equal(mixed.ok, true);
+  assert.equal(mixed.packagingId, "BOX-S");
 
   const single = {
-    async getDefaultEligibility() {
-      return { status: "active", isDefault: true, packagingId: "BOX-S" };
-    },
-    async getPackagingById() {
-      return {
-        id: "BOX-S",
-        status: "active",
-        measurementStatus: "verified",
-        measurementVersion: 3,
-        innerLength: 18,
-        innerWidth: 12,
-        innerHeight: 8,
-        outerLength: 20,
-        outerWidth: 15,
-        outerHeight: 10,
-        emptyWeight: 20,
-        dimensionUnit: "cm",
-        weightUnit: "g",
-      };
+    async listAllPackaging() {
+      return [
+        {
+          id: "BOX-S",
+          status: "active",
+          measurementStatus: "verified",
+          measurementVersion: 3,
+          innerLength: 18,
+          innerWidth: 12,
+          innerHeight: 8,
+          outerLength: 20,
+          outerWidth: 15,
+          outerHeight: 10,
+          emptyWeight: 20,
+          dimensionUnit: "cm",
+          weightUnit: "g",
+        },
+      ];
     },
   };
   const stale = await revalidateServerPackagingAssignment({
-    items: [{ itemType: "product", productId: 11, variantId: null, quantity: 1 }],
+    items: [{ itemType: "product", productId: 11, variantId: null, quantity: 1, weight: 100, weightUnit: "g", dimensions: { length: 8, width: 6, height: 4, unit: "cm" } }],
     repository: single,
     expectedPackagingId: "BOX-S",
     expectedMeasurementVersion: 2,

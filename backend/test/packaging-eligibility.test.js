@@ -37,6 +37,14 @@ const VERIFIED = {
 
 const INACTIVE = { ...VERIFIED, id: "BOX-INACT", status: "inactive" };
 const UNVERIFIED = { ...VERIFIED, id: "BOX-UNVER", measurementStatus: "unverified" };
+const MEASURED = {
+  productId: 9101,
+  quantity: 1,
+  weight: 100,
+  weightUnit: "g",
+  dimensions: { length: 8, width: 6, height: 4, unit: "cm" },
+  itemType: "Product",
+};
 
 function createMockRepository({
   packaging = { "BOX-S": VERIFIED },
@@ -53,6 +61,9 @@ function createMockRepository({
       return Object.values(packaging).filter(
         (row) => row.status === "active" && row.measurementStatus === "verified"
       );
+    },
+    async listAllPackaging() {
+      return Object.values(packaging);
     },
     async getMeasurementVersion(id) {
       return (await this.getPackagingById(id))?.measurementVersion ?? null;
@@ -103,14 +114,10 @@ test("mapPackagingRow maps snake_case MySQL rows", () => {
   assert.equal(mapped.measurementStatus, "verified");
 });
 
-test("verified packaging lookup succeeds for approved single SKU", async () => {
-  const repository = createMockRepository({
-    eligibility: [
-      { productId: 9101, variantId: null, packagingId: "BOX-S", isDefault: true, status: "active" },
-    ],
-  });
+test("automatic selection succeeds for a measured product without a manual assignment", async () => {
+  const repository = createMockRepository({ eligibility: [] });
   const result = await resolveServerPackagingAssignment({
-    items: [{ productId: 9101, quantity: 1, weight: 100, weightUnit: "g", itemType: "Product" }],
+    items: [MEASURED],
     repository,
     customerPackagingId: "HACK-BOX",
   });
@@ -119,71 +126,65 @@ test("verified packaging lookup succeeds for approved single SKU", async () => {
   assert.equal(result.measurementVersion, 1);
 });
 
-test("missing inactive and unverified packaging fail closed", async () => {
+test("missing measurements, inactive packaging and missing packaging fail closed", async () => {
   const missing = await resolveServerPackagingAssignment({
-    items: [{ productId: 9101, itemType: "Product" }],
+    items: [{ productId: 9101, itemType: "Product", quantity: 1 }],
     repository: createMockRepository({ eligibility: [] }),
   });
   assert.equal(missing.ok, false);
-  assert.equal(missing.reason, "packaging_eligibility_missing");
+  assert.match(missing.reason, /weight_missing_or_invalid|dimensions_missing|quantity_invalid/);
 
   const inactiveElig = await resolveServerPackagingAssignment({
-    items: [{ productId: 1, itemType: "Product" }],
+    items: [{ ...MEASURED, productId: 1 }],
     repository: createMockRepository({
       packaging: { "BOX-INACT": INACTIVE },
-      eligibility: [
-        { productId: 1, variantId: null, packagingId: "BOX-INACT", isDefault: true, status: "active" },
-      ],
     }),
   });
   assert.equal(inactiveElig.ok, false);
   assert.equal(inactiveElig.reason, "packaging_inactive");
 
   const unverified = await resolveServerPackagingAssignment({
-    items: [{ productId: 1, itemType: "Product" }],
+    items: [{ ...MEASURED, productId: 1 }],
     repository: createMockRepository({
       packaging: { "BOX-UNVER": UNVERIFIED },
-      eligibility: [
-        { productId: 1, variantId: null, packagingId: "BOX-UNVER", isDefault: true, status: "active" },
-      ],
     }),
   });
-  assert.equal(unverified.ok, false);
-  assert.match(unverified.reason, /unverified|incomplete|packaging_/);
+  assert.equal(unverified.ok, true);
+  assert.equal(unverified.packagingId, "BOX-UNVER");
 });
 
-test("product and variant eligibility prefer variant default", async () => {
+test("automatic selection does not require a variant packaging assignment", async () => {
   const repository = createMockRepository({
     packaging: {
       "BOX-S": VERIFIED,
-      "BOX-V": { ...VERIFIED, id: "BOX-V", measurementVersion: 4 },
+      "BOX-V": { ...VERIFIED, id: "BOX-V", measurementVersion: 4, innerLength: 30, innerWidth: 20, innerHeight: 12 },
     },
-    eligibility: [
-      { productId: 7, variantId: null, packagingId: "BOX-S", isDefault: true, status: "active" },
-      { productId: 7, variantId: 77, packagingId: "BOX-V", isDefault: true, status: "active" },
-    ],
   });
   const result = await resolveServerPackagingAssignment({
-    items: [{ productId: 7, variantId: 77, itemType: "Product" }],
+    items: [{
+      ...MEASURED,
+      productId: 7,
+      variantId: 77,
+      variantWeight: 100,
+      variantWeightUnit: "g",
+      variantDimensions: { length: 8, width: 6, height: 4, unit: "cm" },
+    }],
     repository,
   });
   assert.equal(result.ok, true);
-  assert.equal(result.packagingId, "BOX-V");
-  assert.equal(result.measurementVersion, 4);
+  assert.equal(result.packagingId, "BOX-S");
+  assert.equal(result.measurementVersion, 1);
 });
 
 test("forged customer packagingId is ignored", async () => {
   const repository = createMockRepository({
     packaging: {
       "BOX-S": VERIFIED,
-      "HACK": { ...VERIFIED, id: "HACK", emptyWeight: 1, outerLength: 1, outerWidth: 1, outerHeight: 1 },
+      "HACK": { ...VERIFIED, id: "HACK", emptyWeight: 1, outerLength: 1, outerWidth: 1, outerHeight: 1, innerLength: 1, innerWidth: 1, innerHeight: 1 },
     },
-    eligibility: [
-      { productId: 1, variantId: null, packagingId: "BOX-S", isDefault: true, status: "active" },
-    ],
   });
   const result = await resolveServerPackagingAssignment({
-    items: [{ productId: 1, itemType: "Product" }],
+    items: [{ ...MEASURED, productId: 1 }],
     repository,
     customerPackagingId: "HACK",
   });
@@ -192,27 +193,42 @@ test("forged customer packagingId is ignored", async () => {
   assert.notEqual(result.packagingId, "HACK");
 });
 
-test("multi-item cart with conflicting packaging assignments fails closed", async () => {
+test("multi-item cart selects one suitable common box without manual assignment", async () => {
   const repository = createMockRepository({
     packaging: {
       "BOX-S": VERIFIED,
-      "BOX-L": { ...VERIFIED, id: "BOX-L", measurementVersion: 1 },
+      "BOX-L": {
+        ...VERIFIED,
+        id: "BOX-L",
+        innerLength: 30,
+        innerWidth: 20,
+        innerHeight: 12,
+        outerLength: 32,
+        outerWidth: 22,
+        outerHeight: 14,
+        measurementVersion: 1,
+      },
     },
-    eligibility: [
-      { productId: 1, variantId: null, packagingId: "BOX-S", isDefault: true, status: "active" },
-      { productId: 2, variantId: null, packagingId: "BOX-L", isDefault: true, status: "active" },
-    ],
   });
   const result = await resolveServerPackagingAssignment({
     items: [
-      { productId: 1, itemType: "Product" },
-      { productId: 2, itemType: "Product" },
+      { ...MEASURED, productId: 1 },
+      { ...MEASURED, productId: 2, dimensions: { length: 10, width: 8, height: 5, unit: "cm" } },
     ],
     repository,
   });
-  assert.equal(result.ok, false);
-  assert.equal(result.reason, "packaging_multi_assignment");
-  assert.equal(result.status, PENDING_MEASUREMENT);
+  assert.equal(result.ok, true);
+  assert.equal(result.packagingId, "BOX-S");
+
+  const oversized = await resolveServerPackagingAssignment({
+    items: [
+      { ...MEASURED, productId: 1 },
+      { ...MEASURED, productId: 2, dimensions: { length: 22, width: 8, height: 5, unit: "cm" } },
+    ],
+    repository,
+  });
+  assert.equal(oversized.ok, true);
+  assert.equal(oversized.packagingId, "BOX-L");
 });
 
 test("bundles fail closed without inventing a box", async () => {
@@ -240,7 +256,7 @@ test("stale measurement version fails payment revalidation", async () => {
     ],
   });
   const check = await revalidateServerPackagingAssignment({
-    items: [{ productId: 1, itemType: "Product" }],
+    items: [{ ...MEASURED, productId: 1 }],
     repository,
     expectedPackagingId: "BOX-S",
     expectedMeasurementVersion: 1,
@@ -251,7 +267,7 @@ test("stale measurement version fails payment revalidation", async () => {
 
 test("database unavailable fails closed with no JSON fallback", async () => {
   const result = await resolveServerPackagingAssignment({
-    items: [{ productId: 1, itemType: "Product" }],
+    items: [{ ...MEASURED, productId: 1 }],
     repository: createUnavailablePackagingRepository(),
   });
   assert.equal(result.ok, false);
@@ -272,7 +288,7 @@ test("mysql repository requires injectable query and surfaces unavailable errors
   });
 });
 
-test("checkout payment stays blocked without verified packaging assignment", () => {
+test("checkout payment stays blocked without a suitable packaging selection", () => {
   assert.throws(
     () =>
       assertCheckoutShippingPaymentAllowed(
