@@ -176,44 +176,41 @@ export function createSurfaceCheckoutQuoteProvider(deps = {}) {
     return { ok: false, registered: false, quoteProvider: null, reason: "fetch_required" };
   }
 
-  let capturedQuotedAt = null;
-  let capturedReceivedAt = null;
-  let capturedFromCache = false;
-  let capturedSuccessful = false;
-  const guardedFetch = async (url, init) => {
-    assertCheckoutQuoteRequestAllowed(url);
-    const response = await deps.fetchImpl(url, init);
-    const receivedAtMs = nowMs(deps.now);
-    const text = typeof response?.text === "function" ? await response.text() : "";
-    capturedSuccessful = response?.ok !== false;
-    capturedFromCache = response?.fromCache === true;
-    try {
-      const body = text ? JSON.parse(text) : null;
-      const record = Array.isArray(body) ? body[0] : body;
-      capturedQuotedAt = record?.quoted_at ?? record?.quotedAt ?? null;
-      capturedFromCache = capturedFromCache || record?.fromCache === true || body?.fromCache === true;
-      if (capturedFromCache) {
-        capturedReceivedAt = record?.receivedAt ?? record?.quoted_at ?? record?.quotedAt ?? body?.receivedAt ?? null;
-      } else {
-        capturedReceivedAt = new Date(receivedAtMs).toISOString();
-      }
-    } catch {
-      capturedQuotedAt = null;
-      capturedReceivedAt = capturedFromCache ? null : new Date(receivedAtMs).toISOString();
-    }
-    return {
-      ok: response.ok !== false,
-      status: response.status || 200,
-      text: async () => text,
-    };
-  };
-
   const quoteProvider = async (request = {}) => {
-    const at = nowMs(deps.now);
-    capturedQuotedAt = null;
-    capturedReceivedAt = null;
-    capturedFromCache = false;
-    capturedSuccessful = false;
+    const capture = {
+      quotedAt: null,
+      receivedAt: null,
+      fromCache: false,
+      successful: false,
+    };
+    const guardedFetch = async (url, init) => {
+      assertCheckoutQuoteRequestAllowed(url);
+      const response = await deps.fetchImpl(url, init);
+      const receivedAtMs = nowMs(deps.now);
+      const text = typeof response?.text === "function" ? await response.text() : "";
+      capture.successful = response?.ok !== false;
+      capture.fromCache = response?.fromCache === true;
+      try {
+        const body = text ? JSON.parse(text) : null;
+        const record = Array.isArray(body) ? body[0] : body;
+        capture.quotedAt = record?.quoted_at ?? record?.quotedAt ?? null;
+        capture.fromCache = capture.fromCache || record?.fromCache === true || body?.fromCache === true;
+        if (capture.fromCache) {
+          capture.receivedAt = record?.receivedAt ?? record?.quoted_at ?? record?.quotedAt ?? body?.receivedAt ?? null;
+        } else {
+          capture.receivedAt = new Date(receivedAtMs).toISOString();
+        }
+      } catch {
+        capture.quotedAt = null;
+        capture.receivedAt = capture.fromCache ? null : new Date(receivedAtMs).toISOString();
+      }
+      return {
+        ok: response.ok !== false,
+        status: response.status || 200,
+        text: async () => text,
+      };
+    };
+
     const quoted = await quoteDelhiveryShipping(
       {
         mode: "surface",
@@ -222,31 +219,33 @@ export function createSurfaceCheckoutQuoteProvider(deps = {}) {
         destinationPin: request.destinationPin,
         chargeableWeightGrams: request.chargeableWeightGrams,
       },
-      { env, fetchImpl: guardedFetch, now: () => new Date(at) }
+      { env, fetchImpl: guardedFetch, now: () => new Date(nowMs(deps.now)) }
     );
+    const freshnessCheckedAt = nowMs(deps.now);
     const freshness = resolveSurfaceQuotedAt({
-      providerQuotedAt: capturedQuotedAt,
-      receivedAt: capturedReceivedAt,
-      fromCache: capturedFromCache,
-      successfulResponse: quoted.ok === true && capturedSuccessful,
-    }, at);
+      providerQuotedAt: capture.quotedAt,
+      receivedAt: capture.receivedAt,
+      fromCache: capture.fromCache,
+      successfulResponse: quoted.ok === true && capture.successful,
+    }, freshnessCheckedAt);
     let evidenceInput = deps.serviceabilityEvidence;
     if (typeof deps.serviceabilityProvider === "function") {
       try {
         const produced = await deps.serviceabilityProvider({
           originPin: SURFACE_ORIGIN_PIN,
           destinationPin: request.destinationPin,
-          nowMs: at,
+          nowMs: nowMs(deps.now),
         });
         evidenceInput = produced?.evidence ?? produced;
       } catch {
         evidenceInput = null;
       }
     }
+    const evidenceCheckedAt = nowMs(deps.now);
     const evidence = assessServiceabilityEvidence(evidenceInput, {
       originPin: SURFACE_ORIGIN_PIN,
       destinationPin: request.destinationPin,
-      nowMs: at,
+      nowMs: evidenceCheckedAt,
     });
     if (!quoted.ok) {
       return {

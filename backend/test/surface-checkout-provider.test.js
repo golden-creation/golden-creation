@@ -204,6 +204,116 @@ test("cached quotes keep the original timestamp and are never refreshed", async 
   assert.notEqual(cachedOriginal.quotedAt, new Date(NOW).toISOString());
 });
 
+test("freshness uses current server time after a delayed provider response", async () => {
+  let clock = NOW;
+  const startedAt = new Date(NOW).toISOString();
+  const prepared = createSurfaceCheckoutQuoteProvider({
+    env: PROVIDER_ENV,
+    now: () => clock,
+    serviceabilityEvidence: evidence(),
+    fetchImpl: async () => {
+      clock += 16 * 60 * 1000;
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify([{ ...CHARGE, quoted_at: startedAt }]),
+      };
+    },
+  });
+  const quoted = await quoteWith(prepared);
+  assert.equal(quoted.ok, false);
+  assert.equal(quoted.reason, "provider_quoted_at_stale");
+  assert.equal(quoted.providerQuotedAt, startedAt);
+});
+
+test("missing quoted_at records the receipt time after a delayed successful response", async () => {
+  let clock = NOW;
+  const prepared = createSurfaceCheckoutQuoteProvider({
+    env: PROVIDER_ENV,
+    now: () => clock,
+    serviceabilityEvidence: evidence(),
+    fetchImpl: async () => {
+      clock += 2 * 1000;
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify([{ ...CHARGE }]),
+      };
+    },
+  });
+  const quoted = await quoteWith(prepared);
+  assert.equal(quoted.ok, true);
+  assert.equal(quoted.providerQuotedAt, new Date(NOW + 2 * 1000).toISOString());
+});
+
+test("serviceability evidence is assessed against current server time after the serviceability request", async () => {
+  let clock = NOW;
+  const prepared = createSurfaceCheckoutQuoteProvider({
+    env: PROVIDER_ENV,
+    now: () => clock,
+    fetchImpl: mockFetch(CHARGE, new Date(NOW).toISOString(), []),
+    serviceabilityProvider: async () => {
+      clock += 16 * 60 * 1000;
+      return evidence("476001", {
+        checkedAt: new Date(NOW).toISOString(),
+        expiresAt: new Date(NOW + 15 * 60 * 1000).toISOString(),
+      });
+    },
+  });
+  const quoted = await quoteWith(prepared);
+  assert.equal(quoted.ok, false);
+  assert.equal(quoted.reason, "serviceability_expired");
+});
+
+test("concurrent quotes keep request-local timestamps", async () => {
+  const firstAt = new Date(NOW - 30 * 1000).toISOString();
+  const secondAt = new Date(NOW - 90 * 1000).toISOString();
+  let releaseFirst;
+  let releaseSecond;
+  const firstGate = new Promise((resolve) => {
+    releaseFirst = resolve;
+  });
+  const secondGate = new Promise((resolve) => {
+    releaseSecond = resolve;
+  });
+  const prepared = createSurfaceCheckoutQuoteProvider({
+    env: PROVIDER_ENV,
+    now: () => NOW,
+    serviceabilityEvidence: evidence("476001"),
+    fetchImpl: async (url) => {
+      const href = String(url);
+      if (href.includes("d_pin=476001")) {
+        await firstGate;
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify([{ ...CHARGE, quoted_at: firstAt }]),
+        };
+      }
+      await secondGate;
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify([{ ...CHARGE, quoted_at: secondAt }]),
+      };
+    },
+  });
+  const first = prepared.quoteProvider({
+    destinationPin: "476001",
+    chargeableWeightGrams: 500,
+  });
+  const second = prepared.quoteProvider({
+    destinationPin: "110001",
+    chargeableWeightGrams: 500,
+  });
+  releaseSecond();
+  releaseFirst();
+  const [firstQuote, secondQuote] = await Promise.all([first, second]);
+  assert.equal(firstQuote.quotedAt, firstAt);
+  assert.equal(secondQuote.quotedAt, secondAt);
+  assert.notEqual(firstQuote.quotedAt, secondQuote.quotedAt);
+});
+
 test("stale and future provider timestamps are rejected without being rewritten", async () => {
   const staleAt = new Date(NOW - 16 * 60 * 1000).toISOString();
   const stale = await quoteWith(providerFor([], { quotedAt: staleAt }));

@@ -1,5 +1,19 @@
 # Changelog
 
+## [Fix] Surface checkout quote freshness after provider responses
+
+1 January 2027. Fixed the remaining Surface checkout timestamp regression before any deploy of `9466e4f`. Quote freshness is now validated against current server time after the provider response, not the timestamp captured before the request. Serviceability evidence is validated against current server time after the serviceability request. Timestamp capture is request-local so concurrent quotes cannot overwrite each other. The original 15-minute TTL, cached quote timestamps, and fail-closed payment protection are unchanged. Focused tests cover an advancing clock, a delayed provider response, delayed serviceability, and concurrent quotes. Production runtime stays OFF. No deploy, activation, migration, order, or payment was performed. PR #8 remains draft and unmerged.
+
+Files: `CHANGELOG.md`, `backend/services/delhivery-surface-checkout-provider.js`, `backend/test/surface-checkout-provider.test.js`.
+
+Tests: focused Surface provider, production startup, fetch guard, restricted runtime, and fail-closed payment tests `node --test` 41 pass / 0 fail. Full backend MySQL/MariaDB suites are the GitHub CI check after push.
+
+Prior behavior verified: missing `quoted_at` still uses the trusted server receipt timestamp. Cached quotes keep their original timestamp. Stale and future provider timestamps are still rejected. Restricted live quote failure still blocks payment. Legacy checkout for other customers remains in place.
+
+Remaining risks: this commit is not deployed. Restricted live checkout stays OFF until a separately approved deploy and a later owner runtime activation. Creating an order or initiating Razorpay payment still needs explicit owner approval.
+
+Deployment status: live SHA remains `3a6a500a0b732cfd651603841f99890e6a662670`. Restricted pilot runtime remains OFF. Global checkout shipping remains OFF. PR #8 remains draft and unmerged.
+
 ## [Fix] Restricted live checkout quote timestamp and fail-closed shipping
 
 1 January 2027. Fixed the restricted live checkout activation failure. A fresh successful Delhivery charge response that has no `quoted_at` now uses the trusted server receipt timestamp, and the 15-minute TTL is preserved from that original time. Cached quotes keep their original timestamp and are never refreshed. When restricted live shipping is active and the quote fails, checkout, order creation, and payment are blocked. Checkout no longer falls back to ₹0 shipping. Customers see "Unable to calculate shipping charges. Please try again." Focused tests cover missing timestamps, expired quotes, provider failures, and payable mismatches. The ₹99 contribution policy, 20 kg limit, packaging allowance, and legacy checkout for other customers are unchanged. Production runtime stays OFF. No deploy, activation, migration, order, or payment was performed. PR #8 remains draft and unmerged.
