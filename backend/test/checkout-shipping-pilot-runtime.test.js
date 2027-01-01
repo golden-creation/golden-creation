@@ -267,19 +267,19 @@ test("restricted live quotes stay limited to customer 161 and SKU 17804", () => 
   assert.equal(checkoutShippingLiveForCart({
     env: RUNTIME_ON,
     items: [{ productId: 4260, sku: "17804" }],
-    integrationEnabled: checkoutShippingLiveQuotesEnabled(RUNTIME_ON),
+    restrictedPilotEnabled: true,
     customerId: 161,
   }), true);
   assert.equal(checkoutShippingLiveForCart({
     env: RUNTIME_ON,
     items: [{ productId: 4260, sku: "17804" }],
-    integrationEnabled: checkoutShippingLiveQuotesEnabled(RUNTIME_ON),
+    restrictedPilotEnabled: true,
     customerId: 166,
   }), false);
   assert.equal(checkoutShippingLiveForCart({
     env: RUNTIME_ON,
     items: [{ productId: 3895, sku: "10001" }],
-    integrationEnabled: checkoutShippingLiveQuotesEnabled(RUNTIME_ON),
+    restrictedPilotEnabled: true,
     customerId: 161,
   }), false);
 });

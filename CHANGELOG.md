@@ -1,5 +1,61 @@
 # Changelog
 
+## [Close] Restricted paid checkout pilot and global shipping readiness
+
+1 January 2027. Closed the successful restricted paid checkout pilot. Production environment was already backed up and `DELHIVERY_CHECKOUT_SHIPPING_PILOT_RUNTIME_ENABLED` was set to false. `DELHIVERY_CHECKOUT_ENABLED` stayed false. API health was verified. Order 138 remains Paid with sequential number 35, shipping ₹42.01, and NULL dedicated shipping columns. Razorpay verify now returns the stored `sequentialOrderNo` so COD and online confirmation can both show Order No 35 after a later approved deploy. Admin order details, shipping lists, and finance reports can read stored courier charges from `quote_snapshot` when those columns are NULL, without double counting customer shipping or rewriting historical orders. New orders with a stored shipping snapshot write the dedicated columns only when they exist and are still NULL. Variant stock deduction is unchanged and does not deduct parent product stock again. The prepared global rollout path removes the single-customer/SKU restriction only after true source activation. Restricted runtime keeps customer 161 / SKU 17804. Missing measurements and unavailable quotes still fail closed. ₹99 contribution above ₹1000, the 20 kg limit, and all payment modes remain. Live announcement and Shipping Policy stay on the closed-gate copy until shipping is activated. No production deploy, global activation, migration, additional payment, refund, or shipment booking was performed. PR #8 remains draft. Android remains HOLD.
+
+Files: `CHANGELOG.md`, `backend/controllers/checkout.controller.js`, `backend/controllers/admin-modules.controller.js`, `backend/controllers/commerce-admin.controller.js`, `backend/services/commerce.service.js`, `backend/services/delhivery-checkout-shipping-pilot-scope.js`, `backend/services/order-shipping-columns.js`, `backend/services/order-shipping-snapshot.js`, `backend/test/checkout-shipping-pilot-runtime.test.js`, `backend/test/checkout-shipping-pilot-scope.test.js`, `backend/test/order-shipping-schema.test.js`, `backend/test/parcel-expense.test.js`, `backend/test/pilot-close-shipping-readiness.test.js`, `frontend/src/components/AnnouncementBar.jsx`, `frontend/src/lib/shippingPolicyCopy.js`, `frontend/src/pages/OrderSuccess.jsx`, `frontend/src/pages/PolicyPage.jsx`, `frontend/test/announcement-bar.test.js`, `frontend/test/order-success-shipping-policy.test.js`. Local report: `outputs/delhivery-shipping/RESTRICTED-PILOT-CLOSE-AND-GLOBAL-ROLLOUT-READINESS.md`.
+
+Tests: focused backend close/readiness, shipping schema, parcel expense, pilot scope/runtime, order insert, shipping policy, 20 kg limit, packaging readiness/eligibility, fail-closed quotes, commercial snapshot, production startup, Surface provider, sequential order, checkout quote, and packaging allowance `node --test` 127 pass / 0 fail. Frontend confirmation, announcement, checkout shipping, and totals tests 12 pass / 0 fail. Frontend lint 0 errors, 1 existing warning. Production read-only health, runtime flags, order 138 snapshot/stock, historical orders, and packaging coverage. Full backend MySQL/MariaDB suites are the GitHub CI check after push.
+
+Prior behavior verified: restricted runtime is OFF and customer 161 remains on closed-gate checkout. Global source gates stay OFF. Historical order 138 columns stay NULL. Variant 186 stock remains 65 and parent product stock remains 186. Orders 134 and 108 were unchanged. Closed-gate website copy still shows ₹99 Standard below ₹1,000 and free Standard from ₹1,000.
+
+Remaining risks: this commit is not deployed, so production confirmation for order 138 still shows Order No `-` until a later approved deploy. Global checkout shipping remains OFF. 355 production scopes still lack stored measurements and would fail closed on a later live quote. The active box `PEN-BOX-001` is measurement-complete but unverified, so checkout uses the packaging allowance.
+
+Deployment status: live SHA remains `b0362f5e6717f67170d04c0bdcb83e2c0d3b6590` at `/opt/goldencreation/releases/20270101T114928Z`. Restricted pilot runtime is OFF. Global checkout shipping remains OFF. Pre-close env backups are `/opt/goldencreation/backups/env/shared.env-20270101T130319Z-pre-restricted-pilot-close` and `/opt/goldencreation/backups/env/current.env-20270101T130319Z-pre-restricted-pilot-close`. PR #8 remains draft and unmerged. Android remains HOLD.
+
+## [Verify] Paid restricted pilot order 138
+
+1 January 2027. Read-only verification of paid pilot order 138. Customer 161, SKU 17804, quantity 1, merchandise ₹7.00, shipping ₹42.01, total ₹49.01, Razorpay captured payment 4901 paise, payment Paid, COD due zero. Stored Surface quote and contribution details are present in `quote_snapshot`. Variant `17804-1-BLUE` stock was deducted exactly once, from 66 to 65. No duplicate order or payment exists. Order No is blank on the confirmation page because Razorpay verify does not return `sequentialOrderNo`, even though the database assigned sequential number 35. No records were modified. No refund, shipment booking, or global checkout shipping activation was performed.
+
+Files: `CHANGELOG.md`, `outputs/delhivery-shipping/ORDER-138-RESTRICTED-PILOT-VERIFICATION-REPORT.md`.
+
+Tests: production health, order 138 amounts and payment rows, stored shipping snapshot, variant stock before and after, duplicate order and payment checks, confirmation-page source mapping, and protected historical orders. No local code tests were rerun because no source change was made.
+
+Prior behavior verified: global checkout shipping remains OFF. Restricted runtime remains ON for customer 161. Historical orders 134, 108 and 135 were unchanged. Pickup, NDR, finance runtime and Android remain OFF/HOLD.
+
+Remaining risks: confirmation page Order No stays blank until Razorpay verify returns `sequentialOrderNo`. Dedicated order shipping columns remain NULL while the live quote is stored in `quote_snapshot`. Parent product stock 186 was not reduced because this order deducted variant stock.
+
+Deployment status: live SHA remains `b0362f5e6717f67170d04c0bdcb83e2c0d3b6590`. Restricted pilot runtime remains ON. Global checkout shipping remains OFF. Order 138 is verified as the paid pilot order.
+
+## [Activation] Restricted live checkout shipping for customer 161
+
+1 January 2027. Owner-approved restricted live checkout shipping activation for customer 161 and SKU 17804 only on production SHA `b0362f5e6717f67170d04c0bdcb83e2c0d3b6590`. Production environment was backed up. `DELHIVERY_CHECKOUT_SHIPPING_PILOT_RUNTIME_ENABLED` was set to true. `DELHIVERY_CHECKOUT_ENABLED` stayed false. The API was restarted and health was verified. Actual checkout, not only private preview, was tested for PIN 122001. Customer 161 / SKU 17804 received product ₹7.00, Surface shipping ₹42.01, total ₹49.01, Razorpay 4901 paise and chargeable weight 96 g. Those amounts matched a fresh Delhivery quote. Other customers and other SKUs remained on legacy checkout. Quote, timestamp, serviceability and payable checks passed, so the previous environment was not restored. No order was created and no payment was initiated. No migration or unrelated change was made. Pickup, NDR, finance runtime and Android remain OFF/HOLD. PR #8 remains draft and unmerged.
+
+Files: `CHANGELOG.md`, `outputs/delhivery-shipping/CHECKOUT-RESTRICTED-LIVE-RUNTIME-ACTIVATION-B0362F5-REPORT.md`. Activation helper scripts were used only on the production host and were not committed.
+
+Tests: production health, env backup checksums, restricted runtime registration, actual checkout quote for customer 161 / SKU 17804, fresh Delhivery amount match, quote TTL, payment verification, payable lock, customer 166 legacy checkout, customer 161 other SKU and mixed-cart legacy checkout, unauthorized quote 401, kill-switch availability, contribution maximum ₹99, and operational snapshot comparison. No local code tests were rerun because no source change was made.
+
+Prior behavior verified: customer 166 still receives `legacy_flat` checkout at ₹99 / ₹106. Customer 161 with another SKU or a mixed cart stays on legacy checkout. Unsigned visitors to cart and checkout are redirected to login. Shipping Policy still shows ₹99 Standard below ₹1,000. Contribution remains capped at ₹99. Historical orders, finance records, packing row 11, order 108 and order 134 were unchanged.
+
+Remaining risks: authenticated customer 161 browser click-through still needs that session. Live quotes expire after 15 minutes. Creating an order or initiating Razorpay payment still needs explicit owner approval.
+
+Deployment status: live SHA remains `b0362f5e6717f67170d04c0bdcb83e2c0d3b6590` at `/opt/goldencreation/releases/20270101T114928Z`. Restricted pilot runtime is ON for customer 161 and SKU 17804 only. Global checkout shipping remains OFF. Kill switch remains available and unset. Pre-activation env backups are `/opt/goldencreation/backups/env/shared.env-20270101T124551Z-pre-restricted-pilot-runtime` and `/opt/goldencreation/backups/env/current.env-20270101T124551Z-pre-restricted-pilot-runtime`. PR #8 remains draft and unmerged.
+
+## [Deploy] Surface checkout quote freshness SHA b0362f5
+
+1 January 2027. Owner-approved SHA-direct deploy of `b0362f5e6717f67170d04c0bdcb83e2c0d3b6590` using `/opt/goldencreation/deploy.sh`. GitHub CI run `53133234837` was successful. No pending production migration was applied. Global checkout shipping remains OFF. Restricted pilot runtime remains OFF. Approved test customer ID 161 and SKU 17804 were preserved. Pickup, official finance runtime, NDR and Android remain OFF/HOLD. Historical orders and finance records were unchanged. PR #8 remains draft and unmerged. No order was created and no payment was initiated. Live checkout shipping was not activated.
+
+Files: no additional source files. Production used the existing SHA-direct release workflow. `CHANGELOG.md` records the deploy. `outputs/delhivery-shipping/CHECKOUT-QUOTE-FRESHNESS-CODE-DEPLOY-REPORT.md` records verification.
+
+Tests: GitHub CI reused: MySQL 1728 tests, 1649 pass, 0 fail, 79 skip; MariaDB 1728 tests, 1649 pass, 0 fail, 79 skip; frontend 36 pass; admin 147 pass. Production `deploy.sh` isolated tests 1729, pass 1648, fail 0, skipped 81. Storefront tests during deploy: 36/36 pass. Post-deploy health, closed-gate checkout, customer 161 private quote, ₹99 contribution, 20 kg limit, and operational snapshot comparison passed.
+
+Prior behavior verified: existing customer checkout remains closed-gate `legacy_flat`. Customer 161 / SKU 17804 still receives ₹99 shipping and total ₹106 while runtime is OFF. Customer 161 private quote still works for PIN 122001 with Surface ₹42.01 and Razorpay 4901 paise. Contribution remains capped at ₹99. Exactly 20 kg remains allowed and 20001 g is blocked.
+
+Remaining risks: authenticated customer 161 browser click-through of cart and checkout still needs that session. Restricted live checkout stays OFF until a later owner runtime activation. Creating an order or initiating Razorpay payment still needs explicit owner approval. Production isolated suite skipped 81 tests. GitHub CI skipped 79 tests on each backend engine.
+
+Deployment status: deployed as `b0362f5e6717f67170d04c0bdcb83e2c0d3b6590` at `/opt/goldencreation/releases/20270101T114928Z`. Rollback release `/opt/goldencreation/releases/20270101T111521Z` SHA `3a6a500a0b732cfd651603841f99890e6a662670`. Checkout shipping remains OFF. Restricted pilot runtime remains OFF. Private pilot customer ID remains 161. Allowance columns remain absent. PR #8 remains draft and unmerged.
+
 ## [Fix] Surface checkout quote freshness after provider responses
 
 1 January 2027. Fixed the remaining Surface checkout timestamp regression before any deploy of `9466e4f`. Quote freshness is now validated against current server time after the provider response, not the timestamp captured before the request. Serviceability evidence is validated against current server time after the serviceability request. Timestamp capture is request-local so concurrent quotes cannot overwrite each other. The original 15-minute TTL, cached quote timestamps, and fail-closed payment protection are unchanged. Focused tests cover an advancing clock, a delayed provider response, delayed serviceability, and concurrent quotes. Production runtime stays OFF. No deploy, activation, migration, order, or payment was performed. PR #8 remains draft and unmerged.
@@ -10,9 +66,9 @@ Tests: focused Surface provider, production startup, fetch guard, restricted run
 
 Prior behavior verified: missing `quoted_at` still uses the trusted server receipt timestamp. Cached quotes keep their original timestamp. Stale and future provider timestamps are still rejected. Restricted live quote failure still blocks payment. Legacy checkout for other customers remains in place.
 
-Remaining risks: this commit is not deployed. Restricted live checkout stays OFF until a separately approved deploy and a later owner runtime activation. Creating an order or initiating Razorpay payment still needs explicit owner approval.
+Remaining risks: restricted live checkout stays OFF until a later owner runtime activation. Creating an order or initiating Razorpay payment still needs explicit owner approval.
 
-Deployment status: live SHA remains `3a6a500a0b732cfd651603841f99890e6a662670`. Restricted pilot runtime remains OFF. Global checkout shipping remains OFF. PR #8 remains draft and unmerged.
+Deployment status: deployed as `b0362f5e6717f67170d04c0bdcb83e2c0d3b6590` at `/opt/goldencreation/releases/20270101T114928Z`. Restricted pilot runtime remains OFF. Global checkout shipping remains OFF. PR #8 remains draft and unmerged.
 
 ## [Fix] Restricted live checkout quote timestamp and fail-closed shipping
 

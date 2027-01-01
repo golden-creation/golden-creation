@@ -1,16 +1,47 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import Footer from "../components/Footer";
 import Navbar from "../components/Navbar";
 import verifyIcon from "../assets/verify.png";
-import { formatCheckoutCurrency } from "../lib/api";
+import { formatCheckoutCurrency, getCustomerOrders } from "../lib/api";
 import { useAppStore } from "../context/AppContext";
+
+function confirmationOrderNo(order) {
+  return order?.sequentialOrderNo || order?.sequential_order_no || "-";
+}
 
 function OrderSuccess() {
   const navigate = useNavigate();
   const location = useLocation();
   const { orders } = useAppStore();
-  const order = location.state?.order || orders[0] || null;
+  const initialOrder = location.state?.order || orders[0] || null;
+  const [order, setOrder] = useState(initialOrder);
+
+  useEffect(() => {
+    setOrder(initialOrder);
+  }, [initialOrder]);
+
+  useEffect(() => {
+    if (!order || confirmationOrderNo(order) !== "-") return undefined;
+    const orderKey = String(order.orderNumber || order.order_number || order.id || "");
+    if (!orderKey) return undefined;
+    let cancelled = false;
+    getCustomerOrders()
+      .then((rows) => {
+        if (cancelled) return;
+        const match = (rows || []).find((row) => String(row.orderNumber || row.id || "") === orderKey);
+        if (!match?.sequentialOrderNo) return;
+        setOrder((current) => ({
+          ...current,
+          sequentialOrderNo: match.sequentialOrderNo,
+          orderNumber: match.orderNumber || current?.orderNumber || orderKey,
+        }));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [order]);
 
   return (
     <>
@@ -33,7 +64,7 @@ function OrderSuccess() {
           {order && (
             <div className="mx-auto mt-7 max-w-xl rounded-2xl border border-[#E8DDBF] bg-[#93c57287] p-4 text-left">
               <div className="grid gap-4 text-sm sm:grid-cols-2">
-                <Info label="Order No" value={order.sequentialOrderNo || order.sequential_order_no || "-"} />
+                <Info label="Order No" value={confirmationOrderNo(order)} />
                 <Info label="Order ID" value={order.orderNumber || order.order_number || order.id || "-"} />
                 <Info label="Status" value={order.status || "Processing"} />
                 <Info label="Total" value={formatCheckoutCurrency(order.total ?? order.totalAmount ?? 0)} />

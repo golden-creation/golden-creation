@@ -14,7 +14,8 @@ import {
 import { eligiblePinSet, pinIsEligible } from "./ncr-pins.js";
 import {
   attachCheckoutShippingVerification,
-  checkoutShippingLiveQuotesEnabled,
+  checkoutShippingIntegrationEnabled,
+  checkoutShippingPilotRuntimeEnabled,
   SHIPPING_CALCULATION_ERROR,
   SHIPPING_VERIFICATION_MESSAGE,
 } from "./delhivery-shipping-policy.js";
@@ -47,6 +48,10 @@ import {
   ordersHaveShipmentUpdatePermissionColumns,
   readCheckoutShipmentUpdatePermission,
 } from "./shipment-update-permission.js";
+import {
+  ordersHaveShippingSnapshotColumns,
+  shippingColumnsFromSnapshot,
+} from "./order-shipping-columns.js";
 
 export function dbQuery(sql, values = [], connection = db) {
   return new Promise((resolve, reject) => {
@@ -643,7 +648,8 @@ export async function buildCheckoutQuote(payload, connection = db, options = {})
     env,
     items,
     checkoutShippingLive: options.checkoutShippingLive === true,
-    integrationEnabled: checkoutShippingLiveQuotesEnabled(env),
+    integrationEnabled: checkoutShippingIntegrationEnabled(env),
+    restrictedPilotEnabled: checkoutShippingPilotRuntimeEnabled(env),
     customerId: options.customerId,
     approvedCustomerId: options.approvedCustomerId,
   });
@@ -1171,6 +1177,35 @@ export async function insertQuotedOrder(
   );
   const orderId = Number(orderResult.insertId);
   const permissionQuery = (sql, values = []) => connectionQuery(connection, sql, values);
+  if (await ordersHaveShippingSnapshotColumns(permissionQuery)) {
+    const shippingColumns = shippingColumnsFromSnapshot(persistedSnapshot);
+    if (shippingColumns) {
+      await connectionQuery(
+        connection,
+        `UPDATE orders
+            SET shipping_mode = ?,
+                estimated_courier_charge = ?,
+                shipping_contribution = ?,
+                shipping_coupon_discount = ?,
+                shipping_threshold = ?,
+                shipping_cap = ?
+          WHERE id = ?
+            AND shipping_mode IS NULL
+            AND estimated_courier_charge IS NULL
+            AND shipping_contribution IS NULL`,
+        [
+          shippingColumns.shipping_mode,
+          shippingColumns.estimated_courier_charge,
+          shippingColumns.shipping_contribution,
+          shippingColumns.shipping_coupon_discount,
+          shippingColumns.shipping_threshold,
+          shippingColumns.shipping_cap,
+          orderId,
+        ]
+      );
+    }
+  }
+
   if (await ordersHaveShipmentUpdatePermissionColumns(permissionQuery)) {
     const permission = readCheckoutShipmentUpdatePermission(customer);
     await connectionQuery(

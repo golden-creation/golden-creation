@@ -7,6 +7,7 @@ import path from "path";
 import { fileURLToPath } from "url";
 import db from "../config/db.js";
 import { describeOrderShippingMetadata } from "../services/order-shipping-columns.js";
+import { presentStoredOrderShipping, summarizeStoredOrderShipping } from "../services/order-shipping-snapshot.js";
 import { uploadBufferToSpaces } from "../services/media-storage.service.js";
 import { copyRemoteImageToSpaces } from "../services/remote-media.service.js";
 import { replaceProductVariants } from "../services/variant.service.js";
@@ -3101,16 +3102,19 @@ export async function getAdminShipping(_req, res) {
       ORDER BY min_order_value, id
     `);
     const orders = await dbQuery(`
-      SELECT id, order_number, customer_name, city, state, shipping_fee, order_status, created_at
+      SELECT id, order_number, customer_name, city, state, shipping_fee, shipping_mode,
+             estimated_courier_charge, shipping_contribution, shipping_coupon_discount,
+             shipping_threshold, shipping_cap, quote_snapshot, order_status, created_at
       FROM orders
       WHERE ${confirmedOrderPredicate()}
       ORDER BY created_at DESC
       LIMIT 80
     `);
-    const activeOrders = orders.filter((order) =>
+    const presentedOrders = orders.map((order) => presentStoredOrderShipping(order));
+    const activeOrders = presentedOrders.filter((order) =>
       ["Pending", "Processing", "Dispatched", "In Transit"].includes(order.order_status)
     );
-    const history = orders.filter((order) =>
+    const history = presentedOrders.filter((order) =>
       ["Delivered", "Cancelled"].includes(order.order_status)
     );
 
@@ -3121,6 +3125,7 @@ export async function getAdminShipping(_req, res) {
         dispatchQueue: activeOrders.length,
         dispatchedHistory: history.length,
       },
+      shippingCharges: summarizeStoredOrderShipping(orders),
       rules,
       dispatchQueue: activeOrders,
       history,
@@ -4566,6 +4571,7 @@ export async function getAdminReportsData(req, res) {
         customerRepeatRate: customers.size ? Math.round((repeatOrders / customers.size) * 100) : 0,
         repeatOrders,
       },
+      shippingSummary: summarizeStoredOrderShipping(orders),
       taxSummary: {
         totalTaxCollected: totalTax,
         taxableOrders: orders.filter((order) => Number(order.tax_amount || 0) > 0).length,
@@ -4798,6 +4804,7 @@ export async function getAdminOrderDetail(req, res) {
           shipping_coupon_discount,
           shipping_threshold,
           shipping_cap,
+          quote_snapshot,
           tax_amount,
           total_amount,
           order_status,
@@ -4845,11 +4852,16 @@ export async function getAdminOrderDetail(req, res) {
     );
 
     const shipping = describeOrderShippingMetadata(order);
+    const { quote_snapshot: _quoteSnapshot, ...orderPublic } = order;
     res.json({
-      order: { ...order, ...shipping.fields },
+      order: { ...orderPublic, ...shipping.fields },
       items,
       shippingMetadata: {
         shippingRecorded: shipping.shippingRecorded,
+        snapshotUsed: shipping.snapshotUsed === true,
+        customerShipping: shipping.customerShipping,
+        doubleCountedShipping: false,
+        rewritesHistoricalOrder: false,
         authorizesBooking: false,
         routeVerified: false,
         authorizesShipment: false,

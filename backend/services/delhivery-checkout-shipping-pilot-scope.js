@@ -134,19 +134,26 @@ export function evaluateCheckoutShippingPilotScope(items = []) {
 /**
  * Live commercial checkout shipping for a cart.
  * Focused tests may still opt in with checkoutShippingLive while source gates stay OFF.
- * Once source gates are ON, only the authorized product cart may use live quotes.
+ * Restricted pilot runtime keeps the customer 161 / SKU 17804 scope.
+ * The prepared global rollout path removes that single-customer/SKU restriction
+ * only after source activation, execution, and DELHIVERY_CHECKOUT_ENABLED are on.
  */
 export function checkoutShippingLiveForCart({
   env = process.env,
   items = [],
   checkoutShippingLive = false,
   integrationEnabled = false,
+  restrictedPilotEnabled = false,
   customerId = 0,
   approvedCustomerId,
 } = {}) {
-  const liveRequested = checkoutShippingLive === true || integrationEnabled === true;
-  if (!liveRequested) return false;
-  if (checkoutShippingLive === true && integrationEnabled !== true) return true;
+  if (checkoutShippingLive === true && integrationEnabled !== true && restrictedPilotEnabled !== true) {
+    return true;
+  }
+  if (integrationEnabled === true) {
+    return Array.isArray(items) && items.length > 0;
+  }
+  if (restrictedPilotEnabled !== true) return false;
   if (evaluateCheckoutShippingPilotScope(items).ok !== true) return false;
   return evaluateCheckoutShippingPilotCustomer({
     customerId,

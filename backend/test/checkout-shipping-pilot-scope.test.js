@@ -65,26 +65,39 @@ test("pilot scope accepts only product 4260 and refuses mixed carts, other produ
   assert.equal(evaluateCheckoutShippingPilotScope([]).reason, "empty_cart");
 });
 
-test("forged client pilot fields cannot widen live scope after source gates open", () => {
+test("prepared global rollout removes the single-customer and SKU restriction", () => {
   assert.equal(checkoutShippingLiveForCart({
     items: [{ productId: 5173, sku: "30203", pilotProductId: 4260 }],
     integrationEnabled: true,
-  }), false);
-  assert.equal(checkoutShippingLiveForCart({
-    items: [{ productId: 4260, sku: "17804" }],
-    integrationEnabled: true,
-    customerId: 161,
-    env: { DELHIVERY_CHECKOUT_SHIPPING_PILOT_CUSTOMER_ID: "161" },
   }), true);
   assert.equal(checkoutShippingLiveForCart({
     items: [{ productId: 4260, sku: "17804" }],
     integrationEnabled: true,
     customerId: 166,
     env: { DELHIVERY_CHECKOUT_SHIPPING_PILOT_CUSTOMER_ID: "161" },
+  }), true);
+  assert.equal(checkoutShippingLiveForCart({
+    items: [],
+    integrationEnabled: true,
   }), false);
   assert.equal(checkoutShippingLiveForCart({
     items: [{ productId: 4260, sku: "17804" }],
     checkoutShippingLive: true,
     integrationEnabled: false,
   }), true);
+});
+
+test("restricted pilot runtime still refuses other customers and SKUs", () => {
+  assert.equal(checkoutShippingLiveForCart({
+    items: [{ productId: 5173, sku: "30203" }],
+    restrictedPilotEnabled: true,
+    customerId: 161,
+    env: { DELHIVERY_CHECKOUT_SHIPPING_PILOT_CUSTOMER_ID: "161" },
+  }), false);
+  assert.equal(checkoutShippingLiveForCart({
+    items: [{ productId: 4260, sku: "17804" }],
+    restrictedPilotEnabled: true,
+    customerId: 166,
+    env: { DELHIVERY_CHECKOUT_SHIPPING_PILOT_CUSTOMER_ID: "161" },
+  }), false);
 });

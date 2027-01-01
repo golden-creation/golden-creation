@@ -13,6 +13,7 @@ import {
   readPackagingAllowanceSettings,
   validatePackagingAllowanceSettings,
 } from "../services/checkout-packaging-allowance.js";
+import { presentStoredOrderShipping, summarizeStoredOrderShipping } from "../services/order-shipping-snapshot.js";
 
 function cleanString(value) {
   return String(value || "").trim();
@@ -129,16 +130,19 @@ export async function getCommerceShipping(req, res) {
       });
     }
     const orders = await dbQuery(`
-      SELECT id, order_number, customer_name, city, state, shipping_fee, order_status, created_at, payment_status
+      SELECT id, order_number, customer_name, city, state, shipping_fee, shipping_mode,
+             estimated_courier_charge, shipping_contribution, shipping_coupon_discount,
+             shipping_threshold, shipping_cap, quote_snapshot, order_status, created_at, payment_status
         FROM orders
        WHERE ${confirmedOrderPredicate()}
        ORDER BY created_at DESC
        LIMIT 80
     `);
-    const activeOrders = orders.filter((order) =>
+    const presentedOrders = orders.map((order) => presentStoredOrderShipping(order));
+    const activeOrders = presentedOrders.filter((order) =>
       ["Pending", "Processing", "Dispatched", "In Transit"].includes(order.order_status)
     );
-    const history = orders.filter((order) =>
+    const history = presentedOrders.filter((order) =>
       ["Delivered", "Cancelled"].includes(order.order_status)
     );
     res.json({
@@ -148,6 +152,7 @@ export async function getCommerceShipping(req, res) {
         dispatchQueue: activeOrders.length,
         dispatchedHistory: history.length,
       },
+      shippingCharges: summarizeStoredOrderShipping(orders),
       rules,
       dispatchQueue: activeOrders,
       history,

@@ -2,6 +2,7 @@ import React from "react";
 import { Link } from "react-router-dom";
 import Footer from "../components/Footer";
 import Navbar from "../components/Navbar";
+import { CLOSED_GATE_SHIPPING_POLICY_ITEMS } from "../lib/shippingPolicyCopy.js";
 
 const policyContent = {
   shipping: {
@@ -28,11 +29,7 @@ const policyContent = {
       },
       {
         title: "Shipping Charges",
-        items: [
-          "Shipping charges, if applicable, are shown before checkout is completed.",
-          "Orders below ₹1,000 pay ₹99 Standard delivery. Orders of ₹1,000 and above receive free Standard delivery.",
-          "Porter charges are paid by the customer to Porter.",
-        ],
+        items: CLOSED_GATE_SHIPPING_POLICY_ITEMS,
       },
     ],
   },

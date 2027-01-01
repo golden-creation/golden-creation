@@ -1,0 +1,28 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import { shippingPolicyCopy } from "../src/lib/shippingPolicyCopy.js";
+
+const orderSuccessSource = readFileSync(new URL("../src/pages/OrderSuccess.jsx", import.meta.url), "utf8");
+const checkoutSource = readFileSync(new URL("../src/pages/ConnectedCheckout.jsx", import.meta.url), "utf8");
+const announcementSource = readFileSync(new URL("../src/components/AnnouncementBar.jsx", import.meta.url), "utf8");
+const policySource = readFileSync(new URL("../src/pages/PolicyPage.jsx", import.meta.url), "utf8");
+
+test("confirmation page shows the stored sequential order number for COD and online orders", () => {
+  assert.match(orderSuccessSource, /sequentialOrderNo \|\| order\?\.sequential_order_no/);
+  assert.match(orderSuccessSource, /getCustomerOrders/);
+  assert.match(checkoutSource, /navigate\("\/order-success", \{ state: \{ order \} \}\)/);
+});
+
+test("live website copy stays on the closed-gate policy until shipping is activated", () => {
+  const closed = shippingPolicyCopy();
+  const activated = shippingPolicyCopy({ liveCheckoutShipping: true });
+  assert.match(closed.announcement, /FREE STANDARD DELIVERY ON ORDERS OF ₹1,000 AND ABOVE/);
+  assert.match(closed.shippingCharges.join(" "), /₹99 Standard delivery/);
+  assert.match(activated.announcement, /CONTRIBUTES UP TO ₹99/);
+  assert.match(activated.shippingCharges.join(" "), /verified Standard delivery charge/);
+  assert.match(activated.shippingCharges.join(" "), /up to ₹99/);
+  assert.match(announcementSource, /CLOSED_GATE_ANNOUNCEMENT/);
+  assert.match(policySource, /CLOSED_GATE_SHIPPING_POLICY_ITEMS/);
+  assert.equal(announcementSource.includes("ACTIVATED_SHIPPING_ANNOUNCEMENT"), false);
+});

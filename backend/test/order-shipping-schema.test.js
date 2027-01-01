@@ -66,6 +66,33 @@ test("legacy order detail keeps missing shipping metadata empty", () => {
   assert.equal(legacy.order_status, "Processing");
 });
 
+test("NULL shipping columns can be filled from the stored quote snapshot without rewriting history", () => {
+  const described = describeOrderShippingMetadata({
+    shipping_fee: "42.01",
+    shipping_mode: null,
+    estimated_courier_charge: null,
+    shipping_contribution: null,
+    shipping_coupon_discount: null,
+    shipping_threshold: null,
+    shipping_cap: null,
+    quote_snapshot: JSON.stringify({
+      shippingSnapshot: {
+        mode: "surface",
+        courierTotal: "42.01",
+        gcContribution: "0.00",
+        customerShipping: "42.01",
+      },
+    }),
+  });
+  assert.equal(described.shippingRecorded, true);
+  assert.equal(described.snapshotUsed, true);
+  assert.equal(described.rewritesHistoricalOrder, false);
+  assert.equal(described.fields.shipping_mode, "surface");
+  assert.equal(described.fields.estimated_courier_charge, "42.01");
+  assert.equal(described.fields.shipping_contribution, "0.00");
+  assert.equal(described.authorizesBooking, false);
+});
+
 test("recorded shipping metadata stays exact and still does not authorize booking", () => {
   const recorded = describeOrderShippingMetadata({
     shipping_mode: "express",

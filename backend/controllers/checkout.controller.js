@@ -19,6 +19,7 @@ import {
 } from "../services/email.service.js";
 import { assertConfirmedCheckoutPayable, razorpayAmountPaise } from "../services/checkout-totals.js";
 import { applyCapturedPayment } from "../services/payment-finalizer.js";
+import { formatSequentialOrderNo } from "../services/sequential-order.service.js";
 import { assessRazorpayCheckoutVerifyStatus } from "../services/razorpay-verify-status.js";
 import { sendIncompletePaymentReminders } from "../services/payment-reminder.service.js";
 import { buildPaymentPlan } from "../services/payment-policy.js";
@@ -448,9 +449,7 @@ function codOrderResponse(order, payload, quote) {
   return {
     id: order.order_number,
     orderNumber: order.order_number,
-    sequentialOrderNo: order.sequential_order_no
-      ? String(order.sequential_order_no).padStart(2, "0")
-      : "",
+    sequentialOrderNo: formatSequentialOrderNo(order.sequential_order_no),
     databaseId: order.id,
     createdAt: order.created_at || new Date().toISOString(),
     status: order.order_status,
@@ -794,7 +793,10 @@ export async function verifyRazorpayPayment(req, res) {
     res.json({
       order: {
         id: order.order_number,
+        orderNumber: order.order_number,
+        sequentialOrderNo: formatSequentialOrderNo(order.sequential_order_no),
         databaseId: order.id,
+        createdAt: order.created_at || new Date().toISOString(),
         status: order.order_status,
         paymentStatus: order.payment_status,
         total: Number(order.total_amount),
