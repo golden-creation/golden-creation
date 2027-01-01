@@ -7,6 +7,7 @@ import { listenHost, startupJobsEnabled } from "./config/runtime-safety.js";
 import { startAuditOutboxWorker } from "./services/admin-audit-worker.js";
 import { createCheckoutDelhiveryFetch } from "./services/checkout-delhivery-fetch.js";
 import { prepareProductionCheckoutStartup } from "./services/checkout-production-startup.js";
+import { preparePrivatePilotQuoteStartup } from "./services/delhivery-checkout-shipping-pilot-quote.js";
 import {
   startProductionDelhiveryTrackingScheduler,
   stopDelhiveryTrackingScheduler,
@@ -26,10 +27,15 @@ import { readCatalogWriteFreezeState } from "./services/catalog-write-freeze.ser
 // gates are opened and the owner later sets DELHIVERY_CHECKOUT_ACTIVATE with both
 // courier flags. Default is off. Emergency: DELHIVERY_CHECKOUT_SHIPPING_GATE_CLOSED=true.
 const checkoutActivate = ["1", "true", "yes", "on"].includes(String(process.env.DELHIVERY_CHECKOUT_ACTIVATE || "").trim().toLowerCase());
+const checkoutDelhiveryFetch = createCheckoutDelhiveryFetch();
 prepareProductionCheckoutStartup({
   env: process.env,
   activate: checkoutActivate,
-  fetchImpl: createCheckoutDelhiveryFetch(),
+  fetchImpl: checkoutDelhiveryFetch,
+});
+preparePrivatePilotQuoteStartup({
+  env: process.env,
+  fetchImpl: checkoutDelhiveryFetch,
 });
 
 const PORT = Number(process.env.PORT) || 5000;

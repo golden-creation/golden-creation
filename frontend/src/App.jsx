@@ -15,6 +15,7 @@ const Blog = lazy(() => import("./pages/Blog"));
 const BlogDetail = lazy(() => import("./pages/BlogDetail"));
 const Cart = lazy(() => import("./pages/ConnectedCart"));
 const Checkout = lazy(() => import("./pages/ConnectedCheckout"));
+const CheckoutShippingPilot = lazy(() => import("./pages/CheckoutShippingPilot"));
 const Home = lazy(() => import("./pages/ConnectedHome"));
 const Orders = lazy(() => import("./pages/ConnectedOrders"));
 const OrderSuccess = lazy(() => import("./pages/OrderSuccess"));
@@ -118,6 +119,14 @@ function App() {
               element={
                 <ProtectedRoute>
                   <Checkout />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/checkout/shipping-pilot"
+              element={
+                <ProtectedRoute>
+                  <CheckoutShippingPilot />
                 </ProtectedRoute>
               }
             />

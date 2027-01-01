@@ -189,6 +189,7 @@ test("private pilot quote routes require customer auth and dedicated rate limiti
   assert.match(customerRoutesSource, /router\.use\(requireCustomer\)/);
   assert.match(customerRoutesSource, /\/checkout\/pilot-quote", pilotQuoteRateLimit/);
   assert.match(checkoutControllerSource, /customerId: Number\(req\.customer\?\.id\) \|\| 0/);
+  assert.match(checkoutControllerSource, /readPrivatePilotQuoteTransport/);
   assert.equal(checkoutControllerSource.includes("approvedCustomerId: req.body"), false);
   assert.match(checkoutRoutesSource, /router\.post\("\/quote", \.\.\.customerCheckout\(createCheckoutQuote\)\)/);
   assert.match(checkoutRoutesSource, /router\.post\("\/payments\/razorpay\/order", \.\.\.customerCheckout\(createRazorpayOrder\)\)/);

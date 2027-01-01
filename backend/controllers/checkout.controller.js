@@ -63,6 +63,7 @@ import {
   evaluateCheckoutCartWeight,
 } from "../services/checkout-weight-limit.js";
 import { previewCheckoutShippingPilotQuote } from "../services/delhivery-checkout-shipping-pilot-preview.js";
+import { readPrivatePilotQuoteTransport } from "../services/delhivery-checkout-shipping-pilot-quote.js";
 import {
   holdUncertaintySummary,
   PAYMENT_STATUS_TIMEOUT_MS,
@@ -277,8 +278,10 @@ export async function createCheckoutQuote(req, res) {
 
 export async function createCheckoutShippingPilotQuote(req, res) {
   try {
+    const transport = readPrivatePilotQuoteTransport();
     const preview = await previewCheckoutShippingPilotQuote(req.body || {}, null, {
-      ...checkoutQuoteOptions(),
+      fetchImpl: transport.fetchImpl || undefined,
+      env: transport.env || process.env,
       authenticatedCustomer: Boolean(req.customer?.id),
       customerId: Number(req.customer?.id) || 0,
     });

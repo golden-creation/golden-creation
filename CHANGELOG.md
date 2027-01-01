@@ -1,5 +1,47 @@
 # Changelog
 
+## [Release] Quote-only Delhivery registration for private shipping pilot
+
+1 January 2027. Completed private quote-only Delhivery provider registration for approved customer ID 161. The private pilot route reuses the existing guarded live Delhivery quote adapter and can return Surface and Express quotes while global `DELHIVERY_CHECKOUT_ENABLED` remains false and source activation/execution flags remain false. Public checkout still withholds the Surface checkout provider. The private route keeps customer, SKU, rate-limit and fail-closed access checks, and unauthorized requests make zero provider calls. An authenticated storefront page at `/checkout/shipping-pilot` shows actual cart totals and a separate table of policy examples. The preview does not book shipments, create orders, initiate payments or request pickup. PR #8 remains draft and unmerged. No production deploy or activation was performed.
+
+Files: `CHANGELOG.md`, `backend/server.js`, `backend/services/delhivery-checkout-shipping-pilot-quote.js`, `backend/controllers/checkout.controller.js`, `backend/test/checkout-shipping-pilot-quote.test.js`, `backend/test/checkout-shipping-pilot-preview.test.js`, `frontend/src/App.jsx`, `frontend/src/lib/api.js`, `frontend/src/pages/CheckoutShippingPilot.jsx`, `frontend/test/checkout-shipping-pilot.test.js`.
+
+Tests: focused quote-only registration, private preview, unauthorized access, rate limit, closed-gate quote regression, production startup, guarded fetch and Surface provider source tests 52 pass / 0 fail. Storefront lint 0 errors / 1 pre-existing Profile warning. Storefront focused pilot page test 1 pass / 0 fail. Storefront production build passed. Full local backend MySQL/MariaDB suites were not restarted. GitHub CI on the pushed release commit is the remaining full-suite check.
+
+Prior behavior verified: closed-gate checkout still bills ₹99 below ₹1,000 and free Standard from ₹1,000. Public checkout quote path is unchanged. Activation and execution constants remain false. Unauthorized customer 166 still fails before any provider call.
+
+Remaining risks: live production still runs SHA `7143993320a149e6356423575adfb7924ea4946c`, so the live HTTP pilot route cannot return courier quotes until this commit is deployed with owner approval. Authenticated browser click-through needs a later approved deploy and the customer 161 session. `PEN-BOX-001` measurement status remains unverified. Live checkout shipping stays OFF.
+
+Deployment status: release candidate for GitHub CI only after push. Live SHA remains `7143993320a149e6356423575adfb7924ea4946c`. Checkout shipping remains OFF. Private pilot customer ID remains 161. PR #8 remains draft and unmerged.
+
+## [Config] Private shipping quote pilot customer 161
+
+1 January 2027. Owner-approved configuration of `DELHIVERY_CHECKOUT_SHIPPING_PILOT_CUSTOMER_ID=161` on live SHA `7143993320a149e6356423575adfb7924ea4946c`. Environment files were backed up, only that one key was added, and `goldencreation-api` was restarted. Global checkout shipping remains OFF. Pickup, NDR, finance runtime and Android remain OFF/HOLD. Order 108 and all historical records were unchanged. No order was created and no payment was initiated.
+
+Files: no source files. Production shared and live `.env` only.
+
+Tests: unauthenticated pilot routes returned 401. Customer 166 was denied with `customer_not_authorized` and 0 provider calls. Customer 161 was authorized. Quote-only Surface ₹228.27 and Express ₹356.64 succeeded for SKU 17804 without booking. Public checkout for SKU 17804 remained `legacy_flat` at ₹99.
+
+Prior behavior verified: closed-gate checkout still bills ₹99 below ₹1,000. Health remained ok. Orders 120 / 178476.00 and payments 232 / 39556 were unchanged.
+
+Remaining risks: the live API pilot route still has no registered checkout quote provider while `DELHIVERY_CHECKOUT_ENABLED=false` and source activation/execution stay false. Signed-in customer 161 can pass the access check, but the live HTTP route cannot yet return courier quotes until a quote-only provider is registered without opening global checkout shipping. Authenticated browser click-through needs the customer 161 session.
+
+Deployment status: live SHA unchanged. Private pilot customer ID is 161. Checkout shipping remains OFF. PR #8 remains draft and unmerged.
+
+## [Deploy] Private checkout shipping quote pilot for SKU 17804
+
+1 January 2027. Owner-approved SHA-direct deploy of `7143993320a149e6356423575adfb7924ea4946c` using `/opt/goldencreation/deploy.sh`. GitHub CI run `53109778885` was successful. No production migration was applied. Global checkout shipping remains OFF. `DELHIVERY_CHECKOUT_SHIPPING_PILOT_CUSTOMER_ID` remains unset. Pickup, official finance runtime, NDR and Android remain OFF/HOLD. Historical orders, finance records, packing row 11 for order 135, and order 134 were unchanged. PR #8 remains draft and unmerged. No order was created and no payment was initiated. Live checkout shipping was not activated.
+
+Files: no additional source files. Production used the existing SHA-direct release workflow.
+
+Tests: GitHub CI on the deployed SHA succeeded. Production `deploy.sh` isolated tests 1694 tests, 1613 pass, 0 fail, 81 skip. Storefront deploy tests 31/31. Post-deploy health, unauthorized pilot 401s, unset-customer 403 without provider calls, closed-gate billing, unchanged schema fingerprint, operational fingerprints, and protected records passed.
+
+Prior behavior verified: closed-gate checkout still bills ₹99 below ₹1,000 and free Standard from ₹1,000. Public quote of SKU 17804 remains `legacy_flat` at ₹99. Unauthenticated public quote remains 401. Cart and checkout still redirect unsigned visitors to login.
+
+Remaining risks: the approved test customer ID is still unset, so private live quotes stay blocked. `PEN-BOX-001` measurement status remains unverified. Authenticated cart and checkout click-through needs a customer session. Live checkout shipping stays OFF until separate owner approval. Code rollback does not restore the database.
+
+Deployment status: deployed as `7143993320a149e6356423575adfb7924ea4946c` at `/opt/goldencreation/releases/20270101T080919Z`. Rollback release `/opt/goldencreation/releases/20270101T070434Z` SHA `3b698cafe4a22e5f031461f34624b7b4e2aab998`. Checkout shipping remains OFF. Private pilot customer ID remains unset.
+
 ## [Release] Private checkout shipping quote pilot for SKU 17804
 
 1 January 2027. Finalized the private checkout shipping quote pilot for in-stock product 4260 / SKU 17804. Restricted live-quote scope accepts only that product and refuses SKU 30203, mixed carts, other products and bundles. Private quote testing at `/api/customer/checkout/pilot-quote` and `/api/checkout/pilot-quote` requires a signed-in customer, a server-side match to `DELHIVERY_CHECKOUT_SHIPPING_PILOT_CUSTOMER_ID`, and a dedicated rate limit of 10 requests per 15 minutes. Unauthorized customers, unauthenticated requests, and an unset approved customer ID fail closed before any provider quote. Actual cart totals are calculated from stored catalog prices, quantity and server discounts. Simulated merchandise ₹999, ₹1000, ₹1001 and ₹2000 stay in a separate policy table and cannot replace the cart total. The preview uses stored product measurements 20 g and 14 × 1 × 1 cm, and stored `PEN-BOX-001` measurements inner 14 × 1.5 × 1.5 cm, outer 20 × 6 × 4 cm and empty weight 2150 g. Public checkout, Razorpay order creation and payment verification stay on the existing closed-gate path. The preview does not create orders or initiate payments. Global live checkout shipping stays OFF. PR #8 remains draft and unmerged. No production deploy or activation was performed.

@@ -1611,6 +1611,15 @@ export async function getCheckoutQuote(payload) {
   return response.quote;
 }
 
+export async function getCheckoutShippingPilotQuote(payload) {
+  const response = await request("/customer/checkout/pilot-quote", {
+    method: "POST",
+    authenticated: true,
+    body: JSON.stringify(payload),
+  });
+  return response.preview;
+}
+
 export async function createRazorpayCheckoutOrder(payload) {
   const response = await request("/customer/checkout/payments/razorpay/order", {
     method: "POST",
