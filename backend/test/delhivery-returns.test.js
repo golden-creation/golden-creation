@@ -7,17 +7,18 @@ const env = { NODE_ENV: "test", DELHIVERY_ENABLED: "true", DELHIVERY_ENV: "stagi
 const order = { orderStatus: "delivered", deliveryMethod: "Standard" };
 
 test("NDR actions stay within the documented set and are not retried", async () => {
-  const payload = buildNdrAction({ action: "RE-ATTEMPT", awb: "AWB1", statusCode: "EOD-74" });
-  assert.deepEqual(payload, { waybill: "AWB1", act: "RE-ATTEMPT" });
-  assert.throws(() => buildNdrAction({ action: "RTO", awb: "AWB1" }), /not documented/);
-  assert.throws(() => buildNdrAction({ action: "RE-ATTEMPT", awb: "AWB1", statusCode: "UNKNOWN" }), /does not allow/);
-  assert.throws(() => buildNdrAction({ action: "RE-ATTEMPT", awb: "AWB1", statusCode: "EOD-74", pendingOpenAction: true }), /unresolved/);
+  const payload = buildNdrAction({ action: "RE-ATTEMPT", awb: "AWB1", statusCode: "EOD-74", attemptCount: 1, shipmentStatus: "Pending" });
+  assert.deepEqual(payload, { data: [{ waybill: "AWB1", act: "RE-ATTEMPT" }] });
+  assert.throws(() => buildNdrAction({ action: "RTO", awb: "AWB1", attemptCount: 1 }), /not documented/);
+  assert.throws(() => buildNdrAction({ action: "EDIT_DETAILS", awb: "AWB1", attemptCount: 1 }), /not documented/);
+  assert.throws(() => buildNdrAction({ action: "RE-ATTEMPT", awb: "AWB1", statusCode: "UNKNOWN", attemptCount: 1 }), /does not allow/);
+  assert.throws(() => buildNdrAction({ action: "RE-ATTEMPT", awb: "AWB1", statusCode: "EOD-74", attemptCount: 1, pendingOpenAction: true }), /unresolved/);
   let calls = 0;
-  const uncertain = await submitNdrAction({ action: "RE-ATTEMPT", awb: "AWB1", statusCode: "EOD-74" }, { env, fetchImpl: async () => { calls += 1; throw Object.assign(new Error("aborted"), { name: "AbortError" }); } });
+  const uncertain = await submitNdrAction({ action: "RE-ATTEMPT", awb: "AWB1", statusCode: "EOD-74", attemptCount: 1, shipmentStatus: "Pending" }, { env, fetchImpl: async () => { calls += 1; throw Object.assign(new Error("aborted"), { name: "AbortError" }); } });
   assert.equal(calls, 1);
   assert.equal(uncertain.outcome, "reconciliation_required");
   assert.equal(uncertain.notifiesCustomer, false);
-  const disabled = await submitNdrAction({ action: "RE-ATTEMPT", awb: "AWB1", statusCode: "EOD-74" }, { env: { ...env, DELHIVERY_ENABLED: "false" }, fetchImpl: () => { throw new Error("network"); } });
+  const disabled = await submitNdrAction({ action: "RE-ATTEMPT", awb: "AWB1", statusCode: "EOD-74", attemptCount: 1, shipmentStatus: "Pending" }, { env: { ...env, DELHIVERY_ENABLED: "false" }, fetchImpl: () => { throw new Error("network"); } });
   assert.equal(disabled.outcome, "not_sent");
 });
 
@@ -51,9 +52,10 @@ test("return previews do not authorize stock or refunds", async () => {
   assert.equal(denied.statusCode, 401);
   const handlers = createDelhiveryAdminHandlers({ env: { DELHIVERY_ENABLED: "false" }, query: async () => [] });
   const preview = { body: null, status() { return this; }, json(body) { this.body = body; return this; } };
-  await handlers.returnsPreview({ admin: { id: 1, role: "super admin" }, body: { ndr: { action: "RE-ATTEMPT", awb: "AWB1", statusCode: "EOD-74" }, tracking: { statusType: "RTO" }, reverse: { order, adminApproved: true, pickupAddress: "12 Road", returnLocation: "Warehouse", items: [{ quantity: 1, deliveredQuantity: 1 }] }, cost: { forward: 99, rto: 40, rtoIncludesForward: false } } }, preview);
+  await handlers.returnsPreview({ admin: { id: 1, role: "super admin" }, body: { ndr: { action: "RE-ATTEMPT", awb: "AWB1", statusCode: "EOD-74", attemptCount: 1, shipmentStatus: "Pending" }, tracking: { statusType: "RTO" }, reverse: { order, adminApproved: true, pickupAddress: "12 Road", returnLocation: "Warehouse", items: [{ quantity: 1, deliveredQuantity: 1 }] }, cost: { forward: 99, rto: 40, rtoIncludesForward: false } } }, preview);
   assert.equal(preview.body.stockRestored, false);
   assert.equal(preview.body.refunded, false);
   assert.equal(preview.body.providerRequest, false);
   assert.equal(preview.body.ndr.act, "RE-ATTEMPT");
+  assert.equal(preview.body.ndr.data[0].act, "RE-ATTEMPT");
 });

@@ -160,6 +160,11 @@ export const DEFAULT_NCR_PINS = [
 
 const DEFAULT_PIN_SET = new Set(DEFAULT_NCR_PINS.map((entry) => entry.pin));
 
+// Delhivery PIN check on 2 January 2027 returned not found for 201103.
+// The India Post code remains on the NCR list for geography and Porter.
+export const DELHIVERY_UNSERVICEABLE_COD_PINS = Object.freeze(["201103"]);
+const UNSERVICEABLE_COD_PIN_SET = new Set(DELHIVERY_UNSERVICEABLE_COD_PINS);
+
 export function defaultEligiblePinText() {
   return DEFAULT_NCR_PINS.map((entry) => entry.pin).join("\n");
 }
@@ -192,4 +197,13 @@ export function eligiblePinSet(value) {
 export function pinIsEligible(pin, allowlist = DEFAULT_PIN_SET) {
   const normalized = normalizePin(pin);
   return Boolean(normalized) && allowlist.has(normalized);
+}
+
+export function pinIsUnserviceableForCod(pin) {
+  const normalized = normalizePin(pin);
+  return Boolean(normalized) && UNSERVICEABLE_COD_PIN_SET.has(normalized);
+}
+
+export function pinIsCodEligible(pin, allowlist = DEFAULT_PIN_SET) {
+  return pinIsEligible(pin, allowlist) && !pinIsUnserviceableForCod(pin);
 }

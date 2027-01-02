@@ -5,6 +5,7 @@ export { cleanString, dbQuery };
 const staticPages = {
   home: "/home",
   products: "/writing-essentials",
+  "branded-pens": "/branded-pens",
   brands: "/brands",
   cart: "/cart",
   orders: "/orders",
@@ -12,7 +13,13 @@ const staticPages = {
   contact: "/contact",
   blog: "/blog",
   faqs: "/faqs",
-  "bundle-kits": "/bundle-kits",
+  // Shop Bundles canonical route is /bundles (BundleShopping). Keep legacy aliases.
+  bundles: "/bundles",
+  "shop-bundles": "/bundles",
+  "bundle-kits": "/bundles",
+  // Corporate Orders page must be selectable in Admin Menu Management.
+  "corporate-orders": "/corporate-orders",
+  "corporate-order": "/corporate-orders",
   "shipping-policy": "/shipping-policy",
   "return-policy": "/return-policy",
   "privacy-policy": "/privacy-policy",
@@ -115,6 +122,30 @@ export function buildMenuTree(rows = [], { promoteOrphans = true } = {}) {
   return sortTree(roots);
 }
 
+export function extractCategoryIdFromMenuUrl(url = "") {
+  const match = String(url || "").match(/[?&]category=(\d+)/i);
+  return match ? Number(match[1]) : null;
+}
+
+/**
+ * Resolve the Manage Categories id that a navbar/menu item represents.
+ * Supports type=category, ?category= URL covers, and title match to a category name.
+ */
+export function resolveMenuCategoryId(item = {}, categories = []) {
+  const type = String(item.type || "").toLowerCase();
+  if (type === "category" && item.reference_id) {
+    return Number(item.reference_id) || null;
+  }
+  const fromUrl = extractCategoryIdFromMenuUrl(item.url);
+  if (fromUrl) return fromUrl;
+  const title = cleanString(item.title).toLowerCase();
+  if (!title) return null;
+  const match = categories.find(
+    (category) => cleanString(category.name || category.title).toLowerCase() === title
+  );
+  return match ? Number(match.id) : null;
+}
+
 export function mergeCategoryChildren(tree = [], categories = []) {
   const active = categories.filter((category) => {
     const status = String(category.status || "Active").trim().toLowerCase();
@@ -137,36 +168,67 @@ export function mergeCategoryChildren(tree = [], categories = []) {
         type: "category",
         reference_id: Number(category.id),
         url: `/writing-essentials?category=${category.id}`,
+        linked_category: true,
         children: generated(category.id),
       }));
 
   const walk = (items) =>
     items.map((item) => {
       const manual = walk(item.children || []);
-      if (item.type !== "category" || !item.reference_id) {
-        return { ...item, children: manual };
+      const categoryId = resolveMenuCategoryId(item, active);
+      if (!categoryId) {
+        return { ...item, children: manual, linked_category: String(item.type || "").toLowerCase() === "category" };
       }
       const seen = new Set(
-        manual.flatMap((child) => [child.reference_id ? `id:${child.reference_id}` : "", child.url || ""].filter(Boolean))
+        manual.flatMap((child) => {
+          const childCategoryId = resolveMenuCategoryId(child, active);
+          return [
+            childCategoryId ? `id:${childCategoryId}` : "",
+            child.reference_id ? `id:${child.reference_id}` : "",
+            child.url || "",
+          ].filter(Boolean);
+        })
       );
-      const extra = generated(item.reference_id).filter(
+      const extra = generated(categoryId).filter(
         (child) => !seen.has(`id:${child.reference_id}`) && !seen.has(child.url)
       );
-      return { ...item, children: [...manual, ...extra] };
+      const preferCategoryUrl = (() => {
+        const url = String(item.url || "");
+        if (!url) return true;
+        if (/\/branded-pens(?:\?|$)|\/brands(?:\?|$)|\/bundles(?:\?|$)|\/corporate-orders(?:\?|$)/i.test(url)) {
+          return false;
+        }
+        if (String(item.type || "").toLowerCase() === "category") return true;
+        if (url.includes("?q=") || url.includes("/collections/")) return true;
+        return false;
+      })();
+
+      return {
+        ...item,
+        linked_category: true,
+        // STEP 41-B2: category-covered parents navigate by Manage Categories id, not keyword/q or unrelated collections.
+        url: preferCategoryUrl ? `/writing-essentials?category=${categoryId}` : item.url,
+        children: [...manual, ...extra],
+      };
     });
 
   return walk(tree);
 }
 
-export async function getMenuRows({ admin = false } = {}) {
-  const where = admin ? "deleted_at IS NULL" : "deleted_at IS NULL AND visibility = 'Visible'";
+export async function getMenuRows({ admin = false, includeDeleted = false } = {}) {
+  let where = "deleted_at IS NULL AND visibility = 'Visible'";
+  if (admin && includeDeleted) {
+    where = "1 = 1";
+  } else if (admin) {
+    where = "deleted_at IS NULL";
+  }
 
   return dbQuery(
     `
       SELECT *
       FROM menus
       WHERE ${where}
-      ORDER BY COALESCE(parent_id, 0), sort_order, title
+      ORDER BY COALESCE(parent_id, 0), sort_order, title, id
     `
   );
 }

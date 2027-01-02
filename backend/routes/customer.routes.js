@@ -18,6 +18,8 @@ import {
   upsertCartItem,
 } from "../controllers/customer.controller.js";
 import { requireCustomer } from "../middleware/customer-auth.middleware.js";
+import { checkoutShippingPilotQuoteRateLimit } from "../middleware/rate-limit.js";
+import { requireRecaptcha } from "../middleware/recaptcha.middleware.js";
 import { startFreePenRegistration, verifyFreePenRegistration } from "../controllers/free-pen.controller.js";
 import {
   downloadOrderInvoice,
@@ -31,8 +33,11 @@ import {
 import { createProductReview } from "../controllers/review.controller.js";
 import {
   createCheckoutQuote,
+  createCheckoutShippingPilotPaymentPreview,
+  createCheckoutShippingPilotQuote,
   createRazorpayOrder,
   getPaymentStatus,
+  previewCheckoutWeight,
   previewPaymentEligibility,
   verifyRazorpayPayment,
 } from "../controllers/checkout.controller.js";
@@ -53,6 +58,7 @@ import {
 } from "../controllers/referral-affiliate.controller.js";
 
 const router = express.Router();
+const pilotQuoteRateLimit = checkoutShippingPilotQuoteRateLimit();
 
 router.post("/session/refresh", refreshSession);
 router.use(requireCustomer);
@@ -137,13 +143,21 @@ router.post("/returns", (req, res) => {
   };
   return createReturnRequest(req, res);
 });
-router.post("/products/:id/reviews", (req, res) => {
-  req.body = {
-    ...(req.body || {}),
-    email: req.customer.email || "",
-    phone: req.customer.phone || "",
-  };
-  return createProductReview(req, res);
+router.post(
+  "/products/:id/reviews",
+  requireRecaptcha("product_review", { minScore: 0.5, allowMobileApp: true }),
+  (req, res) => {
+    req.body = {
+      ...(req.body || {}),
+      email: req.customer.email || "",
+      phone: req.customer.phone || "",
+    };
+    return createProductReview(req, res);
+  }
+);
+router.post("/checkout/weight-preview", (req, res) => {
+  attachCustomerToCheckout(req);
+  return previewCheckoutWeight(req, res);
 });
 router.post("/checkout/payment-preview", (req, res) => {
   attachCustomerToCheckout(req);
@@ -152,6 +166,14 @@ router.post("/checkout/payment-preview", (req, res) => {
 router.post("/checkout/quote", (req, res) => {
   attachCustomerToCheckout(req);
   return createCheckoutQuote(req, res);
+});
+router.post("/checkout/pilot-quote", pilotQuoteRateLimit, (req, res) => {
+  attachCustomerToCheckout(req);
+  return createCheckoutShippingPilotQuote(req, res);
+});
+router.post("/checkout/pilot-payment-preview", pilotQuoteRateLimit, (req, res) => {
+  attachCustomerToCheckout(req);
+  return createCheckoutShippingPilotPaymentPreview(req, res);
 });
 router.post("/checkout/payments/razorpay/order", (req, res) => {
   attachCustomerToCheckout(req);

@@ -4,6 +4,7 @@ import {
   revokeCustomerSession,
   rotateCustomerSession,
 } from "../services/customer-session.service.js";
+import { stripConfidentialCostFields } from "../services/variant.service.js";
 
 function cleanString(value) {
   return String(value || "").trim();
@@ -85,7 +86,7 @@ async function loadState(userId) {
   ]);
   return {
     cart: cartRows.map(cartItem),
-    wishlist: wishlistRows,
+    wishlist: stripConfidentialCostFields(wishlistRows),
     addresses: addressRows.map(address),
   };
 }
@@ -393,13 +394,13 @@ export async function refreshSession(req, res) {
       userAgent: req.headers["user-agent"],
     }));
   } catch (error) {
-    res.status(error.statusCode || 401).json({ message: error.message });
+    res.status(error.statusCode || 401).json({ message: error.message, code: error.code || undefined });
   }
 }
 
 export async function logoutSession(req, res) {
   await revokeCustomerSession({
-    refreshToken: cleanString(req.body?.refreshToken),
+    refreshToken: req.customerSessionId ? "" : cleanString(req.body?.refreshToken),
     sessionId: req.customerSessionId,
     userId: req.customer?.id,
   }).catch(() => {});

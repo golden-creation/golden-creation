@@ -1,5 +1,6 @@
 import { beginTransaction, commit, connectionQuery, getConnection, rollback } from "./commerce.service.js";
 import { applyCancellationWrites, planOrderCancellation } from "./order-cancellation.js";
+import { orderCancellationPickupConflict } from "./delhivery-pickup-claim-guard.js";
 
 export async function cancelStoredOrder({ orderId, reason, resolution, actor = "Admin" }) {
   const connection = await getConnection();
@@ -30,6 +31,12 @@ export async function cancelStoredOrder({ orderId, reason, resolution, actor = "
     if (!plan.ok) {
       await rollback(connection);
       return plan;
+    }
+    // The order lock above serializes this check with pickup claiming.
+    const pickupConflict = await orderCancellationPickupConflict((sql, values) => connectionQuery(connection, sql, values), plan);
+    if (pickupConflict) {
+      await rollback(connection);
+      return pickupConflict;
     }
     await applyCancellationWrites((sql, values) => connectionQuery(connection, sql, values), plan, actor);
     await commit(connection);

@@ -8,6 +8,7 @@ import arrow from "../assets/right-arrow.png";
 import google from "../assets/google.png";
 import info from "../assets/information.png";
 import { useAppStore } from "../context/AppContext";
+import { OTP_RESEND_COOLDOWN_SECONDS } from "../lib/customerCart";
 import {
   completeGoogleLogin,
   sanitiseUser,
@@ -25,10 +26,17 @@ const Login = () => {
   const [otpPreview, setOtpPreview] = useState("");
   const [otpSent, setOtpSent] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [resendIn, setResendIn] = useState(0);
   const navigate = useNavigate();
   const location = useLocation();
   const { currentUser, setCurrentUser } = useAppStore();
   const redirectTo = location.state?.from || "/";
+
+  useEffect(() => {
+    if (resendIn <= 0) return undefined;
+    const timer = setTimeout(() => setResendIn((seconds) => Math.max(0, seconds - 1)), 1000);
+    return () => clearTimeout(timer);
+  }, [resendIn]);
 
   useEffect(() => {
     if (currentUser) {
@@ -97,6 +105,7 @@ const Login = () => {
     setFeedback("");
     setOtpPreview("");
     setOtpSent(false);
+    setResendIn(0);
   };
 
   const validateIdentifier = () => {
@@ -124,11 +133,21 @@ const Login = () => {
     const { isResend = false } = options;
     const cleanIdentifier = validateIdentifier();
 
-    const result = isEmailLogin
-      ? await sendEmailOtp(cleanIdentifier)
-      : await sendMobileOtp(cleanIdentifier);
+    let result;
+    try {
+      result = isEmailLogin
+        ? await sendEmailOtp(cleanIdentifier)
+        : await sendMobileOtp(cleanIdentifier);
+    } catch (error) {
+      if (error.code === "OTP_RESEND_COOLDOWN") {
+        setOtpSent(true);
+        setResendIn(Number(error.retryAfter) || OTP_RESEND_COOLDOWN_SECONDS);
+      }
+      throw error;
+    }
 
     setOtpSent(true);
+    setResendIn(OTP_RESEND_COOLDOWN_SECONDS);
     setOtp("");
     setOtpPreview(result.otp || "");
     setFeedback(
@@ -180,6 +199,7 @@ const Login = () => {
   };
 
   const handleResendOtp = async () => {
+    if (resendIn > 0) return;
     try {
       setLoading(true);
       setFeedback("");
@@ -207,13 +227,13 @@ const Login = () => {
         <button
           type="button"
           onClick={handleHome}
-          className="mb-4 inline-flex items-center justify-center rounded-full border border-[#C2863F] px-4 py-2 text-sm font-semibold text-[#8A541E] transition hover:bg-[#FFF4E6]"
+          className="mb-4 inline-flex items-center justify-center rounded-full border border-[#1B332F] px-4 py-2 text-sm font-semibold text-[#1B332F] transition hover:bg-[#93C57287]"
         >
           Back to homepage
         </button>
         <h2 className="text-base sm:text-lg font-semibold">
           Welcome back to{" "}
-          <span className="text-yellow-600">Golden Creation</span></h2>
+          <span className="text-[#1B332F]">Golden Creation</span></h2>
         <p className="text-xs text-gray-500 mt-1 px-4">
           Sign in to access your premium stationery collection.</p></div>
       <div className="bg-white mt-6 p-5 sm:p-6 rounded-xl shadow-md w-full max-w-md">
@@ -241,7 +261,16 @@ const Login = () => {
                   ? "name@company.com"
                   : "Enter mobile number"}
               value={identifier}
-              onChange={(event) => setIdentifier(event.target.value)}
+              onChange={(event) => {
+                setIdentifier(event.target.value);
+                if (otpSent) {
+                  setOtpSent(false);
+                  setResendIn(0);
+                  setOtp("");
+                  setOtpPreview("");
+                  setFeedback("");
+                }
+              }}
               className="outline-none text-sm w-full"/>
           </div>
         </div>
@@ -257,7 +286,7 @@ const Login = () => {
               className="outline-none text-sm w-full"/>
           </div>  </div>
         {feedback && (
-          <p className="mt-3 text-xs text-[#C2863F]">{feedback}</p>
+          <p className="mt-3 text-xs text-[#1B332F]">{feedback}</p>
         )}
         {otpPreview && (
           <p className="mt-1 text-xs text-gray-500">
@@ -269,7 +298,7 @@ const Login = () => {
         </div>
         <button onClick={handleSubmit}
           disabled={loading}
-          className="bg-yellow-600 hover:bg-yellow-700 transition text-white w-full py-2 mt-4 rounded-md flex items-center justify-center gap-2">
+          className="bg-[#1B332F] hover:bg-[#142621] transition text-white w-full py-2 mt-4 rounded-md flex items-center justify-center gap-2">
           {loading ? "Please wait..." : otpSent ? "Verify & Sign In" : "Send OTP"}
           <img src={arrow} className="w-4" />
         </button>
@@ -277,10 +306,10 @@ const Login = () => {
           <button
             type="button"
             onClick={handleResendOtp}
-            disabled={loading}
-            className="mt-2 w-full rounded-md border border-[#C2863F] py-2 text-sm text-[#C2863F]"
+            disabled={loading || resendIn > 0}
+            className="mt-2 w-full rounded-md border border-[#1B332F] py-2 text-sm text-[#1B332F] disabled:cursor-not-allowed disabled:opacity-60"
           >
-            Resend OTP
+            {resendIn > 0 ? `Resend OTP in ${resendIn}s` : "Resend OTP"}
           </button>
         )}
         <p className="text-center text-xs text-gray-400 my-3">
@@ -295,7 +324,7 @@ const Login = () => {
       </div>
       <div className="text-center text-xs text-gray-500 mt-6 px-4 space-y-2">
         <p>Secure Checkout • SSL 256-bit • No Hidden Fees</p>
-        <p> By continuing, you agree to LekhanMart's{" "}
+        <p> By continuing, you agree to Golden Creation's{" "}
           <span onClick={handleTerms} className="underline cursor-pointer"> Terms of Service </span>{" "}
           and{" "}
           <span onClick={handlePrivacy} className="underline cursor-pointer"> Privacy Policy </span>

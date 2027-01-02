@@ -48,7 +48,7 @@ function Godown() {
         }
       } catch (error) {
         if (!cancelled) {
-          setMessage(error.message || "Unable to load godowns");
+          setMessage(error.message || "Unable to load warehouses");
         }
       } finally {
         if (!cancelled) {
@@ -81,7 +81,7 @@ function Godown() {
   const underutilized = [...facilities].sort((a, b) => parsePercent(a.used) - parsePercent(b.used))[0];
 
   const cards = [
-    ["Total Godowns", totalCapacity, "Backend facilities", "+0", homeIcon],
+    ["Total Warehouses", totalCapacity, "Backend facilities", "+0", homeIcon],
     ["Active Storage", `${avgUsed}%`, "Average used", "+0", boxIcon],
     ["Capacity Used", `${avgUsed}%`, "System-wide average", "+0", batteryIcon],
     ["Available Space", `${Math.max(0, 100 - avgUsed)}%`, "Average free", "+0", boxIcon],
@@ -105,12 +105,12 @@ function Godown() {
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
-      link.download = "godowns.csv";
+      link.download = "warehouses.csv";
       link.click();
       URL.revokeObjectURL(url);
-      setMessage("Godown CSV exported.");
+      setMessage("Warehouse CSV exported.");
     } else {
-      setMessage("Adding godowns needs a backend create endpoint before it can save.");
+      setMessage("Adding warehouses needs a backend create endpoint before it can save.");
     }
   };
 
@@ -119,7 +119,7 @@ function Godown() {
       <div className="mb-6 rounded-xl p-6" style={{ background: "linear-gradient(180deg, #FFFFFFFF 0%, #FFF49CFF 100%)" }}>
         <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
           <div>
-            <h1 className="text-xl font-bold text-gray-800 md:text-2xl">Global Godown Management</h1>
+            <h1 className="text-xl font-bold text-gray-800 md:text-2xl">Warehouse Management</h1>
             <p className="text-sm text-gray-600">Real-time facility and capacity tracking</p>
           </div>
           <div className="flex flex-wrap gap-3">
@@ -127,7 +127,7 @@ function Godown() {
             <ActionButton active={activeBtn === "export"} icon={exportIcon} label="Export" onClick={() => handleAction("export")} />
             <button onClick={() => handleAction("add")} className="flex items-center gap-2 rounded-lg bg-[#A68B5BFF] px-4 py-2 text-white shadow transition hover:scale-105">
               <img src={addIcon} className="h-4 invert" />
-              Add Godown
+              Add Warehouse
             </button>
           </div>
         </div>
@@ -192,7 +192,7 @@ function Godown() {
               <tbody className="text-gray-700">
                 {loading ? (
                   <tr>
-                    <td colSpan="6" className="py-8 text-center text-gray-500">Loading godowns...</td>
+                    <td colSpan="6" className="py-8 text-center text-gray-500">Loading warehouses...</td>
                   </tr>
                 ) : filteredFacilities.length ? (
                   filteredFacilities.map((row) => (

@@ -60,7 +60,7 @@ test("a tampered preview token is rejected", () => {
 });
 
 test("locked confirmation does not overwrite newer stock or price", { skip: process.env.GC_IMPORT_DB_TEST === "1" ? false : "isolated import database is required" }, async () => {
-  const connection = await mysql.createConnection({
+  const connection = await mysql.createConnection({ allowPublicKeyRetrieval: true,
     host: process.env.DB_HOST,
     port: Number(process.env.DB_PORT),
     user: process.env.DB_USER,

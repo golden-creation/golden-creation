@@ -17,12 +17,15 @@ import {
   sendOrderSuccessEmail,
   sendPaymentSuccessEmail,
 } from "../services/email.service.js";
-import { razorpayAmountPaise } from "../services/checkout-totals.js";
+import { assertConfirmedCheckoutPayable, razorpayAmountPaise } from "../services/checkout-totals.js";
 import { applyCapturedPayment } from "../services/payment-finalizer.js";
+import { formatSequentialOrderNo } from "../services/sequential-order.service.js";
+import { assessRazorpayCheckoutVerifyStatus } from "../services/razorpay-verify-status.js";
 import { sendIncompletePaymentReminders } from "../services/payment-reminder.service.js";
 import { buildPaymentPlan } from "../services/payment-policy.js";
 import { normalizeCartItems } from "../services/commerce.service.js";
 import { placeRazorpayCheckout } from "../services/checkout-transaction.js";
+import { ordersHaveShipmentUpdatePermissionColumns } from "../services/shipment-update-permission.js";
 import {
   beginCheckoutAttempt,
   checkoutPayloadHash,
@@ -41,6 +44,120 @@ import {
   recoverWebhookEvent,
   webhookEventDecision,
 } from "../services/payment-webhook-recovery.js";
+import {
+  assertCheckoutShippingPaymentAllowed,
+  checkoutShippingLiveQuotesEnabled,
+} from "../services/delhivery-shipping-policy.js";
+import {
+  assertCheckoutPaymentReconciliation,
+  readCheckoutQuoteTransport,
+  verifyCheckoutShippingQuote,
+} from "../services/delhivery-checkout-quote.js";
+import { productionRazorpayFetch, requestRazorpayOrder } from "../services/razorpay-checkout-transport.js";
+import {
+  assertTrustedPackagingForPayment,
+  buildCheckoutParcelFromCatalog,
+} from "../services/checkout-parcel.js";
+import { createMysqlPackagingRepository } from "../services/packaging-master-repository.js";
+import { loadPackagingAllowanceSettings, readPackagingAllowanceSettings } from "../services/checkout-packaging-allowance.js";
+import {
+  assertCheckoutWeightLimit,
+  checkoutWeightLimitPublic,
+  evaluateCheckoutCartWeight,
+  flattenCheckoutWeightItems,
+} from "../services/checkout-weight-limit.js";
+import {
+  previewCheckoutShippingPilotPayment,
+  previewCheckoutShippingPilotQuote,
+} from "../services/delhivery-checkout-shipping-pilot-preview.js";
+import { readPrivatePilotQuoteTransport } from "../services/delhivery-checkout-shipping-pilot-quote.js";
+import {
+  holdUncertaintySummary,
+  PAYMENT_STATUS_TIMEOUT_MS,
+  presentUncertainHold,
+  razorpayOrderPaymentsPath,
+  resolveExpiredPaymentHold,
+} from "../services/payment-hold-expiry.js";
+import { withPaymentHoldLock } from "../services/payment-hold-lock.js";
+
+function checkoutQuoteOptions(req = {}) {
+  const transport = readCheckoutQuoteTransport();
+  return {
+    quoteProvider: transport.quoteProvider || undefined,
+    fetchImpl: transport.fetchImpl || undefined,
+    env: transport.env,
+    packagingRepository: transport.packagingRepository,
+    now: transport.now,
+    volumetricDivisor: transport.volumetricDivisor,
+    packagingTrustMode: transport.packagingTrustMode,
+    trustedPackaging: transport.trustedPackaging,
+    customerId: Number(req?.customer?.id || req?.body?.userId || req?.customerId) || 0,
+  };
+}
+
+async function assertShippingReadyForPayment(quote, context = {}) {
+  const env = context.env || process.env;
+  assertCheckoutWeightLimit(quote?.weightLimit);
+  assertCheckoutShippingPaymentAllowed(quote, env);
+  if ((checkoutShippingLiveQuotesEnabled(env) || quote.commercialShippingActive === true) && quote.deliveryMethod !== "Porter") {
+    let packagingCheck;
+    if (context.packagingTrustMode === "staff" && context.trustedPackaging) {
+      packagingCheck = assertTrustedPackagingForPayment({
+        packagingId: quote.packagingId || context.packagingId,
+        expectedMeasurementVersion:
+          quote.measurementVersion ?? context.measurementVersion ?? null,
+        packagingCatalog: context.packagingCatalog || [],
+        trustMode: context.packagingTrustMode,
+        trustedPackaging: context.trustedPackaging,
+      });
+    } else {
+      const flattened = flattenCheckoutWeightItems(context.cartItems || quote.items || []);
+      const parcel = flattened.ok
+        ? buildCheckoutParcelFromCatalog({
+            items: flattened.items,
+            env,
+            divisor: context.volumetricDivisor,
+            packagingAllowance: context.packagingAllowance,
+          })
+        : { ok: false, reason: flattened.reason || "pending_measurement" };
+      packagingCheck = parcel.ok
+        ? { ok: true, reason: "" }
+        : { ok: false, reason: parcel.reason || "pending_measurement" };
+    }
+    if (!packagingCheck.ok) {
+      const error = new Error(
+        quote.commercialShippingRequired === true
+          ? "Unable to calculate shipping charges. Please try again."
+          : "Shipping charges are being verified. Please try again."
+      );
+      error.statusCode = 422;
+      error.code = "SHIPPING_QUOTE_REQUIRED";
+      error.shippingStatus = packagingCheck.reason || "packaging_untrusted";
+      throw error;
+    }
+  }
+  const verified = verifyCheckoutShippingQuote(quote, context);
+  if (!verified.ok) {
+    const error = new Error(
+      quote.commercialShippingRequired === true
+        ? "Unable to calculate shipping charges. Please try again."
+        : "Shipping charges are being verified. Please try again."
+    );
+    error.statusCode = 422;
+    error.code = "SHIPPING_QUOTE_REQUIRED";
+    error.shippingStatus = verified.reason || "stale_quote";
+    throw error;
+  }
+  assertCheckoutPaymentReconciliation(quote, {
+    paymentMethod: context.paymentMode,
+    clientSnapshot: context.clientSnapshot ?? null,
+    clientQuoteSnapshot: context.clientQuoteSnapshot ?? null,
+    clientCodAllowed: context.clientCodAllowed === true,
+    amount: context.paymentAmount,
+    amountOnline: context.amountOnline,
+  }, env);
+  return verified;
+}
 
 function cleanString(value) {
   return String(value || "").trim();
@@ -65,22 +182,24 @@ function razorpayConfigured() {
 }
 
 async function callRazorpay(path, options = {}) {
-  const authorization = Buffer.from(
-    `${process.env.RAZORPAY_KEY_ID}:${process.env.RAZORPAY_KEY_SECRET}`
-  ).toString("base64");
-  const response = await fetch(`https://api.razorpay.com/v1${path}`, {
-    ...options,
-    headers: {
-      Authorization: `Basic ${authorization}`,
-      "Content-Type": "application/json",
-      ...(options.headers || {}),
-    },
-  });
-  const payload = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    throw new Error(payload?.error?.description || "Razorpay request failed");
+  let expectedAmountPaise = null;
+  if (path === "/orders" && options.body) {
+    try {
+      const parsed = JSON.parse(options.body);
+      if (parsed.amount != null) expectedAmountPaise = Number(parsed.amount);
+    } catch {
+      expectedAmountPaise = null;
+    }
   }
-  return payload;
+  return requestRazorpayOrder({
+    fetchImpl: productionRazorpayFetch,
+    path,
+    method: options.method || "GET",
+    body: options.body,
+    keyId: process.env.RAZORPAY_KEY_ID,
+    keySecret: process.env.RAZORPAY_KEY_SECRET,
+    expectedAmountPaise,
+  });
 }
 
 async function notifyOrder(order) {
@@ -142,16 +261,74 @@ function publicQuote(quote) {
     paymentOptions: quote.paymentOptions,
     deliveryMethod: quote.deliveryMethod || "Standard",
     delivery: quote.delivery || null,
+    courierCharge: quote.courierCharge ?? null,
+    gcContribution: quote.gcContribution ?? null,
+    customerShipping: quote.customerShipping ?? null,
+    shippingQuoteRequired: Boolean(quote.shippingQuoteRequired),
+    shippingVerified: quote.shippingVerified === true,
+    shippingStatus: quote.shippingStatus || null,
+    shippingVerificationMessage: quote.shippingVerificationMessage || null,
+    commercialShippingRequired: quote.commercialShippingRequired === true,
+    shippingMode: quote.shippingMode || quote.delivery?.shippingMode || null,
+    shippingQuoteExpiresAt: quote.shippingQuoteExpiresAt || null,
+    chargeableWeightGrams: quote.chargeableWeightGrams ?? null,
+    actualWeightGrams: quote.actualWeightGrams ?? null,
+    volumetricWeightGrams: quote.volumetricWeightGrams ?? null,
+    weightLimit: quote.weightLimit || null,
+    packagingId: quote.packagingId || null,
+    measurementVersion: quote.measurementVersion ?? null,
+    shipmentUpdatePermissionAvailable: quote.shipmentUpdatePermissionAvailable === true,
   };
 }
 
 export async function createCheckoutQuote(req, res) {
   try {
-    const quote = await buildCheckoutQuote(req.body || {});
-    res.json({ quote: publicQuote(quote) });
+    const quote = await buildCheckoutQuote(req.body || {}, null, checkoutQuoteOptions(req));
+    const shipmentUpdatePermissionAvailable = await ordersHaveShipmentUpdatePermissionColumns(dbQuery);
+    res.json({ quote: publicQuote({ ...quote, shipmentUpdatePermissionAvailable }) });
   } catch (error) {
     res.status(error.statusCode || 400).json({
       message: error.message || "Unable to calculate checkout",
+    });
+  }
+}
+
+export async function createCheckoutShippingPilotQuote(req, res) {
+  try {
+    const transport = readPrivatePilotQuoteTransport();
+    const preview = await previewCheckoutShippingPilotQuote(req.body || {}, null, {
+      fetchImpl: transport.fetchImpl || undefined,
+      env: transport.env || process.env,
+      authenticatedCustomer: Boolean(req.customer?.id),
+      customerId: Number(req.customer?.id) || 0,
+      serviceabilityProvider: transport.serviceabilityProvider || undefined,
+    });
+    res.json({ preview });
+  } catch (error) {
+    res.status(error.statusCode || 400).json({
+      message: error.message || "Unable to prepare the private checkout shipping quote",
+      code: error.code || undefined,
+      reason: error.reason || undefined,
+    });
+  }
+}
+
+export async function createCheckoutShippingPilotPaymentPreview(req, res) {
+  try {
+    const transport = readPrivatePilotQuoteTransport();
+    const preview = await previewCheckoutShippingPilotPayment(req.body || {}, null, {
+      fetchImpl: transport.fetchImpl || undefined,
+      env: transport.env || process.env,
+      authenticatedCustomer: Boolean(req.customer?.id),
+      customerId: Number(req.customer?.id) || 0,
+      serviceabilityProvider: transport.serviceabilityProvider || undefined,
+    });
+    res.json({ preview });
+  } catch (error) {
+    res.status(error.statusCode || 400).json({
+      message: error.message || "Unable to prepare the private checkout payment preview",
+      code: error.code || undefined,
+      reason: error.reason || undefined,
     });
   }
 }
@@ -170,7 +347,26 @@ export async function createCodOrder(payload) {
     query: dbQuery,
     attemptId: started.attemptId,
     buildQuote: async () => {
-      const quoted = await buildCheckoutQuote(payload);
+      const quoted = await buildCheckoutQuote(payload, null, checkoutQuoteOptions({
+        customerId: Number(payload?.userId || payload?.customer?.userId) || 0,
+        body: payload,
+      }));
+      await assertShippingReadyForPayment(quoted, {
+        cartItems: quoted.items,
+        merchandise: quoted.discountedSubtotal,
+        discountAmount: quoted.discountAmount,
+        destinationPin: payload.customer?.zipCode || payload.customer?.zip_code || payload.zipCode,
+        mode: quoted.shippingMode,
+        chargeableWeightGrams: quoted.chargeableWeightGrams,
+        providerTotal: quoted.providerTotal || quoted.courierCharge,
+        customerCharge: quoted.customerShipping,
+        paymentMode: "Full COD",
+        packagingId: quoted.packagingId,
+        measurementVersion: quoted.measurementVersion,
+        paymentAmount: quoted.totalAmount,
+        amountOnline: quoted.paymentOptions?.fullOnline?.amountOnline,
+      });
+      assertConfirmedCheckoutPayable(payload, quoted, "Full COD");
       if (!quoted.paymentOptions.fullCod.enabled) {
         const error = new Error("Cash on Delivery is currently unavailable");
         error.statusCode = 422;
@@ -182,6 +378,22 @@ export async function createCodOrder(payload) {
   let connection;
   let commitConfirmed = false;
   try {
+    await assertShippingReadyForPayment(quote, {
+      cartItems: quote.items,
+      merchandise: quote.discountedSubtotal,
+      discountAmount: quote.discountAmount,
+      destinationPin: payload.customer?.zipCode || payload.customer?.zip_code || payload.zipCode,
+      mode: quote.shippingMode,
+      chargeableWeightGrams: quote.chargeableWeightGrams,
+      providerTotal: quote.providerTotal || quote.courierCharge,
+      customerCharge: quote.customerShipping,
+      paymentMode: "Full COD",
+      packagingId: quote.packagingId,
+      measurementVersion: quote.measurementVersion,
+      paymentAmount: quote.totalAmount,
+      amountOnline: quote.paymentOptions?.fullOnline?.amountOnline,
+    });
+    assertConfirmedCheckoutPayable(payload, quote, "Full COD");
     connection = await getConnection();
     await beginTransaction(connection);
     const created = await insertQuotedOrder(connection, {
@@ -240,9 +452,7 @@ function codOrderResponse(order, payload, quote) {
   return {
     id: order.order_number,
     orderNumber: order.order_number,
-    sequentialOrderNo: order.sequential_order_no
-      ? String(order.sequential_order_no).padStart(2, "0")
-      : "",
+    sequentialOrderNo: formatSequentialOrderNo(order.sequential_order_no),
     databaseId: order.id,
     createdAt: order.created_at || new Date().toISOString(),
     status: order.order_status,
@@ -344,7 +554,23 @@ export async function createRazorpayOrder(req, res) {
       rollback,
       release: (active) => active.release(),
       prepare: async () => {
-        const quote = await buildCheckoutQuote(body, connection);
+        const quote = await buildCheckoutQuote(body, connection, checkoutQuoteOptions(req));
+        await assertShippingReadyForPayment(quote, {
+          cartItems: quote.items,
+          merchandise: quote.discountedSubtotal,
+          discountAmount: quote.discountAmount,
+          destinationPin: body.customer?.zipCode || body.customer?.zip_code || body.zipCode,
+          mode: quote.shippingMode,
+          chargeableWeightGrams: quote.chargeableWeightGrams,
+          providerTotal: quote.providerTotal || quote.courierCharge,
+          customerCharge: quote.customerShipping,
+          paymentMode: mode,
+          packagingId: quote.packagingId,
+          measurementVersion: quote.measurementVersion,
+          paymentAmount: quote.totalAmount,
+          amountOnline: (mode === "Partial COD" ? quote.paymentOptions?.partialCod : quote.paymentOptions?.fullOnline)?.amountOnline,
+        });
+        assertConfirmedCheckoutPayable(body, quote, mode);
         const option = mode === "Partial COD" ? quote.paymentOptions.partialCod : quote.paymentOptions.fullOnline;
         if (!option.enabled) {
           throw Object.assign(new Error(`${mode} is unavailable for this cart`), { statusCode: 422 });
@@ -359,6 +585,22 @@ export async function createRazorpayOrder(req, res) {
         };
       },
       work: async ({ quote, option, expiresAt, replayOrderId }) => {
+        await assertShippingReadyForPayment(quote, {
+          cartItems: quote.items,
+          merchandise: quote.discountedSubtotal,
+          discountAmount: quote.discountAmount,
+          destinationPin: body.customer?.zipCode || body.customer?.zip_code || body.zipCode,
+          mode: quote.shippingMode,
+          chargeableWeightGrams: quote.chargeableWeightGrams,
+          providerTotal: quote.providerTotal || quote.courierCharge,
+          customerCharge: quote.customerShipping,
+          paymentMode: mode,
+          packagingId: quote.packagingId,
+          measurementVersion: quote.measurementVersion,
+          paymentAmount: quote.totalAmount,
+          amountOnline: option.amountOnline,
+        });
+        assertConfirmedCheckoutPayable(body, quote, mode);
         if (replayOrderId) {
           const rows = await connectionQuery(connection, "SELECT id, order_number FROM orders WHERE id = ? FOR UPDATE", [replayOrderId]);
           return { orderId: rows[0].id, orderNumber: rows[0].order_number, quote, option, expiresAt };
@@ -521,6 +763,7 @@ export async function verifyRazorpayPayment(req, res) {
   if (!safeEqual(expected, signature)) {
     return res.status(400).json({ message: "Payment signature is invalid" });
   }
+  if (!req.customer?.id) return res.status(401).json({ message: "Authentication is required" });
   try {
     if (req.customer?.id) {
       const ownedRows = await dbQuery(
@@ -535,8 +778,13 @@ export async function verifyRazorpayPayment(req, res) {
     if (payment.order_id !== providerOrderId) {
       return res.status(400).json({ message: "Payment does not belong to this order" });
     }
-    if (!["authorized", "captured"].includes(payment.status)) {
-      return res.status(409).json({ message: "Payment is not authorized" });
+    const statusGate = assessRazorpayCheckoutVerifyStatus(payment.status);
+    if (!statusGate.finalize) {
+      return res.status(statusGate.httpStatus).json({
+        message: statusGate.message,
+        code: statusGate.code,
+        providerStatus: statusGate.providerStatus || null,
+      });
     }
     const order = await finalizePayment({
       providerOrderId,
@@ -548,7 +796,10 @@ export async function verifyRazorpayPayment(req, res) {
     res.json({
       order: {
         id: order.order_number,
+        orderNumber: order.order_number,
+        sequentialOrderNo: formatSequentialOrderNo(order.sequential_order_no),
         databaseId: order.id,
+        createdAt: order.created_at || new Date().toISOString(),
         status: order.order_status,
         paymentStatus: order.payment_status,
         total: Number(order.total_amount),
@@ -698,6 +949,7 @@ export async function getPaymentStatus(req, res) {
   const userId = Number(req.customer?.id || 0);
   const email = cleanString(req.query.email);
   const phone = cleanString(req.query.phone);
+  if (!userId) return res.status(401).json({ message: "Authentication is required" });
   try {
     const rows = await dbQuery(
       `SELECT order_number, order_status, payment_status, total_amount,
@@ -774,13 +1026,46 @@ export async function markCodCollected(req, res) {
   }
 }
 
+export async function previewCheckoutWeight(req, res) {
+  try {
+    const items = await normalizeCartItems(req.body?.items || []);
+    if (!items.length) {
+      return res.status(400).json({ message: "Add a product to check checkout weight" });
+    }
+    const packagingRepository = createMysqlPackagingRepository({
+      query: (sql, values = []) => dbQuery(sql, values),
+    });
+    const packagingAllowance = await loadPackagingAllowanceSettings((sql, values = []) => dbQuery(sql, values));
+    const weightLimit = checkoutWeightLimitPublic(await evaluateCheckoutCartWeight({
+      items,
+      repository: packagingRepository,
+      env: process.env,
+      packagingAllowance,
+    }));
+    res.json({ weightLimit });
+  } catch (error) {
+    res.status(error.statusCode || 400).json({
+      message: error.message || "Unable to check checkout weight",
+    });
+  }
+}
+
 export async function previewPaymentEligibility(req, res) {
   try {
     const items = await normalizeCartItems(req.body?.items || []);
     if (!items.length) {
       return res.status(400).json({ message: "Add a product to preview payment eligibility" });
     }
+    const packagingRepository = createMysqlPackagingRepository({
+      query: (sql, values = []) => dbQuery(sql, values),
+    });
     const [settings] = await dbQuery("SELECT * FROM payment_settings WHERE id = 1");
+    assertCheckoutWeightLimit(await evaluateCheckoutCartWeight({
+      items,
+      repository: packagingRepository,
+      env: process.env,
+      packagingAllowance: readPackagingAllowanceSettings(settings),
+    }));
     const customer = req.body?.customer || {};
     const pin = customer.zipCode || customer.pin || "";
     const plan = buildPaymentPlan({
@@ -807,23 +1092,223 @@ export async function previewPaymentEligibility(req, res) {
   }
 }
 
-export async function expirePendingPayments() {
-  const rows = await dbQuery(
-    `SELECT id
+function fetchWithTimeout(fetchImpl, timeoutMs) {
+  return async (url, init = {}) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await fetchImpl(url, { ...init, signal: controller.signal });
+    } catch (error) {
+      if (error?.name === "AbortError") {
+        const timeout = new Error("Payment status request timed out");
+        timeout.code = "RAZORPAY_TIMEOUT";
+        throw timeout;
+      }
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+}
+
+function livePaymentPage(razorpayOrderId) {
+  return ({ count, skip }) => requestRazorpayOrder({
+    fetchImpl: fetchWithTimeout(productionRazorpayFetch, PAYMENT_STATUS_TIMEOUT_MS),
+    path: razorpayOrderPaymentsPath(razorpayOrderId, { count, skip }),
+    method: "GET",
+    keyId: process.env.RAZORPAY_KEY_ID,
+    keySecret: process.env.RAZORPAY_KEY_SECRET,
+  });
+}
+
+async function recordUncertainHold(order, gateway) {
+  const summary = holdUncertaintySummary(order, gateway);
+  const providerOrderId = cleanString(order.razorpay_order_id) || `local-order-${order.id}`;
+  const existing = await dbQuery(
+    `SELECT id FROM payment_transactions
+      WHERE provider = 'Razorpay'
+        AND provider_order_id = ?
+        AND provider_payment_id = 'hold'
+        AND event_type = 'payment.hold_uncertain'
+      LIMIT 1`,
+    [providerOrderId]
+  );
+  if (!existing.length) {
+    await dbQuery(
+      `INSERT INTO payment_transactions
+        (order_id, provider, provider_order_id, provider_payment_id, event_type, status, amount, payload_json)
+       VALUES (?, 'Razorpay', ?, 'hold', 'payment.hold_uncertain', 'Received', 0, ?)`,
+      [order.id, providerOrderId, JSON.stringify(summary)]
+    );
+  }
+  const message = `Payment hold ${summary.orderNumber} needs reconciliation (${summary.reason})`.slice(0, 255);
+  const noted = await dbQuery(
+    "SELECT id FROM admin_notifications WHERE type = 'payment_hold' AND message = ? LIMIT 1",
+    [message]
+  );
+  if (!noted.length) {
+    await dbQuery(
+      `INSERT INTO admin_notifications (type, title, message, link)
+       VALUES ('payment_hold', 'Payment hold needs reconciliation', ?, '/payments')`,
+      [message]
+    );
+  }
+  return { recorded: true, reconciliationRequired: true };
+}
+
+function superAdmin(req) {
+  return String(req.admin?.role || "").trim().toLowerCase() === "super admin";
+}
+
+export async function listUncertainPaymentHolds(req, res) {
+  if (!superAdmin(req)) {
+    return res.status(403).json({ message: "Only a Super Admin can review payment holds" });
+  }
+  try {
+    const rows = await dbQuery(
+      `SELECT o.order_number, o.payment_method, o.total_amount, o.cod_due, o.payment_expires_at,
+              o.razorpay_order_id, t.payload_json AS hold_payload
+         FROM orders o
+         LEFT JOIN payment_transactions t
+           ON t.order_id = o.id
+          AND t.event_type = 'payment.hold_uncertain'
+          AND t.provider_payment_id = 'hold'
+        WHERE o.payment_status = 'Pending'
+          AND o.payment_method IN ('Full Online', 'Partial COD')
+          AND o.payment_expires_at IS NOT NULL
+          AND o.payment_expires_at <= NOW()
+          AND o.stock_restored_at IS NULL
+        ORDER BY o.payment_expires_at
+        LIMIT 100`
+    );
+    res.json({ holds: rows.map((row) => presentUncertainHold(row)) });
+  } catch (error) {
+    res.status(500).json({ message: error.message || "Unable to list payment holds" });
+  }
+}
+
+export async function recheckUncertainPaymentHold(req, res) {
+  if (!superAdmin(req)) {
+    return res.status(403).json({ message: "Only a Super Admin can review payment holds" });
+  }
+  const orderNumber = cleanString(req.params.orderNumber);
+  if (!orderNumber) return res.status(400).json({ message: "Order number is required" });
+  try {
+    const rows = await dbQuery(
+      `SELECT * FROM orders
+        WHERE order_number = ?
+          AND payment_status = 'Pending'
+          AND payment_method IN ('Full Online', 'Partial COD')
+        LIMIT 1`,
+      [orderNumber]
+    );
+    const order = rows[0];
+    if (!order) return res.status(404).json({ message: "Uncertain payment hold was not found" });
+    const result = await resolveExpiredPaymentHold(order, {
+      fetchPaymentPage: livePaymentPage(order.razorpay_order_id),
+      finalize: (current, gateway) => finalizePayment({
+        providerOrderId: current.razorpay_order_id,
+        providerPaymentId: gateway.payment.id,
+        amount: gateway.amount,
+        payload: gateway.payment,
+        eventType: "payment.captured",
+      }),
+      preserve: preserveCapturedPayment,
+      recordUncertain: recordUncertainHold,
+    });
+    res.json({
+      orderNumber,
+      action: result.action,
+      reason: result.reason,
+      reconciliationRequired: result.action !== "finalize",
+    });
+  } catch (error) {
+    res.status(500).json({ message: error.message || "Unable to recheck the payment hold" });
+  }
+}
+
+async function preserveCapturedPayment(order, gateway) {
+  const payments = gateway?.payments?.length ? gateway.payments : gateway?.payment ? [gateway.payment] : [];
+  for (const payment of payments) {
+    const paymentId = cleanString(payment?.id);
+    if (!paymentId) continue;
+    const existing = await dbQuery(
+      `SELECT id FROM payment_transactions
+        WHERE order_id = ? AND provider_payment_id = ?
+        LIMIT 1`,
+      [order.id, paymentId]
+    );
+    if (existing.length) continue;
+    await dbQuery(
+      `INSERT INTO payment_transactions
+        (order_id, provider, provider_order_id, provider_payment_id, event_type, status, amount, payload_json)
+       VALUES (?, 'Razorpay', ?, ?, 'payment.reconciliation', 'Received', ?, ?)`,
+      [
+        order.id,
+        order.razorpay_order_id,
+        paymentId,
+        Number(payment.amount || 0) / 100,
+        JSON.stringify(payment),
+      ]
+    );
+  }
+  return { preserved: true, reconciliationRequired: true };
+}
+
+async function runExpiryWork(deps) {
+  const query = deps.query || dbQuery;
+  const rows = await query(
+    `SELECT *
        FROM orders
       WHERE payment_status = 'Pending'
+        AND payment_method IN ('Full Online', 'Partial COD')
         AND payment_expires_at IS NOT NULL
         AND payment_expires_at <= NOW()
         AND stock_restored_at IS NULL
       LIMIT 100`
   );
   for (const row of rows) {
-    await cancelPendingOrder(Number(row.id), "Payment hold expired");
+    await resolveExpiredPaymentHold(row, {
+      fetchPaymentPage: deps.fetchPaymentPage || livePaymentPage(row.razorpay_order_id),
+      pageSize: deps.pageSize,
+      maxPages: deps.maxPages,
+      reloadOrder: deps.reloadOrder,
+      finalize: deps.finalize || (async (order, gateway) => finalizePayment({
+        providerOrderId: order.razorpay_order_id,
+        providerPaymentId: gateway.payment.id,
+        amount: gateway.amount,
+        payload: gateway.payment,
+        eventType: "payment.captured",
+      })),
+      preserve: deps.preserve || preserveCapturedPayment,
+      recordUncertain: deps.recordUncertain || recordUncertainHold,
+    });
   }
-  if (String(process.env.PAYMENT_REMINDER_ENABLED || "").toLowerCase() === "true") {
+  if (typeof deps.remind === "function") {
+    await deps.remind();
+  } else if (String(process.env.PAYMENT_REMINDER_ENABLED || "").toLowerCase() === "true") {
     await sendIncompletePaymentReminders().catch((error) => {
       console.error("Incomplete payment reminder failed:", error.message);
     });
   }
   return rows.length;
+}
+
+export async function expirePendingPayments(deps = {}) {
+  if (typeof deps.acquireJob === "function") {
+    let locked = false;
+    try {
+      locked = await deps.acquireJob() === true;
+      if (!locked) return 0;
+      return await runExpiryWork(deps);
+    } finally {
+      if (locked) await deps.releaseJob?.();
+    }
+  }
+  const outcome = await withPaymentHoldLock(
+    deps.openConnection || getConnection,
+    () => runExpiryWork(deps),
+    deps.connectionQuery || connectionQuery
+  );
+  return outcome.result;
 }

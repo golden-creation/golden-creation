@@ -1,16 +1,47 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import Footer from "../components/Footer";
 import Navbar from "../components/Navbar";
 import verifyIcon from "../assets/verify.png";
-import { formatCurrency } from "../lib/api";
+import { formatCheckoutCurrency, getCustomerOrders } from "../lib/api";
 import { useAppStore } from "../context/AppContext";
+
+function confirmationOrderNo(order) {
+  return order?.sequentialOrderNo || order?.sequential_order_no || "-";
+}
 
 function OrderSuccess() {
   const navigate = useNavigate();
   const location = useLocation();
   const { orders } = useAppStore();
-  const order = location.state?.order || orders[0] || null;
+  const initialOrder = location.state?.order || orders[0] || null;
+  const [order, setOrder] = useState(initialOrder);
+
+  useEffect(() => {
+    setOrder(initialOrder);
+  }, [initialOrder]);
+
+  useEffect(() => {
+    if (!order || confirmationOrderNo(order) !== "-") return undefined;
+    const orderKey = String(order.orderNumber || order.order_number || order.id || "");
+    if (!orderKey) return undefined;
+    let cancelled = false;
+    getCustomerOrders()
+      .then((rows) => {
+        if (cancelled) return;
+        const match = (rows || []).find((row) => String(row.orderNumber || row.id || "") === orderKey);
+        if (!match?.sequentialOrderNo) return;
+        setOrder((current) => ({
+          ...current,
+          sequentialOrderNo: match.sequentialOrderNo,
+          orderNumber: match.orderNumber || current?.orderNumber || orderKey,
+        }));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [order]);
 
   return (
     <>
@@ -20,7 +51,7 @@ function OrderSuccess() {
           <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-green-50">
             <img src={verifyIcon} alt="" className="h-8 w-8" />
           </div>
-          <p className="mt-5 text-xs font-semibold uppercase tracking-[0.24em] text-[#C2863F]">
+          <p className="mt-5 text-xs font-semibold uppercase tracking-[0.24em] text-[#1B332F]">
             Order Confirmed
           </p>
           <h1 className="mt-2 text-3xl font-bold text-[#242414]">
@@ -33,11 +64,11 @@ function OrderSuccess() {
           {order && (
             <div className="mx-auto mt-7 max-w-xl rounded-2xl border border-[#E8DDBF] bg-[#93c57287] p-4 text-left">
               <div className="grid gap-4 text-sm sm:grid-cols-2">
-                <Info label="Order No" value={order.sequentialOrderNo || order.sequential_order_no || "-"} />
+                <Info label="Order No" value={confirmationOrderNo(order)} />
                 <Info label="Order ID" value={order.orderNumber || order.order_number || order.id || "-"} />
                 <Info label="Status" value={order.status || "Processing"} />
-                <Info label="Total" value={formatCurrency(order.total ?? order.totalAmount ?? 0)} />
-                <Info label="COD Due" value={formatCurrency(order.codDue || 0)} />
+                <Info label="Total" value={formatCheckoutCurrency(order.total ?? order.totalAmount ?? 0)} />
+                <Info label="COD Due" value={formatCheckoutCurrency(order.codDue || 0)} />
               </div>
             </div>
           )}
@@ -46,14 +77,14 @@ function OrderSuccess() {
             <button
               type="button"
               onClick={() => navigate("/orders", { state: { highlightOrderId: order?.id } })}
-              className="rounded-full bg-[#C2863F] px-6 py-3 text-sm font-semibold text-white"
+              className="rounded-full bg-[#1B332F] px-6 py-3 text-sm font-semibold text-white"
             >
               View Order
             </button>
             <button
               type="button"
               onClick={() => navigate("/all-products")}
-              className="rounded-full border border-[#C2863F] px-6 py-3 text-sm font-semibold text-[#8A541E]"
+              className="rounded-full border border-[#1B332F] px-6 py-3 text-sm font-semibold text-[#1B332F]"
             >
               Continue Shopping
             </button>

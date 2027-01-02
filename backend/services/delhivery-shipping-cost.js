@@ -69,7 +69,30 @@ function failedQuote(input, code) {
   };
 }
 
-const CHARGE_KEYS = ["charge_DL", "charge_COD", "charge_CCOD", "charge_RTO", "charge_DTO", "charge_FSC", "charge_LM", "charge_PEAK"];
+export const KNOWN_CHARGE_KEYS = Object.freeze([
+  "charge_DL",
+  "charge_COD",
+  "charge_CCOD",
+  "charge_RTO",
+  "charge_DTO",
+  "charge_FSC",
+  "charge_LM",
+  "charge_PEAK",
+  "charge_DPH",
+]);
+
+const CHARGE_KEYS = KNOWN_CHARGE_KEYS;
+
+/**
+ * Return charge_* keys present on a provider record that are not in the known allow-list.
+ * Does not invent amounts or labels for those keys.
+ */
+export function listUnmappedChargeKeys(record) {
+  if (!record || typeof record !== "object") return [];
+  return Object.keys(record)
+    .filter((key) => /^charge_/i.test(key) && !KNOWN_CHARGE_KEYS.includes(key))
+    .sort();
+}
 
 export function normalizeShippingCharge(record, input) {
   const total = amount(record?.total_amount);
@@ -106,6 +129,8 @@ export function normalizeShippingCharge(record, input) {
     fuelSurcharge: charges.charge_FSC.amount,
     lmSurcharge: charges.charge_LM.amount,
     peakSurcharge: charges.charge_PEAK.amount,
+    dphCharge: charges.charge_DPH.amount,
+    dphChargeState: charges.charge_DPH.state,
     otherCharges: "unknown",
     gst,
     gstState: tax.state,
@@ -200,6 +225,54 @@ export async function quoteDelhiveryShipping(input, { env = process.env, fetchIm
     const code = error?.statusCode === 429 ? "DELHIVERY_RATE_LIMITED" : error?.statusCode === 503 ? "DELHIVERY_UNAVAILABLE" : error?.code || "DELHIVERY_REQUEST_FAILED";
     return failedQuote({ ...context, chargeableWeightGrams: grams }, code);
   }
+}
+
+/**
+ * Chargeable weight for one saved carton. The stored weight is already the
+ * packed weight, so it is not added to a second packaging allowance.
+ * Volumetric grams use the same divisor rule as calculateParcelWeight.
+ */
+export function packedCartonChargeableWeight({ weightGrams, lengthCm, widthCm, heightCm, divisor } = {}) {
+  const actual = Math.round(Number(weightGrams) * 1000) / 1000;
+  const length = Number(lengthCm);
+  const width = Number(widthCm);
+  const height = Number(heightCm);
+  const divisorValue = Number(divisor);
+  if (!(actual > 0) || !(length > 0) || !(width > 0) || !(height > 0) || !(divisorValue > 0)) {
+    return {
+      ok: false,
+      code: "DELHIVERY_WEIGHT_INVALID",
+      actualWeightGrams: null,
+      volumetricWeightGrams: null,
+      chargeableWeightGrams: null,
+    };
+  }
+  const volumetric = Math.round(((length * width * height) / divisorValue) * 1000 * 1000) / 1000;
+  return {
+    ok: true,
+    code: "",
+    actualWeightGrams: actual,
+    volumetricWeightGrams: volumetric,
+    chargeableWeightGrams: Math.max(actual, volumetric),
+  };
+}
+
+export function shippingQuoteMatches(quote, expected = {}) {
+  if (!quote || quote.ok !== true) {
+    return { ok: false, code: quote?.errorCode || "DELHIVERY_QUOTE_FAILED" };
+  }
+  if (quote.authorizesShipment === true) {
+    return { ok: false, code: "QUOTE_AUTHORIZATION_REJECTED" };
+  }
+  if (clean(quote.mode) !== clean(expected.mode)) return { ok: false, code: "QUOTE_MODE_MISMATCH" };
+  if (clean(quote.originPin) !== clean(expected.originPin)) return { ok: false, code: "QUOTE_ORIGIN_MISMATCH" };
+  if (clean(quote.destinationPin) !== clean(expected.destinationPin)) return { ok: false, code: "QUOTE_DESTINATION_MISMATCH" };
+  if (clean(quote.paymentMode) !== clean(expected.paymentMode)) return { ok: false, code: "QUOTE_PAYMENT_MISMATCH" };
+  if (Number(quote.requestedChargeableWeightGrams) !== Number(expected.chargeableWeightGrams)) {
+    return { ok: false, code: "QUOTE_WEIGHT_MISMATCH" };
+  }
+  if (typeof quote.totalAmount !== "number") return { ok: false, code: "DELHIVERY_AMOUNT_INVALID" };
+  return { ok: true, code: "" };
 }
 
 export async function quoteDelhiveryParcels(parcels, options) {

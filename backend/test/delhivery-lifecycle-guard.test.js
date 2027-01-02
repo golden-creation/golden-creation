@@ -14,5 +14,7 @@ test("tracking keeps a later delivery ahead of an older scan", () => {
   const older = nextTrackingState(existing, [{ awb: "MOCK-1", rawStatus: "In Transit", statusType: "UD", scannedAt: "2026-12-07T09:00:00", location: "Delhi" }]);
   assert.equal(older.ok, false);
   const rto = nextTrackingState(existing, [{ awb: "MOCK-1", rawStatus: "RTO", statusType: "RTO", scannedAt: "2026-12-07T11:00:00", location: "Delhi" }]);
-  assert.equal(rto.ok, false);
+  assert.equal(rto.ok, true);
+  assert.equal(rto.reconciliationRequired, true);
+  assert.equal(rto.reversesOrder, false);
 });

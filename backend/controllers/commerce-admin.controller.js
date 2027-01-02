@@ -9,6 +9,11 @@ import {
 import { PORTER_STATUSES, confirmedOrderPredicate, normalizeEligibilityMode, porterDispatchAllowed } from "../services/payment-policy.js";
 import { sanitizeEligiblePinText } from "../services/ncr-pins.js";
 import { changedAuditFields, joinedAuditDb, sanitizeAuditValue, writeAuditEvent } from "../services/admin-audit.js";
+import {
+  readPackagingAllowanceSettings,
+  validatePackagingAllowanceSettings,
+} from "../services/checkout-packaging-allowance.js";
+import { presentStoredOrderShipping, summarizeStoredOrderShipping } from "../services/order-shipping-snapshot.js";
 
 function cleanString(value) {
   return String(value || "").trim();
@@ -61,8 +66,33 @@ async function activity(req, action, detail) {
   ).catch(() => {});
 }
 
+async function loadPackagingAllowanceAdminSettings() {
+  try {
+    const [row] = await dbQuery("SELECT * FROM payment_settings WHERE id = 1");
+    const settings = readPackagingAllowanceSettings(row || {});
+    const schemaReady = Boolean(
+      row &&
+      Object.prototype.hasOwnProperty.call(row, "packaging_allowance_percent") &&
+      Object.prototype.hasOwnProperty.call(row, "packaging_allowance_minimum_grams")
+    );
+    return {
+      percent: settings.percent,
+      minimumGrams: settings.minimumGrams,
+      schemaReady,
+    };
+  } catch {
+    const settings = readPackagingAllowanceSettings({});
+    return {
+      percent: settings.percent,
+      minimumGrams: settings.minimumGrams,
+      schemaReady: false,
+    };
+  }
+}
+
 export async function getCommerceShipping(req, res) {
   try {
+    const packagingAllowance = await loadPackagingAllowanceAdminSettings();
     const rules = await dbQuery(`
       SELECT id, name, region, min_order_value, charge, delivery_days, eta, status, priority
         FROM shipping_rules
@@ -100,16 +130,19 @@ export async function getCommerceShipping(req, res) {
       });
     }
     const orders = await dbQuery(`
-      SELECT id, order_number, customer_name, city, state, shipping_fee, order_status, created_at, payment_status
+      SELECT id, order_number, customer_name, city, state, shipping_fee, shipping_mode,
+             estimated_courier_charge, shipping_contribution, shipping_coupon_discount,
+             shipping_threshold, shipping_cap, quote_snapshot, order_status, created_at, payment_status
         FROM orders
        WHERE ${confirmedOrderPredicate()}
        ORDER BY created_at DESC
        LIMIT 80
     `);
-    const activeOrders = orders.filter((order) =>
+    const presentedOrders = orders.map((order) => presentStoredOrderShipping(order));
+    const activeOrders = presentedOrders.filter((order) =>
       ["Pending", "Processing", "Dispatched", "In Transit"].includes(order.order_status)
     );
-    const history = orders.filter((order) =>
+    const history = presentedOrders.filter((order) =>
       ["Delivered", "Cancelled"].includes(order.order_status)
     );
     res.json({
@@ -119,13 +152,36 @@ export async function getCommerceShipping(req, res) {
         dispatchQueue: activeOrders.length,
         dispatchedHistory: history.length,
       },
+      shippingCharges: summarizeStoredOrderShipping(orders),
       rules,
       dispatchQueue: activeOrders,
       history,
+      packagingAllowance,
     });
   } catch (error) {
     res.status(500).json({ message: error.message || "Failed to load shipping data" });
   }
+}
+
+export async function updatePackagingAllowance(req, res) {
+  const validated = validatePackagingAllowanceSettings(req.body || {});
+  if (!validated.ok) {
+    return res.status(422).json({ message: validated.message });
+  }
+  try {
+    await dbQuery(
+      `UPDATE payment_settings
+          SET packaging_allowance_percent = ?, packaging_allowance_minimum_grams = ?
+        WHERE id = 1`,
+      [validated.percent.toFixed(2), validated.minimumGrams.toFixed(3)]
+    );
+  } catch (error) {
+    return res.status(503).json({
+      message: "Packaging allowance settings are not available until the approved schema migration is applied.",
+    });
+  }
+  const packagingAllowance = await loadPackagingAllowanceAdminSettings();
+  res.json({ packagingAllowance, booksShipment: false });
 }
 
 async function saveShippingRule(req, res, id = null) {
@@ -243,11 +299,17 @@ export async function updateShippingContribution(req, res) {
   if (typeof enabled !== "boolean" || typeof surface !== "boolean" || typeof express !== "boolean" || !Number.isFinite(minimum) || !Number.isFinite(maximum) || minimum < 0 || maximum < 0) {
     return res.status(422).json({ message: "Shipping contribution settings are invalid." });
   }
+  if (minimum !== 1000) {
+    return res.status(422).json({ message: "Shipping contribution threshold must stay ₹1,000.00." });
+  }
+  if (maximum > 99) {
+    return res.status(422).json({ message: "Golden Creation shipping contribution cannot exceed ₹99.00." });
+  }
   await dbQuery(
     `UPDATE payment_settings
         SET shipping_contribution_enabled = ?, shipping_contribution_minimum = ?, shipping_contribution_maximum = ?, shipping_surface_enabled = ?, shipping_express_enabled = ?
       WHERE id = 1`,
-    [enabled ? 1 : 0, minimum.toFixed(2), maximum.toFixed(2), surface ? 1 : 0, express ? 1 : 0]
+    [enabled ? 1 : 0, "1000.00", Math.min(maximum, 99).toFixed(2), surface ? 1 : 0, express ? 1 : 0]
   );
   const [settings] = await dbQuery("SELECT shipping_contribution_enabled AS enabled, shipping_contribution_minimum AS minimumOrderValue, shipping_contribution_maximum AS maximumContribution, shipping_surface_enabled AS surfaceEnabled, shipping_express_enabled AS expressEnabled FROM payment_settings WHERE id = 1");
   res.json({ settings, booksShipment: false });

@@ -46,7 +46,7 @@ export default function BlogDetail() {
           <ArticleSkeleton />
         ) : post ? (
           <article>
-            <p className="text-xs font-semibold uppercase text-[#C2863F]">{post.category || "Journal"}</p>
+            <p className="text-xs font-semibold uppercase text-[#1B332F]">{post.category || "Journal"}</p>
             <h1 className="mt-3 text-3xl font-bold">{post.title}</h1>
             <p className="mt-3 text-sm text-gray-500">{post.excerpt}</p>
             {post.featured_media_type === "video" && post.featured_video_url ? (
@@ -84,7 +84,7 @@ export default function BlogDetail() {
             )}
           </article>
         ) : (
-          <div className="rounded-2xl border border-[#E8DDBF] bg-[#FFF9C9] px-5 py-8 text-center">
+          <div className="rounded-2xl border border-[#E8DDBF] bg-[#93C57287] px-5 py-8 text-center">
             <h1 className="text-2xl font-bold text-[#242414]">Article not available</h1>
             <p className="mx-auto mt-3 max-w-md text-sm leading-6 text-[#5F5A44]">
               {message || "This article may have moved or is no longer published."}
@@ -92,7 +92,7 @@ export default function BlogDetail() {
             <button
               type="button"
               onClick={() => navigate("/blog")}
-              className="mobile-touch-target mt-5 rounded-full bg-[#C2863F] px-5 py-3 text-sm font-semibold text-white"
+              className="mobile-touch-target mt-5 rounded-full bg-[#1B332F] px-5 py-3 text-sm font-semibold text-white"
             >
               Back to Blog
             </button>
@@ -100,7 +100,7 @@ export default function BlogDetail() {
         )}
       </main>
       <Footer />
-      <style>{`.blog-content h1{margin:1.6rem 0 .5rem;font-size:1.8rem;font-weight:700;color:#242414}.blog-content h2{margin:1.5rem 0 .5rem;font-size:1.45rem;font-weight:700;color:#242414}.blog-content u{text-decoration:underline}.blog-content [style*="text-align: center"]{text-align:center}.blog-content [style*="text-align: right"]{text-align:right}.blog-content h3{margin:1.25rem 0 .5rem;font-size:1.15rem;font-weight:700;color:#242414}.blog-content p{margin:.8rem 0}.blog-content ul,.blog-content ol{margin:.8rem 0 .8rem 1.25rem}.blog-content ul{list-style:disc}.blog-content ol{list-style:decimal}.blog-content blockquote{border-left:3px solid #C2863F;margin:1rem 0;padding:.5rem 1rem;background:#93c57287}.blog-content table{width:100%;border-collapse:collapse;margin:1rem 0;display:block;overflow-x:auto}.blog-content th,.blog-content td{border:1px solid #e5e7eb;padding:.6rem;text-align:left}.blog-content img{max-width:100%;height:auto;border-radius:.75rem;margin:1rem 0}`}</style>
+      <style>{`.blog-content h1{margin:1.6rem 0 .5rem;font-size:1.8rem;font-weight:700;color:#242414}.blog-content h2{margin:1.5rem 0 .5rem;font-size:1.45rem;font-weight:700;color:#242414}.blog-content u{text-decoration:underline}.blog-content [style*="text-align: center"]{text-align:center}.blog-content [style*="text-align: right"]{text-align:right}.blog-content h3{margin:1.25rem 0 .5rem;font-size:1.15rem;font-weight:700;color:#242414}.blog-content p{margin:.8rem 0}.blog-content ul,.blog-content ol{margin:.8rem 0 .8rem 1.25rem}.blog-content ul{list-style:disc}.blog-content ol{list-style:decimal}.blog-content blockquote{border-left:3px solid #1B332F;margin:1rem 0;padding:.5rem 1rem;background:#93c57287}.blog-content table{width:100%;border-collapse:collapse;margin:1rem 0;display:block;overflow-x:auto}.blog-content th,.blog-content td{border:1px solid #e5e7eb;padding:.6rem;text-align:left}.blog-content img{max-width:100%;height:auto;border-radius:.75rem;margin:1rem 0}`}</style>
     </>
   );
 }

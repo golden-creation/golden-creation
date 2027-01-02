@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { configuredJwtSecret } from "../config/runtime-safety.js";
 import { dbQuery } from "./commerce.service.js";
 import { normalizeSmsPhone } from "./sms.service.js";
 
@@ -34,7 +35,7 @@ export function campaignEmailValid(email) {
 }
 
 function otpSecret() {
-  return process.env.FREE_PEN_OTP_SECRET || process.env.CUSTOMER_JWT_SECRET || process.env.JWT_SECRET || "local_dev_secret_change_before_deploy";
+  return process.env.FREE_PEN_OTP_SECRET || configuredJwtSecret(process.env, ["CUSTOMER_JWT_SECRET", "JWT_SECRET"]);
 }
 
 export function hashCampaignOtp(otp) {

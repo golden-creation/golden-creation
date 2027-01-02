@@ -66,7 +66,7 @@ export default function Blog() {
         </p>
 
         {message && (
-          <p className="mt-4 rounded border border-[#C2863F] bg-[#FFF4CC] px-3 py-2 text-sm text-[#7a4d18]">
+          <p className="mt-4 rounded border border-[#1B332F] bg-[#93C57287] px-3 py-2 text-sm text-[#1B332F]">
             {message}
           </p>
         )}
@@ -76,7 +76,7 @@ export default function Blog() {
         ) : (
           <>
             {featured && (
-              <section className="mt-6 grid overflow-hidden rounded-lg bg-[#FFF49C] shadow md:grid-cols-2">
+              <section className="mt-6 grid overflow-hidden rounded-lg bg-[#93C57287] shadow md:grid-cols-2">
                 <div className="flex flex-col justify-center p-6">
                   <p className="text-xs font-semibold uppercase text-[#404C31]">Featured story</p>
                   <h2 className="mt-3 text-2xl font-bold">{featured.title}</h2>
@@ -105,12 +105,12 @@ export default function Blog() {
                     <article key={post.id} className="overflow-hidden rounded-lg bg-white shadow">
                       <BlogMedia post={post} className="h-40 w-full" />
                       <div className="p-4">
-                        <p className="text-xs text-[#C2863F]">{post.category || "Journal"}</p>
+                        <p className="text-xs text-[#1B332F]">{post.category || "Journal"}</p>
                         <h2 className="mt-2 font-semibold">{post.title}</h2>
                         <p className="mt-2 text-xs leading-5 text-gray-500">{post.excerpt}</p>
                         <button
                           onClick={() => navigate(`/blog/${post.slug}`)}
-                          className="mobile-touch-target mt-3 text-xs font-semibold text-[#C2863F]"
+                          className="mobile-touch-target mt-3 text-xs font-semibold text-[#1B332F]"
                         >
                           Read full article
                         </button>
@@ -128,7 +128,7 @@ export default function Blog() {
                     <button
                       type="button"
                       onClick={() => navigate("/writing-essentials")}
-                      className="mobile-touch-target mt-5 rounded-full bg-[#C2863F] px-5 py-3 text-sm font-semibold text-white"
+                      className="mobile-touch-target mt-5 rounded-full bg-[#1B332F] px-5 py-3 text-sm font-semibold text-white"
                     >
                       Explore Products
                     </button>
@@ -136,7 +136,7 @@ export default function Blog() {
                 )}
               </section>
 
-              <aside className="h-fit rounded-lg bg-[#FFF4CC] p-5">
+              <aside className="h-fit rounded-lg bg-[#93C57287] p-5">
                 <h2 className="font-semibold">Inked In.</h2>
                 <p className="mt-2 text-xs leading-5 text-gray-600">
                   Get new articles and offers in your inbox.
@@ -149,7 +149,7 @@ export default function Blog() {
                 />
                 <button
                   onClick={subscribe}
-                  className="mobile-touch-target mt-2 w-full rounded bg-[#C2863F] px-3 py-2 text-sm text-white"
+                  className="mobile-touch-target mt-2 w-full rounded bg-[#1B332F] px-3 py-2 text-sm text-white"
                 >
                   Subscribe
                 </button>

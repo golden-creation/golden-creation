@@ -4,6 +4,7 @@ import Footer from "../components/Footer";
 import Navbar from "../components/Navbar";
 import { useAppStore } from "../context/AppContext";
 import { formatCurrency, getBundles, getProducts } from "../lib/api";
+import { asProductArray } from "../lib/productListShape";
 
 function BundleShopping() {
   const navigate = useNavigate();
@@ -29,7 +30,7 @@ function BundleShopping() {
 
     getProducts({ limit: 120 })
       .then((productRows) => {
-        if (!ignore) setProducts(productRows);
+        if (!ignore) setProducts(asProductArray(productRows));
       })
       .catch(() => {
         if (!ignore) setProducts([]);
@@ -148,9 +149,9 @@ function BundleShopping() {
       <Navbar />
       {toast && <div className="fixed right-5 top-24 z-[1100] rounded-lg bg-black px-4 py-2 text-sm text-white">{toast}</div>}
       <main>
-        <section className="bg-[#FFF49C] px-4 py-10 md:px-8">
+        <section className="bg-[#93C57287] px-4 py-10 md:px-8">
           <div className="mx-auto max-w-7xl">
-            <p className="text-xs font-semibold uppercase tracking-wide text-[#8A541E]">Shop bundles</p>
+            <p className="text-xs font-semibold uppercase tracking-wide text-[#1B332F]">Shop bundles</p>
             <h1 className="mt-3 max-w-3xl text-4xl font-bold text-[#242414] md:text-5xl">Ready kits and custom bundles in one cart item</h1>
             <p className="mt-4 max-w-2xl text-sm leading-6 text-gray-700">
               Pick a staff-curated bundle or build your own by selecting products. Bundles move through cart, checkout, and admin orders as one bundle line.
@@ -187,11 +188,11 @@ function BundleShopping() {
                 <div className="mt-4 flex items-center justify-between">
                   <div>
                     {bundle.comparePrice > bundle.price && <p className="text-xs text-gray-400 line-through">{formatCurrency(bundle.comparePrice)}</p>}
-                    <p className="text-lg font-bold text-[#C2863F]">{formatCurrency(bundle.price)}</p>
+                    <p className="text-lg font-bold text-[color:var(--gc-price,#1B332F)]">{formatCurrency(bundle.price)}</p>
                   </div>
                   <div className="flex gap-2">
-                    <button onClick={() => navigate(`/bundles/${bundle.slug}`)} className="rounded-lg border px-3 py-2 text-sm font-semibold text-[#8A541E]">Details</button>
-                    <button onClick={() => addPresetBundle(bundle)} className="rounded-lg bg-[#C2863F] px-4 py-2 text-sm font-semibold text-white">Add</button>
+                    <button onClick={() => navigate(`/bundles/${bundle.slug}`)} className="rounded-lg border px-3 py-2 text-sm font-semibold text-[#1B332F]">Details</button>
+                    <button onClick={() => addPresetBundle(bundle)} className="rounded-lg bg-[#1B332F] px-4 py-2 text-sm font-semibold text-white">Add</button>
                   </div>
                 </div>
               </article>
@@ -214,13 +215,13 @@ function BundleShopping() {
               {productMatches.length ? productMatches.map((product) => {
                 const selected = customItems.some((item) => item.id === product.id);
                 return (
-                  <button key={product.id} onClick={() => toggleCustomItem(product)} className={`rounded-lg border p-3 text-left ${selected ? "border-[#C2863F] bg-[#FFF9C9]" : "bg-white hover:border-[#C2863F]"}`}>
+                  <button key={product.id} onClick={() => toggleCustomItem(product)} className={`rounded-lg border p-3 text-left ${selected ? "border-[#1B332F] bg-[#93C57287]" : "bg-white hover:border-[#1B332F]"}`}>
                     <div className="flex h-28 items-center justify-center rounded bg-[#93c57287]">
                       {product.imageUrl && <img src={product.imageUrl} alt="" className="h-full w-full object-contain" />}
                     </div>
                     <p className="mt-2 line-clamp-2 text-sm font-semibold">{product.name}</p>
                     <p className="text-xs text-gray-500">{product.categoryName}</p>
-                    <p className="mt-1 text-sm font-bold text-[#C2863F]">{formatCurrency(product.price)}</p>
+                    <p className="mt-1 text-sm font-bold text-[color:var(--gc-price,#1B332F)]">{formatCurrency(product.price)}</p>
                   </button>
                 );
               }) : (
@@ -251,7 +252,7 @@ function BundleShopping() {
                 <span>Total</span>
                 <span>{formatCurrency(customTotal)}</span>
               </div>
-              <button onClick={addCustomBundle} className="mt-4 w-full rounded-lg bg-[#C2863F] px-4 py-3 text-sm font-semibold text-white">Add Custom Bundle</button>
+              <button onClick={addCustomBundle} className="mt-4 w-full rounded-lg bg-[#1B332F] px-4 py-3 text-sm font-semibold text-white">Add Custom Bundle</button>
             </div>
           </aside>
         </section>

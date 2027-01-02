@@ -207,6 +207,7 @@ test("synthetic collisions and concurrent allocation on the isolated database", 
     connectionLimit: 6,
     supportBigNumbers: true,
     bigNumberStrings: true,
+    allowPublicKeyRetrieval: true,
   });
   const queryPool = (sql, values) => new Promise((resolve, reject) => {
     pool.query(sql, values, (error, rows) => (error ? reject(error) : resolve(rows)));

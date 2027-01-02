@@ -1,13 +1,14 @@
 import crypto from "crypto";
 import jwt from "jsonwebtoken";
 
+import { configuredJwtSecret } from "../config/runtime-safety.js";
 import { dbQuery } from "./commerce.service.js";
 
 const accessMinutes = Math.max(5, Number(process.env.CUSTOMER_ACCESS_TOKEN_MINUTES || 15));
 const refreshDays = Math.max(1, Number(process.env.CUSTOMER_REFRESH_TOKEN_DAYS || 30));
 
 function jwtSecret() {
-  return process.env.CUSTOMER_JWT_SECRET || process.env.JWT_SECRET || "local_dev_secret_change_before_deploy";
+  return configuredJwtSecret(process.env, ["CUSTOMER_JWT_SECRET", "JWT_SECRET"]);
 }
 
 function hashToken(value) {
@@ -72,6 +73,7 @@ export async function issueCustomerSession(user, metadata = {}) {
 }
 
 export async function rotateCustomerSession(refreshToken, metadata = {}) {
+  const oldRefreshTokenHash = hashToken(refreshToken);
   const rows = await dbQuery(
     `SELECT cs.id AS session_id, cs.user_id, cs.expires_at, u.*
        FROM customer_sessions cs
@@ -80,33 +82,44 @@ export async function rotateCustomerSession(refreshToken, metadata = {}) {
         AND cs.revoked_at IS NULL
         AND cs.expires_at > NOW()
       LIMIT 1`,
-    [hashToken(refreshToken)]
+    [oldRefreshTokenHash]
   );
   const row = rows[0];
   if (!row) {
     const error = new Error("Refresh session is invalid or expired");
     error.statusCode = 401;
+    error.code = "SESSION_REFRESH_STALE";
     throw error;
   }
 
   const nextRefreshToken = crypto.randomBytes(48).toString("base64url");
   const refreshExpiresAt = new Date(Date.now() + refreshDays * 24 * 60 * 60 * 1000);
-  await dbQuery(
+  const result = await dbQuery(
     `UPDATE customer_sessions
         SET refresh_token_hash = ?,
             expires_at = ?,
             last_used_at = NOW(),
             ip_address = COALESCE(?, ip_address),
             user_agent = COALESCE(?, user_agent)
-      WHERE id = ?`,
+      WHERE id = ?
+        AND refresh_token_hash = ?
+        AND revoked_at IS NULL
+        AND expires_at > NOW()`,
     [
       hashToken(nextRefreshToken),
       refreshExpiresAt,
       String(metadata.ipAddress || "").slice(0, 64) || null,
       String(metadata.userAgent || "").slice(0, 500) || null,
       row.session_id,
+      oldRefreshTokenHash,
     ]
   );
+  if (Number(result?.affectedRows || 0) !== 1) {
+    const error = new Error("Refresh session was already rotated");
+    error.statusCode = 401;
+    error.code = "SESSION_REFRESH_STALE";
+    throw error;
+  }
   return sessionPayload(row, row.session_id, nextRefreshToken, refreshExpiresAt);
 }
 

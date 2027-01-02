@@ -6,9 +6,20 @@ import { cartPaymentBand, checkoutShippingDecision } from "../services/payment-p
 import { composeCheckoutTotal } from "../services/checkout-totals.js";
 
 test("an unconfirmed courier charge is not free shipping", () => {
-  const amounts = presentCheckoutAmounts({ shippingQuoteRequired: true, shippingFee: 0, taxAmount: 18, totalAmount: 118, subtotal: 100 });
+  const amounts = presentCheckoutAmounts({
+    shippingQuoteRequired: true,
+    shippingVerified: false,
+    shippingFee: 0,
+    taxAmount: 18,
+    totalAmount: 118,
+    subtotal: 100,
+    shippingVerificationMessage: "Shipping charges are being verified. Please try again.",
+  });
   assert.equal(amounts.shippingConfirmed, false);
   assert.equal(amounts.ready, false);
+  assert.equal(amounts.shippingAmount, null);
+  assert.equal(amounts.shippingVerificationPending, true);
+  assert.match(amounts.shippingVerificationMessage, /Shipping charges are being verified/);
 });
 
 test("disabled Delhivery checkout keeps the legacy delivery charge", () => {

@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS delhivery_shipments (
   actual_courier_cost DECIMAL(12,2) NULL,
   booking_status VARCHAR(40) NOT NULL,
   provider_status VARCHAR(80) NULL,
+  shipment_type VARCHAR(20) NULL DEFAULT NULL,
   active_parcel_key VARCHAR(120)
     GENERATED ALWAYS AS (
       CASE

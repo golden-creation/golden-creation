@@ -23,7 +23,7 @@ const About = () => {
           <h1 className="text-2xl sm:text-3xl md:text-4xl font-bold text-gray-800 leading-tight">
             Crafting the <br />
             Future of <br />
-            <span className="text-yellow-600">Creativity.</span>
+            <span className="text-[#1B332F]">Creativity.</span>
             </h1>
           <p className="text-gray-500 mt-4 text-sm">
             LekhanMart was born from a simple belief that the tools we use to express 
@@ -46,7 +46,7 @@ const About = () => {
         </div>
       </div>
       <div className="py-12 md:py-16 text-center text-white"
-  style={{ backgroundColor: "#C2863FFF" }}>
+  style={{ backgroundColor: "#1B332F" }}>
   <h2 className="text-2xl md:text-3xl font-bold">
     Our Core Purpose
   </h2>
@@ -56,7 +56,7 @@ const About = () => {
   <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mt-10 max-w-5xl mx-auto px-5">
     <div className="text-gray-700 p-5 rounded shadow text-left"
       style={{
-        background: "linear-gradient(180deg, #FFFFFFFF 0%, #FFF49CFF 100%)"
+        background: "linear-gradient(180deg, #FFFFFFFF 0%, #93C57287 100%)"
       }} >
       <img src={mission} className="w-8 mb-3" />
       <h3 className="font-semibold text-lg">Our Mission</h3>
@@ -68,7 +68,7 @@ const About = () => {
     </div>
     <div className="text-gray-700 p-5 rounded shadow text-left"
       style={{
-        background: "linear-gradient(180deg, #FFFFFFFF 0%, #FFF49CFF 100%)"
+        background: "linear-gradient(180deg, #FFFFFFFF 0%, #93C57287 100%)"
       }} >
       <img src={vision} className="w-8 mb-3" />
       <h3 className="font-semibold text-lg">Our Vision</h3>
@@ -82,7 +82,7 @@ const About = () => {
     </div>
       <div className="py-12 md:py-16"
         style={{
-          background: "linear-gradient(180deg, #FFFFFFFF 0%, #FFF49CFF 100%)",
+          background: "linear-gradient(180deg, #FFFFFFFF 0%, #93C57287 100%)",
         }}>
         <div className="max-w-7xl mx-auto px-5 grid grid-cols-1 md:grid-cols-2 gap-10 items-center">    
           <div className="text-center md:text-left">
@@ -104,7 +104,7 @@ const About = () => {
         className="py-10 md:py-16"
         style={{
           background:
-            "linear-gradient(180deg, #FFFFFFFF 0%, #FFF49CB8 100%)",}} >
+            "linear-gradient(180deg, #FFFFFFFF 0%, #93C57287 100%)",}} >
         <div className="max-w-7xl mx-auto px-5 grid grid-cols-1 md:grid-cols-2 gap-10 items-center">     
           <div>
             <img src={z3} className="rounded-lg shadow-md w-full" />
@@ -120,7 +120,7 @@ const About = () => {
               ensuring a greener future while maintaining premium quality.</p>
             <button onClick={() => navigate("/writing-essentials")}
               className="flex items-center gap-2 text-white px-5 py-2 rounded mt-4 mx-auto md:mx-0"
-              style={{ backgroundColor: "#C2863FFF" }}>
+              style={{ backgroundColor: "#1B332F" }}>
               Shop Sustainable
               <img src={arrow} className="w-4" />
             </button>
@@ -129,11 +129,11 @@ const About = () => {
       </div>
       <div
   className="py-12 md:py-16 text-center"
-  style={{ backgroundColor: "#A68B5B4D" }}>
+  style={{ backgroundColor: "#93C57287" }}>
   <h2 className="text-xl md:text-2xl font-semibold">
     Why Choose LekhanMart?
   </h2>
-  <div className="w-12 h-[2px] bg-[#A68B5B] mx-auto mt-2"></div>
+  <div className="w-12 h-[2px] bg-[#1B332F] mx-auto mt-2"></div>
   <div className="grid grid-cols-2 md:grid-cols-4 gap-8 mt-10 max-w-6xl mx-auto px-5">
     <div>
       <img src={verify} className="w-8 mx-auto mb-3" />
@@ -175,7 +175,7 @@ const About = () => {
     </div>
       <div className="py-12 md:py-16">
         <div className="max-w-4xl mx-auto px-5 p-6 rounded-lg text-white flex flex-col md:flex-row items-center gap-4"
-          style={{ backgroundColor: "#C2863FFF" }}>
+          style={{ backgroundColor: "#1B332F" }}>
           <img src={man} className="w-12 h-12 rounded-full" />
           <div>
             <p className="text-sm text-black italic">

@@ -20,6 +20,12 @@ export function isProductImageFolder(folder) {
   return value === "products" || value.startsWith("products/");
 }
 
+/** STEP 40-A — homepage hero / curated bundle uploads (JPG/PNG/WebP only). */
+export function isHomepageImageFolder(folder) {
+  const value = String(folder || "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "").toLowerCase();
+  return value === "homepage" || value.startsWith("homepage/");
+}
+
 function extensionOf(name) {
   return String(name || "").toLowerCase().split(".").pop();
 }
@@ -123,6 +129,42 @@ export function inspectProductImage(buffer, originalName, mimeType) {
   const declared = String(mimeType || "").toLowerCase();
   if (declared && declared !== "application/octet-stream" && declared !== MIME[detected.format]) {
     const error = new Error("Product image type does not match its content");
+    error.statusCode = 400;
+    throw error;
+  }
+  return { ...detected, mimeType: MIME[detected.format] };
+}
+
+/**
+ * STEP 40-A — homepage marketing images reuse the product raster inspectors
+ * but disallow GIF and keep JPG/JPEG/PNG/WebP only.
+ */
+export function inspectHomepageImage(buffer, originalName, mimeType) {
+  if (!buffer?.length) {
+    const error = new Error("Image file is empty");
+    error.statusCode = 400;
+    throw error;
+  }
+  if (buffer.length > MAX_BYTES) {
+    const error = new Error("Homepage image is larger than 5 MB");
+    error.statusCode = 400;
+    throw error;
+  }
+  const detected = inspectJpeg(buffer) || inspectPng(buffer) || inspectWebp(buffer);
+  if (!detected) {
+    const error = new Error("Homepage image must be a valid JPEG, PNG, or WebP file");
+    error.statusCode = 400;
+    throw error;
+  }
+  const extension = extensionOf(originalName);
+  if (!EXTENSIONS[detected.format].has(extension)) {
+    const error = new Error("Homepage image extension does not match its content");
+    error.statusCode = 400;
+    throw error;
+  }
+  const declared = String(mimeType || "").toLowerCase();
+  if (declared && declared !== "application/octet-stream" && declared !== MIME[detected.format]) {
+    const error = new Error("Homepage image type does not match its content");
     error.statusCode = 400;
     throw error;
   }

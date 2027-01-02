@@ -17,19 +17,24 @@ import infoIcon from "../assets/information (2).png";
 import { apiRequest } from "../lib/api";
 import { createAdminTag, getAdminTags, uploadAdminMedia, deleteAdminMedia } from "../lib/adminApi";
 import { appendGalleryImages, uploadProductImageBatch } from "../lib/productImageBatch";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import RemoteLookup from "../components/RemoteLookup";
+import ProductCategoryFields from "../components/ProductCategoryFields";
 import ProductVariantEditor, {
   prepareVariantOptions,
   prepareVariants,
 } from "../components/ProductVariantEditor";
 import ConfirmDialog from "../components/ConfirmDialog";
+import { productListReturnState } from "../lib/productListState";
 
 const AddProduct = () => {
+  const navigate = useNavigate();
+  const location = useLocation();
   const [images, setImages] = useState([]);
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [category, setCategory] = useState(null);
+  const [additionalCategories, setAdditionalCategories] = useState([]);
   const [brand, setBrand] = useState(null);
   const [tags, setTags] = useState([]);
   const [tagSearch, setTagSearch] = useState("");
@@ -47,6 +52,7 @@ const AddProduct = () => {
     category_id: "",
     brand_id: "",
     price: "",
+    costPrice: "",
     stock: "",
     sku: "",
     barcode: "",
@@ -67,7 +73,6 @@ const AddProduct = () => {
     robots_directive: "index,follow",
     og_image: "",
   });
-  const navigate = useNavigate();
 
   useEffect(() => {
     getAdminTags({ status: "Active", limit: 100 })
@@ -145,6 +150,10 @@ const AddProduct = () => {
       showToast("Name, price and category are required");
       return;
     }
+    if (form.costPrice !== "" && (!Number.isFinite(Number(form.costPrice)) || Number(form.costPrice) < 0)) {
+      showToast("Purchase cost must be a valid non-negative number");
+      return;
+    }
     setSaving(true);
     try {
       await apiRequest("/products", {
@@ -153,6 +162,7 @@ const AddProduct = () => {
         name: form.name,
         description: form.description,
         price: form.price,
+        costPrice: form.costPrice === "" ? null : Number(form.costPrice),
         slug: form.slug,
         metaTitle: form.meta_title,
         metaDescription: form.meta_description,
@@ -163,6 +173,7 @@ const AddProduct = () => {
         robotsDirective: form.robots_directive,
         ogImage: form.og_image,
         category_id: form.category_id,
+        additional_category_ids: additionalCategories.map((item) => item.id),
         brand_id: form.brand_id || null,
         image: images[0]?.url || "",
         images: images.map((media, index) => ({
@@ -196,7 +207,10 @@ const AddProduct = () => {
       }),
       });
       showToast("Product saved successfully");
-      setTimeout(() => navigate("/product"), 700);
+      setTimeout(
+        () => navigate("/product", { state: productListReturnState(location.state) }),
+        700
+      );
     } catch (error) {
       showToast(error.message || "Unable to save product");
     } finally {
@@ -218,7 +232,12 @@ const AddProduct = () => {
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
         <h1 className="text-xl md:text-2xl font-semibold">Add New Product</h1>
         <div className="flex flex-col sm:flex-row gap-3">
-          <button onClick={() => navigate(-1)} className="w-full sm:w-auto px-4 py-2 bg-gray-200 hover:bg-gray-300 rounded-lg text-sm transition">Cancel</button>
+          <button
+            onClick={() => navigate("/product", { state: productListReturnState(location.state) })}
+            className="w-full sm:w-auto px-4 py-2 bg-gray-200 hover:bg-gray-300 rounded-lg text-sm transition"
+          >
+            Cancel
+          </button>
           <button onClick={() => setConfirmSave(true)} className="w-full sm:w-auto flex items-center justify-center gap-2 bg-[#C2863FFF] hover:bg-[#A68B5BFF] text-white px-4 py-2 rounded-lg text-sm shadow transition">
             <img src={checkIcon} className="h-4" />
             Save Product
@@ -242,8 +261,15 @@ const AddProduct = () => {
             <textarea value={form.description} onChange={(event) => updateField("description", event.target.value)} className="w-full border p-3 rounded-lg mb-3 text-sm h-28 resize-none" />
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="text-xs text-black">CATEGORY</label>
-                <RemoteLookup type="categories" value={category} onChange={(option) => { setCategory(option); updateField("category_id", option?.id || ""); }} placeholder="Search category..." />
+                <ProductCategoryFields
+                  primary={category}
+                  additional={additionalCategories}
+                  onPrimaryChange={(option) => {
+                    setCategory(option);
+                    updateField("category_id", option?.id || "");
+                  }}
+                  onAdditionalChange={setAdditionalCategories}
+                />
               </div>
               <div>
                 <label className="text-xs text-black">BRAND</label>
@@ -324,8 +350,8 @@ const AddProduct = () => {
                 <input value={form.price} onChange={(event) => updateField("price", event.target.value)} className="border p-3 rounded-lg w-full" placeholder="₹ 0.00" />
               </div>
               <div>
-                <label className="text-xs text-black">DISCOUNT PRICE (Optional)</label>
-                <input className="border p-3 rounded-lg w-full" placeholder="₹ 0.00" />
+                <label className="text-xs text-black">PURCHASE COST (₹)</label>
+                <input value={form.costPrice} onChange={(event) => updateField("costPrice", event.target.value)} className="border p-3 rounded-lg w-full" placeholder="₹ 0.00" />
               </div>
             </div>
             <div className="grid grid-cols-2 gap-4 mt-4">

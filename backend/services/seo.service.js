@@ -1,5 +1,7 @@
 import fs from "fs/promises";
 import { dbQuery } from "./commerce.service.js";
+import { loadProductCategoryTrail, productBreadcrumbItems } from "./product-breadcrumb.js";
+import { categoriesForProduct, loadProductCategoryMemberships } from "./category-membership.service.js";
 
 const DEFAULT_BASE_URL = "https://goldencreation.in";
 const INDEXABLE_ROBOTS = "index,follow";
@@ -467,11 +469,11 @@ export async function buildSeoForRequest(req) {
       const images = product.images.map((image) => publicImage(image.image_url, baseUrl)).filter(Boolean);
       const image = publicImage(product.og_image || product.image || images[0] || settings.default_social_image, baseUrl);
       const canonical = clean(product.canonical_url) || `${baseUrl}${productPath(product)}`;
-      const breadcrumbItems = [
-        { name: "Home", path: "/" },
-        { name: product.category_name || "Products", path: product.category_slug ? categoryPath({ id: product.category_id, slug: product.category_slug, name: product.category_name }) : "/all-products" },
-        { name: product.name, path: productPath(product) },
-      ];
+      const memberships = product.category_id
+        ? []
+        : categoriesForProduct(await loadProductCategoryMemberships([product.id]).catch(() => []), product.id, product.category_id);
+      const trail = await loadProductCategoryTrail(dbQuery, { categoryId: product.category_id, memberships }).catch(() => []);
+      const breadcrumbItems = productBreadcrumbItems({ trail, productName: product.name, productPath: productPath(product) });
       Object.assign(base, {
         title: product.meta_title || `${product.name} | Golden Creation`,
         description: truncate(product.meta_description || product.seo_description || product.description || `Buy ${product.name} from Golden Creation.`),

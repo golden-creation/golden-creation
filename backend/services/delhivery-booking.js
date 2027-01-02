@@ -85,11 +85,31 @@ export function classifyBookingResponse(body) {
   }
   const packages = Array.isArray(body.packages) ? body.packages : [];
   const awbs = packages.map((item) => clean(item?.waybill)).filter(Boolean);
-  if (body.success === true && awbs.length === packages.length && awbs.length > 0) {
-    return { outcome: "booked", awbs, errorCode: "" };
+  const packageRows = packages.map((item) => ({
+    waybill: clean(item?.waybill),
+    status: clean(item?.status),
+    payment: clean(item?.payment),
+    refnum: clean(item?.refnum),
+    serviceable: item?.serviceable === true,
+    sortCode: item?.sort_code ?? null,
+  }));
+  const creationAcknowledged = body.success === true && awbs.length === packages.length && awbs.length > 0;
+  const serviceable = packageRows.length > 0 && packageRows.every((item) => item.serviceable === true);
+  if (creationAcknowledged) {
+    return {
+      outcome: "booked",
+      awbs,
+      errorCode: "",
+      creationAcknowledged: true,
+      serviceable,
+      packages: packageRows,
+      retrySameAwb: false,
+    };
   }
-  if (body.success === false) return { outcome: "failed", awbs: [], errorCode: "DELHIVERY_BOOKING_REJECTED" };
-  return { outcome: "reconciliation_required", awbs, errorCode: "DELHIVERY_RESPONSE_AMBIGUOUS" };
+  if (body.success === false) {
+    return { outcome: "failed", awbs: [], errorCode: "DELHIVERY_BOOKING_REJECTED", creationAcknowledged: false, serviceable: false, retrySameAwb: false };
+  }
+  return { outcome: "reconciliation_required", awbs, errorCode: "DELHIVERY_RESPONSE_AMBIGUOUS", creationAcknowledged: false, retrySameAwb: false };
 }
 
 export async function createDelhiveryShipment(input, options = {}) {
@@ -114,6 +134,7 @@ export async function createDelhiveryShipment(input, options = {}) {
       method: "POST",
       formBody,
       fetchImpl,
+      retry: false,
     });
     const classified = classifyBookingResponse(response.body);
     return { ...classified, requests: calls, payload, providerResponse: undefined };

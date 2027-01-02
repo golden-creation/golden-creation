@@ -1,7 +1,11 @@
 import { appendUniqueBrands, compareBrandNames, hasAnotherBrandPage } from "./brandCatalog.js";
 import { resolveProductionApiBase, resolveProductionSiteBase } from "./apiOrigin.js";
 import { publicRecaptchaSiteKey } from "./publicFrontendConfig.js";
+import { asProductArray, shouldIncludeProductsMeta } from "./productListShape.js";
 import { resolveRecaptchaSiteKey } from "./recaptchaSiteKey.js";
+import { rememberProductImage, splitJoinedImageUrls } from "./productImages.js";
+
+export { asProductArray, shouldIncludeProductsMeta } from "./productListShape.js";
 
 const BROWSER_ORIGIN =
   typeof window !== "undefined"
@@ -138,7 +142,38 @@ export function clearCustomerSession() {
   }
 }
 
-async function refreshCustomerSession() {
+export const CUSTOMER_SESSION_EXPIRED_EVENT = "goldencreation:customer-session-expired";
+
+export function hasCustomerSession() {
+  const session = readCustomerSession();
+  if (!session?.accessToken && !session?.refreshToken) return false;
+  const refreshExpiresAt = Date.parse(session.refreshExpiresAt || "");
+  return !(Number.isFinite(refreshExpiresAt) && refreshExpiresAt <= Date.now());
+}
+
+function expireCustomerSession() {
+  clearCustomerSession();
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event(CUSTOMER_SESSION_EXPIRED_EVENT));
+  }
+}
+
+let pendingSessionRefresh = null;
+
+function refreshCustomerSession(usedAccessToken) {
+  const current = readCustomerSession();
+  if (usedAccessToken && current?.accessToken && current.accessToken !== usedAccessToken) {
+    return Promise.resolve(true);
+  }
+  if (!pendingSessionRefresh) {
+    pendingSessionRefresh = rotateStoredCustomerSession().finally(() => {
+      pendingSessionRefresh = null;
+    });
+  }
+  return pendingSessionRefresh;
+}
+
+async function rotateStoredCustomerSession() {
   const session = readCustomerSession();
   if (!session?.refreshToken) return false;
   const response = await fetch(`${API_BASE_URL}/customer/session/refresh`, {
@@ -147,11 +182,28 @@ async function refreshCustomerSession() {
     body: JSON.stringify({ refreshToken: session.refreshToken }),
   });
   if (!response.ok) {
-    clearCustomerSession();
+    if (response.status === 401 || response.status === 403) {
+      const payload = await response.clone().json().catch(() => ({}));
+      const latest = readCustomerSession();
+      if (latest?.refreshToken && latest.refreshToken !== session.refreshToken) return true;
+      if (payload?.code === "SESSION_REFRESH_STALE") return false;
+      const refreshExpiresAt = Date.parse(session.refreshExpiresAt || "");
+      if (Number.isFinite(refreshExpiresAt) && refreshExpiresAt <= Date.now()) {
+        expireCustomerSession();
+      }
+    }
     return false;
   }
   saveCustomerSession(await response.json());
   return true;
+}
+
+async function recoverCustomerSession(usedAccessToken) {
+  if (!readCustomerSession()?.refreshToken) {
+    expireCustomerSession();
+    return false;
+  }
+  return refreshCustomerSession(usedAccessToken);
 }
 
 async function request(
@@ -176,9 +228,13 @@ async function request(
     }
   );
 
-  if (authenticated && response.status === 401 && !retried) {
-    if (await refreshCustomerSession()) {
-      return request(path, options, true);
+  if (authenticated && response.status === 401) {
+    if (!retried) {
+      if (await recoverCustomerSession(session?.accessToken)) {
+        return request(path, options, true);
+      }
+    } else if (readCustomerSession()?.accessToken === session?.accessToken) {
+      expireCustomerSession();
     }
   }
 
@@ -201,7 +257,14 @@ async function request(
         : payload?.message ||
           "Something went wrong";
 
-    throw new Error(message);
+    const error = new Error(message);
+    error.status = response.status;
+    if (payload && typeof payload === "object") {
+      error.code = payload.code;
+      error.retryAfter = payload.retryAfter;
+      error.channels = payload.channels;
+    }
+    throw error;
   }
 
   return payload;
@@ -394,6 +457,10 @@ function parseMaybeJson(value, fallbackValue = null) {
   }
 }
 
+function buildProductImageUrl(imagePath) {
+  return rememberProductImage(buildImageUrl(imagePath));
+}
+
 export function normaliseProduct(
   product
 ) {
@@ -403,17 +470,21 @@ export function normaliseProduct(
 
   const imageDetails = Array.isArray(product.imagesDetailed || product.images_detailed)
     ? (product.imagesDetailed || product.images_detailed)
+        .flatMap((image) => {
+          const parts = splitJoinedImageUrls(image.url || image.image_url || image.image || "");
+          return parts.length > 1 ? parts.map((url) => ({ ...image, url })) : [image];
+        })
         .map((image, index) => ({
           ...image,
           id: image.id ? Number(image.id) : null,
-          url: buildImageUrl(image.url || image.image_url || image.image || ""),
+          url: buildProductImageUrl(image.url || image.image_url || image.image || ""),
           altText: image.altText || image.alt_text || image.alt || "",
           titleText: image.titleText || image.title_text || "",
           caption: image.caption || "",
           description: image.description || "",
           sortOrder: Number(image.sortOrder || image.sort_order || index + 1) || index + 1,
         }))
-        .filter((image) => image.url)
+        .filter((image, index, list) => image.url && list.findIndex((item) => item.url === image.url) === index)
     : [];
 
   const rawImages =
@@ -437,12 +508,13 @@ export function normaliseProduct(
         ? item.trim()
         : ""
     )
-    .filter(Boolean);
+    .filter(Boolean)
+    .flatMap(splitJoinedImageUrls);
 
   const images = [
     ...new Set(
       imageCandidates.map(
-        buildImageUrl
+        buildProductImageUrl
       )
     ),
   ];
@@ -460,6 +532,10 @@ export function normaliseProduct(
   const variants = Array.isArray(product.variants)
     ? product.variants.map((variant) => ({
         ...variant,
+        cost_price: undefined,
+        costPrice: undefined,
+        purchase_price: undefined,
+        purchasePrice: undefined,
         id: Number(variant.id),
         productId: Number(variant.productId || variant.product_id || product.id),
         sku: variant.sku || "",
@@ -474,7 +550,7 @@ export function normaliseProduct(
         weightUnit: variant.weightUnit || variant.weight_unit || "",
         dimensions: parseMaybeJson(variant.dimensions, variant.dimensions || null),
         specifications: parseMaybeJson(variant.specifications, variant.specifications || null),
-        image: variant.image ? buildImageUrl(variant.image) : "",
+        image: variant.image ? buildProductImageUrl(splitJoinedImageUrls(variant.image)[0] || variant.image) : "",
         status: variant.status || "Active",
         visibility: variant.visibility || "Visible",
         isDefault: Boolean(variant.isDefault || variant.is_default),
@@ -508,6 +584,10 @@ export function normaliseProduct(
 
   return {
     ...product,
+    cost_price: undefined,
+    costPrice: undefined,
+    purchase_price: undefined,
+    purchasePrice: undefined,
 
     id: Number(product.id),
 
@@ -529,6 +609,13 @@ export function normaliseProduct(
       product.category ||
       product.category_title ||
       "Stationery",
+
+    categories: Array.isArray(product.categories) ? product.categories : [],
+    additionalCategories: Array.isArray(product.additionalCategories)
+      ? product.additionalCategories
+      : Array.isArray(product.additional_categories)
+      ? product.additional_categories
+      : [],
 
     brandId:
       Number(product.brand_id ?? product.brandId ?? 0) || null,
@@ -614,7 +701,8 @@ export function normaliseProduct(
         })),
 
     hasVariants:
-      Boolean(product.hasVariants || product.has_variants) || variants.length > 0,
+      Boolean(product.hasVariants || product.has_variants) ||
+      variants.some((variant) => variant.status !== "Inactive" && variant.visibility !== "Hidden"),
 
     variants,
 
@@ -697,16 +785,23 @@ export function sanitiseUser(
 }
 
 export function formatCurrency(
-  amount
+  amount,
+  { fractionDigits } = {}
 ) {
+  const digits = Number.isInteger(fractionDigits) ? fractionDigits : 0;
   return new Intl.NumberFormat(
     "en-IN",
     {
       style: "currency",
       currency: "INR",
-      maximumFractionDigits: 0,
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits,
     }
   ).format(Number(amount) || 0);
+}
+
+export function formatCheckoutCurrency(amount) {
+  return formatCurrency(amount, { fractionDigits: 2 });
 }
 
 export function formatDate(value) {
@@ -750,10 +845,46 @@ export async function getProducts(
       `/products${query}`
     );
 
-  return Array.isArray(payload)
-    ? payload.map(
-        normaliseProduct
-      )
+  const withMeta = shouldIncludeProductsMeta(options);
+
+  if (Array.isArray(payload)) {
+    const products = payload.map(normaliseProduct);
+    return withMeta
+      ? {
+          products,
+          pagination: {
+            total: products.length,
+            page: Number(options?.page) || 1,
+            limit: Number(options?.limit) || products.length || 1,
+            totalPages: 1,
+          },
+        }
+      : products;
+  }
+
+  if (payload && Array.isArray(payload.products)) {
+    const products = payload.products.map(normaliseProduct);
+    if (withMeta) {
+      return {
+        products,
+        pagination: payload.pagination || {
+          total: products.length,
+          page: Number(options?.page) || 1,
+          limit: Number(options?.limit) || products.length || 1,
+          totalPages: 1,
+        },
+        facets: payload.facets || { categories: [], brands: [] },
+      };
+    }
+    return products;
+  }
+
+  return withMeta
+    ? {
+        products: [],
+        pagination: { total: 0, page: 1, limit: Number(options?.limit) || 9, totalPages: 1 },
+        facets: { categories: [], brands: [] },
+      }
     : [];
 }
 
@@ -780,7 +911,9 @@ export async function getProductById(
 
     if (!payload) {
       const searchTerm = identifier.replace(/-\d+$/, "").replace(/-/g, " ");
-      const matches = searchTerm ? await getProducts({ q: searchTerm, limit: 12 }).catch(() => []) : [];
+      const matches = asProductArray(
+        searchTerm ? await getProducts({ q: searchTerm, limit: 12 }).catch(() => []) : []
+      );
       const normalizedIdentifier = slugifyPath(identifier);
       const matchedProduct = matches.find((item) => {
         const values = [
@@ -806,9 +939,18 @@ export async function getProductById(
   );
 }
 
-export async function getVariantFilters() {
-  const payload = await request("/products/variant-filters");
-  return Array.isArray(payload?.filters) ? payload.filters : [];
+export async function getVariantFilters(options = {}) {
+  const params = new URLSearchParams();
+  Object.entries(options || {}).forEach(([key, value]) => {
+    if (Array.isArray(value) && value.length) params.set(key, value.join(","));
+    else if (value !== undefined && value !== null && value !== "") params.set(key, value);
+  });
+  const query = params.toString() ? `?${params.toString()}` : "";
+  const payload = await request(`/products/variant-filters${query}`);
+  return {
+    filters: Array.isArray(payload?.filters) ? payload.filters : [],
+    ratedProductCount: Number(payload?.ratedProductCount || 0),
+  };
 }
 
 export async function getCategories() {
@@ -893,6 +1035,17 @@ export async function getFeaturedBrands(limit = 8) {
   }));
 }
 
+export async function getBrandCategoryTree(slug) {
+  return request(`/brands/${encodeURIComponent(slug)}/category-tree`);
+}
+
+export async function getBrandCategoryTrees(slugs = []) {
+  const unique = [...new Set((slugs || []).map((slug) => String(slug || "").trim()).filter(Boolean))];
+  if (!unique.length) return { trees: {} };
+  const params = new URLSearchParams({ slugs: unique.join(",") });
+  return request(`/brands/category-trees?${params.toString()}`);
+}
+
 export async function getBrandBySlug(slug) {
   const payload = await request(`/brands/${encodeURIComponent(slug)}`);
   return {
@@ -962,6 +1115,60 @@ export async function getNavbarMenu() {
   return Array.isArray(payload?.menus) ? payload.menus : [];
 }
 
+/** STEP 39-M — admin-managed homepage Our Bestsellers */
+export async function getHomepageBestsellers() {
+  const payload = await request("/homepage/bestsellers");
+  return {
+    visible: payload?.visible !== false,
+    products: Array.isArray(payload?.products)
+      ? payload.products.map(normaliseProduct).filter(Boolean)
+      : [],
+  };
+}
+
+function normaliseHomepageSection(payload = {}) {
+  return {
+    key: payload?.key || null,
+    slug: payload?.slug || null,
+    visible: payload?.visible !== false,
+    products: Array.isArray(payload?.products)
+      ? payload.products.map(normaliseProduct).filter(Boolean)
+      : [],
+  };
+}
+
+/** STEP 39-O2 — all curated homepage product sections */
+export async function getHomepageSections() {
+  const payload = await request("/homepage/sections");
+  const sections = payload?.sections || {};
+  return {
+    bestsellers: normaliseHomepageSection(sections.bestsellers),
+    writing: normaliseHomepageSection(sections.writing),
+    desk: normaliseHomepageSection(sections.desk),
+    art: normaliseHomepageSection(sections.art),
+  };
+}
+
+/** STEP 40-A — published homepage hero / curated images */
+export async function getHomepageImages() {
+  const payload = await request("/homepage/images").catch(() => ({ images: {} }));
+  const images = payload?.images || {};
+  const pick = (key) => {
+    const slot = images[key] || {};
+    const url = String(slot.imageUrl || "").trim();
+    return {
+      key,
+      imageUrl: url || null,
+      isDefault: slot.isDefault !== false && !url,
+      alt: slot.alt || "",
+    };
+  };
+  return {
+    "hero-banner": pick("hero-banner"),
+    "curated-bundles": pick("curated-bundles"),
+  };
+}
+
 export async function getGoogleReviews() {
   const payload = await request("/google-reviews");
 
@@ -994,7 +1201,7 @@ export async function getBundles(options = {}) {
     items: Array.isArray(bundle.items)
       ? bundle.items.map((item) => ({
           ...item,
-          imageUrl: item.imageUrl ? buildImageUrl(item.imageUrl) : "",
+          imageUrl: item.imageUrl ? buildProductImageUrl(item.imageUrl) : "",
         }))
       : [],
   }));
@@ -1013,7 +1220,7 @@ export async function getBundleBySlug(slug) {
     items: Array.isArray(bundle.items)
       ? bundle.items.map((item) => ({
           ...item,
-          imageUrl: item.imageUrl ? buildImageUrl(item.imageUrl) : "",
+          imageUrl: item.imageUrl ? buildProductImageUrl(item.imageUrl) : "",
         }))
       : [],
   };
@@ -1043,6 +1250,14 @@ export async function getStoreTaxRules() {
   return Array.isArray(payload?.rules)
     ? payload.rules
     : [];
+}
+
+export async function getCheckoutShippingPolicy() {
+  const payload = await request("/store/checkout-shipping-policy");
+  return {
+    liveCheckoutShipping: payload?.liveCheckoutShipping === true,
+    billingPolicy: payload?.billingPolicy === "verified_courier" ? "verified_courier" : "closed_gate",
+  };
 }
 
 export async function sendEmailOtp(
@@ -1159,10 +1374,13 @@ export function getCustomerState() {
 }
 
 export function upsertCustomerCartItem(cartKey, item) {
+  const metadata = item?.variantSku || item?.variantTitle
+    ? { ...(item.metadata || {}), variantSku: item.variantSku || "", variantTitle: item.variantTitle || "" }
+    : item?.metadata;
   return request(`/customer/cart/items/${encodeURIComponent(cartKey)}`, {
     method: "PUT",
     authenticated: true,
-    body: JSON.stringify(item),
+    body: JSON.stringify(metadata ? { ...item, metadata } : item),
   });
 }
 
@@ -1227,7 +1445,12 @@ export function setDefaultCustomerAddress(id) {
 }
 
 export async function logoutCustomerSession() {
-  const session = readCustomerSession();
+  let session = readCustomerSession();
+  const expiresAt = Date.parse(session?.accessExpiresAt || "");
+  if (session?.refreshToken && Number.isFinite(expiresAt) && expiresAt <= Date.now() + 5000) {
+    await refreshCustomerSession(session.accessToken).catch(() => false);
+    session = readCustomerSession();
+  }
   try {
     await request("/customer/session/logout", {
       method: "POST",
@@ -1301,12 +1524,16 @@ export async function updateUserProfile({
   email,
   phone,
   profileImage,
+  emailOtp,
+  phoneOtp,
 }) {
   const body = {
     name,
     email: email || null,
     phone: phone || null,
   };
+  if (emailOtp) body.emailOtp = emailOtp;
+  if (phoneOtp) body.phoneOtp = phoneOtp;
   if (profileImage !== undefined) {
     body.profileImage = profileImage;
   }
@@ -1325,17 +1552,24 @@ export async function updateUserProfile({
   );
 }
 
+export function requestContactChangeOtp(channel, value) {
+  return request("/auth/me/contact-otp", {
+    method: "POST",
+    authenticated: true,
+    body: JSON.stringify({ channel, value }),
+  });
+}
+
 /* ORDERS */
 
 export async function createOrder(order) {
-  const authenticated = Boolean(readCustomerSession()?.accessToken);
   const referralAttribution = order?.referralAttribution || getStoredReferralAttribution();
   const payload =
     await request(
-      authenticated ? "/customer/orders" : "/orders",
+      "/customer/orders",
       {
         method: "POST",
-        authenticated,
+        authenticated: true,
         headers: order.idempotencyKey ? { "Idempotency-Key": order.idempotencyKey } : {},
         body: JSON.stringify(
           {
@@ -1372,6 +1606,14 @@ export async function getPaymentPreview(payload) {
   });
 }
 
+export async function getCheckoutWeightPreview(payload) {
+  const response = await request("/checkout/weight-preview", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+  return response.weightLimit || null;
+}
+
 export async function getCheckoutQuote(payload) {
   const response = await request("/customer/checkout/quote", {
     method: "POST",
@@ -1382,6 +1624,24 @@ export async function getCheckoutQuote(payload) {
     }),
   });
   return response.quote;
+}
+
+export async function getCheckoutShippingPilotQuote(payload) {
+  const response = await request("/customer/checkout/pilot-quote", {
+    method: "POST",
+    authenticated: true,
+    body: JSON.stringify(payload),
+  });
+  return response.preview;
+}
+
+export async function getCheckoutShippingPilotPaymentPreview(payload) {
+  const response = await request("/customer/checkout/pilot-payment-preview", {
+    method: "POST",
+    authenticated: true,
+    body: JSON.stringify(payload),
+  });
+  return response.preview;
 }
 
 export async function createRazorpayCheckoutOrder(payload) {
@@ -1524,12 +1784,19 @@ export async function getProductReviews(productId) {
 }
 
 export async function submitProductReview(productId, review) {
+  const recaptchaToken =
+    await getRecaptchaToken(
+      "product_review"
+    );
   return request(
     `/customer/products/${productId}/reviews`,
     {
       method: "POST",
       authenticated: true,
-      body: JSON.stringify(review),
+      body: JSON.stringify({
+        ...review,
+        recaptchaToken,
+      }),
     }
   );
 }
@@ -1545,8 +1812,12 @@ export async function downloadOrderInvoice(orderNumber) {
           : {},
       }
     );
-    if (response.status === 401 && !retried && await refreshCustomerSession()) {
-      return download(true);
+    if (response.status === 401) {
+      if (!retried) {
+        if (await recoverCustomerSession(session?.accessToken)) return download(true);
+      } else if (readCustomerSession()?.accessToken === session?.accessToken) {
+        expireCustomerSession();
+      }
     }
     return response;
   }
