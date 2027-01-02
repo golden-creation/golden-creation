@@ -1,5 +1,33 @@
 # Changelog
 
+## [Prepare] Final global checkout shipping activation release
+
+2 January 2027. Prepared the final global checkout shipping activation release. Catalog measurement corrections remain with staff. The live parcel path now allows products with valid reliable stored measurements and fail-closes missing, invalid, known-incorrect and overweight carts until they are corrected. Known-incorrect stored snapshots for SKUs 40457, 30004, 8646, 8568 and 21143 stay blocked while the identified incorrect fields remain. Staff corrections lift that block. Catalog measurements were not invented or rewritten. The ₹99 combined contribution cap, COD, Partial COD, Full Online, Porter and PIN 201103 rules are unchanged. Exact activation flags and emergency rollback are documented. Source activation and execution constants remain false. Production was not activated. No production deploy, migration, paid order or shipment booking was performed. PR #8 remains draft. Android remains HOLD.
+
+Files: `backend/services/checkout-parcel.js`, `backend/test/shipping-activation-blocker-review.test.js`, `CHANGELOG.md`. Local checklist: `outputs/delhivery-shipping/FINAL-GLOBAL-ACTIVATION-CHECKLIST.md`. Local report: `outputs/delhivery-shipping/FINAL-GLOBAL-ACTIVATION-RELEASE-REPORT.md`.
+
+Tests: focused blocker review tests 6 pass / 0 fail; payment policy 23 pass / 0 fail; catalog measurement audit 5 pass / 0 fail; checkout weight limit 9 pass / 0 fail; checkout parcel 15 pass / 0 fail; Delhivery serviceability 15 pass / 0 fail; Delhivery checkout quote 9 pass / 0 fail; zero-shipping guard 8 pass / 0 fail; ₹99 total cap 5 pass / 0 fail; confirmed shipping policy 5 pass / 0 fail; storefront shipping policy 3 pass / 0 fail; shipment booking 8 pass / 0 fail; pickup safety 16 pass / 0 fail; checkout packaging allowance 8 pass / 0 fail; pilot scope, restricted runtime, global-rollout readiness and F81 gate tests also passed in the combined focused run. Combined focused backend run 154 pass / 0 fail, plus shipment booking 8 pass / 0 fail and storefront 3 pass / 0 fail. Full local backend suites were not rerun.
+
+Prior behavior verified: closed-gate billing stays ₹99 Standard below ₹1,000 and free Standard from ₹1,000. Closed-gate unmeasured and known-incorrect carts remain on existing OFF billing. Payment bands, Partial COD 20/80 allocation, 20 kg limit, Porter, PIN 201103 COD exclusion, ₹99 total contribution cap, and historical order snapshot presentation are unchanged. Global source gates remain OFF. Restricted runtime remains OFF.
+
+Remaining risks: global activation remains unapproved. Live production SHA `fdf13f4` does not yet include the known-incorrect fail-closed check. 340 in-stock scopes fail closed on the prepared live path: 339 missing or invalid, plus in-stock SKU 30004 while its known-incorrect stored values remain. SKUs 8646 and 8568 remain catalog-error products if restocked. Seven quantity-1 carts already exceed 20 kg. Staff must correct stored catalog measurements before those products can quote.
+
+Deployment status: live SHA remains `fdf13f47dbc4a3da059aab028f2770d7ecf52d05` at `/opt/goldencreation/releases/20270102T054126Z`. Global checkout shipping remains OFF. Restricted pilot runtime remains OFF. Android remains HOLD. PR #8 remains draft and unmerged.
+
+## [Deploy] PIN 201103 COD eligibility SHA fdf13f4
+
+2 January 2027. Owner-approved code-only production deployment of `fdf13f47dbc4a3da059aab028f2770d7ecf52d05` using verified backup, dry-run, and rollback workflow. No migration was applied. Global checkout shipping and restricted pilot runtime stayed OFF. PIN 201103 remains on the NCR list for Porter and is now excluded from Full COD and Partial COD. Full Online remains available. Closed-gate checkout stayed ₹99 Standard below ₹1,000 and free Standard from ₹1,000. Diagnostic live quotes confirmed the ₹99 total contribution cap, 20 kg limit, and serviceability. Historical orders 138, 134, and 108, payments, and stock were unchanged. No payment, refund, or shipment booking was performed. PR #8 remains draft. Android remains HOLD.
+
+Files: `CHANGELOG.md`. Local report: `outputs/delhivery-shipping/PIN-201103-COD-CODE-DEPLOY-FDF13F4-REPORT.md`.
+
+Tests: production preflight, verified DB backup, `deploy.sh --dry-run`, isolated deploy tests 1753 total / 1672 pass / 0 fail / 81 skip, storefront deploy tests 39/39, GitHub CI run `53254758396` SUCCESS, post-deploy health, policy API closed-gate, PIN 201103 COD exclusion, Porter, ₹99 inclusive cap, 20 kg limit, closed-gate checkout, and operational fingerprint comparison. Full local backend suites were not rerun.
+
+Prior behavior verified: production checkout stays on closed-gate ₹99 Standard below ₹1,000 and free Standard from ₹1,000. Restricted runtime remains OFF. Global source gates remain OFF. Order 138 sequential number 35 and snapshot presentation are unchanged. Serviceable NCR PIN 122001 still enables Full COD.
+
+Remaining risks: global activation remains NO-GO. Catalog measurement errors remain on SKUs 40457, 30004, 8646, 8568 and 21143. 339 in-stock scopes still fail closed. Seven quantity-1 carts already exceed 20 kg.
+
+Deployment status: live SHA is `fdf13f47dbc4a3da059aab028f2770d7ecf52d05` at `/opt/goldencreation/releases/20270102T054126Z`. Rollback release is `/opt/goldencreation/releases/20270101T163031Z` SHA `d43c066e3fb3129b3e62af8287b7e11af56567f4`. Pre-deploy backup `/opt/goldencreation/backups/db/goldencreation_db-20270102T054101Z-pre-fdf13f4.sql`. Restricted pilot runtime is OFF. Global checkout shipping remains OFF. PR #8 remains draft and unmerged. Android remains HOLD.
+
 ## [Fix] PIN 201103 COD eligibility and unavailable quote order blocks
 
 2 January 2027. Finalized the PIN 201103 COD eligibility correction. PIN 201103 remains on the NCR list for geography and Porter and is excluded from Full COD and Partial COD even when stored `eligible_pins` still contains it. Full Online remains available. Unavailable live delivery quotes cannot create orders: unserviceable, missing-measurement and invalid-measurement quotes disable Full Online, Full COD and Partial COD, and payment plus order insert still refuse those quotes. Missing, invalid and overweight carts remain blocked on the prepared live shipping path. Catalog measurements were not invented or rewritten. Historical orders were not modified. No production deployment, global activation, paid order or shipment booking was performed. PR #8 remains draft. Android remains HOLD.

@@ -20,6 +20,85 @@ import {
 export const PENDING_MEASUREMENT = "pending_measurement";
 export const PACKAGING_TRUST_CUSTOMER = "customer";
 export const PACKAGING_TRUST_STAFF = "staff";
+export const CATALOG_MEASUREMENT_UNRELIABLE = "catalog_measurement_unreliable";
+
+/**
+ * Packed-sample review on 2 January 2027 found these stored catalog values
+ * unreliable. Checkout stays fail-closed while any identified incorrect field
+ * remains. Staff corrections lift the block. Catalog rows are not rewritten.
+ */
+const KNOWN_INCORRECT_CATALOG_MEASUREMENTS = Object.freeze([
+  {
+    productId: 5920,
+    sku: "40457",
+    remainingIncorrect(grams, dims) {
+      return grams == null || dims == null;
+    },
+  },
+  {
+    productId: 425,
+    sku: "30004",
+    remainingIncorrect(grams, dims) {
+      return grams === 131 || dimensionsMatch(dims, 16, 2, 2);
+    },
+  },
+  {
+    productId: 3137,
+    sku: "8646",
+    remainingIncorrect(_grams, dims) {
+      return dimensionsMatch(dims, 10, 10, 10);
+    },
+  },
+  {
+    productId: 3165,
+    sku: "8568",
+    remainingIncorrect(grams, dims) {
+      return grams === 451 || dimensionsMatch(dims, 18, 13, 9);
+    },
+  },
+  {
+    productId: 4815,
+    sku: "21143",
+    remainingIncorrect(grams, dims) {
+      return grams === 10 || dims == null;
+    },
+  },
+]);
+
+function orientedSides(dims) {
+  if (!dims) return null;
+  const sides = [Number(dims.lengthCm), Number(dims.widthCm), Number(dims.heightCm)];
+  if (sides.some((value) => !Number.isFinite(value) || value <= 0)) return null;
+  return sides.sort((left, right) => right - left);
+}
+
+function dimensionsMatch(dims, lengthCm, widthCm, heightCm) {
+  const actual = orientedSides(dims);
+  const expected = orientedSides({ lengthCm, widthCm, heightCm });
+  return Boolean(actual && expected && actual.every((value, index) => value === expected[index]));
+}
+
+function knownIncorrectRecord(line = {}) {
+  const productId = Number(line.productId || line.product_id) || 0;
+  const sku = clean(line.sku || line.variantSku || line.variant_sku);
+  return KNOWN_INCORRECT_CATALOG_MEASUREMENTS.find((record) =>
+    record.productId === productId || (sku && record.sku === sku)
+  ) || null;
+}
+
+export function catalogMeasurementIsKnownIncorrect(line = {}, measured = null) {
+  const record = knownIncorrectRecord(line);
+  if (!record) return false;
+  const resolved = measured || resolveLineCatalogMeasurement(line);
+  const grams = resolved.weightOk
+    ? weightToGrams(
+      resolved.weightItem.variantWeight ?? resolved.weightItem.weight,
+      resolved.weightItem.variantWeightUnit ?? resolved.weightItem.weightUnit
+    )
+    : null;
+  const dims = resolved.dimensionsOk ? resolved.weightItem.catalogDimensions : null;
+  return record.remainingIncorrect(grams, dims) === true;
+}
 
 function clean(value) {
   return String(value ?? "").trim();
@@ -360,6 +439,23 @@ export function buildCheckoutParcelFromCatalog({
       status: PENDING_MEASUREMENT,
       reason: dimensionErrors[0],
       errors: dimensionErrors,
+      shippingStatus: PENDING_MEASUREMENT,
+      weightItems: measured.map((row) => row.weightItem),
+      parcel: null,
+      chargeableWeightGrams: null,
+      actualWeightGrams: null,
+      volumetricWeightGrams: null,
+      lineMeasurements: measured,
+    };
+  }
+
+  const unreliable = lines.some((line, index) => catalogMeasurementIsKnownIncorrect(line, measured[index]));
+  if (unreliable) {
+    return {
+      ok: false,
+      status: PENDING_MEASUREMENT,
+      reason: CATALOG_MEASUREMENT_UNRELIABLE,
+      errors: [CATALOG_MEASUREMENT_UNRELIABLE],
       shippingStatus: PENDING_MEASUREMENT,
       weightItems: measured.map((row) => row.weightItem),
       parcel: null,

@@ -23,6 +23,7 @@ import {
 import { evaluateCheckoutDeliveryPolicy } from "../services/checkout-pin-serviceability.js";
 import {
   buildCheckoutParcelFromCatalog,
+  CATALOG_MEASUREMENT_UNRELIABLE,
   estimatePackedDimensionsFromCatalog,
 } from "../services/checkout-parcel.js";
 import {
@@ -33,8 +34,12 @@ import {
 } from "../services/checkout-weight-limit.js";
 import {
   assertCheckoutShippingPaymentAllowed,
+  checkoutShippingIntegrationEnabled,
   DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED,
   DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED,
+  DELHIVERY_CHECKOUT_SHIPPING_GATE_CLOSED_ENV,
+  describeCheckoutShippingClosure,
+  isCheckoutShippingGateClosed,
 } from "../services/delhivery-shipping-policy.js";
 
 const ENV = {
@@ -104,67 +109,99 @@ test("PIN 201103 stays on the NCR list and is excluded from COD", () => {
 });
 
 test("named SKU discrepancies follow stored catalog measurements", () => {
-  const pen8646 = buildCheckoutParcelFromCatalog({
-    items: [{
-      productId: 3137,
-      quantity: 20,
-      weight: 10,
-      weightUnit: "g",
-      dimensions: { length: 10, breadth: 10, height: 10, unit: "cm" },
-    }],
-    env: ENV,
-  });
-  assert.equal(pen8646.ok, true);
-  assert.equal(pen8646.actualWeightGrams, 250);
-  assert.equal(pen8646.volumetricWeightGrams, 4000);
-  assert.equal(pen8646.chargeableWeightGrams, 4000);
-
   const stacked = estimatePackedDimensionsFromCatalog([{
     quantity: 20,
     catalogDimensions: { lengthCm: 10, widthCm: 10, heightCm: 10 },
   }]);
   assert.equal(stacked.packedDimensions.heightCm, 200);
 
-  const phone8568 = buildCheckoutParcelFromCatalog({
-    items: [{
+  const blockedKnownIncorrect = [
+    {
+      productId: 3137,
+      sku: "8646",
+      quantity: 20,
+      weight: 10,
+      weightUnit: "g",
+      dimensions: { length: 10, breadth: 10, height: 10, unit: "cm" },
+    },
+    {
       productId: 3165,
+      sku: "8568",
       quantity: 1,
       weight: 451,
       weightUnit: "g",
       dimensions: { length: 18, breadth: 13, height: 9, unit: "cm" },
-    }],
-    env: ENV,
-  });
-  assert.equal(phone8568.actualWeightGrams, 501);
-  assert.equal(phone8568.volumetricWeightGrams, 421.2);
-  assert.equal(phone8568.chargeableWeightGrams, 501);
-
-  const gel30004 = buildCheckoutParcelFromCatalog({
-    items: [{
+    },
+    {
       productId: 425,
+      sku: "30004",
       quantity: 1,
       weight: 131,
       weightUnit: "g",
       dimensions: { length: 16, breadth: 2, height: 2, unit: "cm" },
-    }],
-    env: ENV,
-  });
-  assert.equal(gel30004.actualWeightGrams, 181);
-  assert.equal(gel30004.chargeableWeightGrams, 181);
+    },
+  ];
+  for (const item of blockedKnownIncorrect) {
+    const parcel = buildCheckoutParcelFromCatalog({ items: [item], env: ENV });
+    assert.equal(parcel.ok, false);
+    assert.equal(parcel.reason, CATALOG_MEASUREMENT_UNRELIABLE);
+    assert.equal(parcel.chargeableWeightGrams, null);
+  }
 
   const missing40457 = buildCheckoutParcelFromCatalog({
-    items: [{ productId: 5920, quantity: 1, weight: null, dimensions: null }],
+    items: [{ productId: 5920, sku: "40457", quantity: 1, weight: null, dimensions: null }],
     env: ENV,
   });
   assert.equal(missing40457.ok, false);
   assert.equal(missing40457.reason, "catalog_weight_incomplete");
 
   const paper21143 = buildCheckoutParcelFromCatalog({
-    items: [{ productId: 4815, quantity: 4, weight: 10, weightUnit: "g", dimensions: null }],
+    items: [{ productId: 4815, sku: "21143", quantity: 4, weight: 10, weightUnit: "g", dimensions: null }],
     env: ENV,
   });
   assert.equal(paper21143.ok, false);
   assert.equal(paper21143.reason, "dimensions_missing");
+
+  const paperStillLight = buildCheckoutParcelFromCatalog({
+    items: [{
+      productId: 4815,
+      sku: "21143",
+      quantity: 4,
+      weight: 10,
+      weightUnit: "g",
+      dimensions: { length: 30, breadth: 42, height: 24, unit: "cm" },
+    }],
+    env: ENV,
+  });
+  assert.equal(paperStillLight.ok, false);
+  assert.equal(paperStillLight.reason, CATALOG_MEASUREMENT_UNRELIABLE);
+
+  const corrected30004 = buildCheckoutParcelFromCatalog({
+    items: [{
+      productId: 425,
+      sku: "30004",
+      quantity: 1,
+      weight: 80,
+      weightUnit: "g",
+      dimensions: { length: 17, breadth: 12, height: 2, unit: "cm" },
+    }],
+    env: ENV,
+  });
+  assert.equal(corrected30004.ok, true);
+
+  const reliable = buildCheckoutParcelFromCatalog({
+    items: [{
+      productId: 4260,
+      sku: "17804",
+      quantity: 1,
+      weight: 20,
+      weightUnit: "g",
+      dimensions: { length: 14, breadth: 1, height: 1, unit: "cm" },
+    }],
+    env: ENV,
+  });
+  assert.equal(reliable.ok, true);
+  assert.equal(reliable.chargeableWeightGrams, 70);
 });
 
 test("prepared live path blocks overweight and unmeasured carts", async () => {
@@ -245,6 +282,26 @@ test("prepared live path blocks overweight and unmeasured carts", async () => {
 
   assert.equal(DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED, false);
   assert.equal(DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED, false);
+});
+
+test("activation remains owner-gated and kill-switch rollback stays available", () => {
+  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED, false);
+  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED, false);
+  assert.equal(checkoutShippingIntegrationEnabled({
+    DELHIVERY_CHECKOUT_ENABLED: "true",
+    DELHIVERY_CHECKOUT_ACTIVATE: "true",
+  }), false);
+  assert.equal(isCheckoutShippingGateClosed({
+    [DELHIVERY_CHECKOUT_SHIPPING_GATE_CLOSED_ENV]: "true",
+  }), true);
+
+  const closure = describeCheckoutShippingClosure({});
+  assert.equal(closure.activationEnabled, false);
+  assert.equal(closure.executionEnabled, false);
+  assert.equal(closure.liveEnabled, false);
+  assert.match(closure.immediate, /DELHIVERY_CHECKOUT_SHIPPING_GATE_CLOSED=true/);
+  assert.match(closure.immediate, /No code redeploy required/);
+  assert.match(closure.durable, /ACTIVATION_ENABLED and DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED to false/);
 });
 
 function connectionFor(product) {
@@ -402,6 +459,22 @@ test("closed-gate checkout disables COD for PIN 201103 and keeps Full Online", a
     assert.equal(allowed.shippingStatus, "legacy_flat");
     assert.equal(allowed.paymentOptions.fullCod.enabled, true);
     assert.equal(allowed.paymentOptions.fullOnline.enabled, true);
+
+    const closedKnownIncorrect = await buildCheckoutQuote({
+      items: [{ productId: 425, quantity: 1 }],
+      customer: LIVE_CUSTOMER,
+      deliveryMethod: "Standard",
+      paymentMethod: "Full Online",
+    }, connectionFor({
+      ...THRESHOLD_PRODUCT,
+      id: 425,
+      sku: "30004",
+      price: 25,
+      product_weight: 131,
+      product_dimensions: JSON.stringify({ length: 16, breadth: 2, height: 2, unit: "cm" }),
+    }), { env: ENV });
+    assert.equal(closedKnownIncorrect.shippingStatus, "legacy_flat");
+    assert.equal(closedKnownIncorrect.paymentOptions.fullOnline.enabled, true);
   });
 });
 
@@ -469,6 +542,18 @@ test("unavailable live delivery quotes cannot create orders", async (t) => {
     assert.equal(invalidQuote.shippingStatus, "pending_measurement");
     assert.equal(invalidQuote.paymentOptions.fullOnline.enabled, false);
     assert.throws(() => assertCheckoutShippingPaymentAllowed(invalidQuote, LIVE_ENV), /shipping/i);
+
+    const knownIncorrectQuote = await liveQuote({
+      ...THRESHOLD_PRODUCT,
+      id: 425,
+      sku: "30004",
+      product_weight: 131,
+      product_dimensions: JSON.stringify({ length: 16, breadth: 2, height: 2, unit: "cm" }),
+    });
+    assert.equal(knownIncorrectQuote.shippingStatus, "pending_measurement");
+    assert.equal(knownIncorrectQuote.chargeableWeightGrams, null);
+    assert.equal(knownIncorrectQuote.paymentOptions.fullOnline.enabled, false);
+    assert.throws(() => assertCheckoutShippingPaymentAllowed(knownIncorrectQuote, LIVE_ENV), /shipping/i);
 
     const overweightQuote = await liveQuote({
       id: 343,
