@@ -1,6 +1,6 @@
 /**
  * STEP 41-B3 — Homepage section → Manage Categories browse mapping (multi-category).
- * Persists in store_settings (no schema migration). Five curated slots stay independent.
+ * Persists in store_settings (no schema migration). Assigned homepage products stay independent.
  */
 import db from "../config/db.js";
 import {

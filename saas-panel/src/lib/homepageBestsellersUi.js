@@ -1,4 +1,4 @@
-/** STEP 39-M / 39-O2 — client helpers for Homepage product section slots. */
+/** STEP 39-M / 39-O2 — client helpers for Homepage product section lists. */
 
 export const BESTSELLERS_SLOT_COUNT = 5;
 export const HOMEPAGE_SECTION_SLOT_COUNT = 5;
@@ -8,46 +8,63 @@ export const HOMEPAGE_SECTION_META = Object.freeze({
     key: "bestsellers",
     title: "Our Bestsellers",
     blurb:
-      "Exactly 5 product slots. Search by name, SKU, or brand. Drag or use move controls to reorder.",
+      "Add, remove, search, and reorder homepage products. Drag or use move controls to change display order.",
   },
   writing: {
     key: "writing",
     title: "Pens and pencils for everyday writing",
-    blurb: "Independent writing essentials section. Same five-slot rules as Bestsellers.",
+    blurb: "Independent writing essentials section. Same dynamic product list as Bestsellers.",
   },
   desk: {
     key: "desk",
     title: "Desk supplies for productive work",
-    blurb: "Independent desk supplies section. Same five-slot rules as Bestsellers.",
+    blurb: "Independent desk supplies section. Same dynamic product list as Bestsellers.",
   },
   art: {
     key: "art",
     title: "Art and craft picks",
-    blurb: "Independent art and craft section. Same five-slot rules as Bestsellers.",
+    blurb: "Independent art and craft section. Same dynamic product list as Bestsellers.",
   },
 });
 
 export const HOMEPAGE_SECTION_KEYS = Object.freeze(Object.keys(HOMEPAGE_SECTION_META));
 
-export function emptyBestsellersSlots(count = HOMEPAGE_SECTION_SLOT_COUNT) {
-  return Array.from({ length: count }, (_, index) => ({
-    position: index + 1,
-    productId: null,
-    product: null,
-  }));
+function mapSlotProduct(product, productId) {
+  if (!product || !productId) return null;
+  return {
+    id: productId,
+    name: product.name || product.label || "",
+    sku: product.sku || product.subtitle?.split("·")?.[0]?.trim() || "",
+    price: Number(product.price) || 0,
+    image: product.image || product.imageUrl || "",
+    brandName: product.brandName || product.brand_name || "",
+    categoryName: product.categoryName || product.category_name || "",
+    publishable: product.publishable !== false,
+  };
+}
+
+export function emptyBestsellersSlots() {
+  return [];
 }
 
 export function slotsFromConfig(config) {
-  const base = emptyBestsellersSlots(config?.slotCount || HOMEPAGE_SECTION_SLOT_COUNT);
-  const source = Array.isArray(config?.slots) ? config.slots : [];
-  return base.map((slot, index) => {
-    const next = source[index] || {};
-    return {
-      position: index + 1,
-      productId: next.productId ? Number(next.productId) : null,
-      product: next.product || null,
-    };
-  });
+  const source = Array.isArray(config?.slots)
+    ? config.slots
+    : Array.isArray(config?.productIds)
+      ? config.productIds.map((productId) => ({ productId }))
+      : [];
+  return source
+    .map((slot, index) => {
+      const productId = Number(slot?.productId || slot?.product?.id || 0);
+      if (!Number.isInteger(productId) || productId <= 0) return null;
+      return {
+        position: index + 1,
+        productId,
+        product: slot?.product || null,
+      };
+    })
+    .filter(Boolean)
+    .map((slot, index) => ({ ...slot, position: index + 1 }));
 }
 
 export function productIdsFromSlots(slots) {
@@ -64,7 +81,7 @@ export function hasDuplicateBestsellers(slots) {
 export function canPublishBestsellersVisible(slots, visible) {
   if (!visible) return true;
   const ids = productIdsFromSlots(slots);
-  return ids.length === HOMEPAGE_SECTION_SLOT_COUNT && !hasDuplicateBestsellers(slots);
+  return ids.length >= 1 && !hasDuplicateBestsellers(slots);
 }
 
 export function moveBestsellersSlot(slots, fromIndex, toIndex) {
@@ -98,20 +115,35 @@ export function assignBestsellersSlot(slots, index, product, sectionTitle = "thi
   next[index] = {
     position: index + 1,
     productId: productId || null,
-    product: product
-      ? {
-          id: productId,
-          name: product.name || product.label || "",
-          sku: product.sku || product.subtitle?.split("·")?.[0]?.trim() || "",
-          price: Number(product.price) || 0,
-          image: product.image || product.imageUrl || "",
-          brandName: product.brandName || product.brand_name || "",
-          categoryName: product.categoryName || product.category_name || "",
-          publishable: product.publishable !== false,
-        }
-      : null,
+    product: mapSlotProduct(product, productId),
   };
-  return next;
+  return next
+    .filter((slot) => Number(slot.productId) > 0)
+    .map((slot, slotIndex) => ({ ...slot, position: slotIndex + 1 }));
+}
+
+export function addHomepageSectionProduct(slots, product, sectionTitle = "this section") {
+  const productId = product ? Number(product.id || product.value || product.productId) : null;
+  if (!productId) return slotsFromConfig({ slots });
+  if ((slots || []).some((slot) => Number(slot.productId) === productId)) {
+    const error = new Error(`That product is already selected in ${sectionTitle}.`);
+    error.code = "DUPLICATE_HOMEPAGE_SLOT";
+    throw error;
+  }
+  return [
+    ...(slots || []),
+    {
+      position: (slots || []).length + 1,
+      productId,
+      product: mapSlotProduct(product, productId),
+    },
+  ];
+}
+
+export function removeHomepageSectionProduct(slots, index) {
+  return (slots || [])
+    .filter((_, slotIndex) => slotIndex !== index)
+    .map((slot, slotIndex) => ({ ...slot, position: slotIndex + 1 }));
 }
 
 export function normalizeDraftBrowseCategoryIds(config = {}) {

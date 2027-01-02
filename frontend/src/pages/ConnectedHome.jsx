@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import Footer from "../components/Footer";
+import HomepageProductCarousel from "../components/HomepageProductCarousel";
 import PriceOffer from "../components/PriceOffer";
 import Navbar from "../components/Navbar";
 import heroImg from "../assets/a2.webp";
@@ -27,7 +28,7 @@ import {
   productPath,
   subscribeNewsletter,
 } from "../lib/api";
-import { ProductGridSkeleton, SkeletonBlock } from "../components/Skeleton";
+import { SkeletonBlock } from "../components/Skeleton";
 
 const googleReviewLink =
   "https://www.google.com/maps/search/?api=1&query=G-38%20BAANI%20THE%20ADDRESS%20SHOPING%20ARCADE%20SECTOR%2056%20GOLF%20COURSE%20ROAD%20GURUGRAM%20Haryana%20122011";
@@ -462,19 +463,17 @@ function ConnectedHome() {
           </button>
         </div>
 
-        {loading ? (
-          <ProductGridSkeleton count={5} />
-        ) : (
-          <div className="grid grid-cols-2 gap-4 md:grid-cols-5 md:gap-5">
-            {featuredProducts.map((product) => (
-              <ProductCard
-                key={product.id}
-                product={product}
-                onClick={() => navigate(productPath(product))}
-              />
-            ))}
-          </div>
-        )}
+        <HomepageProductCarousel
+          products={featuredProducts}
+          loading={loading}
+          label="Our Bestsellers"
+          renderCard={(product) => (
+            <ProductCard
+              product={product}
+              onClick={() => navigate(productPath(product))}
+            />
+          )}
+        />
         <div className="mt-6 flex justify-center sm:hidden">
           <button
             onClick={() => navigate(bestsellersBrowsePath)}
@@ -889,7 +888,7 @@ function ProductCard({ product, onClick }) {
     <button
       type="button"
       onClick={onClick}
-      className="group flex h-full flex-col overflow-hidden rounded-2xl border border-gray-100 bg-white text-left shadow-sm transition duration-200 hover:-translate-y-1 hover:border-[#1B332F] hover:shadow-lg focus:outline-none focus:ring-2 focus:ring-[#1B332F]/25"
+      className="group flex h-full w-full flex-col overflow-hidden rounded-2xl border border-gray-100 bg-white text-left shadow-sm transition duration-200 hover:-translate-y-1 hover:border-[#1B332F] hover:shadow-lg focus:outline-none focus:ring-2 focus:ring-[#1B332F]/25"
     >
       <div className="relative flex aspect-square items-center justify-center bg-[#F7F5EF] p-3">
         {product.imageUrl ? (
@@ -897,6 +896,8 @@ function ProductCard({ product, onClick }) {
             src={product.imageUrl}
             className="h-full w-full object-contain transition duration-300 group-hover:scale-105"
             alt={product.name}
+            loading="lazy"
+            decoding="async"
           />
         ) : (
           <span className="text-sm text-gray-400">No image</span>
@@ -955,15 +956,14 @@ function ProductShowcaseSection({ eyebrow, title, products, loading, onBrowse, o
             <img src={chevron} className="w-4" />
           </button>
         </div>
-        {loading ? (
-          <ProductGridSkeleton count={5} />
-        ) : (
-          <div className="grid grid-cols-2 gap-4 md:grid-cols-5 md:gap-5">
-            {products.map((product) => (
-              <ProductCard key={product.id} product={product} onClick={() => onProduct(product)} />
-            ))}
-          </div>
-        )}
+        <HomepageProductCarousel
+          products={products}
+          loading={loading}
+          label={title}
+          renderCard={(product) => (
+            <ProductCard product={product} onClick={() => onProduct(product)} />
+          )}
+        />
         <div className="mt-6 flex justify-center sm:hidden">
           <button onClick={onBrowse} className="inline-flex items-center justify-center gap-1 rounded-full border border-[#1B332F] px-5 py-2 text-sm font-semibold text-[#1B332F]">
             Browse all

@@ -399,7 +399,7 @@ test("STEP 41-B8E authenticated admin APIs persist catalog changes and protect c
       if (originalIds.length === 5) {
         assert.match(String(rejected.payload.message || ""), /scope|categor/i);
       } else {
-        assert.match(String(rejected.payload.message || ""), /scope|categor|exactly 5 products/i);
+        assert.match(String(rejected.payload.message || ""), /scope|categor|at least one/i);
       }
       const unchanged = await api("/api/admin/homepage/sections/writing", { token });
       assert.deepEqual(unchanged.payload.productIds || [], originalIds);
