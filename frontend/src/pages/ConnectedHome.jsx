@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import Footer from "../components/Footer";
+import HomepageProductCarousel from "../components/HomepageProductCarousel";
 import PriceOffer from "../components/PriceOffer";
 import Navbar from "../components/Navbar";
 import heroImg from "../assets/a2.webp";
@@ -27,7 +28,11 @@ import {
   productPath,
   subscribeNewsletter,
 } from "../lib/api";
-import { ProductGridSkeleton, SkeletonBlock } from "../components/Skeleton";
+import { SkeletonBlock } from "../components/Skeleton";
+import {
+  brandLogoFrameLayout,
+  readBrandLogoBounds,
+} from "../lib/brandLogoDisplay";
 
 const googleReviewLink =
   "https://www.google.com/maps/search/?api=1&query=G-38%20BAANI%20THE%20ADDRESS%20SHOPING%20ARCADE%20SECTOR%2056%20GOLF%20COURSE%20ROAD%20GURUGRAM%20Haryana%20122011";
@@ -462,19 +467,17 @@ function ConnectedHome() {
           </button>
         </div>
 
-        {loading ? (
-          <ProductGridSkeleton count={5} />
-        ) : (
-          <div className="grid grid-cols-2 gap-4 md:grid-cols-5 md:gap-5">
-            {featuredProducts.map((product) => (
-              <ProductCard
-                key={product.id}
-                product={product}
-                onClick={() => navigate(productPath(product))}
-              />
-            ))}
-          </div>
-        )}
+        <HomepageProductCarousel
+          products={featuredProducts}
+          loading={loading}
+          label="Our Bestsellers"
+          renderCard={(product) => (
+            <ProductCard
+              product={product}
+              onClick={() => navigate(productPath(product))}
+            />
+          )}
+        />
         <div className="mt-6 flex justify-center sm:hidden">
           <button
             onClick={() => navigate(bestsellersBrowsePath)}
@@ -889,7 +892,7 @@ function ProductCard({ product, onClick }) {
     <button
       type="button"
       onClick={onClick}
-      className="group flex h-full flex-col overflow-hidden rounded-2xl border border-gray-100 bg-white text-left shadow-sm transition duration-200 hover:-translate-y-1 hover:border-[#1B332F] hover:shadow-lg focus:outline-none focus:ring-2 focus:ring-[#1B332F]/25"
+      className="group flex h-full w-full flex-col overflow-hidden rounded-2xl border border-gray-100 bg-white text-left shadow-sm transition duration-200 hover:-translate-y-1 hover:border-[#1B332F] hover:shadow-lg focus:outline-none focus:ring-2 focus:ring-[#1B332F]/25"
     >
       <div className="relative flex aspect-square items-center justify-center bg-[#F7F5EF] p-3">
         {product.imageUrl ? (
@@ -897,6 +900,8 @@ function ProductCard({ product, onClick }) {
             src={product.imageUrl}
             className="h-full w-full object-contain transition duration-300 group-hover:scale-105"
             alt={product.name}
+            loading="lazy"
+            decoding="async"
           />
         ) : (
           <span className="text-sm text-gray-400">No image</span>
@@ -955,15 +960,14 @@ function ProductShowcaseSection({ eyebrow, title, products, loading, onBrowse, o
             <img src={chevron} className="w-4" />
           </button>
         </div>
-        {loading ? (
-          <ProductGridSkeleton count={5} />
-        ) : (
-          <div className="grid grid-cols-2 gap-4 md:grid-cols-5 md:gap-5">
-            {products.map((product) => (
-              <ProductCard key={product.id} product={product} onClick={() => onProduct(product)} />
-            ))}
-          </div>
-        )}
+        <HomepageProductCarousel
+          products={products}
+          loading={loading}
+          label={title}
+          renderCard={(product) => (
+            <ProductCard product={product} onClick={() => onProduct(product)} />
+          )}
+        />
         <div className="mt-6 flex justify-center sm:hidden">
           <button onClick={onBrowse} className="inline-flex items-center justify-center gap-1 rounded-full border border-[#1B332F] px-5 py-2 text-sm font-semibold text-[#1B332F]">
             Browse all
@@ -1030,16 +1034,107 @@ function CategoryCard({ img, title, onClick }) {
   );
 }
 
+function HomepageBrandLogo({ src, alt }) {
+  const frameRef = useRef(null);
+  const [metrics, setMetrics] = useState(null);
+  const [layout, setLayout] = useState(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    setMetrics(null);
+    const image = new Image();
+    image.crossOrigin = "anonymous";
+    image.onload = () => {
+      if (cancelled) {
+        return;
+      }
+
+      const bounds = readBrandLogoBounds(image);
+      if (!bounds) {
+        setMetrics(null);
+        return;
+      }
+
+      setMetrics({
+        naturalWidth: image.naturalWidth,
+        naturalHeight: image.naturalHeight,
+        bounds,
+      });
+    };
+    image.onerror = () => {
+      if (!cancelled) {
+        setMetrics(null);
+      }
+    };
+    image.src = src;
+
+    return () => {
+      cancelled = true;
+    };
+  }, [src]);
+
+  useEffect(() => {
+    const frame = frameRef.current;
+    if (!metrics || !frame) {
+      setLayout(null);
+      return undefined;
+    }
+
+    const updateLayout = () => {
+      setLayout(
+        brandLogoFrameLayout({
+          naturalWidth: metrics.naturalWidth,
+          naturalHeight: metrics.naturalHeight,
+          bounds: metrics.bounds,
+          frameWidth: frame.clientWidth,
+          frameHeight: frame.clientHeight,
+        })
+      );
+    };
+
+    updateLayout();
+    window.addEventListener("resize", updateLayout);
+    return () => window.removeEventListener("resize", updateLayout);
+  }, [metrics]);
+
+  return (
+    <div
+      ref={frameRef}
+      className="relative flex h-16 w-[144px] max-w-full items-center justify-center overflow-hidden md:h-20 md:w-[180px]"
+    >
+      <img
+        src={src}
+        alt={alt}
+        className={
+          layout
+            ? "absolute max-w-none object-contain object-center"
+            : "max-h-full max-w-full object-contain object-center"
+        }
+        style={
+          layout
+            ? {
+                width: `${layout.width}px`,
+                height: `${layout.height}px`,
+                left: `${layout.left}px`,
+                top: `${layout.top}px`,
+              }
+            : undefined
+        }
+      />
+    </div>
+  );
+}
+
 function BrandCard({ brand, onClick }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className="group min-w-[74vw] snap-start rounded-2xl border border-gray-100 bg-[#93c57287] p-4 text-left shadow-sm transition duration-200 hover:border-[#1B332F] hover:bg-white hover:shadow-lg focus:outline-none focus:ring-2 focus:ring-[#1B332F]/25 sm:min-w-[260px] lg:min-w-[300px]"
+      className="group flex h-[176px] w-[min(74vw,300px)] shrink-0 snap-start flex-col rounded-2xl border border-gray-100 bg-[#93c57287] p-4 text-left shadow-sm transition duration-200 hover:border-[#1B332F] hover:bg-white hover:shadow-lg focus:outline-none focus:ring-2 focus:ring-[#1B332F]/25 sm:w-[260px] lg:h-[184px] lg:w-[300px]"
     >
-      <div className="flex h-24 items-center justify-center rounded-xl bg-white px-4 text-center shadow-sm ring-1 ring-gray-100 transition duration-200 group-hover:brightness-105">
+      <div className="flex h-[88px] items-center justify-center rounded-xl bg-white px-3 text-center shadow-sm ring-1 ring-gray-100 transition duration-200 group-hover:brightness-105 md:h-24">
         {brand.logo ? (
-          <img src={brand.logo} alt={brand.name} className="max-h-16 w-full object-contain" />
+          <HomepageBrandLogo src={brand.logo} alt={brand.name} />
         ) : (
           <span className="font-serif text-2xl font-bold tracking-wide text-[#242414] sm:text-3xl">
             {brand.name}
@@ -1047,13 +1142,13 @@ function BrandCard({ brand, onClick }) {
         )}
       </div>
       <div className="mt-3 flex items-center justify-between gap-2">
-        <div>
-          <p className="text-sm font-semibold text-[#242414]">{brand.name}</p>
+        <div className="min-w-0">
+          <p className="truncate text-sm font-semibold text-[#242414]">{brand.name}</p>
           <p className="text-xs text-gray-500">
             {Number(brand.product_count || brand.productCount || 0)} products
           </p>
         </div>
-        <span className="rounded-full bg-white px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-[#1B332F] transition group-hover:bg-[#93C57287]">
+        <span className="shrink-0 rounded-full bg-white px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-[#1B332F] transition group-hover:bg-[#93C57287]">
           Shop
         </span>
       </div>

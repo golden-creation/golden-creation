@@ -1,5 +1,31 @@
 # Changelog
 
+2 January 2027. Homepage brand cards now share one size. Each logo sits in a centered 180×80px desktop display area, with a smaller matching frame on mobile. Logos use object-fit contain and keep their original proportions. Transparent padding and plain white canvas margins are trimmed for display only, so the visible artwork looks more even. Uploaded logo files, brand colours, brand links, product counts, and the brand carousel controls stay the same. Artwork is not stretched or cropped. Base SHA is live `cbcb1b9`. No production deploy.
+
+Files: `frontend/src/pages/ConnectedHome.jsx`, `frontend/src/lib/brandLogoDisplay.js`, `frontend/test/brand-logo-display.test.js`, `CHANGELOG.md`.
+
+Tests: brand logo display unit tests 4/4 PASS, frontend unit tests 46/46 PASS, frontend lint 0 errors with 1 pre-existing Profile warning, frontend production build PASS. Local browser checks at 1920px and 390px confirmed equal brand cards, a 180×80 desktop logo frame, a 144×64 mobile logo frame, contain alignment, unchanged product counts, working previous/next controls, and the Addgel card opening `/brand/addgel`.
+
+Prior behavior verified: brand names, product counts, Shop actions, View All Brands, and previous/next carousel controls remain on the homepage brand section.
+
+Remaining risks: logos that cannot be measured in the browser keep the contain fallback inside the same frame. Coloured badge backgrounds are left intact. Android remains HOLD.
+
+Deployment status: no production deploy or migration. Live SHA remains `cbcb1b9`. Android remains HOLD.
+
+2 January 2027. Updated Homepage Management for Our Bestsellers, Writing Essentials, Desk Supplies, and Art & Craft. The fixed five-product selection limit was removed. Admin can add, remove, search, and reorder any number of assigned products. Existing product assignments stay in place and load in the same order. A visible section now needs at least one unique active product. Hidden sections can still be saved with no products.
+
+The four storefront sections remain reusable carousels: 5 cards on desktop, 3 on tablet, and 2 on mobile. Assigned products beyond five are returned by the public homepage API and shown in those carousels. Browse All links, section visibility, and the existing card design were preserved. Production still does not auto-assign products to empty homepage sections. No production assignment, migration, or deploy was performed. Android remains HOLD.
+
+Files: `frontend/src/pages/ConnectedHome.jsx`, `frontend/src/components/HomepageProductCarousel.jsx`, `frontend/src/lib/homepageProductCarousel.js`, `frontend/test/homepage-product-carousel.test.js`, `backend/services/homepage-sections.service.js`, `backend/services/homepage-browse-mapping.service.js`, `backend/test/homepage-sections.test.js`, `backend/test/homepage-bestsellers.test.js`, `backend/test/homepage-sections-isolated.test.js`, `backend/test/step41b8e-admin-integration.test.js`, `saas-panel/src/pages/HomepageManagement.jsx`, `saas-panel/src/lib/homepageBestsellersUi.js`, `saas-panel/src/lib/homepageBestsellersUi.test.js`, `CHANGELOG.md`.
+
+Tests: homepage carousel unit tests 3/3 PASS, homepage backend tests 8/8 PASS, Homepage Management helper tests 4/4 PASS, isolated MariaDB PASS, isolated MySQL PASS, frontend unit tests 42/42 PASS, admin helper tests 148/148 PASS, frontend lint 0 errors with 1 pre-existing Profile warning, admin lint 0 errors with 31 pre-existing warnings, frontend production build PASS, admin production build PASS. Isolated browser checks at 1280px, 834px, and 390px confirmed every one of 12 assigned products per section appeared in the carousels, with 5/3/2 visible cards and unchanged Browse All destinations. Isolated Homepage Management loaded 12 products per section and completed search, add, reorder, and remove. Full local backend suites were not rerun; GitHub CI is required after push.
+
+Prior behavior verified: existing assigned products remained in order, visible sections stayed visible, card pricing and product links stayed in place, and Browse All destinations stayed `/collections/our-bestsellers`, `/writing-essentials?categories=440,71,3`, `/writing-essentials?category=16`, and `/writing-essentials?category=429`.
+
+Remaining risks: live production collections still have the current assigned products until an admin saves a longer list. Production auto-seed remains off. Android remains HOLD.
+
+Deployment status: no production deploy or migration. Android remains HOLD. Verdict: local homepage management and 12-product carousel checks passed; not deployed.
+
 ## [Prepare] Simplify Inventory Management table
 
 2 January 2027. Simplified the Inventory Management table to Item Name, SKU, Shop Stock, Warehouse Stock, BUSY Stock, Website Stock, and Edit. Image, Barcode, Brand, Category, and the separate Variant column were removed from the visible table only. Brand filter and Item Name / SKU search remain. Stock editing, history, transfers, and import/export stay available. BUSY Stock now comes from the approved verified BUSY snapshot. Missing verified BUSY data displays Not Synced and is not shown as zero. Shop, warehouse, website, and BUSY quantities were not written. No deploy was performed. Android remains HOLD.
