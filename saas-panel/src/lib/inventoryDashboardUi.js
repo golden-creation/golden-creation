@@ -284,6 +284,12 @@ export function validateStockImportRow(row, index) {
   };
 }
 
+export function displayInventoryBusyStock(product = {}) {
+  if (product.busyStockSynced !== true) return "Not Synced";
+  const formatted = formatQuantity(product.verifiedBusyStock);
+  return formatted === "" ? "Not Synced" : formatted;
+}
+
 export function productMatchesQuery(product, query) {
   const q = String(query || "").trim().toLowerCase();
   if (!q) return true;

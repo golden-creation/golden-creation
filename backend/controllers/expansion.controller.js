@@ -35,6 +35,7 @@ import { cancelStoredOrder } from "../services/order-cancellation-store.js";
 import { statusTransitionAllowed } from "../services/order-cancellation.js";
 import { detectInventorySchema, SCHEMA_KIND } from "../services/inventory-schema-compat.js";
 import { assertProtectedReturnMutation } from "../services/delhivery-return-operations.js";
+import { attachVerifiedBusyStock, loadVerifiedBusyStockSnapshot } from "../services/inventory-catalog-busy-stock.js";
 
 const TASK_STATUSES = ["Pending", "Ongoing", "Done", "Not Completed", "Abandoned"];
 const ATTENDANCE_STATUSES = ["Present", "Absent", "Half Day", "Leave"];
@@ -516,9 +517,10 @@ async function catalogRows(catalog, query = {}) {
     [...values, limit, offset]
   );
   const labeled = await attachVariantLabels(rows);
+  const verifiedBusy = await loadVerifiedBusyStockSnapshot(dbQuery);
   const countRows = await dbQuery(`SELECT COUNT(DISTINCT p.id) AS total ${base}`, values);
   return {
-    rows: labeled.map((row) => ({
+    rows: attachVerifiedBusyStock(labeled.map((row) => ({
       ...row,
       barcode: row.barcode || "",
       image: row.image || "",
@@ -533,7 +535,7 @@ async function catalogRows(catalog, query = {}) {
       isZeroStock: Boolean(number(row.is_zero_stock)),
       isLowStock: Boolean(number(row.is_low_stock)),
       reorderLevel: number(row.reorder_level),
-    })),
+    })), verifiedBusy),
     pagination: { page, limit, total: number(countRows[0]?.total) },
   };
 }

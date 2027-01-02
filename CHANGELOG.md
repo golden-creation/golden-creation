@@ -1,5 +1,19 @@
 # Changelog
 
+## [Prepare] Simplify Inventory Management table
+
+2 January 2027. Simplified the Inventory Management table to Item Name, SKU, Shop Stock, Warehouse Stock, BUSY Stock, Website Stock, and Edit. Image, Barcode, Brand, Category, and the separate Variant column were removed from the visible table only. Brand filter and Item Name / SKU search remain. Stock editing, history, transfers, and import/export stay available. BUSY Stock now comes from the approved verified BUSY snapshot. Missing verified BUSY data displays Not Synced and is not shown as zero. Shop, warehouse, website, and BUSY quantities were not written. No deploy was performed. Android remains HOLD.
+
+Files: `saas-panel/src/pages/InventoryDashboard.jsx`, `saas-panel/src/lib/inventoryDashboardUi.js`, `saas-panel/src/lib/inventoryDashboardUi.test.js`, `backend/controllers/expansion.controller.js`, `backend/services/inventory-catalog-busy-stock.js`, `backend/test/inventory-catalog-busy-stock.test.js`, `CHANGELOG.md`.
+
+Tests: backend catalog BUSY attach and stock-detail tests 9/9, inventory dashboard helper tests 12/12, all admin helper tests 149/149, and admin lint with 0 errors and 31 pre-existing warnings. Isolated admin Inventory Management was checked in the browser, including columns, Brand filter, Item Name / SKU search, and Edit Stock. Full production deploy suites were not run. GitHub CI is required after the source commit.
+
+Prior behavior verified: shop and warehouse uncounted stock still display as Not Counted. Variant posting remains blocked on the item row. Brand filter and Item Name / SKU search remain. Existing stock save, history, transfer, import, and export controls remain. Isolated website, shop, and warehouse quantities were unchanged after the read-only check.
+
+Remaining risks: products without an approved verified BUSY snapshot show Not Synced. Variant-level BUSY rows are not summed onto the product row. Live admin was not deployed.
+
+Deployment status: live SHA remains `a2d3191416165c2721ee0b6781e6e1ffe3312ac9`. No production deploy, stock write, migration, or Android change was performed. Android remains HOLD. Verdict: table simplified in source only.
+
 ## [Prepare] Activation-ready source gates SHA after 3042d23
 
 2 January 2027. Prepared the final global shipping activation-ready commit from `3042d236ebf066cbadf6ea33a9a3be78f491dcae`. Source `DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED` and `DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED` are now true. Production checkout runtime flags stay off. Closed-gate checkout remains operational: ₹99 Standard below ₹1,000 and free Standard from ₹1,000. Emergency rollback combines `DELHIVERY_CHECKOUT_SHIPPING_GATE_CLOSED=true` with `DELHIVERY_CHECKOUT_ENABLED=false` and `DELHIVERY_CHECKOUT_ACTIVATE=false`. Catalog measurements were not changed. No production deploy, activation, migration, or paid order was performed. PR #8 remains draft. Android remains HOLD.

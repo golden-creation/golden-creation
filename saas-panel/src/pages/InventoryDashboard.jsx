@@ -28,7 +28,7 @@ import {
   stockSaveError,
   uomFactor,
   actionLabel,
-  combinedPhysical,
+  displayInventoryBusyStock,
   emptyBulkRow,
   filterToneKey,
   locationLabel,
@@ -43,11 +43,6 @@ import {
   stockStatusTone,
   validateStockImportRow,
 } from "../lib/inventoryDashboardUi";
-
-function ProductImage({ src, name }) {
-  if (!src) return <div className="flex h-10 w-10 items-center justify-center rounded bg-gray-100 text-[10px] text-gray-400">No image</div>;
-  return <img src={src} alt={name || "Product"} className="h-10 w-10 rounded object-cover" />;
-}
 
 const ACTION_TONES = {
   add: "text-green-600 hover:bg-green-50 focus-visible:ring-green-500",
@@ -426,7 +421,7 @@ export default function InventoryDashboard() {
                 setDebouncedQuery(event.currentTarget.value);
               }
             }}
-            placeholder="Search or scan name, SKU, barcode, brand, or category"
+            placeholder="Search Item Name or SKU"
             className="rounded border px-3 py-2 text-sm"
           />
           <select value={categoryId} onChange={(event) => setCategoryId(event.target.value)} className="rounded border px-3 py-2 text-sm">
@@ -579,49 +574,32 @@ export default function InventoryDashboard() {
       )}
 
       <section className="inventory-table-scroll mt-4 rounded bg-white shadow">
-        <table className="w-full min-w-[1400px] border-separate border-spacing-0 text-sm">
+        <table className="w-full min-w-[980px] border-separate border-spacing-0 text-sm">
           <thead className="text-left text-gray-500">
             <tr>
-              <th className="sticky left-0 top-0 z-30 w-[64px] min-w-[64px] max-w-[64px] overflow-hidden border-b bg-gray-50 p-2">Image</th>
-              <th className="sticky left-[64px] top-0 z-30 min-w-[220px] border-b bg-gray-50 p-3"><button type="button" onClick={() => toggleSort("name")}>Product</button></th>
+              <th className="sticky left-0 top-0 z-30 min-w-[220px] border-b bg-gray-50 p-3"><button type="button" onClick={() => toggleSort("name")}>Item Name</button></th>
               <th className="sticky top-0 z-20 border-b bg-gray-50 p-3"><button type="button" onClick={() => toggleSort("sku")}>SKU</button></th>
-              <th className="sticky top-0 z-20 border-b bg-gray-50 p-3">Barcode</th>
-              <th className="sticky top-0 z-20 border-b bg-gray-50 p-3">Brand</th>
-              <th className="sticky top-0 z-20 border-b bg-gray-50 p-3">Category</th>
-              <th className="sticky top-0 z-20 border-b bg-gray-50 p-3">Variant</th>
-              <th className="sticky top-0 z-20 border-b bg-gray-50 p-3"><button type="button" onClick={() => toggleSort("shop")}>Shop</button></th>
-              <th className="sticky top-0 z-20 border-b bg-gray-50 p-3"><button type="button" onClick={() => toggleSort("warehouse")}>Warehouse</button></th>
-              <th className="sticky top-0 z-20 border-b bg-gray-50 p-3"><button type="button" onClick={() => toggleSort("combined")}>Combined physical</button></th>
-              <th className="sticky top-0 z-20 border-b bg-gray-50 p-3">Website stock</th>
-              <th className="sticky right-0 top-0 z-30 min-w-[220px] border-b bg-gray-50 p-3">Actions</th>
+              <th className="sticky top-0 z-20 border-b bg-gray-50 p-3"><button type="button" onClick={() => toggleSort("shop")}>Shop Stock</button></th>
+              <th className="sticky top-0 z-20 border-b bg-gray-50 p-3"><button type="button" onClick={() => toggleSort("warehouse")}>Warehouse Stock</button></th>
+              <th className="sticky top-0 z-20 border-b bg-gray-50 p-3">BUSY Stock</th>
+              <th className="sticky top-0 z-20 border-b bg-gray-50 p-3">Website Stock</th>
+              <th className="sticky right-0 top-0 z-30 min-w-[220px] border-b bg-gray-50 p-3">Edit</th>
             </tr>
           </thead>
           <tbody>
             {products.map((product) => {
               const shop = product.shopStock ?? product.shop_stock;
               const warehouse = product.warehouseStock ?? product.warehouse_stock;
-              const combined = product.physicalTotal ?? combinedPhysical(shop, warehouse);
               return (
                 <tr key={product.id} className="align-middle">
-                  <td className="sticky left-0 z-10 w-[64px] min-w-[64px] max-w-[64px] overflow-hidden border-b bg-white p-2"><ProductImage src={product.image} name={product.name} /></td>
-                  <td className="sticky left-[64px] z-10 min-w-[220px] max-w-[280px] whitespace-normal break-words border-b bg-white p-3 font-medium">{product.name}</td>
+                  <td className="sticky left-0 z-10 min-w-[220px] max-w-[280px] whitespace-normal break-words border-b bg-white p-3 font-medium">
+                    {product.name}
+                    {product.variantPostingBlocked ? <span className="mt-1 block text-xs font-normal text-gray-500">Variant posting blocked</span> : null}
+                  </td>
                   <td className="border-b p-3 font-mono text-xs">{product.sku || "—"}</td>
-                  <td className="border-b p-3">{product.barcode || "—"}</td>
-                  <td className="border-b p-3">{product.brand_name || "—"}</td>
-                  <td className="border-b p-3">{product.category_name || "—"}</td>
-                  <td className="border-b p-3">{product.variantLabel || "—"}{product.variantPostingBlocked ? <span className="block text-xs text-gray-500">Variant posting blocked</span> : null}</td>
                   <td className="border-b p-3"><StockBadge value={shop} verified={product.reconciliationStatus === "balanced"} reorderLevel={reorderFor(product, "shop")} /></td>
                   <td className="border-b p-3"><StockBadge value={warehouse} verified={product.reconciliationStatus === "balanced"} reorderLevel={reorderFor(product, "warehouse")} /></td>
-                  <td className="border-b p-3">
-                    {combined == null ? (
-                      <StockBadge value={null} verified={false} />
-                    ) : (
-                      <span className={`inline-flex max-w-full items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${product.reconciliationStatus === "balanced" ? (Number(combined) <= 0 ? STOCK_STATUS_TONES.out_of_stock.cell : STOCK_STATUS_TONES.in_stock.cell) : STOCK_STATUS_TONES.unverified.cell}`}>
-                        {product.reconciliationStatus === "balanced" ? (Number(combined) <= 0 ? <XCircle size={12} aria-hidden="true" /> : <CheckCircle2 size={12} aria-hidden="true" />) : <CircleDashed size={12} aria-hidden="true" />}
-                        {formatQuantity(combined) || "0"}
-                      </span>
-                    )}
-                  </td>
+                  <td className="border-b p-3">{displayInventoryBusyStock(product)}</td>
                   <td className="border-b p-3">{formatQuantity(product.websiteStock ?? product.website_stock ?? product.stock_quantity) || "0"}</td>
                   <td className="sticky right-0 z-10 border-b bg-white p-3">
                     <div className="flex flex-nowrap items-center gap-[6px] overflow-visible">

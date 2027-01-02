@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import {
   actionLabel,
   combinedPhysical,
@@ -9,6 +10,7 @@ import {
   pasteStockRows,
   filterToneKey,
   physicalLabel,
+  displayInventoryBusyStock,
   productMatchesQuery,
   stockStatusKey,
   proposedBalance,
@@ -94,6 +96,13 @@ test("proposed balances reject negative remove and missing reason", () => {
   assert.equal(requireReason("Cycle count").ok, true);
 });
 
+test("inventory BUSY stock shows verified quantity or Not Synced", () => {
+  assert.equal(displayInventoryBusyStock({ busyStockSynced: true, verifiedBusyStock: 0 }), "0");
+  assert.equal(displayInventoryBusyStock({ busyStockSynced: true, verifiedBusyStock: 4.5 }), "4.5");
+  assert.equal(displayInventoryBusyStock({ busyStockSynced: false, verifiedBusyStock: null, websiteStock: 9 }), "Not Synced");
+  assert.equal(displayInventoryBusyStock({ busyStock: 0, websiteStock: 0 }), "Not Synced");
+});
+
 test("search matches name SKU barcode brand and category", () => {
   const product = { name: "Parker Pen", sku: "PEN-1", barcode: "8901", brand_name: "Parker", category_name: "Pens" };
   assert.equal(productMatchesQuery(product, "parker"), true);
@@ -132,4 +141,25 @@ test("adjustment UOM defaults to the verified product unit and hides invented un
   const missing = { historical: true, ready: false, blocked: true, inventoryUom: "", units: [] };
   assert.deepEqual(adjustmentUomOptions(missing), []);
   assert.equal(defaultAdjustmentUom(missing), "");
+});
+
+test("Inventory Management table shows the simplified stock columns only", () => {
+  const source = readFileSync(new URL("../pages/InventoryDashboard.jsx", import.meta.url), "utf8");
+  for (const header of ["Item Name", "SKU", "Shop Stock", "Warehouse Stock", "BUSY Stock", "Website Stock", "Edit"]) {
+    assert.match(source, new RegExp(`>${header}<`));
+  }
+  assert.match(source, /All brands/);
+  assert.match(source, /Search Item Name or SKU/);
+  assert.match(source, /displayInventoryBusyStock/);
+  assert.match(source, /Stock History/);
+  assert.match(source, /Transfer Stock/);
+  assert.match(source, /Import Excel/);
+  assert.match(source, /Export XLSX/);
+  const table = source.slice(source.indexOf("inventory-table-scroll"), source.indexOf("Showing page"));
+  assert.doesNotMatch(table, />Image</);
+  assert.doesNotMatch(table, />Barcode</);
+  assert.doesNotMatch(table, />Brand</);
+  assert.doesNotMatch(table, />Category</);
+  assert.doesNotMatch(table, />Variant</);
+  assert.doesNotMatch(table, /Combined physical/);
 });
