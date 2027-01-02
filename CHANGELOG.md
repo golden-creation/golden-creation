@@ -1,8 +1,50 @@
 # Changelog
 
+## [Fix] PIN 201103 COD eligibility and unavailable quote order blocks
+
+2 January 2027. Finalized the PIN 201103 COD eligibility correction. PIN 201103 remains on the NCR list for geography and Porter and is excluded from Full COD and Partial COD even when stored `eligible_pins` still contains it. Full Online remains available. Unavailable live delivery quotes cannot create orders: unserviceable, missing-measurement and invalid-measurement quotes disable Full Online, Full COD and Partial COD, and payment plus order insert still refuse those quotes. Missing, invalid and overweight carts remain blocked on the prepared live shipping path. Catalog measurements were not invented or rewritten. Historical orders were not modified. No production deployment, global activation, paid order or shipment booking was performed. PR #8 remains draft. Android remains HOLD.
+
+Files: `backend/services/ncr-pins.js`, `backend/services/payment-policy.js`, `backend/services/checkout-pin-serviceability.js`, `backend/services/shipment-eligibility.js`, `backend/controllers/order.controller.js`, `backend/test/shipping-activation-blocker-review.test.js`, `CHANGELOG.md`. Local checklist: `outputs/delhivery-shipping/FINAL-GLOBAL-ACTIVATION-CHECKLIST.md`.
+
+Tests: focused blocker review tests 5 pass / 0 fail; payment policy 23 pass / 0 fail; catalog measurement audit 5 pass / 0 fail; checkout weight limit 9 pass / 0 fail; checkout parcel 15 pass / 0 fail; Delhivery serviceability 15 pass / 0 fail; Delhivery checkout quote 9 pass / 0 fail; zero-shipping guard 8 pass / 0 fail; ₹99 total cap 5 pass / 0 fail; confirmed shipping policy 5 pass / 0 fail; storefront shipping policy 1 pass / 0 fail; shipment booking 8 pass / 0 fail; pickup safety 16 pass / 0 fail. Combined focused run 124 pass / 0 fail. Full local backend suites were not rerun.
+
+Prior behavior verified: payment bands, Partial COD allocation, 20 kg limit, closed-gate missing-measurement allowance, NCR COD for serviceable PINs, Porter for approved NCR PINs, ₹99 total contribution cap, and closed-gate billing while shipping stays OFF are unchanged. Global source gates remain OFF.
+
+Remaining risks: global activation remains NO-GO. Live production SHA `d43c066` still enables closed-gate Full COD for PIN 201103 until a separately approved deploy. Catalog measurement errors remain on SKUs 40457, 30004, 8646, 8568 and 21143. 339 in-stock scopes still fail closed. Seven quantity-1 carts already exceed 20 kg.
+
+Deployment status: live SHA remains `d43c066e3fb3129b3e62af8287b7e11af56567f4` at `/opt/goldencreation/releases/20270101T163031Z`. Restricted pilot runtime is OFF. Global checkout shipping remains OFF. PR #8 remains draft and unmerged. Android remains HOLD.
+
+## [Review] Final shipping activation blocker review
+
+2 January 2027. Investigated packed-sample discrepancies for SKUs 40457, 30004, 8646, 8568 and 21143. The gaps come from missing or incorrect stored catalog measurements. Parcel estimation followed those stored values and the existing fail-closed rules. A staff Excel list was prepared for missing and suspicious measurements, with blank staff cells. PIN 201103 remains on the NCR list for geography and Porter and is excluded from Full COD and Partial COD in local source. Overweight and unmeasured carts remain blocked on the prepared live shipping path. Catalog measurements were not invented or rewritten. Historical orders were not modified. No deployment, paid order or shipment booking was performed. Global shipping remains OFF. Android remains HOLD. PR #8 remains draft.
+
+Files: `backend/services/ncr-pins.js`, `backend/services/payment-policy.js`, `backend/services/checkout-pin-serviceability.js`, `backend/services/shipment-eligibility.js`, `backend/controllers/order.controller.js`, `backend/test/shipping-activation-blocker-review.test.js`, `CHANGELOG.md`. Local workbook: `outputs/delhivery-shipping/staff-activation-blocker-measurements.xlsx`. Local report: `outputs/delhivery-shipping/FINAL-SHIPPING-ACTIVATION-BLOCKER-REVIEW.md`.
+
+Tests: focused blocker review tests 3 pass / 0 fail; payment policy 23 pass / 0 fail; catalog measurement audit 5 pass / 0 fail; checkout weight limit 9 pass / 0 fail; checkout parcel 15 pass / 0 fail; Delhivery serviceability 15 pass / 0 fail; ₹99 total cap 5 pass / 0 fail; shipment booking 8 pass / 0 fail; confirmed shipping policy 5 pass / 0 fail. Combined focused run 75 pass / 0 fail plus 13 pass / 0 fail. Full local backend suites were not rerun.
+
+Prior behavior verified: payment bands, Partial COD allocation, 20 kg limit, closed-gate missing-measurement allowance, NCR COD for serviceable PINs, Porter for approved NCR PINs, and historical order 138 snapshot presentation are unchanged. Global source gates remain OFF.
+
+Remaining risks: live catalog still has the named measurement errors, 339 fail-closed in-stock scopes, and seven quantity-1 carts over 20 kg. The PIN 201103 COD correction is not deployed. Production closed-gate checkout on SHA `d43c066` still enables Full COD for PIN 201103.
+
+Deployment status: live SHA remains `d43c066e3fb3129b3e62af8287b7e11af56567f4` at `/opt/goldencreation/releases/20270101T163031Z`. Restricted pilot runtime is OFF. Global checkout shipping remains OFF. PR #8 remains draft and unmerged. Android remains HOLD.
+
+## [Deploy] ₹99 total contribution cap SHA d43c066
+
+1 January 2027. Owner-approved code-only production deployment of `d43c066e3fb3129b3e62af8287b7e11af56567f4` using verified backup, dry-run, and rollback workflow. No migration was applied. Global checkout shipping and restricted pilot runtime stayed OFF. Diagnostic live quotes used actual Delhivery prepaid, Full COD and Partial COD commercial totals. Merchandise of ₹1,000 or less pays the full applicable charge. Merchandise above ₹1,000 receives Golden Creation contribution of `min(₹99, applicable charge)`, including COD handling and GST once. Payable amounts recalculated when payment mode changed. The 20 kg limit and PIN serviceability checks remained. Closed-gate checkout stayed ₹99 Standard below ₹1,000 and free Standard from ₹1,000. Historical orders 138, 134, and 108, variant 186 stock, and product 4260 stock were unchanged. No payment, refund, or shipment booking was performed. PR #8 remains draft. Android remains HOLD.
+
+Files: `CHANGELOG.md`. Local report: `outputs/delhivery-shipping/RS99-TOTAL-CAP-CODE-DEPLOY-D43C066-REPORT.md`.
+
+Tests: production preflight, verified DB backup, `deploy.sh --dry-run`, isolated deploy tests 1748 total / 1667 pass / 0 fail / 81 skip, storefront deploy tests 39/39, GitHub CI run `53165203541` SUCCESS, post-deploy health, policy API closed-gate, prepaid/COD/Partial COD quotes, ₹99 inclusive cap, payment-mode payable recalculation, ₹1000 threshold, 20 kg and serviceability checks, live announcement and Shipping Policy, and operational fingerprint comparison. Full local backend suites were not rerun.
+
+Prior behavior verified: production checkout stays on closed-gate ₹99 Standard below ₹1,000 and free Standard from ₹1,000. Restricted runtime remains OFF. Global source gates remain OFF. Order 138 sequential number 35 and snapshot presentation are unchanged.
+
+Remaining risks: global activation remains NO-GO. Order 118 estimate quotes ₹192.78 against packed ₹42.01. Order 121 estimate chargeable 501 g is 279 g below packed chargeable 780 g. Catalog errors remain on SKUs 40457, 30004, 8646, 8568 and 21143. 339 in-stock scopes still fail closed. Seven quantity-1 carts already exceed 20 kg. Closed-gate COD still enables PIN 201103 even though Delhivery does not find that PIN.
+
+Deployment status: live SHA is `d43c066e3fb3129b3e62af8287b7e11af56567f4` at `/opt/goldencreation/releases/20270101T163031Z`. Rollback release is `/opt/goldencreation/releases/20270101T154647Z` SHA `41476060b2f40bd37ce64ae31b6f28587f4d1dd8`. Pre-deploy backup `/opt/goldencreation/backups/db/goldencreation_db-20270101T162943Z-pre-d43c066.sql`. Restricted pilot runtime is OFF. Global checkout shipping remains OFF. PR #8 remains draft and unmerged. Android remains HOLD.
+
 ## [Policy] Strict ₹99 total contribution cap
 
-1 January 2027. Owner-confirmed checkout shipping policy: merchandise of ₹1,000 or less pays the full applicable Delhivery commercial charge; merchandise above ₹1,000 receives Golden Creation contribution of `min(₹99, applicable charge)`. The applicable charge is the prepaid total for Full Online and the COD commercial total for Full COD and Partial COD. COD handling and GST are included once in that total and are not absorbed separately beyond the ₹99 cap. Full COD and Partial COD also require verified provider COD serviceability in addition to the Delhi-NCR allowlist. Payment bands, Partial COD 20/80 allocation, the 20 kg limit and Porter policy are unchanged. Displayed charges, stored snapshots, finance reconciliation and activated shipping-policy copy now follow this rule. Historical orders were not rewritten. Production checkout remains on closed-gate billing while shipping stays OFF. No deployment, activation, paid order or new module was performed. PR #8 remains draft. Android remains HOLD.
+1 January 2027. Owner-confirmed checkout shipping policy: merchandise of ₹1,000 or less pays the full applicable Delhivery commercial charge; merchandise above ₹1,000 receives Golden Creation contribution of `min(₹99, applicable charge)`. The applicable charge is the prepaid total for Full Online and the COD commercial total for Full COD and Partial COD. COD handling and GST are included once in that total and are not absorbed separately beyond the ₹99 cap. Full COD and Partial COD also require verified provider COD serviceability in addition to the Delhi-NCR allowlist. Payment bands, Partial COD 20/80 allocation, the 20 kg limit and Porter policy are unchanged. Displayed charges, stored snapshots, finance reconciliation and activated shipping-policy copy now follow this rule. Historical orders were not rewritten. Production checkout remains on closed-gate billing while shipping stays OFF. No activation, paid order or new module was performed. PR #8 remains draft. Android remains HOLD.
 
 Files: `backend/services/delhivery-checkout-quote.js`, `backend/services/delhivery-surface-checkout-provider.js`, `backend/services/checkout-pin-serviceability.js`, `backend/services/delhivery-shipping-policy.js`, `backend/services/commerce.service.js`, `backend/services/courier-expenses.js`, `frontend/src/lib/shippingPolicyCopy.js`, `saas-panel/src/pages/DelhiveryManagement.jsx`, `backend/test/checkout-rs99-total-cap.test.js`, related focused tests, `CHANGELOG.md`.
 
@@ -12,7 +54,7 @@ Prior behavior verified: closed-gate checkout remains ₹99 Standard below ₹1,
 
 Remaining risks: global activation remains NO-GO. Live production checkout still uses closed-gate billing until a separately approved activation. Closed-gate Full COD still follows the NCR allowlist because provider quotes stay OFF. Catalog measurement gaps and packed-versus-estimate weight differences remain.
 
-Deployment status: live SHA remains `41476060b2f40bd37ce64ae31b6f28587f4d1dd8`. Restricted pilot runtime is OFF. Global checkout shipping remains OFF. This change is not deployed. PR #8 remains draft and unmerged. Android remains HOLD.
+Deployment status: this policy is deployed in live SHA `d43c066e3fb3129b3e62af8287b7e11af56567f4`. Production checkout still uses closed-gate billing while shipping is OFF. Restricted pilot runtime is OFF. Global checkout shipping remains OFF. PR #8 remains draft and unmerged. Android remains HOLD.
 
 ## [Readiness] Final quote-only checkout shipping verification
 

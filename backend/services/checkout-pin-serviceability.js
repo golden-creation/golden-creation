@@ -5,7 +5,7 @@
  */
 
 import { PINCODE_PATH, checkDelhiveryServiceability, checkoutDestinationState } from "./delhivery-serviceability.js";
-import { eligiblePinSet, pinIsEligible } from "./ncr-pins.js";
+import { eligiblePinSet, pinIsCodEligible } from "./ncr-pins.js";
 import {
   assessServiceabilityEvidence,
   buildServiceabilityEvidence,
@@ -91,7 +91,7 @@ export function mapPinCheckToCheckoutEvidence(result, { originPin, destinationPi
 }
 
 export function evaluateCheckoutDeliveryPolicy({ pin = "", eligiblePins = null, evidence = null, shippingQuoteAvailable = false } = {}) {
-  const ncrCodEligible = pinIsEligible(pin, eligiblePinSet(eligiblePins));
+  const ncrCodEligible = pinIsCodEligible(pin, eligiblePinSet(eligiblePins));
   const destination = checkoutDestinationState(evidence);
   const routeVerified = evidence?.routeVerified === true;
   const deliveryAvailable = destination.state === "serviceable" && routeVerified && shippingQuoteAvailable === true;

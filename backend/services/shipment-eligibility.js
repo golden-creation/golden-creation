@@ -1,4 +1,4 @@
-import { pinIsEligible, eligiblePinSet } from "./ncr-pins.js";
+import { pinIsCodEligible, eligiblePinSet } from "./ncr-pins.js";
 import { normalizeIndianPin } from "./delhivery-serviceability.js";
 
 const ACTIVE_BOOKING = new Set(["booking_pending", "booked", "reconciliation_required"]);
@@ -70,14 +70,14 @@ export function shipmentEligibility(input = {}) {
     codAmount = 0;
   } else if (method === "Full COD") {
     const allowlist = input.allowlist || eligiblePinSet(input.eligiblePins);
-    if (!pin || !pinIsEligible(pin, allowlist)) blocks.push(block("NCR_COD_REJECTED", "Full COD remains limited to the approved NCR PIN allowlist."));
+    if (!pin || !pinIsCodEligible(pin, allowlist)) blocks.push(block("NCR_COD_REJECTED", "Full COD remains limited to the approved NCR PIN allowlist."));
     if (storedCod == null || storedCod <= 0) blocks.push(block("COD_AMOUNT_MISSING", "The stored outstanding COD amount is required."));
     if (input.requestedCodAmount != null && money(input.requestedCodAmount) !== storedCod) blocks.push(block("COD_AMOUNT_MISMATCH", "The COD amount must match the stored outstanding amount."));
     paymentMode = "cod";
     codAmount = storedCod;
   } else if (method === "Partial COD") {
     const allowlist = input.allowlist || eligiblePinSet(input.eligiblePins);
-    if (!pin || !pinIsEligible(pin, allowlist)) blocks.push(block("NCR_COD_REJECTED", "Partial COD remains limited to the approved NCR PIN allowlist."));
+    if (!pin || !pinIsCodEligible(pin, allowlist)) blocks.push(block("NCR_COD_REJECTED", "Partial COD remains limited to the approved NCR PIN allowlist."));
     if (paymentStatus === "authorized") {
       blocks.push(block("AUTHORIZED_ADVANCE_UNCONFIRMED", "An authorized-only Partial COD advance cannot be booked until capture is confirmed."));
     }

@@ -18,7 +18,7 @@ import {
 } from "../services/commerce.service.js";
 import { allocateCustomerOrderNumber, withOrderTransaction } from "../services/order-number.service.js";
 import { trackingUrl } from "../services/delhivery-lifecycle.js";
-import { eligiblePinSet, pinIsEligible } from "../services/ncr-pins.js";
+import { eligiblePinSet, pinIsCodEligible } from "../services/ncr-pins.js";
 
 function dbQuery(sql, values = []) {
   return new Promise((resolve, reject) => {
@@ -76,7 +76,7 @@ export async function createOrder(req, res) {
     }
     const zip = cleanString(req.body?.customer?.zipCode || req.body?.customer?.zip_code || req.body?.zipCode);
     const settings = await dbQuery("SELECT eligible_pins FROM payment_settings WHERE id = 1");
-    if (!pinIsEligible(zip, eligiblePinSet(settings[0]?.eligible_pins))) {
+    if (!pinIsCodEligible(zip, eligiblePinSet(settings[0]?.eligible_pins))) {
       return res.status(422).json({
         message: "Cash on Delivery is available only for a verified Delhi-NCR COD PIN. Full online payment remains available.",
         code: "NCR_COD_REJECTED",
