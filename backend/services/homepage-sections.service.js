@@ -224,6 +224,7 @@ async function loadCatalogProductsByIds(productIds) {
         p.slug,
         p.price,
         p.stock_quantity,
+        p.available_on_request,
         p.status,
         p.image,
         p.deleted_at,
@@ -240,13 +241,17 @@ async function loadCatalogProductsByIds(productIds) {
           ORDER BY list_pv.is_default DESC, list_pv.id
           LIMIT 1
         ) AS compare_price,
-        GROUP_CONCAT(DISTINCT pi.image_url ORDER BY pi.id SEPARATOR ',') AS images
+        GROUP_CONCAT(DISTINCT pi.image_url ORDER BY pi.id SEPARATOR ',') AS images,
+        (SELECT COUNT(*) FROM product_variants list_pv WHERE list_pv.product_id = p.id) AS variant_count,
+        (SELECT COUNT(*) FROM product_variants list_pv WHERE list_pv.product_id = p.id AND list_pv.status = 'Active' AND list_pv.visibility <> 'Hidden') AS visible_variant_count,
+        (SELECT COALESCE(SUM(list_pv.stock), 0) FROM product_variants list_pv WHERE list_pv.product_id = p.id AND list_pv.status = 'Active' AND list_pv.visibility <> 'Hidden') AS variant_stock
       FROM products p
       LEFT JOIN categories c ON p.category_id = c.id
       LEFT JOIN brands b ON p.brand_id = b.id
       LEFT JOIN product_images pi ON pi.product_id = p.id
       WHERE p.id IN (${ids.map(() => "?").join(",")})
-      GROUP BY p.id
+      GROUP BY p.id, p.name, p.sku, p.slug, p.price, p.stock_quantity, p.available_on_request,
+        p.status, p.image, p.deleted_at, p.category_id, c.name, b.name
     `,
     ids
   );
@@ -273,6 +278,12 @@ function mapPreviewProduct(row) {
     price: Number(row.price) || 0,
     comparePrice: row.compare_price != null ? Number(row.compare_price) : null,
     stock: Number(row.stock_quantity) || 0,
+    available_on_request: Number(row.available_on_request) === 1,
+    availableOnRequest: Number(row.available_on_request) === 1,
+    variant_count: Number(row.variant_count) || 0,
+    visible_variant_count: Number(row.visible_variant_count) || 0,
+    visibleVariantCount: Number(row.visible_variant_count) || 0,
+    variant_stock: row.variant_stock == null ? null : Number(row.variant_stock) || 0,
     status: row.status || "Active",
     image: images[0] || row.image || "",
     images,

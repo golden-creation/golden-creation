@@ -4,6 +4,7 @@ import Footer from "../components/Footer";
 import Navbar from "../components/Navbar";
 import ProductRating from "../components/ProductRating";
 import PriceOffer from "../components/PriceOffer";
+import ProductRequestActions from "../components/ProductRequestActions";
 import { getCategories, getProducts } from "../lib/api";
 
 function ConnectedCatalog() {
@@ -204,11 +205,15 @@ function ConnectedCatalog() {
               <>
                 <div className="mt-6 grid grid-cols-2 gap-4 md:grid-cols-3 md:gap-6">
                   {pagedProducts.map((product) => (
-                    <button
+                    <div
                       key={product.id}
-                      type="button"
+                      role="link"
+                      tabIndex={0}
                       onClick={() => navigate(`/product/${product.id}`)}
-                      className="rounded bg-white p-3 text-left shadow-sm transition hover:shadow-md"
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" || event.key === " ") navigate(`/product/${product.id}`);
+                      }}
+                      className="cursor-pointer rounded bg-white p-3 text-left shadow-sm transition hover:shadow-md"
                     >
                       <div className="flex h-32 items-center justify-center overflow-hidden rounded bg-gray-50 sm:h-40 md:h-48">
                         {product.imageUrl ? (
@@ -225,7 +230,8 @@ function ConnectedCatalog() {
                       <p className="font-bold text-[#1B332F]">
                         <PriceOffer price={product.price} comparePrice={product.comparePrice} mrp={product.mrp} percent={product.discountPercent} />
                       </p>
-                    </button>
+                      <ProductRequestActions product={product} />
+                    </div>
                   ))}
                 </div>
 

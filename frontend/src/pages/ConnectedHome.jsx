@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import Footer from "../components/Footer";
 import HomepageProductCarousel from "../components/HomepageProductCarousel";
 import PriceOffer from "../components/PriceOffer";
+import ProductRequestActions from "../components/ProductRequestActions";
 import Navbar from "../components/Navbar";
 import heroImg from "../assets/a2.webp";
 import goldenCreationHeroLogo from "../assets/golden-creation-hero-logo.jpeg";
@@ -889,10 +890,14 @@ function ProductCard({ product, onClick }) {
   const hasRating = reviewCount > 0 && rating > 0;
 
   return (
-    <button
-      type="button"
+    <div
+      role="link"
+      tabIndex={0}
       onClick={onClick}
-      className="group flex h-full w-full flex-col overflow-hidden rounded-2xl border border-gray-100 bg-white text-left shadow-sm transition duration-200 hover:-translate-y-1 hover:border-[#1B332F] hover:shadow-lg focus:outline-none focus:ring-2 focus:ring-[#1B332F]/25"
+      onKeyDown={(event) => {
+        if (event.key === "Enter" || event.key === " ") onClick();
+      }}
+      className="group flex h-full w-full cursor-pointer flex-col overflow-hidden rounded-2xl border border-gray-100 bg-white text-left shadow-sm transition duration-200 hover:-translate-y-1 hover:border-[#1B332F] hover:shadow-lg focus:outline-none focus:ring-2 focus:ring-[#1B332F]/25"
     >
       <div className="relative flex aspect-square items-center justify-center bg-[#F7F5EF] p-3">
         {product.imageUrl ? (
@@ -941,8 +946,9 @@ function ProductCard({ product, onClick }) {
             View
           </span>
         </div>
+        <ProductRequestActions product={product} />
       </div>
-    </button>
+    </div>
   );
 }
 

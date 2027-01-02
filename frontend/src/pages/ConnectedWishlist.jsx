@@ -5,9 +5,12 @@ import Navbar from "../components/Navbar";
 import cartIcon from "../assets/shopping-cart.png";
 import { useAppStore } from "../context/AppContext";
 import { formatCurrency, getProducts, productPath } from "../lib/api";
+import ProductRequestActions from "../components/ProductRequestActions";
+import { productAvailability } from "../lib/availableOnRequest";
 
 function ConnectedWishlist() {
   const [products, setProducts] = useState([]);
+  const [catalogById, setCatalogById] = useState(() => new Map());
   const [loading, setLoading] = useState(true);
   const navigate = useNavigate();
   const { addToCart, wishlistItems, removeFromWishlist, clearWishlist } = useAppStore();
@@ -18,9 +21,11 @@ function ConnectedWishlist() {
     const loadSuggestions = async () => {
       try {
         const response = await getProducts();
+        const catalog = Array.isArray(response) ? response : response.products || [];
 
         if (!ignore) {
-          setProducts(response.slice(0, 6));
+          setProducts(catalog.slice(0, 6));
+          setCatalogById(new Map(catalog.map((item) => [Number(item.id), item])));
         }
       } finally {
         if (!ignore) {
@@ -68,7 +73,9 @@ function ConnectedWishlist() {
 
           {wishlistItems.length > 0 ? (
             <div className="grid gap-4 md:grid-cols-3">
-              {wishlistItems.map((product) => (
+              {wishlistItems.map((storedProduct) => {
+                const product = catalogById.get(Number(storedProduct.id)) || storedProduct;
+                return (
                 <div key={product.id} className="rounded-xl bg-white p-4 shadow-sm">
                   <div className="flex h-40 items-center justify-center rounded-lg bg-gray-50">
                     {product.imageUrl ? (
@@ -84,7 +91,9 @@ function ConnectedWishlist() {
                   <p className="mt-1 font-semibold text-[color:var(--gc-price,#1B332F)]">
                     {formatCurrency(product.price)}
                   </p>
+                  <ProductRequestActions product={product} />
                   <div className="mt-3 flex gap-2">
+                    {productAvailability(product) === "in_stock" ? (
                     <button
                       onClick={() => {
                         addToCart(product, 1);
@@ -95,6 +104,14 @@ function ConnectedWishlist() {
                       <img src={cartIcon} className="w-4" />
                       Move to Cart
                     </button>
+                    ) : (
+                    <button
+                      onClick={() => navigate(productPath(product))}
+                      className="flex flex-1 items-center justify-center rounded-lg border border-[#1B332F] py-2 text-xs text-[#1B332F]"
+                    >
+                      View Product
+                    </button>
+                    )}
                     <button
                       onClick={() => removeFromWishlist(product.id)}
                       className="rounded-lg border border-gray-300 px-3 py-2 text-xs text-gray-600"
@@ -103,7 +120,8 @@ function ConnectedWishlist() {
                     </button>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           ) : loading ? (
             <p className="text-sm text-gray-500">Loading suggestions...</p>

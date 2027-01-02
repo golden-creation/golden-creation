@@ -22,6 +22,7 @@ import {
   variantFiltersToQuery,
 } from "../lib/catalogListingContext";
 import ProductRating from "../components/ProductRating";
+import ProductRequestActions from "../components/ProductRequestActions";
 import { ProductGridSkeleton } from "../components/Skeleton";
 
 const ratingOptions = [4, 3, 2];
@@ -1102,11 +1103,15 @@ function WritingEssentials() {
                 }
               >
                 {pagedProducts.map((item) => (
-                <button
+                <div
                   key={item.id}
-                  type="button"
+                  role="link"
+                  tabIndex={0}
                   onClick={() => navigate(productPath(item))}
-                  className={`group rounded-xl border bg-white p-2.5 text-left shadow-sm transition hover:border-[#1B332F] hover:shadow-md md:p-3 ${
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") navigate(productPath(item));
+                  }}
+                  className={`group cursor-pointer rounded-xl border bg-white p-2.5 text-left shadow-sm transition hover:border-[#1B332F] hover:shadow-md md:p-3 ${
                     viewMode === "list" ? "grid grid-cols-[110px_1fr] gap-4 sm:grid-cols-[160px_1fr]" : ""
                   }`}
                 >
@@ -1143,8 +1148,9 @@ function WritingEssentials() {
                         View
                       </span>
                     </div>
+                    <ProductRequestActions product={item} />
                   </div>
-                  </button>
+                </div>
                 ))}
               </div>
             )}

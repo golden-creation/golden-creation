@@ -313,6 +313,11 @@ import {
   updateAdminContactEnquiry,
 } from "../controllers/contact.controller.js";
 import {
+  bulkSetAvailableOnRequest,
+  getAdminProductRequests,
+  updateAdminProductRequest,
+} from "../controllers/product-request.controller.js";
+import {
   bulkDeleteAdminTags,
   createAdminCollection,
   createAdminTag,
@@ -705,6 +710,8 @@ function requiredPermissions(path) {
     ["/returns", "returns"],
     ["/billing", "billing"],
     ["/contact-enquiries", "contact_enquiries"],
+    ["/product-requests", "contact_enquiries"],
+    ["/products/available-on-request", "products"],
     ["/corporate-enquiries", "corporate_enquiries"],
     ["/staff", "users"],
     ["/roles", "roles"],
@@ -854,6 +861,9 @@ router.delete("/audit/events/:id", requireAuditSuperAdmin, rejectAuditMutation);
 
 router.get("/contact-enquiries", getAdminContactEnquiries);
 router.patch("/contact-enquiries/:id", updateAdminContactEnquiry);
+router.get("/product-requests", getAdminProductRequests);
+router.patch("/product-requests/:id", updateAdminProductRequest);
+router.post("/products/available-on-request", bulkSetAvailableOnRequest);
 
 router.get("/removal-requests", requireSuperAdmin, getRemovalRequests);
 router.put("/removal-requests/:id/decision", requireSuperAdmin, decideRemovalRequest);

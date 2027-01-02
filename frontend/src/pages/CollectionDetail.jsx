@@ -3,6 +3,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import Footer from "../components/Footer";
 import Navbar from "../components/Navbar";
 import ProductRating from "../components/ProductRating";
+import ProductRequestActions from "../components/ProductRequestActions";
 import PriceOffer from "../components/PriceOffer";
 import { getCollectionBySlug, productPath } from "../lib/api";
 import { variantFiltersToQuery } from "../lib/catalogListingContext";
@@ -200,7 +201,7 @@ function CollectionDetail() {
               {visibleProducts.length ? (
               <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-4">
                 {visibleProducts.map((product) => (
-                  <button key={product.id} onClick={() => navigate(productPath(product))} className="rounded-xl border bg-white p-3 text-left shadow-sm transition hover:border-[#1B332F] hover:shadow-md">
+                  <div key={product.id} role="link" tabIndex={0} onClick={() => navigate(productPath(product))} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") navigate(productPath(product)); }} className="cursor-pointer rounded-xl border bg-white p-3 text-left shadow-sm transition hover:border-[#1B332F] hover:shadow-md">
                     <div className="flex h-40 items-center justify-center rounded-lg bg-[#93c57287]">
                       {product.imageUrl ? <img src={product.imageUrl} alt={product.name} className="h-full w-full object-contain p-3" /> : <span className="text-xs text-gray-400">No image</span>}
                     </div>
@@ -213,7 +214,8 @@ function CollectionDetail() {
                         {product.tags.slice(0, 2).map((tag) => <span key={tag} className="rounded-full bg-[#93C57287] px-2 py-0.5 text-[10px] text-[#1B332F]">{tag}</span>)}
                       </div>
                     )}
-                  </button>
+                    <ProductRequestActions product={product} />
+                  </div>
                 ))}
               </div>
             ) : (

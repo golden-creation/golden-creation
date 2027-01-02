@@ -446,6 +446,27 @@ async function catalogQueryParts(catalog, query = {}) {
   const physicalAlias = key === "warehouse" ? "warehouse_stock" : key === "store" ? "shop_stock" : "";
   const stockStatus = clean(query.stockStatus).toLowerCase();
   const busyStockExpression = "COALESCE(p.stock_quantity, 0)";
+  const variantsReady = await productVariantsAvailable();
+  const websiteListingStockExpression = variantsReady
+    ? `(
+        CASE
+          WHEN EXISTS (
+            SELECT 1 FROM product_variants website_variant
+             WHERE website_variant.product_id = p.id
+               AND website_variant.status = 'Active'
+               AND website_variant.visibility <> 'Hidden'
+          )
+          THEN (
+            SELECT COALESCE(SUM(website_variant.stock), 0)
+              FROM product_variants website_variant
+             WHERE website_variant.product_id = p.id
+               AND website_variant.status = 'Active'
+               AND website_variant.visibility <> 'Hidden'
+          )
+          ELSE COALESCE(p.stock_quantity, 0)
+        END
+      )`
+    : busyStockExpression;
   const auditRows = await dbQuery(
     "SELECT 1 AS present FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'product_stock_audit_logs' LIMIT 1"
   );
@@ -461,7 +482,11 @@ async function catalogQueryParts(catalog, query = {}) {
   if (["balanced", "matched"].includes(stockStatus)) where.push(`${reconciliationStatus} = 'balanced'`);
   if (["not_recorded", "not-recorded", "missing"].includes(stockStatus)) where.push(`${reconciliationStatus} = 'not_recorded'`);
   if (["unverified", "unverified_count"].includes(stockStatus)) where.push(`${reconciliationStatus} = 'unverified'`);
-  if (["zero", "zero_stock", "zero_busy", "zero_website"].includes(stockStatus)) where.push(`${busyStockExpression} <= 0`);
+  if (stockStatus === "zero_website_stock") {
+    where.push(`${key === "website" ? websiteListingStockExpression : busyStockExpression} <= 0`);
+  } else if (["zero", "zero_stock", "zero_busy", "zero_website"].includes(stockStatus)) {
+    where.push(`${busyStockExpression} <= 0`);
+  }
   const ids = clean(query.ids).split(",").map(number).filter(Boolean);
   if (ids.length) {
     where.push("p.id IN (?)");
@@ -486,19 +511,23 @@ async function catalogQueryParts(catalog, query = {}) {
     WHERE ${where.join(" AND ")}
   `;
   const priceExpression = (await columnAvailable(config.table, "price")) ? "p.price" : "0";
-  return { key, config, values, base, stock: config.stock, reserved: config.reserved || "0", reorder: config.reorder, price: priceExpression, reconciliationStatus };
+  return { key, config, values, base, stock: config.stock, reserved: config.reserved || "0", reorder: config.reorder, price: priceExpression, reconciliationStatus, websiteListingStockExpression };
 }
 
 async function catalogRows(catalog, query = {}) {
   const { page, limit, offset } = pagination(query);
-  const { values, base, stock, reserved, reorder, price, reconciliationStatus } = await catalogQueryParts(catalog, query);
+  const { key, values, base, stock, reserved, reorder, price, reconciliationStatus, websiteListingStockExpression } = await catalogQueryParts(catalog, query);
   const barcodeReady = await columnAvailable("products", "barcode");
   const updatedReady = await columnAvailable("products", "updated_at");
+  const listingWebsiteStockSql = key === "website"
+    ? websiteListingStockExpression
+    : "COALESCE(p.stock_quantity, 0)";
   const rows = await dbQuery(
     `SELECT p.*, c.name AS category_name, b.name AS brand_name, ${price} AS display_price,
       ${stock} AS stock_on_hand, ${reserved} AS reserved_stock, ${reorder} AS reorder_level,
       COALESCE(p.stock_quantity, 0) AS busy_stock,
       COALESCE(p.stock_quantity, 0) AS website_stock,
+      ${listingWebsiteStockSql} AS listing_website_stock,
       CASE WHEN warehouse_stock.id IS NULL THEN NULL ELSE warehouse_stock.stock_on_hand END AS warehouse_stock,
       CASE WHEN shop_stock.id IS NULL THEN NULL ELSE shop_stock.stock_on_hand END AS shop_stock,
       CASE
@@ -527,6 +556,8 @@ async function catalogRows(catalog, query = {}) {
       variantLabel: row.variantLabel || "—",
       busyStock: number(row.busy_stock),
       websiteStock: number(row.website_stock),
+      listingWebsiteStock: number(row.listing_website_stock),
+      listing_website_stock: number(row.listing_website_stock),
       warehouseStock: row.warehouse_stock === null || row.warehouse_stock === undefined ? null : number(row.warehouse_stock),
       shopStock: row.shop_stock === null || row.shop_stock === undefined ? null : number(row.shop_stock),
       physicalTotal: row.physical_total === null || row.physical_total === undefined ? null : number(row.physical_total),
