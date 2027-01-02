@@ -38,6 +38,79 @@ test("listing uses variant stock when variants exist", () => {
   );
 });
 
+test("listing stock follows website rules for Hidden-only, mixed, and no-variant products", () => {
+  assert.equal(
+    listingWebsiteStock({
+      stock: 1,
+      variantCount: 1,
+      variantStock: 0,
+      visibleVariantCount: 0,
+    }),
+    1
+  );
+  assert.equal(
+    productAvailability({
+      stock: 1,
+      variantCount: 1,
+      variantStock: 0,
+      visibleVariantCount: 0,
+      availableOnRequest: false,
+    }),
+    "in_stock"
+  );
+  assert.equal(
+    listingWebsiteStock({
+      stock: 1,
+      variants: [{ stock: 1, status: "Active", visibility: "Hidden" }],
+    }),
+    1
+  );
+  assert.equal(
+    listingWebsiteStock({
+      stock: 9,
+      variantCount: 3,
+      variantStock: 2,
+      visibleVariantCount: 2,
+      variants: [
+        { stock: 2, status: "Active", visibility: "Visible" },
+        { stock: 0, status: "Active", visibility: "Visible" },
+        { stock: 8, status: "Active", visibility: "Hidden" },
+      ],
+    }),
+    2
+  );
+  assert.equal(
+    listingWebsiteStock({
+      stock: 9,
+      variantCount: 2,
+      variantStock: 0,
+      visibleVariantCount: 2,
+    }),
+    0
+  );
+  assert.equal(listingWebsiteStock({ stock: 4, variantCount: 0, visibleVariantCount: 0 }), 4);
+  assert.equal(
+    productAvailability({
+      stock: 0,
+      variantCount: 1,
+      variantStock: 0,
+      visibleVariantCount: 0,
+      availableOnRequest: false,
+    }),
+    "out_of_stock"
+  );
+  assert.equal(
+    productAvailability({
+      stock: 0,
+      variantCount: 1,
+      variantStock: 0,
+      visibleVariantCount: 0,
+      availableOnRequest: true,
+    }),
+    "available_on_request"
+  );
+});
+
 test("product detail uses the selected variant stock", () => {
   assert.equal(productAvailability({ availableOnRequest: true, stock: 0 }, 5), "in_stock");
   assert.equal(productAvailability({ availableOnRequest: true, stock: 8 }, 0), "available_on_request");

@@ -32,6 +32,70 @@ test("listing stock uses active variant sum when variants exist", () => {
   assert.equal(listingWebsiteStock({ stock_quantity: 4 }), 4);
 });
 
+test("listing stock follows website rules for Hidden-only, mixed, and no-variant products", () => {
+  assert.equal(
+    listingWebsiteStock({
+      stock_quantity: 1,
+      variant_count: 1,
+      variant_stock: 0,
+      visible_variant_count: 0,
+    }),
+    1
+  );
+  assert.equal(
+    listingWebsiteStock({
+      stock_quantity: 1,
+      variants: [{ stock: 1, status: "Active", visibility: "Hidden" }],
+    }),
+    1
+  );
+  assert.equal(
+    listingWebsiteStock({
+      stock_quantity: 9,
+      variant_count: 3,
+      variant_stock: 2,
+      visible_variant_count: 2,
+      variants: [
+        { stock: 2, status: "Active", visibility: "Visible" },
+        { stock: 0, status: "Active", visibility: "Visible" },
+        { stock: 8, status: "Active", visibility: "Hidden" },
+      ],
+    }),
+    2
+  );
+  assert.equal(
+    listingWebsiteStock({
+      stock_quantity: 9,
+      variant_count: 2,
+      variant_stock: 0,
+      visible_variant_count: 2,
+    }),
+    0
+  );
+  assert.equal(listingWebsiteStock({ stock_quantity: 4, variant_count: 0, visible_variant_count: 0 }), 4);
+  assert.equal(
+    storefrontAvailability({
+      stock: listingWebsiteStock({ stock_quantity: 1, variant_count: 1, variant_stock: 0, visible_variant_count: 0 }),
+      availableOnRequest: false,
+    }),
+    "in_stock"
+  );
+  assert.equal(
+    storefrontAvailability({
+      stock: listingWebsiteStock({ stock_quantity: 0, variant_count: 1, variant_stock: 0, visible_variant_count: 0 }),
+      availableOnRequest: false,
+    }),
+    "out_of_stock"
+  );
+  assert.equal(
+    storefrontAvailability({
+      stock: listingWebsiteStock({ stock_quantity: 0, variant_count: 1, variant_stock: 0, visible_variant_count: 0 }),
+      availableOnRequest: true,
+    }),
+    "available_on_request"
+  );
+});
+
 test("storefront availability follows stock then admin toggle", () => {
   assert.equal(storefrontAvailability({ stock: 3, availableOnRequest: true }), "in_stock");
   assert.equal(storefrontAvailability({ stock: 0, availableOnRequest: false }), "out_of_stock");
@@ -60,6 +124,9 @@ test("schema defaults Available on Request off and keeps the migration isolated"
   const sql = read("scripts/available-on-request-migration.sql");
   const apply = read("scripts/apply-available-on-request-isolated-migration.js");
   const model = read("models/product.model.js");
+  const homepage = read("services/homepage-sections.service.js");
+  const brand = read("controllers/brand.controller.js");
+  const merchandising = read("services/merchandising.service.js");
   const catalog = read("controllers/expansion.controller.js");
   const routes = read("routes/product-request.routes.js");
   const recaptcha = read("services/recaptcha.service.js");
@@ -68,7 +135,13 @@ test("schema defaults Available on Request off and keeps the migration isolated"
   assert.match(recaptcha, /RECAPTCHA_SECRET_KEY/);
   assert.match(recaptcha, /if \(!secret\)/);
   assert.match(catalog, /stockStatus === "zero_website_stock"/);
+  assert.match(model, /visible_variant_count/);
+  assert.match(homepage, /visible_variant_count/);
+  assert.match(brand, /visible_variant_count/);
+  assert.match(merchandising, /visible_variant_count/);
   assert.match(catalog, /websiteListingStockExpression/);
+  assert.match(catalog, /visibility <> 'Hidden'/);
+  assert.match(catalog, /ELSE COALESCE\(p\.stock_quantity, 0\)/);
   assert.match(catalog, /listing_website_stock/);
   assert.match(catalog, /COALESCE\(p\.stock_quantity, 0\) AS website_stock/);
   const products = fs.readFileSync(path.join(root, "../saas-panel/src/pages/ProductManagement.jsx"), "utf8");

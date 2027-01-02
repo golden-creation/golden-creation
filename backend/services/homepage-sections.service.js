@@ -243,6 +243,7 @@ async function loadCatalogProductsByIds(productIds) {
         ) AS compare_price,
         GROUP_CONCAT(DISTINCT pi.image_url ORDER BY pi.id SEPARATOR ',') AS images,
         (SELECT COUNT(*) FROM product_variants list_pv WHERE list_pv.product_id = p.id) AS variant_count,
+        (SELECT COUNT(*) FROM product_variants list_pv WHERE list_pv.product_id = p.id AND list_pv.status = 'Active' AND list_pv.visibility <> 'Hidden') AS visible_variant_count,
         (SELECT COALESCE(SUM(list_pv.stock), 0) FROM product_variants list_pv WHERE list_pv.product_id = p.id AND list_pv.status = 'Active' AND list_pv.visibility <> 'Hidden') AS variant_stock
       FROM products p
       LEFT JOIN categories c ON p.category_id = c.id
@@ -280,6 +281,8 @@ function mapPreviewProduct(row) {
     available_on_request: Number(row.available_on_request) === 1,
     availableOnRequest: Number(row.available_on_request) === 1,
     variant_count: Number(row.variant_count) || 0,
+    visible_variant_count: Number(row.visible_variant_count) || 0,
+    visibleVariantCount: Number(row.visible_variant_count) || 0,
     variant_stock: row.variant_stock == null ? null : Number(row.variant_stock) || 0,
     status: row.status || "Active",
     image: images[0] || row.image || "",

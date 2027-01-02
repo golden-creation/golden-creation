@@ -673,6 +673,11 @@ export function normaliseProduct(
 
     variantCount: Number(product.variant_count ?? product.variantCount ?? 0) || 0,
 
+    visibleVariantCount:
+      product.visible_variant_count == null && product.visibleVariantCount == null
+        ? null
+        : Number(product.visible_variant_count ?? product.visibleVariantCount) || 0,
+
     variantStock:
       product.variant_stock == null && product.variantStock == null
         ? null

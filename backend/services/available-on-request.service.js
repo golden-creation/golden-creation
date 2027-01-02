@@ -17,17 +17,53 @@ export function openRequestStatuses() {
   return [...OPEN_STATUSES];
 }
 
-export function listingWebsiteStock(product = {}) {
-  const variantCount = Number(product.variant_count ?? product.variantCount ?? 0) || 0;
-  if (variantCount > 0 && product.variant_stock != null) {
-    return Number(product.variant_stock) || 0;
-  }
-  if (Array.isArray(product.variants) && product.variants.length) {
-    return product.variants
-      .filter((variant) => String(variant.status || "Active") !== "Inactive" && String(variant.visibility || "") !== "Hidden")
-      .reduce((sum, variant) => sum + (Number(variant.stock) || 0), 0);
-  }
+function productWebsiteStock(product = {}) {
   return Number(product.stock_quantity ?? product.stock ?? 0) || 0;
+}
+
+function visibleActiveVariants(variants = []) {
+  return variants.filter(
+    (variant) => String(variant.status || "Active") === "Active" && String(variant.visibility || "") !== "Hidden"
+  );
+}
+
+function visibleVariantCount(product = {}) {
+  const raw = product.visible_variant_count ?? product.visibleVariantCount;
+  if (raw == null || raw === "") return null;
+  return Number(raw) || 0;
+}
+
+export function listingWebsiteStock(product = {}) {
+  if (Array.isArray(product.variants) && product.variants.length) {
+    const visible = visibleActiveVariants(product.variants);
+    if (visible.length) {
+      return visible.reduce((sum, variant) => sum + (Number(variant.stock) || 0), 0);
+    }
+    return productWebsiteStock(product);
+  }
+
+  const visibleCount = visibleVariantCount(product);
+  if (visibleCount != null) {
+    if (visibleCount > 0) {
+      return Number(product.variant_stock ?? product.variantStock) || 0;
+    }
+    return productWebsiteStock(product);
+  }
+
+  if (product.hasVariants === true || product.has_variants === true) {
+    const variantStock = product.variant_stock ?? product.variantStock;
+    if (variantStock != null) return Number(variantStock) || 0;
+  }
+  if (product.hasVariants === false || product.has_variants === false) {
+    return productWebsiteStock(product);
+  }
+
+  const variantCount = Number(product.variant_count ?? product.variantCount ?? 0) || 0;
+  const variantStock = product.variant_stock ?? product.variantStock;
+  if (variantCount > 0 && variantStock != null) {
+    return Number(variantStock) || 0;
+  }
+  return productWebsiteStock(product);
 }
 
 export function storefrontAvailability({ stock, availableOnRequest }) {

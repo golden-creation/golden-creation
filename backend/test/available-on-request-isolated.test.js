@@ -146,19 +146,36 @@ async function seedFixture(connection) {
        ('AOR In Stock', 'AOR-IN', 'aor-in-stock', 199, '', 9001, 5, 'Active'),
        ('AOR Zero Off', 'AOR-ZERO-OFF', 'aor-zero-off', 199, '', 9001, 0, 'Active'),
        ('AOR Zero On', 'AOR-ZERO-ON', 'aor-zero-on', 199, '', 9001, 0, 'Active'),
-       ('AOR Variant', 'AOR-VAR', 'aor-variant', 199, '', 9001, 0, 'Active')`
+       ('AOR Variant', 'AOR-VAR', 'aor-variant', 199, '', 9001, 0, 'Active'),
+       ('AOR Hidden In Stock', 'AOR-HIDDEN-IN', 'aor-hidden-in', 199, '', 9001, 4, 'Active'),
+       ('AOR Hidden Zero Off', 'AOR-HIDDEN-ZERO-OFF', 'aor-hidden-zero-off', 199, '', 9001, 0, 'Active'),
+       ('AOR Hidden Zero On', 'AOR-HIDDEN-ZERO-ON', 'aor-hidden-zero-on', 199, '', 9001, 0, 'Active'),
+       ('AOR Mixed Variants', 'AOR-MIXED', 'aor-mixed', 199, '', 9001, 9, 'Active')`
   );
   const [products] = await connection.query("SELECT id, sku FROM products WHERE sku LIKE 'AOR-%'");
   const bySku = Object.fromEntries(products.map((row) => [row.sku, Number(row.id)]));
-  await connection.query("UPDATE products SET available_on_request = 1 WHERE sku IN ('AOR-ZERO-ON', 'AOR-VAR')");
+  await connection.query("UPDATE products SET available_on_request = 1 WHERE sku IN ('AOR-ZERO-ON', 'AOR-VAR', 'AOR-HIDDEN-ZERO-ON')");
   await connection.query(
     `INSERT INTO product_variants (product_id, sku, price, stock, status, visibility, is_default)
      VALUES
        (?, 'AOR-VAR-IN', 199, 3, 'Active', 'Visible', 1),
-       (?, 'AOR-VAR-ZERO', 199, 0, 'Active', 'Visible', 0)`,
-    [bySku["AOR-VAR"], bySku["AOR-VAR"]]
+       (?, 'AOR-VAR-ZERO', 199, 0, 'Active', 'Visible', 0),
+       (?, 'AOR-HIDDEN-IN-DEFAULT', 199, 4, 'Active', 'Hidden', 1),
+       (?, 'AOR-HIDDEN-ZERO-OFF-DEFAULT', 199, 0, 'Active', 'Hidden', 1),
+       (?, 'AOR-HIDDEN-ZERO-ON-DEFAULT', 199, 0, 'Active', 'Hidden', 1),
+       (?, 'AOR-MIXED-VISIBLE', 199, 2, 'Active', 'Visible', 1),
+       (?, 'AOR-MIXED-HIDDEN', 199, 8, 'Active', 'Hidden', 0)`,
+    [
+      bySku["AOR-VAR"],
+      bySku["AOR-VAR"],
+      bySku["AOR-HIDDEN-IN"],
+      bySku["AOR-HIDDEN-ZERO-OFF"],
+      bySku["AOR-HIDDEN-ZERO-ON"],
+      bySku["AOR-MIXED"],
+      bySku["AOR-MIXED"],
+    ]
   );
-  const [variants] = await connection.query("SELECT id, sku FROM product_variants WHERE sku LIKE 'AOR-VAR-%'");
+  const [variants] = await connection.query("SELECT id, sku FROM product_variants WHERE sku LIKE 'AOR-%'");
   return {
     products: bySku,
     variants: Object.fromEntries(variants.map((row) => [row.sku, Number(row.id)])),
@@ -167,7 +184,7 @@ async function seedFixture(connection) {
 
 async function snapshotCommerce(connection) {
   const [stock] = await connection.query("SELECT sku, stock_quantity, available_on_request FROM products WHERE sku LIKE 'AOR-%' ORDER BY sku");
-  const [variantStock] = await connection.query("SELECT sku, stock FROM product_variants WHERE sku LIKE 'AOR-VAR-%' ORDER BY sku");
+  const [variantStock] = await connection.query("SELECT sku, stock FROM product_variants WHERE sku LIKE 'AOR-%' ORDER BY sku");
   const [orders] = await connection.query("SELECT COUNT(*) AS total FROM orders");
   return {
     stock,
@@ -281,11 +298,37 @@ for (const engine of isolatedEngineConfigs()) {
     await withIsolatedEngine(t, engine, async ({ connection, fixture }) => {
       const before = await snapshotCommerce(connection);
       await withApi(engine, async () => {
-        const listed = await api("/api/products?limit=20");
+        const listed = await api("/api/products?limit=50");
         const products = Array.isArray(listed.payload) ? listed.payload : listed.payload.products || [];
         const zeroOn = products.find((item) => item.sku === "AOR-ZERO-ON");
         assert.ok(zeroOn, "public catalog should include the request product");
         assert.equal(Number(zeroOn.available_on_request), 1);
+        const hiddenIn = products.find((item) => item.sku === "AOR-HIDDEN-IN");
+        const hiddenZeroOff = products.find((item) => item.sku === "AOR-HIDDEN-ZERO-OFF");
+        const hiddenZeroOn = products.find((item) => item.sku === "AOR-HIDDEN-ZERO-ON");
+        const mixed = products.find((item) => item.sku === "AOR-MIXED");
+        const noVariant = products.find((item) => item.sku === "AOR-IN");
+        assert.ok(hiddenIn && hiddenZeroOff && hiddenZeroOn && mixed && noVariant);
+        assert.equal(Number(hiddenIn.stock_quantity), 4);
+        assert.equal(Number(hiddenIn.visible_variant_count), 0);
+        assert.equal(Number(hiddenIn.variant_stock), 0);
+        assert.equal(Number(hiddenZeroOff.visible_variant_count), 0);
+        assert.equal(Number(hiddenZeroOn.available_on_request), 1);
+        assert.equal(Number(mixed.visible_variant_count), 1);
+        assert.equal(Number(mixed.variant_stock), 2);
+        assert.equal(Number(noVariant.visible_variant_count), 0);
+        assert.equal(Number(noVariant.stock_quantity), 5);
+
+        const hiddenDetail = await api(`/api/products/${fixture.products["AOR-HIDDEN-IN"]}`);
+        assert.equal(hiddenDetail.status, 200, hiddenDetail.payload.message);
+        const hiddenProduct = hiddenDetail.payload.product || hiddenDetail.payload;
+        assert.equal(Boolean(hiddenProduct.hasVariants || hiddenProduct.has_variants), false);
+        assert.equal(Number(hiddenProduct.stock_quantity ?? hiddenProduct.stock), 4);
+
+        const mixedDetail = await api(`/api/products/${fixture.products["AOR-MIXED"]}`);
+        assert.equal(mixedDetail.status, 200, mixedDetail.payload.message);
+        const mixedProduct = mixedDetail.payload.product || mixedDetail.payload;
+        assert.equal(Boolean(mixedProduct.hasVariants || mixedProduct.has_variants), true);
 
         const inStock = await api("/api/product-requests", {
           method: "POST",
@@ -409,21 +452,29 @@ for (const engine of isolatedEngineConfigs()) {
         });
         assert.equal(updated.status, 200, updated.payload.message);
 
-        const catalog = await api("/api/admin/inventory/catalog?catalog=website&stockStatus=zero_website_stock&limit=20", { token });
+        const catalog = await api("/api/admin/inventory/catalog?catalog=website&stockStatus=zero_website_stock&limit=50", { token });
         assert.equal(catalog.status, 200, catalog.payload.message);
         const catalogSkus = (catalog.payload.products || []).map((item) => item.sku);
         assert.equal(catalogSkus.includes("AOR-ZERO-ON"), true);
         assert.equal(catalogSkus.includes("AOR-ZERO-OFF"), true);
+        assert.equal(catalogSkus.includes("AOR-HIDDEN-ZERO-OFF"), true);
+        assert.equal(catalogSkus.includes("AOR-HIDDEN-ZERO-ON"), true);
         assert.equal(catalogSkus.includes("AOR-IN"), false);
         assert.equal(catalogSkus.includes("AOR-VAR"), false);
-        const listedCatalog = await api("/api/admin/inventory/catalog?catalog=website&limit=20", { token });
+        assert.equal(catalogSkus.includes("AOR-HIDDEN-IN"), false);
+        assert.equal(catalogSkus.includes("AOR-MIXED"), false);
+        const listedCatalog = await api("/api/admin/inventory/catalog?catalog=website&limit=50", { token });
         assert.equal(listedCatalog.status, 200, listedCatalog.payload.message);
         const variantRow = (listedCatalog.payload.products || []).find((item) => item.sku === "AOR-VAR");
         const inStockRow = (listedCatalog.payload.products || []).find((item) => item.sku === "AOR-IN");
+        const hiddenInRow = (listedCatalog.payload.products || []).find((item) => item.sku === "AOR-HIDDEN-IN");
+        const mixedRow = (listedCatalog.payload.products || []).find((item) => item.sku === "AOR-MIXED");
         assert.equal(Number(variantRow.listingWebsiteStock ?? variantRow.listing_website_stock), 3);
         assert.equal(Number(variantRow.stock_quantity), 0);
         assert.equal(Number(inStockRow.listingWebsiteStock ?? inStockRow.listing_website_stock), 5);
         assert.equal(Number(inStockRow.stock_quantity), 5);
+        assert.equal(Number(hiddenInRow.listingWebsiteStock ?? hiddenInRow.listing_website_stock), 4);
+        assert.equal(Number(mixedRow.listingWebsiteStock ?? mixedRow.listing_website_stock), 2);
 
         const bulk = await api("/api/admin/products/available-on-request", {
           method: "POST",

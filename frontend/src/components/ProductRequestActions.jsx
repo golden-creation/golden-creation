@@ -14,7 +14,7 @@ function ProductRequestActions({ product, className = "" }) {
   const request = (event) => {
     event.preventDefault();
     event.stopPropagation();
-    if (product?.hasVariants || Number(product?.variantCount) > 0) {
+    if (product?.hasVariants || Number(product?.visibleVariantCount ?? product?.visible_variant_count) > 0) {
       navigate(productPath(product));
       return;
     }
