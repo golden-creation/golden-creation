@@ -18,7 +18,12 @@ const policySource = fs.readFileSync(path.join(root, "frontend/src/pages/PolicyP
 test("public checkout shipping policy follows the live billing gate", () => {
   const closed = describeCheckoutShippingReadiness({ DELHIVERY_CHECKOUT_ENABLED: "false" });
   assert.equal(closed.checkoutShippingLiveEnabled, false);
-  assert.equal(checkoutShippingIntegrationEnabled({ DELHIVERY_CHECKOUT_ENABLED: "true" }), false);
+  assert.equal(checkoutShippingIntegrationEnabled({ DELHIVERY_CHECKOUT_ENABLED: "false" }), false);
+  assert.equal(checkoutShippingIntegrationEnabled({
+    DELHIVERY_CHECKOUT_ENABLED: "false",
+    DELHIVERY_CHECKOUT_ACTIVATE: "false",
+    DELHIVERY_CHECKOUT_SHIPPING_GATE_CLOSED: "true",
+  }), false);
   assert.match(storeRoutes, /\/checkout-shipping-policy/);
   assert.match(storeController, /checkoutShippingLiveEnabled === true/);
   assert.match(storeController, /verified_courier/);

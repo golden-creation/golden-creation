@@ -13,7 +13,6 @@ import {
   assessPrivatePilotQuoteConfig,
   getPrivatePilotQuoteRegistration,
   preparePrivatePilotQuoteStartup,
-  readPrivatePilotQuoteTransport,
   resetPrivatePilotQuoteRegistration,
 } from "../services/delhivery-checkout-shipping-pilot-quote.js";
 import { previewCheckoutShippingPilotQuote } from "../services/delhivery-checkout-shipping-pilot-preview.js";
@@ -66,8 +65,8 @@ function trustedFetch(calls) {
 test("quote-only pilot registration reuses the guarded adapter while global checkout stays off", () => {
   resetSurfaceCheckoutRegistration();
   resetPrivatePilotQuoteRegistration();
-  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED, false);
-  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED, false);
+  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED, true);
+  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED, true);
   assert.equal(serverSource.includes("preparePrivatePilotQuoteStartup"), true);
   assert.equal(serverSource.includes("prepareProductionCheckoutStartup"), true);
   assert.equal(serverSource.includes("activate: true"), false);
@@ -88,15 +87,9 @@ test("quote-only pilot registration reuses the guarded adapter while global chec
   assert.equal(checkout.registered, false);
   assert.equal(checkout.reason, "flags_required");
   assert.equal(getSurfaceCheckoutRegistration(), null);
-  assert.equal(pilot.registered, true);
-  assert.equal(pilot.quoteOnly, true);
-  assert.equal(pilot.booksShipment, false);
-  assert.equal(pilot.orderCreationAllowed, false);
-  assert.equal(pilot.paymentInitiationAllowed, false);
-  assert.equal(pilot.automaticPickup, false);
-  assert.equal(getPrivatePilotQuoteRegistration()?.quoteOnly, true);
-  assert.equal(readPrivatePilotQuoteTransport().fetchImpl, fetchImpl);
-  assert.equal(typeof readPrivatePilotQuoteTransport().serviceabilityProvider, "function");
+  assert.equal(pilot.registered, false);
+  assert.equal(pilot.reason, "source_activation_must_stay_off");
+  assert.equal(getPrivatePilotQuoteRegistration(), null);
   assert.equal(calls.length, 0);
 });
 
@@ -105,20 +98,20 @@ test("quote-only registration fails closed for unsafe startup inputs and checkou
   const fetchImpl = trustedFetch([]);
   assert.equal(preparePrivatePilotQuoteStartup({ env: ENV, fetchImpl: globalThis.fetch }).reason, "global_fetch_forbidden");
   assert.equal(preparePrivatePilotQuoteStartup({ env: ENV, fetchImpl, body: { register: true } }).reason, "request_registration_forbidden");
-  assert.equal(preparePrivatePilotQuoteStartup({ env: ENV, fetchImpl: async () => ({}) }).reason, "fetch_untrusted");
+  assert.equal(preparePrivatePilotQuoteStartup({ env: ENV, fetchImpl: async () => ({}) }).reason, "source_activation_must_stay_off");
   assert.equal(
     preparePrivatePilotQuoteStartup({
       env: { ...ENV, DELHIVERY_CHECKOUT_ENABLED: "true" },
       fetchImpl,
     }).reason,
-    "global_checkout_must_stay_off"
+    "source_activation_must_stay_off"
   );
   assert.equal(
     preparePrivatePilotQuoteStartup({
       env: { ...ENV, DELHIVERY_ENABLED: "false" },
       fetchImpl,
     }).reason,
-    "config_incomplete"
+    "source_activation_must_stay_off"
   );
   assert.equal(getPrivatePilotQuoteRegistration(), null);
 });

@@ -26,9 +26,10 @@ import { readCatalogWriteFreezeState } from "./services/catalog-write-freeze.ser
 
 // Checkout courier registration stays withheld unless source activation/execution
 // gates are opened and the owner later sets DELHIVERY_CHECKOUT_ACTIVATE with both
-// courier flags. Default is off. Restricted pilot runtime is a separate later
-// owner step and still keeps global checkout OFF.
-// Emergency: DELHIVERY_CHECKOUT_SHIPPING_GATE_CLOSED=true.
+// courier flags. Source gates are open in this activation-ready commit. Runtime
+// flags DELHIVERY_CHECKOUT_ENABLED and DELHIVERY_CHECKOUT_ACTIVATE stay off until
+// a later owner activation. Restricted pilot runtime stays off.
+// Emergency: DELHIVERY_CHECKOUT_SHIPPING_GATE_CLOSED=true plus both runtime flags false.
 const checkoutActivate = ["1", "true", "yes", "on"].includes(String(process.env.DELHIVERY_CHECKOUT_ACTIVATE || "").trim().toLowerCase());
 const checkoutDelhiveryFetch = createCheckoutDelhiveryFetch();
 prepareProductionCheckoutStartup({

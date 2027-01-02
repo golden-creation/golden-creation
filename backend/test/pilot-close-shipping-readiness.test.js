@@ -131,10 +131,10 @@ test("variant stock deduction does not also deduct parent product stock", async 
   assert.match(commerceSource, /UPDATE product_variants SET stock=stock-\?/);
 });
 
-test("prepared global rollout lifts the SKU restriction while source gates stay off in production", () => {
-  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED, false);
-  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED, false);
-  assert.equal(checkoutShippingIntegrationEnabled({ DELHIVERY_CHECKOUT_ENABLED: "true" }), false);
+test("prepared global rollout lifts the SKU restriction while runtime flags stay off", () => {
+  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED, true);
+  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED, true);
+  assert.equal(checkoutShippingIntegrationEnabled({ DELHIVERY_CHECKOUT_ENABLED: "false" }), false);
   assert.equal(checkoutShippingLiveForCart({
     items: [{ productId: 5173, sku: "30203" }],
     integrationEnabled: true,

@@ -440,7 +440,7 @@ test("production cancellation ignores client synthetic confirmation and stays no
 });
 
 test("other production holds stay in place", () => {
-  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED, false);
+  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED, true);
   assert.equal(DELHIVERY_NOTIFICATION_WORKER_ENABLED, false);
   const ui = fs.readFileSync(path.join(__dirname, "../../saas-panel/src/pages/DelhiveryManagement.jsx"), "utf8");
   assert.match(ui, /status\?\.cancellationRuntimeEnabled \? "ON" : "OFF"/);

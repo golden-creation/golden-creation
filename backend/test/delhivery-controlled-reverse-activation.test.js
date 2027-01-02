@@ -414,7 +414,7 @@ test("admin status reports the effective reverse runtime gate", async () => {
 test("other production gates and holds stay closed", () => {
   assert.equal(DELHIVERY_PICKUP_EXECUTION_ENABLED, true);
   assert.equal(DELHIVERY_CANCELLATION_EXECUTION_ENABLED, true);
-  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED, false);
+  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED, true);
   assert.equal(DELHIVERY_NOTIFICATION_WORKER_ENABLED, false);
   const source = fs.readFileSync(path.join(__dirname, "../services/delhivery-returns-operations-f80.js"), "utf8");
   assert.match(source, /DELHIVERY_PROTECTED_LIVE_ORDER_NUMBER = "108"/);

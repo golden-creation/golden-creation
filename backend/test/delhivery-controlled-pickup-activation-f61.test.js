@@ -242,7 +242,7 @@ test("F61-01 controlled pickup source gate is prepared; runtime stays OFF; autho
   assert.equal(DELHIVERY_TRACKING_SCHEDULER_ENABLED, true);
   assert.equal(DELHIVERY_NOTIFICATION_DISPATCH_ENABLED, false);
   assert.equal(DELHIVERY_ACCOUNTS_POSTING_ENABLED, false);
-  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED, false);
+  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED, true);
   assert.equal(DELHIVERY_CANCELLATION_EXECUTION_ENABLED, true);
 
   const closure = describeControlledPickupGateClosure();

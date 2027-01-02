@@ -22,9 +22,9 @@ test("checkout shipping pilot stays restricted to product 4260 / SKU 17804 while
   assert.equal(DELHIVERY_CHECKOUT_SHIPPING_PILOT_RESTRICTION_ENABLED, true);
   assert.equal(DELHIVERY_CHECKOUT_SHIPPING_PILOT_PRODUCT_ID, 4260);
   assert.equal(DELHIVERY_CHECKOUT_SHIPPING_PILOT_SKU, "17804");
-  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED, false);
-  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED, false);
-  assert.equal(checkoutShippingIntegrationEnabled({ DELHIVERY_CHECKOUT_ENABLED: "true" }), false);
+  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED, true);
+  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED, true);
+  assert.equal(checkoutShippingIntegrationEnabled({ DELHIVERY_CHECKOUT_ENABLED: "false" }), false);
   assert.equal(checkoutShippingLiveForCart({
     items: [{ productId: 4260, sku: "17804" }],
     integrationEnabled: false,

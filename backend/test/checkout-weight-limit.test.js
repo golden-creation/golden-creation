@@ -274,8 +274,8 @@ test("parcel splitting and client weight claims cannot bypass the cart limit", a
 });
 
 test("weight limit keeps checkout shipping gates off and the ₹99 contribution rule", () => {
-  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED, false);
-  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED, false);
+  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED, true);
+  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED, true);
   const atThreshold = splitConfirmedShippingContribution({ merchandise: "1000.00", shippingCharge: "228.27" });
   assert.equal(atThreshold.customerShipping, "228.27");
   assert.equal(atThreshold.gcContribution, "0.00");

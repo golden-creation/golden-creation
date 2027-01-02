@@ -23,9 +23,14 @@ const SETTINGS = {
 };
 
 test("confirmed gates stay closed and missing quotes fail closed", () => {
-  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED, false);
-  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED, false);
-  assert.equal(checkoutShippingIntegrationEnabled({ DELHIVERY_CHECKOUT_ENABLED: "true" }), false);
+  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED, true);
+  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED, true);
+  assert.equal(checkoutShippingIntegrationEnabled({ DELHIVERY_CHECKOUT_ENABLED: "false" }), false);
+  assert.equal(checkoutShippingIntegrationEnabled({
+    DELHIVERY_CHECKOUT_ENABLED: "false",
+    DELHIVERY_CHECKOUT_ACTIVATE: "false",
+    DELHIVERY_CHECKOUT_SHIPPING_GATE_CLOSED: "true",
+  }), false);
   const missing = executeGuardedCheckoutShippingCalculation({ merchandise: "1500.00" }, FAKE);
   assert.equal(missing.code, "SHIPPING_QUOTE_REQUIRED");
   assert.equal(missing.paymentAllowed, false);

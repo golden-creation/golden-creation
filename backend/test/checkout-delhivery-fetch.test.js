@@ -83,11 +83,11 @@ test("startup passes the guarded fetch and does not call it while activation is 
     fetchImpl: async () => { throw new Error("open fetch"); },
   });
   assert.equal(withheld.registered, false);
-  assert.equal(withheld.reason, "source_activation_disabled");
+  assert.equal(withheld.reason, "activation_withheld");
   assert.equal(flagsOff.reason, "flags_required");
-  assert.equal(incomplete.reason, "source_activation_disabled");
-  assert.equal(missing.reason, "source_activation_disabled");
-  assert.equal(untrusted.reason, "source_activation_disabled");
+  assert.equal(incomplete.reason, "config_incomplete");
+  assert.equal(missing.reason, "fetch_required");
+  assert.equal(untrusted.reason, "fetch_untrusted");
   assert.equal(calls, 0);
   assert.equal(getSurfaceCheckoutRegistration(), null);
   const legacy = checkoutShippingDecision({

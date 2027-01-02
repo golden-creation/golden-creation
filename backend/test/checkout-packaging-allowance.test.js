@@ -213,8 +213,8 @@ test("custom Shipping Settings allowance is used when packaging is not verified"
 
 test("20 kg restriction, 99 contribution and Order Detail packed measurements stay in place", () => {
   assert.equal(MAX_CHECKOUT_CHARGEABLE_WEIGHT_GRAMS, 20000);
-  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED, false);
-  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED, false);
+  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED, true);
+  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED, true);
   const below = splitConfirmedShippingContribution({ merchandise: "999.00", shippingCharge: "228.27" });
   assert.equal(below.customerShipping, "228.27");
   assert.equal(below.gcContribution, "0.00");

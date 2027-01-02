@@ -66,7 +66,7 @@ test("F72 activation gates: persist+scheduler+sync source open; booking and othe
   assert.equal(DELHIVERY_NOTIFICATION_DISPATCH_ENABLED, false);
   assert.equal(DELHIVERY_ACCOUNTS_POSTING_ENABLED, false);
   assert.equal(DELHIVERY_INVENTORY_ON_AWB_ENABLED, false);
-  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED, false);
+  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED, true);
   assert.equal(checkoutEnabled({}), false);
   assert.equal(DELHIVERY_CANCELLATION_EXECUTION_ENABLED, true);
 

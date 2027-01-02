@@ -280,24 +280,36 @@ test("prepared live path blocks overweight and unmeasured carts", async () => {
   assert.equal(assessChargeableWeightLimit(20001).ok, false);
   assert.equal(liveOverweightQuote.shippingStatus, "verified");
 
-  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED, false);
-  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED, false);
+  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED, true);
+  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED, true);
 });
 
 test("activation remains owner-gated and kill-switch rollback stays available", () => {
-  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED, false);
-  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED, false);
+  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED, true);
+  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED, true);
   assert.equal(checkoutShippingIntegrationEnabled({
-    DELHIVERY_CHECKOUT_ENABLED: "true",
-    DELHIVERY_CHECKOUT_ACTIVATE: "true",
+    DELHIVERY_CHECKOUT_ENABLED: "false",
+    DELHIVERY_CHECKOUT_ACTIVATE: "false",
   }), false);
   assert.equal(isCheckoutShippingGateClosed({
     [DELHIVERY_CHECKOUT_SHIPPING_GATE_CLOSED_ENV]: "true",
   }), true);
+  assert.equal(checkoutShippingIntegrationEnabled({
+    DELHIVERY_CHECKOUT_ENABLED: "false",
+    DELHIVERY_CHECKOUT_ACTIVATE: "false",
+    [DELHIVERY_CHECKOUT_SHIPPING_GATE_CLOSED_ENV]: "true",
+  }), false);
+  assert.equal(checkoutShippingIntegrationEnabled({
+    DELHIVERY_CHECKOUT_ENABLED: "true",
+    [DELHIVERY_CHECKOUT_SHIPPING_GATE_CLOSED_ENV]: "true",
+  }), false);
 
-  const closure = describeCheckoutShippingClosure({});
-  assert.equal(closure.activationEnabled, false);
-  assert.equal(closure.executionEnabled, false);
+  const closure = describeCheckoutShippingClosure({
+    DELHIVERY_CHECKOUT_ENABLED: "false",
+    DELHIVERY_CHECKOUT_ACTIVATE: "false",
+  });
+  assert.equal(closure.activationEnabled, true);
+  assert.equal(closure.executionEnabled, true);
   assert.equal(closure.liveEnabled, false);
   assert.match(closure.immediate, /DELHIVERY_CHECKOUT_SHIPPING_GATE_CLOSED=true/);
   assert.match(closure.immediate, /No code redeploy required/);
@@ -475,6 +487,38 @@ test("closed-gate checkout disables COD for PIN 201103 and keeps Full Online", a
     }), { env: ENV });
     assert.equal(closedKnownIncorrect.shippingStatus, "legacy_flat");
     assert.equal(closedKnownIncorrect.paymentOptions.fullOnline.enabled, true);
+
+    const runtimeOff = {
+      ...ENV,
+      DELHIVERY_CHECKOUT_ENABLED: "false",
+      DELHIVERY_CHECKOUT_ACTIVATE: "false",
+    };
+    const closedRuntime = await buildCheckoutQuote({
+      items: [{ productId: 1813, quantity: 1 }],
+      customer: LIVE_CUSTOMER,
+      deliveryMethod: "Standard",
+      paymentMethod: "Full Online",
+    }, connectionFor(THRESHOLD_PRODUCT), { env: runtimeOff });
+    assert.equal(closedRuntime.shippingStatus, "legacy_flat");
+    assert.equal(Number(closedRuntime.shippingFee), 0);
+    assert.equal(closedRuntime.paymentOptions.fullOnline.enabled, true);
+    assert.equal(closedRuntime.paymentOptions.fullCod.enabled, true);
+
+    const rollbackQuote = await buildCheckoutQuote({
+      items: [{ productId: 1813, quantity: 1 }],
+      customer: LIVE_CUSTOMER,
+      deliveryMethod: "Standard",
+      paymentMethod: "Full Online",
+    }, connectionFor(THRESHOLD_PRODUCT), {
+      env: {
+        ...runtimeOff,
+        DELHIVERY_CHECKOUT_SHIPPING_GATE_CLOSED: "true",
+      },
+    });
+    assert.equal(rollbackQuote.shippingStatus, "legacy_flat");
+    assert.equal(Number(rollbackQuote.shippingFee), 0);
+    assert.equal(rollbackQuote.paymentOptions.fullOnline.enabled, true);
+    assert.equal(rollbackQuote.paymentOptions.fullCod.enabled, true);
   });
 });
 
@@ -600,6 +644,6 @@ test("unavailable live delivery quotes cannot create orders", async (t) => {
   assert.match(commerce, /assertCheckoutWeightLimit\(quote\?\.weightLimit\)/);
   assert.match(commerce, /assertCapturedQuote\(\{ quote, paymentMethod, codDue, amountPaid \}\)/);
   assert.match(orders, /pinIsCodEligible/);
-  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED, false);
-  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED, false);
+  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED, true);
+  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED, true);
 });

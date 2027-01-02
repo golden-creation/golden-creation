@@ -164,8 +164,7 @@ test("flags off and missing startup dependencies do not register a provider", ()
     fetchImpl: async () => { throw new Error("fetch"); },
   });
   assert.equal(incomplete.registered, false);
-  // Source activation/execution stay OFF for F81 — registration never reaches config checks.
-  assert.equal(incomplete.reason, "source_activation_disabled");
+  assert.equal(incomplete.reason, "config_incomplete");
   assert.equal(assessProductionCheckoutConfig(ENV).ok, true);
   assert.equal(assessProductionCheckoutConfig({ ...ENV, DELHIVERY_PRODUCTION_API_TOKEN: "" }).missing.includes("token"), true);
   const globalFetch = prepareProductionCheckoutStartup({ env: ENV, activate: true, fetchImpl: globalThis.fetch });
@@ -176,7 +175,7 @@ test("flags off and missing startup dependencies do not register a provider", ()
   assert.equal(setter.reason, "test_setter_forbidden");
   const withheld = prepareProductionCheckoutStartup({ env: ENV, activate: false, fetchImpl: async () => { throw new Error("fetch"); } });
   assert.equal(withheld.registered, false);
-  assert.equal(withheld.reason, "source_activation_disabled");
+  assert.equal(withheld.reason, "activation_withheld");
   assert.equal(getSurfaceCheckoutRegistration(), null);
 });
 

@@ -263,7 +263,7 @@ test("B111 COD reconciliation and settlement previews never post accounts or inv
 });
 
 test("B112 checkout shipping readiness stays deactivated and preserves policy", () => {
-  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED, false);
+  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED, true);
   assert.equal(checkoutEnabled({}), false);
   const readiness = describeCheckoutShippingReadiness({}, { verified: 12, incomplete: 142, total: 154 });
   assert.equal(readiness.checkoutShippingEnabled, false);
@@ -289,9 +289,9 @@ test("B112 checkout shipping readiness stays deactivated and preserves policy", 
     activate: false,
   });
   assert.equal(startup.registered, false);
-  assert.equal(startup.reason, "source_activation_disabled");
+  assert.equal(startup.reason, "activation_withheld");
   assert.equal(readiness.checkoutShippingLiveEnabled, false);
-  assert.equal(readiness.checkoutShippingExecutionEnabled, false);
+  assert.equal(readiness.checkoutShippingExecutionEnabled, true);
 });
 
 test("B107–B112 release candidate: all-eligible manual booking open; other execution gates stay closed", () => {

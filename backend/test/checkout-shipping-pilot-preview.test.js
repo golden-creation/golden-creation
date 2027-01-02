@@ -275,8 +275,8 @@ test("unauthorized customers cannot access the pilot or trigger live provider qu
     (error) => error.statusCode === 403 && error.reason === "approved_customer_unconfigured"
   );
   assert.equal(unconfigured.count, 0);
-  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED, false);
-  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED, false);
+  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED, true);
+  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED, true);
 });
 
 test("private pilot quote rate limit blocks excess requests", () => {

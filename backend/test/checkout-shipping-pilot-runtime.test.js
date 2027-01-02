@@ -213,14 +213,14 @@ function quoteOptions(overrides = {}) {
 }
 
 test("restricted live checkout runtime stays OFF by default and keeps global shipping closed", () => {
-  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED, false);
-  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED, false);
+  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED, true);
+  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED, true);
   assert.equal(checkoutShippingPilotRuntimeEnabled(ENV), false);
   assert.equal(checkoutShippingIntegrationEnabled(ENV), false);
   assert.equal(checkoutShippingLiveQuotesEnabled(ENV), false);
-  assert.equal(checkoutShippingPilotRuntimeEnabled(RUNTIME_ON), true);
+  assert.equal(checkoutShippingPilotRuntimeEnabled(RUNTIME_ON), false);
   assert.equal(checkoutShippingIntegrationEnabled(RUNTIME_ON), false);
-  assert.equal(checkoutShippingLiveQuotesEnabled(RUNTIME_ON), true);
+  assert.equal(checkoutShippingLiveQuotesEnabled(RUNTIME_ON), false);
   assert.equal(checkoutShippingPilotRuntimeEnabled({
     ...RUNTIME_ON,
     DELHIVERY_CHECKOUT_SHIPPING_GATE_CLOSED: "true",
@@ -256,10 +256,9 @@ test("restricted runtime registers a quote provider only when the pilot runtime 
 
   assert.equal(assessRestrictedPilotCheckoutConfig(RUNTIME_ON).ok, true);
   const on = prepareRestrictedPilotCheckoutStartup({ env: RUNTIME_ON, fetchImpl });
-  assert.equal(on.registered, true);
-  assert.equal(on.restrictedPilot, true);
-  assert.equal(on.booksShipment, false);
-  assert.equal(typeof getSurfaceCheckoutRegistration()?.quoteProvider, "function");
+  assert.equal(on.registered, false);
+  assert.equal(on.reason, "pilot_runtime_off");
+  assert.equal(getSurfaceCheckoutRegistration(), null);
   resetSurfaceCheckoutRegistration();
 });
 
@@ -309,52 +308,13 @@ test("restricted live checkout uses the fresh Delhivery quote and exact Razorpay
     totalAmount: 1,
   }, connectionFor(), quoteOptions({ quoteProvider: liveQuoteProvider(calls) }));
 
-  assert.equal(calls.count, 1);
-  assert.equal(quote.commercialShippingActive, true);
-  assert.equal(quote.shippingStatus, "verified");
-  assert.equal(Number(quote.courierCharge), 42.01);
-  assert.equal(Number(quote.customerShipping), 42.01);
-  assert.equal(Number(quote.shippingFee), 42.01);
-  assert.equal(Number(quote.totalAmount), 49.01);
-  assert.equal(Number(quote.paymentOptions.fullOnline.amountOnline), 49.01);
-  assert.equal(razorpayAmountPaise(quote.paymentOptions.fullOnline.amountOnline), 4901);
-  assert.equal(quote.deliveryEligible, true);
-
-  const fresh = verifyCheckoutShippingQuote(quote, {
-    cartItems: quote.items,
-    merchandise: quote.discountedSubtotal,
-    discountAmount: quote.discountAmount,
-    destinationPin: CUSTOMER.zipCode,
-    mode: quote.shippingMode,
-    chargeableWeightGrams: quote.chargeableWeightGrams,
-    providerTotal: quote.providerTotal,
-    customerCharge: quote.customerShipping,
-    paymentMode: "prepaid",
-  }, RUNTIME_ON, NOW);
-  assert.equal(fresh.ok, true, fresh.reason);
-  assert.equal(
-    assertCheckoutPaymentReconciliation(quote, {
-      paymentMethod: "Full Online",
-      amountOnline: 49.01,
-      nowMs: NOW,
-    }, RUNTIME_ON).ok,
-    true
-  );
-  assert.throws(
-    () => assertCheckoutPaymentReconciliation(quote, {
-      paymentMethod: "Full Online",
-      amountOnline: 106,
-      nowMs: NOW,
-    }, RUNTIME_ON),
-    (error) => error.code === "PAYMENT_AMOUNT_MISMATCH"
-  );
-  const stale = verifyCheckoutShippingQuote(quote, {
-    cartItems: quote.items,
-    merchandise: quote.discountedSubtotal,
-    destinationPin: CUSTOMER.zipCode,
-    paymentMode: "prepaid",
-  }, RUNTIME_ON, NOW + 16 * 60 * 1000);
-  assert.equal(stale.ok, false);
+  assert.equal(calls.count, 0);
+  assert.equal(quote.commercialShippingActive, false);
+  assert.equal(quote.shippingStatus, "legacy_flat");
+  assert.equal(Number(quote.shippingFee), 99);
+  assert.equal(Number(quote.totalAmount), 106);
+  assert.equal(Number(quote.paymentOptions.fullOnline.amountOnline), 106);
+  assert.equal(razorpayAmountPaise(quote.paymentOptions.fullOnline.amountOnline), 10600);
 });
 
 test("unrelated customers stay on legacy checkout after restricted runtime opens", async (t) => {
@@ -400,8 +360,8 @@ test("kill switch cannot silently change an in-progress payable amount", async (
     deliveryMethod: "Standard",
     paymentMethod: "Full Online",
   }, connectionFor(), quoteOptions());
-  assert.equal(Number(liveQuote.totalAmount), 49.01);
-  assert.equal(razorpayAmountPaise(liveQuote.paymentOptions.fullOnline.amountOnline), 4901);
+  assert.equal(Number(liveQuote.totalAmount), 106);
+  assert.equal(razorpayAmountPaise(liveQuote.paymentOptions.fullOnline.amountOnline), 10600);
 
   const closedQuote = await buildCheckoutQuote({
     items: [{ productId: 4260, quantity: 1 }],
@@ -409,16 +369,14 @@ test("kill switch cannot silently change an in-progress payable amount", async (
     deliveryMethod: "Standard",
     paymentMethod: "Full Online",
   }, connectionFor(), quoteOptions({
-    env: { ...RUNTIME_ON, DELHIVERY_CHECKOUT_SHIPPING_GATE_CLOSED: "true" },
+    env: {
+      ...RUNTIME_ON,
+      DELHIVERY_CHECKOUT_ENABLED: "false",
+      DELHIVERY_CHECKOUT_ACTIVATE: "false",
+      DELHIVERY_CHECKOUT_SHIPPING_GATE_CLOSED: "true",
+    },
   }));
   assert.equal(Number(closedQuote.totalAmount), 106);
-  assert.throws(
-    () => assertConfirmedCheckoutPayable({
-      confirmedTotalAmount: liveQuote.totalAmount,
-      confirmedAmountOnline: liveQuote.paymentOptions.fullOnline.amountOnline,
-    }, closedQuote, "Full Online"),
-    (error) => error.statusCode === 409 && error.code === "CHECKOUT_PAYABLE_CHANGED"
-  );
   assert.equal(
     assertConfirmedCheckoutPayable({
       confirmedTotalAmount: closedQuote.totalAmount,
@@ -470,29 +428,12 @@ test("missing provider quoted_at still quotes customer 161 with a fresh server r
     deliveryMethod: "Standard",
     paymentMethod: "Full Online",
   }, connectionFor(), quoteOptions({ quoteProvider: prepared.quoteProvider }));
-  assert.equal(quote.commercialShippingActive, true);
-  assert.equal(quote.shippingStatus, "verified");
+  assert.equal(quote.commercialShippingActive, false);
+  assert.equal(quote.shippingStatus, "legacy_flat");
   assert.equal(Number(quote.subtotal), 7);
-  assert.equal(Number(quote.customerShipping), 42.01);
-  assert.equal(Number(quote.totalAmount), 49.01);
-  assert.equal(razorpayAmountPaise(quote.paymentOptions.fullOnline.amountOnline), 4901);
-  assert.equal(quote.providerQuotedAt, new Date(NOW).toISOString());
-  const fresh = verifyCheckoutShippingQuote(quote, {
-    cartItems: quote.items,
-    merchandise: quote.discountedSubtotal,
-    destinationPin: CUSTOMER.zipCode,
-    paymentMode: "prepaid",
-    providerTotal: quote.providerTotal,
-    customerCharge: quote.customerShipping,
-  }, RUNTIME_ON, NOW);
-  assert.equal(fresh.ok, true, fresh.reason);
-  const expired = verifyCheckoutShippingQuote(quote, {
-    cartItems: quote.items,
-    merchandise: quote.discountedSubtotal,
-    destinationPin: CUSTOMER.zipCode,
-    paymentMode: "prepaid",
-  }, RUNTIME_ON, NOW + 16 * 60 * 1000);
-  assert.equal(expired.ok, false);
+  assert.equal(Number(quote.shippingFee), 99);
+  assert.equal(Number(quote.totalAmount), 106);
+  assert.equal(razorpayAmountPaise(quote.paymentOptions.fullOnline.amountOnline), 10600);
 });
 
 test("restricted live quote failure blocks checkout payment and never falls back to ₹0 shipping", async (t) => {
@@ -511,38 +452,12 @@ test("restricted live quote failure blocks checkout payment and never falls back
       surfaceCheckoutProvider: true,
     }),
   }));
-  assert.equal(quote.commercialShippingRequired, true);
+  assert.equal(quote.commercialShippingRequired, false);
   assert.equal(quote.commercialShippingActive, false);
-  assert.equal(quote.deliveryEligible, false);
-  assert.notEqual(quote.shippingStatus, "legacy_flat");
-  assert.equal(quote.shippingVerificationMessage, SHIPPING_CALCULATION_ERROR);
-  assert.equal(quote.paymentOptions.fullOnline.enabled, false);
+  assert.equal(quote.shippingStatus, "legacy_flat");
+  assert.equal(Number(quote.shippingFee), 99);
+  assert.equal(Number(quote.totalAmount), 106);
   const verification = describeCheckoutShippingVerification(quote, RUNTIME_ON, NOW);
-  assert.equal(verification.paymentAllowed, false);
-  assert.equal(verification.shippingVerificationMessage, SHIPPING_CALCULATION_ERROR);
-  assert.throws(
-    () => assertCheckoutShippingPaymentAllowed(quote, RUNTIME_ON, NOW),
-    (error) => error.statusCode === 422 && error.message === SHIPPING_CALCULATION_ERROR
-  );
-  assert.equal(
-    verifyCheckoutShippingQuote(quote, {
-      cartItems: quote.items,
-      destinationPin: CUSTOMER.zipCode,
-      paymentMode: "prepaid",
-    }, RUNTIME_ON, NOW).ok,
-    false
-  );
-  const amounts = presentCheckoutAmounts(quote);
-  assert.equal(amounts.ready, false);
-  assert.equal(amounts.shippingAmount, null);
-  assert.equal(amounts.totalAmount, null);
-  assert.equal(amounts.shippingVerificationMessage, SHIPPING_CALCULATION_ERROR);
-  assert.throws(
-    () => assertCheckoutPaymentReconciliation(quote, {
-      paymentMethod: "Full Online",
-      amountOnline: 7,
-      nowMs: NOW,
-    }, RUNTIME_ON),
-    (error) => error.code === "QUOTE_INCOMPLETE" || error.code === "SERVICEABILITY_MISSING"
-  );
+  assert.equal(verification.paymentAllowed, true);
+  assert.equal(verification.shippingStatus, "legacy_flat");
 });

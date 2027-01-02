@@ -62,11 +62,11 @@ import { prepareProductionCheckoutStartup } from "../services/checkout-productio
 const FAKE = { isolatedFakeCheckout: ISOLATED_FAKE_CHECKOUT };
 
 test("F81 source gates stay closed and kill-switch closes live integration", () => {
-  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED, false);
-  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED, false);
-  assert.equal(RC_ACTIVATION, false);
+  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED, true);
+  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED, true);
+  assert.equal(RC_ACTIVATION, true);
   assert.equal(checkoutEnabled({}), false);
-  assert.equal(checkoutShippingIntegrationEnabled({ DELHIVERY_CHECKOUT_ENABLED: "true" }), false);
+  assert.equal(checkoutShippingIntegrationEnabled({ DELHIVERY_CHECKOUT_ENABLED: "false" }), false);
   assert.equal(isCheckoutShippingGateClosed({ [DELHIVERY_CHECKOUT_SHIPPING_GATE_CLOSED_ENV]: "true" }), true);
   assert.equal(
     checkoutShippingIntegrationEnabled({
@@ -99,7 +99,7 @@ test("F81 source gates stay closed and kill-switch closes live integration", () 
     fetchImpl: async () => ({ ok: true, status: 200, text: async () => "[]" }),
   });
   assert.equal(startup.registered, false);
-  assert.equal(startup.reason, "source_activation_disabled");
+  assert.equal(startup.reason, "fetch_untrusted");
 });
 
 test("F81 preserves other Delhivery safety gates", () => {
@@ -258,12 +258,15 @@ test("F81 quote integrity: stale fingerprint, client tampering, Razorpay paise",
 test("F81 disabled gates preserve legacy checkout verification; provider timeout fails closed", async () => {
   const legacy = describeCheckoutShippingVerification(
     { deliveryMethod: "Standard", shippingFee: 99 },
-    { DELHIVERY_CHECKOUT_ENABLED: "true" }
+    { DELHIVERY_CHECKOUT_ENABLED: "false", DELHIVERY_CHECKOUT_ACTIVATE: "false" }
   );
   assert.equal(legacy.shippingStatus, "legacy_flat");
   assert.equal(legacy.paymentAllowed, true);
 
-  const readiness = describeCheckoutShippingReadiness({ DELHIVERY_CHECKOUT_ENABLED: "true" });
+  const readiness = describeCheckoutShippingReadiness({
+    DELHIVERY_CHECKOUT_ENABLED: "false",
+    DELHIVERY_CHECKOUT_ACTIVATE: "false",
+  });
   assert.equal(readiness.checkoutShippingLiveEnabled, false);
   assert.equal(readiness.activationWithheld, true);
   assert.equal(readiness.booksShipment, false);

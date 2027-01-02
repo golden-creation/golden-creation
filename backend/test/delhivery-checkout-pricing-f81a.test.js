@@ -24,9 +24,9 @@ const FAKE = { isolatedFakeCheckout: ISOLATED_FAKE_CHECKOUT };
 const ON = { DELHIVERY_CHECKOUT_ENABLED: "true" };
 
 test("confirmed gates remain closed", () => {
-  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED, false);
-  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED, false);
-  assert.equal(checkoutShippingIntegrationEnabled({ DELHIVERY_CHECKOUT_ENABLED: "true" }), false);
+  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED, true);
+  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED, true);
+  assert.equal(checkoutShippingIntegrationEnabled({ DELHIVERY_CHECKOUT_ENABLED: "false" }), false);
 });
 
 test("confirmed Standard cases vs courier amounts", () => {

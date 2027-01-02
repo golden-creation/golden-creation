@@ -381,7 +381,7 @@ test("B111 disabled posting never writes; fake posting requires auth and blocks 
 });
 
 test("B112 disabled checkout calc has zero side effects; fake path preserves policy", () => {
-  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED, false);
+  assert.equal(DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED, true);
   const disabled = executeGuardedCheckoutShippingCalculation({
     merchandise: "500.00",
     courierCharge: "120.00",

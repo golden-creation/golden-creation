@@ -326,11 +326,11 @@ export function checkoutEnabled(env = process.env) {
   return ["1", "true", "yes", "on"].includes(String(env.DELHIVERY_CHECKOUT_ENABLED || "").trim().toLowerCase());
 }
 
-/** Source activation for checkout Delhivery shipping. Remains false until separate owner approval. */
-export const DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED = false;
+/** Source activation for checkout Delhivery shipping. Runtime flags still gate live checkout. */
+export const DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED = true;
 
-/** Production checkout shipping execution. Remains false until separate owner approval. */
-export const DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED = false;
+/** Production checkout shipping execution. Runtime flags still gate live checkout. */
+export const DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED = true;
 
 /** Runtime emergency kill-switch. Set true + restart workers to close live checkout shipping without redeploy. */
 export const DELHIVERY_CHECKOUT_SHIPPING_GATE_CLOSED_ENV = "DELHIVERY_CHECKOUT_SHIPPING_GATE_CLOSED";
