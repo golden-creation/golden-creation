@@ -1,4 +1,5 @@
 import db from "../config/db.js";
+import { describeCheckoutShippingReadiness } from "../services/delhivery-shipping-policy.js";
 
 function dbQuery(sql, values = []) {
   return new Promise((resolve, reject) => {
@@ -33,4 +34,13 @@ export async function getStoreTaxRules(_req, res) {
     console.log("Failed to load public tax rules", error);
     res.status(500).json({ message: "Failed to load tax rules" });
   }
+}
+
+export function getCheckoutShippingPolicy(_req, res) {
+  const readiness = describeCheckoutShippingReadiness();
+  const liveCheckoutShipping = readiness.checkoutShippingLiveEnabled === true;
+  res.json({
+    liveCheckoutShipping,
+    billingPolicy: liveCheckoutShipping ? "verified_courier" : "closed_gate",
+  });
 }

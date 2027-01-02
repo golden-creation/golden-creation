@@ -1,5 +1,5 @@
 import { toMoney } from "./checkout-totals.js";
-import { eligiblePinSet, pinIsEligible } from "./ncr-pins.js";
+import { eligiblePinSet, pinIsCodEligible, pinIsEligible } from "./ncr-pins.js";
 
 export const DEFAULT_PARTIAL_ADVANCE_PERCENT = 20;
 export const DEFAULT_FULL_COD_MIN = 1000;
@@ -108,6 +108,29 @@ export function porterAvailability({ enabled = false, pin = "", pins = "" } = {}
     message: available
       ? "Porter collects its own delivery charge from you. Golden Creation does not add that charge to this order."
       : "Local Porter delivery is available only for configured Gurugram PIN codes.",
+  };
+}
+
+/**
+ * COD offers require the verified Delhi-NCR COD allowlist.
+ * A Delhivery serviceability payload must never enable COD by itself.
+ */
+export function resolveCodPinEligibility({ pin = "", eligiblePins = null, providerServiceability = null } = {}) {
+  const pinEligible = pinIsCodEligible(pin, eligiblePinSet(eligiblePins));
+  const providerHint = providerServiceability && typeof providerServiceability === "object"
+    ? ["cod", "serviceable", "pre_paid", "prepaid"].some((key) => {
+      const value = providerServiceability[key];
+      return value === true || value === "Y" || value === "y" || value === 1 || value === "1";
+    })
+    : false;
+  return {
+    pinEligible,
+    verifiedForCod: pinEligible,
+    providerServiceabilityAccepted: false,
+    providerServiceabilityIgnored: Boolean(providerHint),
+    message: pinEligible
+      ? "This PIN code is on the verified Delhi-NCR COD allowlist."
+      : "Cash on Delivery is available only for a verified Delhi-NCR COD PIN. Full online payment remains available.",
   };
 }
 
@@ -245,12 +268,15 @@ export function buildPaymentPlan({
   void distance;
   const allowlist = eligiblePinSet(settings.eligible_pins);
   const pinEligible = pinIsEligible(pin, allowlist);
+  const pinCodEligible = pinIsCodEligible(pin, allowlist);
   const areaEligible = pinEligible;
   const porterSelected = deliveryMethod === "Porter";
-  const codAllowed = areaEligible && !porterSelected;
-  const areaReason = pinEligible
+  const codAllowed = pinCodEligible && !porterSelected;
+  const areaReason = pinCodEligible
     ? ""
-    : "Cash on Delivery and Porter are available only for an approved Delhi-NCR PIN code. Full online payment remains available.";
+    : pinEligible
+      ? "Cash on Delivery is not available for this PIN code because the courier does not currently service it. Full online payment remains available."
+      : "Cash on Delivery and Porter are available only for an approved Delhi-NCR PIN code. Full online payment remains available.";
   if (Number(shippingFee) < 0 || Number(taxAmount) < 0) {
     throw quoteError("Shipping and tax cannot be negative");
   }
@@ -329,10 +355,12 @@ export function buildPaymentPlan({
     },
     eligibility: {
       mode: "pin",
-      pinEligible,
-      message: pinEligible
+      pinEligible: pinCodEligible,
+      message: pinCodEligible
         ? "This PIN code is approved for Delhi-NCR Cash on Delivery and Porter."
-        : "Cash on Delivery and Porter are available only for an approved Delhi-NCR PIN code. Full online payment remains available.",
+        : pinEligible
+          ? "Cash on Delivery is not available for this PIN code because the courier does not currently service it. Full online payment remains available."
+          : "Cash on Delivery and Porter are available only for an approved Delhi-NCR PIN code. Full online payment remains available.",
     },
     distance: {
       verified: false,

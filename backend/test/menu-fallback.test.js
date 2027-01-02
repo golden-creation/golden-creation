@@ -18,6 +18,7 @@ test("local navbar snapshot matches the public live menu order", () => {
     "Computer & Electronics Accessories",
     "Office Stationery",
     "School Stationery",
+    "Branded Pen",
     "All Products",
     "Shop Bundles",
     "Corporate Orders",
@@ -25,6 +26,7 @@ test("local navbar snapshot matches the public live menu order", () => {
   ]);
   assert.equal(titles.includes("Premium Pens"), false);
   assert.equal(titles.includes("Trending Items"), false);
+  assert.equal(loadDevelopmentNavbar().find((item) => item.title === "Branded Pen")?.url, "/branded-pens");
   assert.equal(loadDevelopmentNavbar().at(-1).url, "/brands");
   assert.equal(loadDevelopmentNavbar().at(-1).mega_menu, true);
 });

@@ -83,7 +83,7 @@ function ConnectedTrackOrder() {
             </div>
             <button
               onClick={findOrder}
-              className="rounded-lg bg-[#C2863F] px-5 py-2 text-sm text-white"
+              className="rounded-lg bg-[#1B332F] px-5 py-2 text-sm text-white"
             >
               Track Status
             </button>
@@ -97,14 +97,14 @@ function ConnectedTrackOrder() {
         ) : (
           <>
             {message && (
-              <div className="rounded-lg border border-[#C2863F] bg-[#FFF4CC] px-4 py-3 text-sm text-[#7a4d18]">
+              <div className="rounded-lg border border-[#1B332F] bg-[#93C57287] px-4 py-3 text-sm text-[#1B332F]">
                 {message}
               </div>
             )}
             <div className="overflow-hidden rounded-2xl border shadow-sm">
               <div
                 className="flex items-center justify-between p-4"
-                style={{ background: "linear-gradient(180deg, #FFFFFF 0%, #FFF49C 100%)" }}
+                style={{ background: "linear-gradient(180deg, #FFFFFF 0%, #93C57287 100%)" }}
               >
                 <div className="flex items-center gap-3">
                   <div className="rounded-full bg-white p-2">
@@ -119,11 +119,11 @@ function ConnectedTrackOrder() {
                     </p>
                   </div>
                 </div>
-                <span className="rounded-full bg-[#C2863F] px-3 py-1 text-xs text-white">
+                <span className="rounded-full bg-[#1B332F] px-3 py-1 text-xs text-white">
                   {selectedOrder.status}
                 </span>
               </div>
-              <div className="bg-[#FFF8C7] px-3 py-5">
+              <div className="bg-[#93C57287] px-3 py-5">
                 <div className="relative flex justify-between">
                   <div className="absolute left-0 right-0 top-4 h-[2px] bg-gray-300" />
                   {steps.map((step) => (
@@ -163,13 +163,26 @@ function ConnectedTrackOrder() {
                 </div>
                 <p className="text-sm text-gray-600">Placed on {formatDate(selectedOrder.createdAt)}</p>
                 {selectedOrder.logisticsProvider && <p className="mt-2 text-sm text-gray-600">Provider: {selectedOrder.logisticsProvider}</p>}
-                {selectedOrder.trackingUrl && <a href={selectedOrder.trackingUrl} target="_blank" rel="noreferrer" className="mt-3 inline-block rounded bg-[#404C31] px-3 py-2 text-xs text-white">Open provider tracking</a>}
+                {selectedOrder.shipment?.testOnly ? <p className="mt-2 text-sm text-amber-800">TEST ONLY shipment data is not a real customer shipment.</p> : null}
+                {selectedOrder.shipment?.realShipment ? (
+                  <div className="mt-2 space-y-1 text-sm text-gray-600">
+                    <p>Order {selectedOrder.orderNumber || selectedOrder.id}</p>
+                    <p>Shipment {selectedOrder.shipment.shipmentStatus}</p>
+                    <p>AWB {selectedOrder.shipment.awb || "Unavailable"}</p>
+                    <p>Updated {selectedOrder.shipment.lastUpdated || "Unavailable"}</p>
+                    {(selectedOrder.shipment.scans || []).map((scan) => (
+                      <p key={`${scan.scannedAt}-${scan.status}`}>{scan.scannedAt} {scan.status} {scan.location}</p>
+                    ))}
+                  </div>
+                ) : null}
+                {selectedOrder.shipment?.realShipment && selectedOrder.shipment.trackingUrl ? <a href={selectedOrder.shipment.trackingUrl} target="_blank" rel="noreferrer" className="mt-3 inline-block rounded bg-[#404C31] px-3 py-2 text-xs text-white">Open provider tracking</a> : null}
+                {!selectedOrder.shipment?.realShipment && selectedOrder.trackingUrl && !String(selectedOrder.trackingUrl).includes("MOCK-") ? <a href={selectedOrder.trackingUrl} target="_blank" rel="noreferrer" className="mt-3 inline-block rounded bg-[#404C31] px-3 py-2 text-xs text-white">Open provider tracking</a> : null}
               </div>
 
               <div className="rounded-xl border bg-white p-4">
                 <div className="mb-3 flex items-center justify-between gap-3">
                   <h3 className="font-semibold">Order Summary</h3>
-                  <button onClick={downloadInvoice} className="text-xs font-medium text-[#C2863F] hover:underline">
+                  <button onClick={downloadInvoice} className="text-xs font-medium text-[#1B332F] hover:underline">
                     Download PDF Invoice
                   </button>
                 </div>

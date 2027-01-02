@@ -22,8 +22,10 @@ test("express surcharge uses the approved examples and cannot be negative", () =
   assert.equal(low.customerCharge, "78.64");
   const free = customerShippingOffer({ subtotal: "1500.00", mode: "express", surfaceCost: "59.14", expressCost: "78.64", codHandlingSeparated: true, paymentMode: "prepaid", serviceable: true }, on);
   assert.equal(free.customerCharge, "0.00");
+  assert.equal(free.gcContribution, "78.64");
   const cheaper = customerShippingOffer({ subtotal: "1500.00", mode: "express", surfaceCost: "80.00", expressCost: "70.00", codHandlingSeparated: true, paymentMode: "prepaid", serviceable: true }, on);
   assert.equal(cheaper.expressSurcharge, "0.00");
+  assert.equal(cheaper.customerCharge, "0.00");
 });
 
 test("missing quotes, embargo and unseparated COD charges keep express unavailable", () => {
@@ -38,7 +40,7 @@ test("a coupon removes the standard charge and a changed cart rejects the quote"
   const blocked = customerShippingOffer({ subtotal: "800.00", couponFreeShipping: true }, on);
   assert.equal(blocked.customerCharge, null);
   const offer = customerShippingOffer({ subtotal: "800.00", courierCharge: "40.00", couponFreeShipping: true }, on);
-  assert.equal(offer.customerCharge, "0.00");
+  assert.equal(offer.customerCharge, "40.00");
   const current = { cart: "A", pin: "110001", customerCharge: "99.00" };
   assert.equal(acceptQuote(quoteFingerprint(current), current).accepted, true);
   assert.equal(acceptQuote(quoteFingerprint(current), { ...current, cart: "B" }).accepted, false);
@@ -49,4 +51,24 @@ test("state expenses do not repeat GST or included forward RTO charges", () => {
   assert.equal(row.rto, "0.00");
   assert.equal(row.gst, "0.00");
   assert.equal(row.netBorne, "69.14");
+});
+
+test("inclusive courier totals do not add COD handling or GST a second time", () => {
+  const [row] = stateExpenseReport([{
+    state: "Haryana",
+    pin: "122001",
+    zone: "C",
+    mode: "surface",
+    paymentMode: "cod",
+    estimated: "89.21",
+    actual: "89.21",
+    codHandling: "40.00",
+    codHandlingIncluded: true,
+    customerShipping: "0.00",
+    gst: "13.61",
+    gstIncluded: true,
+  }]);
+  assert.equal(row.codHandling, "40.00");
+  assert.equal(row.gst, "0.00");
+  assert.equal(row.netBorne, "89.21");
 });

@@ -1,5 +1,45 @@
 import db from "../config/db.js";
 import { mockCategories } from "../config/mock-store.js";
+import {
+  isProductCategoryMembershipReady,
+  probeProductCategoryMembership,
+  rollupCategoryFacetCounts,
+} from "../services/category-membership.service.js";
+import { stripConfidentialCostFields } from "../services/variant.service.js";
+
+function dbQuery(sql, values = []) {
+  return new Promise((resolve, reject) => {
+    db.query(sql, values, (error, results) => {
+      if (error) reject(error);
+      else resolve(results || []);
+    });
+  });
+}
+
+async function attachCategoryProductCounts(categories) {
+  await probeProductCategoryMembership().catch(() => false);
+  const membershipSql = isProductCategoryMembershipReady()
+    ? `SELECT p.id AS product_id, p.category_id
+         FROM products p
+        WHERE p.status = 'Active' AND p.deleted_at IS NULL AND p.category_id IS NOT NULL
+       UNION
+       SELECT p.id AS product_id, pc.category_id
+         FROM products p
+         INNER JOIN product_categories pc ON pc.product_id = p.id
+        WHERE p.status = 'Active' AND p.deleted_at IS NULL`
+    : `SELECT p.id AS product_id, p.category_id
+         FROM products p
+        WHERE p.status = 'Active' AND p.deleted_at IS NULL AND p.category_id IS NOT NULL`;
+  const memberships = await dbQuery(membershipSql).catch(() => []);
+  const counts = new Map(
+    rollupCategoryFacetCounts(categories, memberships).map((row) => [Number(row.id), Number(row.product_count)])
+  );
+  return categories.map((category) => ({
+    ...category,
+    product_count: counts.get(Number(category.id)) || 0,
+    productCount: counts.get(Number(category.id)) || 0,
+  }));
+}
 
 function normaliseCategory(category) {
   return {
@@ -43,16 +83,20 @@ export const getCategories = (_req, res) => {
     if (err) {
       db.query("SELECT * FROM categories ORDER BY name", (fallbackError, fallbackResult) => {
         if (fallbackError) {
-          res.json(attachCategoryPaths(mockCategories));
+          res.json(stripConfidentialCostFields(attachCategoryPaths(mockCategories)));
           return;
         }
 
-        res.json(attachCategoryPaths(fallbackResult));
+        attachCategoryProductCounts(attachCategoryPaths(fallbackResult))
+          .then((rows) => res.json(stripConfidentialCostFields(rows)))
+          .catch(() => res.json(stripConfidentialCostFields(attachCategoryPaths(fallbackResult))));
       });
       return;
     }
 
-    res.json(attachCategoryPaths(result));
+    attachCategoryProductCounts(attachCategoryPaths(result))
+      .then((rows) => res.json(stripConfidentialCostFields(rows)))
+      .catch(() => res.json(stripConfidentialCostFields(attachCategoryPaths(result))));
   });
 };
 

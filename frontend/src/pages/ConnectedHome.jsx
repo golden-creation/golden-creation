@@ -22,7 +22,8 @@ import {
   getCategories,
   getCollections,
   getGoogleReviews,
-  getProducts,
+  getHomepageImages,
+  getHomepageSections,
   productPath,
   subscribeNewsletter,
 } from "../lib/api";
@@ -38,35 +39,6 @@ const fallbackGoogleReviewData = {
   reviews: [],
 };
 
-function productSearchText(product) {
-  return [
-    product.name,
-    product.categoryName,
-    product.category_name,
-    product.category,
-    product.brandName,
-    product.brand_name,
-    product.brand,
-    Array.isArray(product.tags) ? product.tags.join(" ") : product.tags,
-  ]
-    .filter(Boolean)
-    .join(" ")
-    .toLowerCase();
-}
-
-function showcaseProducts(products, terms, fallbackOffset = 0) {
-  const matches = products.filter((product) =>
-    terms.some((term) => productSearchText(product).includes(term))
-  );
-  const matchIds = new Set(matches.map((product) => Number(product.id)));
-  const fallback = products
-    .slice(fallbackOffset)
-    .concat(products.slice(0, fallbackOffset))
-    .filter((product) => !matchIds.has(Number(product.id)));
-
-  return [...matches, ...fallback].slice(0, 5);
-}
-
 function findCollectionSlug(collections, name, fallback) {
   const match = collections.find(
     (collection) =>
@@ -78,7 +50,18 @@ function findCollectionSlug(collections, name, fallback) {
 
 function ConnectedHome() {
   const [categories, setCategories] = useState([]);
-  const [products, setProducts] = useState([]);
+  const [homepageSections, setHomepageSections] = useState({
+    bestsellers: { visible: true, products: [] },
+    writing: { visible: true, products: [] },
+    desk: { visible: true, products: [] },
+    art: { visible: true, products: [] },
+  });
+  const [homepageImages, setHomepageImages] = useState({
+    "hero-banner": { imageUrl: null, isDefault: true },
+    "curated-bundles": { imageUrl: null, isDefault: true },
+  });
+  const [heroSrc, setHeroSrc] = useState(heroImg);
+  const [curatedSrc, setCuratedSrc] = useState(curatedImg);
   const [brands, setBrands] = useState([]);
   const [brandMessage, setBrandMessage] = useState("");
   const [collections, setCollections] = useState([]);
@@ -100,16 +83,39 @@ function ConnectedHome() {
     const loadStorefront = async () => {
       try {
         setLoading(true);
-        const [categoryResponse, productResponse, brandResponse, collectionResponse] = await Promise.all([
-          getCategories(),
-          getProducts(),
-          getBrands({ sort: "name" }).catch(() => null),
-          getCollections({ limit: 100, status: "Active" }).catch(() => []),
-        ]);
+        const [categoryResponse, brandResponse, collectionResponse, sectionsResponse, imagesResponse] =
+          await Promise.all([
+            getCategories(),
+            getBrands({ sort: "name" }).catch(() => null),
+            getCollections({ limit: 100, status: "Active" }).catch(() => []),
+            getHomepageSections().catch(() => ({
+              bestsellers: { visible: false, products: [] },
+              writing: { visible: false, products: [] },
+              desk: { visible: false, products: [] },
+              art: { visible: false, products: [] },
+            })),
+            getHomepageImages().catch(() => ({
+              "hero-banner": { imageUrl: null, isDefault: true },
+              "curated-bundles": { imageUrl: null, isDefault: true },
+            })),
+          ]);
 
         if (!ignore) {
           setCategories(categoryResponse);
-          setProducts(productResponse);
+          setHomepageSections({
+            bestsellers: sectionsResponse?.bestsellers || { visible: false, products: [] },
+            writing: sectionsResponse?.writing || { visible: false, products: [] },
+            desk: sectionsResponse?.desk || { visible: false, products: [] },
+            art: sectionsResponse?.art || { visible: false, products: [] },
+          });
+          const nextImages = {
+            "hero-banner": imagesResponse?.["hero-banner"] || { imageUrl: null, isDefault: true },
+            "curated-bundles":
+              imagesResponse?.["curated-bundles"] || { imageUrl: null, isDefault: true },
+          };
+          setHomepageImages(nextImages);
+          setHeroSrc(nextImages["hero-banner"].imageUrl || heroImg);
+          setCuratedSrc(nextImages["curated-bundles"].imageUrl || curatedImg);
           setBrands(Array.isArray(brandResponse) ? brandResponse : []);
           setBrandMessage(brandResponse === null ? "Brands could not be loaded." : brandResponse.length ? "" : "No brands available.");
           setCollections(collectionResponse);
@@ -187,14 +193,43 @@ function ConnectedHome() {
     };
   }, [googleReviews.reviews]);
 
-  const featuredProducts = products.slice(0, 5);
-  const writingProducts = showcaseProducts(products, ["pen", "writing", "pencil"], 5);
-  const officeProducts = showcaseProducts(products, ["office", "desk", "stationery"], 10);
-  const creativeProducts = showcaseProducts(products, ["art", "craft", "colour", "color"], 15);
-  const visibleCategories = categories
-    .filter((category) => !category.parent_id)
-    .slice(0, 10);
-  const visibleBrands = brands.filter((brand) => brand.status !== "Inactive");
+  // STEP 39-O2 — admin-managed homepage sections only (no silent catalog substitutes).
+  const bestsellers = homepageSections.bestsellers || { visible: false, products: [] };
+  const featuredProducts = bestsellers.visible ? bestsellers.products : [];
+  const writingSection = homepageSections.writing || { visible: false, products: [] };
+  const deskSection = homepageSections.desk || { visible: false, products: [] };
+  const artSection = homepageSections.art || { visible: false, products: [] };
+  const writingProducts = writingSection.visible ? writingSection.products : [];
+  const officeProducts = deskSection.visible ? deskSection.products : [];
+  const creativeProducts = artSection.visible ? artSection.products : [];
+  /** STEP 41-B3 — Browse All uses Manage Categories ids / collection slug, never keyword q=. */
+  const sectionBrowsePath = (section, fallbackCategoryIds = []) => {
+    if (section?.browseUrl) return section.browseUrl;
+    if (section?.browseCollectionSlug) {
+      return `/collections/${encodeURIComponent(section.browseCollectionSlug)}`;
+    }
+    const ids = Array.isArray(section?.browseCategoryIds) && section.browseCategoryIds.length
+      ? section.browseCategoryIds.map(Number).filter((id) => id > 0)
+      : Number(section?.browseCategoryId) > 0
+        ? [Number(section.browseCategoryId)]
+        : (fallbackCategoryIds || []).map(Number).filter((id) => id > 0);
+    if (ids.length > 1) return `/writing-essentials?categories=${ids.join(",")}`;
+    if (ids.length === 1) return `/writing-essentials?category=${ids[0]}`;
+    return null;
+  };
+  const writingBrowsePath = sectionBrowsePath(writingSection, [440, 71, 3]);
+  const deskBrowsePath = sectionBrowsePath(deskSection, [16]);
+  const artBrowsePath = sectionBrowsePath(artSection, [429]);
+  const bestsellersBrowsePath =
+    sectionBrowsePath(bestsellers, []) || "/collections/our-bestsellers";
+  const visibleCategories = categories.filter((category) => {
+    const parentId = category.parent_id ?? category.parentId;
+    return parentId == null || parentId === "" || Number(parentId) === 0;
+  });
+  const visibleBrands = brands.filter((brand) => {
+    const status = String(brand.status || "Active").trim().toLowerCase();
+    return status !== "inactive" && !brand.deleted_at;
+  });
   const visibleGoogleReviews = googleReviews.reviews.filter(
     (review) => Number(review.rating) === 5
   );
@@ -242,25 +277,27 @@ function ConnectedHome() {
       <section className="bg-[#93c57287] px-4 py-6 md:px-8 md:py-10">
         <div className="mx-auto grid max-w-7xl items-center gap-8 md:grid-cols-[1.05fr_0.95fr]">
           <div className="py-2 md:py-4">
-            <img
-              src={goldenCreationHeroLogo}
-              alt="Golden Creation - House of Office Stationery and Gift Items"
-              className="w-full max-w-[640px] object-contain"
-            />
+            <div className="w-full max-w-[640px] overflow-hidden [clip-path:ellipse(49.5%_49%_at_50%_50%)]">
+              <img
+                src={goldenCreationHeroLogo}
+                alt="Golden Creation - House of Office Stationery and Gift Items"
+                className="block h-auto w-full scale-[1.02] object-cover object-center"
+              />
+            </div>
             <p className="mt-4 max-w-xl text-sm leading-6 text-[#5F5A44] md:mt-5 md:text-base">
               Browse curated writing tools, art supplies, desk essentials, and bundles made for school, work, and creative routines.
             </p>
             <div className="mt-6 flex flex-col gap-3 sm:flex-row md:mt-7">
               <button
                 onClick={() => navigate("/writing-essentials")}
-                className="mobile-touch-target flex items-center justify-center gap-2 rounded-full bg-[#C2863F] px-6 py-3 text-sm font-semibold text-white shadow-md transition hover:bg-[#A06422]"
+                className="mobile-touch-target flex items-center justify-center gap-2 rounded-full bg-[#1B332F] px-6 py-3 text-sm font-semibold text-white shadow-md transition hover:bg-[#142621]"
               >
                 Shop All Products
                 <img src={rightArrow} className="w-4 invert" />
               </button>
               <button
-                onClick={() => navigate("/BundleKits")}
-                className="mobile-touch-target rounded-full border border-[#C2863F] bg-white px-6 py-3 text-center text-sm font-semibold text-[#8A5A22] transition hover:bg-[#FFF7B8]"
+                onClick={() => navigate("/bundles")}
+                className="mobile-touch-target rounded-full border border-[#1B332F] bg-white px-6 py-3 text-center text-sm font-semibold text-[#1B332F] transition hover:bg-[#93C57287]"
               >
                 Explore Bundles
               </button>
@@ -275,7 +312,7 @@ function ConnectedHome() {
               <span className="text-sm font-bold">Google</span>
               {hasGoogleRating ? (
                 <>
-                  <span className="text-lg font-bold text-[#A06422]">
+                  <span className="text-lg font-bold text-[#142621]">
                     {googleRating.toFixed(1)}
                   </span>
                   <span className="flex gap-0.5" aria-hidden="true">
@@ -303,16 +340,18 @@ function ConnectedHome() {
             </a>
           </div>
           <div className="relative">
-            <div className="absolute -right-4 -top-4 hidden rounded-2xl bg-white px-4 py-3 text-sm font-semibold text-[#8A5A22] shadow-lg md:block">
+            <div className="absolute -right-4 -top-4 hidden rounded-2xl bg-white px-4 py-3 text-sm font-semibold text-[#1B332F] shadow-lg md:block">
               New collections weekly
             </div>
             <img
-              src={heroImg}
-              className="h-[250px] w-full rounded-3xl object-cover shadow-2xl sm:h-[380px] md:h-[460px]"
+              src={heroSrc}
+              alt="Curated stationery desk layout"
+              className="h-[250px] w-full rounded-3xl object-cover object-center shadow-2xl sm:h-[380px] md:h-[460px]"
+              onError={() => setHeroSrc(heroImg)}
             />
             <div className="absolute bottom-4 left-4 rounded-2xl bg-white/90 px-4 py-3 shadow-lg backdrop-blur">
               <p className="text-xs uppercase tracking-wide text-gray-500">Curated Range</p>
-              <p className="font-bold text-[#C2863F]">Office, School & Gifts</p>
+              <p className="font-bold text-[#1B332F]">Office, School & Gifts</p>
             </div>
           </div>
         </div>
@@ -328,7 +367,7 @@ function ConnectedHome() {
       </div>
 
       {error && (
-        <div className="mx-4 mt-4 rounded-lg border border-[#C2863F] bg-[#FFF4CC] px-4 py-3 text-sm text-[#7a4d18] md:mx-10">
+        <div className="mx-4 mt-4 rounded-lg border border-[#1B332F] bg-[#93C57287] px-4 py-3 text-sm text-[#1B332F] md:mx-10">
           {error}
         </div>
       )}
@@ -337,7 +376,7 @@ function ConnectedHome() {
         <div className="mx-auto max-w-7xl">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-wide text-[#C2863F]">Browse faster</p>
+            <p className="text-xs font-semibold uppercase tracking-wide text-[#1B332F]">Browse faster</p>
             <h2 className="mt-1 text-2xl font-bold text-[#242414]">Shop by Category</h2>
             <p className="mt-1 text-sm text-gray-500">
               Curated collections for every kind of writing, planning, and making.
@@ -345,7 +384,7 @@ function ConnectedHome() {
           </div>
           <button
             onClick={() => navigate("/writing-essentials")}
-            className="flex items-center gap-1 text-sm font-semibold text-[#C2863F]"
+            className="flex items-center gap-1 text-sm font-semibold text-[#1B332F]"
           >
             View All Categories
             <img src={chevron} className="w-4" />
@@ -367,7 +406,7 @@ function ConnectedHome() {
               <button
                 type="button"
                 onClick={() => scrollCategories(-1)}
-                className="flex h-10 w-10 items-center justify-center rounded-full border border-gray-200 bg-white shadow-sm transition hover:border-[#C2863F] hover:bg-[#FFF49C]"
+                className="flex h-10 w-10 items-center justify-center rounded-full border border-gray-200 bg-white shadow-sm transition hover:border-[#1B332F] hover:bg-[#93C57287]"
                 aria-label="Previous categories"
               >
                 <img src={chevron} className="h-4 w-4 rotate-180" />
@@ -375,7 +414,7 @@ function ConnectedHome() {
               <button
                 type="button"
                 onClick={() => scrollCategories(1)}
-                className="flex h-10 w-10 items-center justify-center rounded-full border border-gray-200 bg-white shadow-sm transition hover:border-[#C2863F] hover:bg-[#FFF49C]"
+                className="flex h-10 w-10 items-center justify-center rounded-full border border-gray-200 bg-white shadow-sm transition hover:border-[#1B332F] hover:bg-[#93C57287]"
                 aria-label="Next categories"
               >
                 <img src={chevron} className="h-4 w-4" />
@@ -404,18 +443,19 @@ function ConnectedHome() {
         </div>
       </section>
 
+      {bestsellers.visible && (loading || featuredProducts.length > 0) ? (
       <section
         className="bg-white px-4 py-12 md:px-8"
       >
         <div className="mx-auto max-w-7xl">
         <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-wide text-[#C2863F]">Most loved</p>
+            <p className="text-xs font-semibold uppercase tracking-wide text-[#1B332F]">Most loved</p>
             <h2 className="mt-1 text-2xl font-bold text-[#242414]">Our Bestsellers</h2>
           </div>
           <button
-            onClick={() => navigate("/writing-essentials")}
-            className="hidden items-center gap-1 text-sm font-semibold text-[#C2863F] sm:flex"
+            onClick={() => navigate(bestsellersBrowsePath)}
+            className="hidden items-center gap-1 text-sm font-semibold text-[#1B332F] sm:flex"
           >
             Browse all
             <img src={chevron} className="w-4" />
@@ -437,8 +477,8 @@ function ConnectedHome() {
         )}
         <div className="mt-6 flex justify-center sm:hidden">
           <button
-            onClick={() => navigate("/writing-essentials")}
-            className="inline-flex items-center justify-center gap-1 rounded-full border border-[#C2863F] px-5 py-2 text-sm font-semibold text-[#C2863F]"
+            onClick={() => navigate(bestsellersBrowsePath)}
+            className="inline-flex items-center justify-center gap-1 rounded-full border border-[#1B332F] px-5 py-2 text-sm font-semibold text-[#1B332F]"
           >
             Browse all
             <img src={chevron} className="w-4" />
@@ -446,12 +486,13 @@ function ConnectedHome() {
         </div>
         </div>
       </section>
+      ) : null}
 
       <section className="w-full bg-white py-14">
         <div className="mx-auto max-w-7xl px-4 md:px-8">
           <div className="mb-8 flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
             <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#C2863F]">
+              <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#1B332F]">
                 Shop by leading brands
               </p>
               <h2 className="mt-2 text-2xl font-bold text-[#242414]">
@@ -461,26 +502,36 @@ function ConnectedHome() {
                 Explore writing, office, school, and art essentials from brands customers already know and trust.
               </p>
             </div>
-            {visibleBrands.length > 0 && (
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => scrollBrands(-1)}
-                  className="flex h-10 w-10 items-center justify-center rounded-full border border-gray-200 bg-white shadow-sm transition hover:border-[#C2863F] hover:bg-[#FFF49C]"
-                  aria-label="Previous brands"
-                >
-                  <img src={chevron} className="h-4 w-4 rotate-180" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => scrollBrands(1)}
-                  className="flex h-10 w-10 items-center justify-center rounded-full border border-gray-200 bg-white shadow-sm transition hover:border-[#C2863F] hover:bg-[#FFF49C]"
-                  aria-label="Next brands"
-                >
-                  <img src={chevron} className="h-4 w-4" />
-                </button>
-              </div>
-            )}
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={() => navigate("/brands")}
+                className="flex items-center gap-1 text-sm font-semibold text-[#1B332F]"
+              >
+                View All Brands
+                <img src={chevron} className="w-4" />
+              </button>
+              {visibleBrands.length > 0 && (
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => scrollBrands(-1)}
+                    className="flex h-10 w-10 items-center justify-center rounded-full border border-gray-200 bg-white shadow-sm transition hover:border-[#1B332F] hover:bg-[#93C57287]"
+                    aria-label="Previous brands"
+                  >
+                    <img src={chevron} className="h-4 w-4 rotate-180" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => scrollBrands(1)}
+                    className="flex h-10 w-10 items-center justify-center rounded-full border border-gray-200 bg-white shadow-sm transition hover:border-[#1B332F] hover:bg-[#93C57287]"
+                    aria-label="Next brands"
+                  >
+                    <img src={chevron} className="h-4 w-4" />
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
           <div className="relative">
             {visibleBrands.length ? (
@@ -505,22 +556,24 @@ function ConnectedHome() {
         </div>
       </section>
 
+      {writingSection.visible && (loading || writingProducts.length > 0) ? (
       <ProductShowcaseSection
         eyebrow="Writing essentials"
         title="Pens and pencils for everyday writing"
         products={writingProducts}
         loading={loading}
-        onBrowse={() => navigate("/writing-essentials?q=pens")}
+        onBrowse={() => (writingBrowsePath ? navigate(writingBrowsePath) : null)}
         onProduct={(product) => navigate(productPath(product))}
       />
+      ) : null}
 
       <section className="px-4 py-14 md:px-8">
         <div className="mx-auto flex max-w-7xl flex-col items-center gap-8 rounded-3xl bg-white p-6 shadow-sm md:flex-row md:p-10">
         <div className="flex-1">
-          <span className="rounded-full bg-[#C2863F] px-3 py-1 text-xs font-semibold text-white">
+          <span className="rounded-full bg-[#1B332F] px-3 py-1 text-xs font-semibold text-white">
             Curated Bundles
           </span>
-          <h2 className="mt-3 text-2xl font-bold text-[#C2863F] md:text-3xl">
+          <h2 className="mt-3 text-2xl font-bold text-[#1B332F] md:text-3xl">
             Everything You Need
             <br />
             For the New Semester
@@ -529,37 +582,40 @@ function ConnectedHome() {
             Pick ready-made stationery bundles for classes, office desks, journaling, and art projects.
           </p>
           <button
-            onClick={() => navigate("/BundleKits")}
-            className="mt-4 rounded-md bg-[#C2863F] px-5 py-2 font-medium text-white shadow"
+            onClick={() => navigate("/bundles")}
+            className="mt-4 rounded-md bg-[#1B332F] px-5 py-2 font-medium text-white shadow"
           >
             Shop The Bundle
           </button>
         </div>
         <div className="flex-1">
           <img
-            src={curatedImg}
-            alt="bundle"
+            src={curatedSrc}
+            alt={homepageImages["curated-bundles"]?.alt || "bundle"}
             className="w-full max-w-sm rounded-xl object-cover shadow-lg"
+            onError={() => setCuratedSrc(curatedImg)}
           />
         </div>
         </div>
       </section>
 
+      {deskSection.visible && (loading || officeProducts.length > 0) ? (
       <ProductShowcaseSection
-        eyebrow="Office essentials"
+        eyebrow="Desk supplies"
         title="Desk supplies for productive work"
         products={officeProducts}
         loading={loading}
         tone="white"
-        onBrowse={() => navigate("/writing-essentials?q=office")}
+        onBrowse={() => (deskBrowsePath ? navigate(deskBrowsePath) : null)}
         onProduct={(product) => navigate(productPath(product))}
       />
+      ) : null}
 
-      <section className="w-full bg-[#FFF49C] px-4 py-12 md:px-8">
-        <h2 className="text-center text-2xl font-bold text-[#242414]">
+      <section className="w-full bg-[#1B332F] px-4 py-12 md:px-8">
+        <h2 className="text-center text-2xl font-bold text-white">
           Tailored for Your Workflow
         </h2>
-        <p className="mx-auto mt-2 max-w-2xl text-center text-sm text-[#5F5A44]">
+        <p className="mx-auto mt-2 max-w-2xl text-center text-sm text-white/85">
           Whether you are studying for finals, managing a team, or sketching
           your next masterpiece.
         </p>
@@ -594,17 +650,19 @@ function ConnectedHome() {
         </div>
       </section>
 
+      {artSection.visible && (loading || creativeProducts.length > 0) ? (
       <ProductShowcaseSection
         eyebrow="Creative supplies"
         title="Art and craft picks"
         products={creativeProducts}
         loading={loading}
-        onBrowse={() => navigate("/writing-essentials?q=art%20craft")}
+        onBrowse={() => (artBrowsePath ? navigate(artBrowsePath) : null)}
         onProduct={(product) => navigate(productPath(product))}
       />
+      ) : null}
 
       <section className="bg-[#404C31] px-4 py-14 text-center text-white md:px-8">
-        <p className="text-xs font-semibold uppercase tracking-[0.22em] text-[#FFF49C]">
+        <p className="text-xs font-semibold uppercase tracking-[0.22em] text-[#93C572]">
           Google Reviews
         </p>
         <h2 className="mt-2 text-2xl font-bold">What Our Customers Say</h2>
@@ -612,7 +670,7 @@ function ConnectedHome() {
           <span className="text-sm font-bold">Google</span>
           {hasGoogleRating ? (
             <>
-              <span className="text-lg font-bold text-[#C2863F]">
+              <span className="text-lg font-bold text-[#1B332F]">
                 {googleRating.toFixed(1)}
               </span>
               <div className="flex gap-0.5">
@@ -653,7 +711,7 @@ function ConnectedHome() {
             href={reviewDestination}
             target="_blank"
             rel="noreferrer"
-            className="inline-flex rounded-full bg-white px-5 py-2 text-sm font-semibold text-[#404C31] transition hover:bg-[#FFF49C]"
+            className="inline-flex rounded-full bg-white px-5 py-2 text-sm font-semibold text-[#404C31] transition hover:bg-[#93C57287]"
           >
             Review us on Google
           </a>
@@ -709,7 +767,7 @@ function ConnectedHome() {
                     onClick={() => setReviewIndex(index)}
                     aria-label={`Show review ${index + 1}`}
                     className={`h-2.5 w-2.5 rounded-full transition ${
-                      reviewIndex === index ? "bg-[#FFF49C]" : "bg-white/35"
+                      reviewIndex === index ? "bg-[#93C57287]" : "bg-white/35"
                     }`}
                   />
                 ))}
@@ -740,11 +798,11 @@ function ConnectedHome() {
       </section>
 
       <section className="flex justify-center px-4 py-12 md:px-8">
-        <div className="w-full max-w-7xl rounded-3xl bg-[#161A1D] px-4 py-12 text-center shadow-lg md:px-10">
+        <div className="w-full max-w-7xl rounded-3xl bg-[#A4724A] px-4 py-12 text-center shadow-lg md:px-10">
           <h2 className="text-xl font-bold text-white">
             Join the Golden Creation Community
           </h2>
-          <p className="mt-3 text-sm text-gray-400">
+          <p className="mt-3 text-sm text-white">
             Subscribe to get early access to new collections, productivity
             tips, and exclusive offers.
           </p>
@@ -758,13 +816,13 @@ function ConnectedHome() {
             />
             <button
               onClick={async () => { try { const response = await subscribeNewsletter(newsletterEmail, "homepage"); setNewsletterMessage(response.message); setNewsletterEmail(""); } catch (newsletterError) { setNewsletterMessage(newsletterError.message); } }}
-              className="rounded-md bg-[#C2863F] px-4 py-2 text-sm text-white transition hover:bg-[#a86e32]"
+              className="rounded-md bg-[#1B332F] px-4 py-2 text-sm text-white transition hover:bg-[#142621]"
             >
               Subscribe
             </button>
           </div>
-          {newsletterMessage && <p className="mt-3 text-xs text-[#C2863F]">{newsletterMessage}</p>}
-          <p className="mt-4 text-xs text-[#C2863F]">
+          {newsletterMessage && <p className="mt-3 text-xs text-white">{newsletterMessage}</p>}
+          <p className="mt-4 text-xs text-white">
             By subscribing, you agree to our Privacy Policy and Terms of
             Service.
           </p>
@@ -798,7 +856,7 @@ function ReviewCard({ img, name, text, rating = 5, relativeTime, authorUrl }) {
         {img ? (
           <img src={img} className="h-10 w-10 rounded-full object-cover" alt={name} />
         ) : (
-          <span className="flex h-10 w-10 items-center justify-center rounded-full bg-[#FFF49C] text-sm font-bold text-[#8A5A22]">
+          <span className="flex h-10 w-10 items-center justify-center rounded-full bg-[#93C57287] text-sm font-bold text-[#1B332F]">
             {String(name || "G").charAt(0)}
           </span>
         )}
@@ -808,7 +866,7 @@ function ReviewCard({ img, name, text, rating = 5, relativeTime, authorUrl }) {
               href={authorUrl}
               target="_blank"
               rel="noreferrer"
-              className="block truncate text-sm font-semibold hover:text-[#C2863F]"
+              className="block truncate text-sm font-semibold hover:text-[#1B332F]"
             >
               {name}
             </a>
@@ -831,7 +889,7 @@ function ProductCard({ product, onClick }) {
     <button
       type="button"
       onClick={onClick}
-      className="group flex h-full flex-col overflow-hidden rounded-2xl border border-gray-100 bg-white text-left shadow-sm transition duration-200 hover:-translate-y-1 hover:border-[#C2863F] hover:shadow-lg focus:outline-none focus:ring-2 focus:ring-[#C2863F]/25"
+      className="group flex h-full flex-col overflow-hidden rounded-2xl border border-gray-100 bg-white text-left shadow-sm transition duration-200 hover:-translate-y-1 hover:border-[#1B332F] hover:shadow-lg focus:outline-none focus:ring-2 focus:ring-[#1B332F]/25"
     >
       <div className="relative flex aspect-square items-center justify-center bg-[#F7F5EF] p-3">
         {product.imageUrl ? (
@@ -843,7 +901,7 @@ function ProductCard({ product, onClick }) {
         ) : (
           <span className="text-sm text-gray-400">No image</span>
         )}
-        <span className="absolute left-2 top-2 rounded-full bg-white/95 px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-[#8A5A22] shadow-sm">
+        <span className="absolute left-2 top-2 rounded-full bg-white/95 px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-[#1B332F] shadow-sm">
           {product.categoryName}
         </span>
       </div>
@@ -874,7 +932,7 @@ function ProductCard({ product, onClick }) {
 
         <div className="mt-3 flex items-end justify-between gap-2">
           <PriceOffer price={product.price} comparePrice={product.comparePrice} mrp={product.mrp} percent={product.discountPercent} />
-          <span className="rounded-full bg-[#FFF49C] px-2.5 py-1 text-[11px] font-semibold text-[#8A5A22] transition group-hover:bg-[#C2863F] group-hover:text-white">
+          <span className="rounded-full bg-[#93C57287] px-2.5 py-1 text-[11px] font-semibold text-[#1B332F] transition group-hover:bg-[#1B332F] group-hover:text-white">
             View
           </span>
         </div>
@@ -889,10 +947,10 @@ function ProductShowcaseSection({ eyebrow, title, products, loading, onBrowse, o
       <div className="mx-auto max-w-7xl">
         <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-wide text-[#C2863F]">{eyebrow}</p>
+            <p className="text-xs font-semibold uppercase tracking-wide text-[#1B332F]">{eyebrow}</p>
             <h2 className="mt-1 text-2xl font-bold text-[#242414]">{title}</h2>
           </div>
-          <button onClick={onBrowse} className="hidden items-center gap-1 text-sm font-semibold text-[#C2863F] sm:flex">
+          <button onClick={onBrowse} className="hidden items-center gap-1 text-sm font-semibold text-[#1B332F] sm:flex">
             Browse all
             <img src={chevron} className="w-4" />
           </button>
@@ -907,7 +965,7 @@ function ProductShowcaseSection({ eyebrow, title, products, loading, onBrowse, o
           </div>
         )}
         <div className="mt-6 flex justify-center sm:hidden">
-          <button onClick={onBrowse} className="inline-flex items-center justify-center gap-1 rounded-full border border-[#C2863F] px-5 py-2 text-sm font-semibold text-[#C2863F]">
+          <button onClick={onBrowse} className="inline-flex items-center justify-center gap-1 rounded-full border border-[#1B332F] px-5 py-2 text-sm font-semibold text-[#1B332F]">
             Browse all
             <img src={chevron} className="w-4" />
           </button>
@@ -920,7 +978,7 @@ function ProductShowcaseSection({ eyebrow, title, products, loading, onBrowse, o
 function Feature({ icon, title }) {
   return (
     <div className="flex items-center gap-3 rounded-2xl border border-gray-100 bg-white p-4 text-left shadow-sm">
-      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#FFF49C]">
+      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#93C57287]">
         <img src={icon} className="h-6 w-6 object-contain" />
       </div>
       <p className="text-sm font-semibold text-gray-700">{title}</p>
@@ -933,13 +991,13 @@ function TailCard({ img, title, desc, onClick }) {
     <button
       type="button"
       onClick={onClick}
-      className="rounded-2xl bg-white p-6 text-center shadow-sm transition hover:-translate-y-1 hover:shadow-md focus:outline-none focus:ring-2 focus:ring-[#A06422]/30"
+      className="rounded-2xl border border-white/15 bg-white p-6 text-center shadow-sm transition hover:-translate-y-1 hover:shadow-md focus:outline-none focus:ring-2 focus:ring-white/40"
     >
-      <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#404C31]">
-        <img src={img} className="w-8 invert" />
+      <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#1B332F]">
+        <img src={img} className="w-8 invert" alt="" />
       </div>
-      <p className="font-semibold text-[#242414]">{title}</p>
-      <p className="mt-2 text-sm text-gray-500">{desc}</p>
+      <p className="font-semibold text-[#1B332F]">{title}</p>
+      <p className="mt-2 text-sm text-gray-600">{desc}</p>
     </button>
   );
 }
@@ -949,7 +1007,7 @@ function CategoryCard({ img, title, onClick }) {
     <button
       type="button"
       onClick={onClick}
-      className="group min-w-[72vw] snap-start rounded-2xl border border-gray-100 bg-white p-3 text-left shadow-sm transition duration-200 hover:border-[#C2863F] hover:shadow-lg focus:outline-none focus:ring-2 focus:ring-[#C2863F]/25 sm:min-w-[240px] lg:min-w-[260px]"
+      className="group min-w-[72vw] snap-start rounded-2xl border border-gray-100 bg-white p-3 text-left shadow-sm transition duration-200 hover:border-[#1B332F] hover:shadow-lg focus:outline-none focus:ring-2 focus:ring-[#1B332F]/25 sm:min-w-[240px] lg:min-w-[260px]"
     >
       <div className="flex aspect-[4/3] items-center justify-center overflow-hidden rounded-xl bg-[#F7F5EF]">
         {img ? (
@@ -959,12 +1017,12 @@ function CategoryCard({ img, title, onClick }) {
             alt={title}
           />
         ) : (
-          <span className="px-4 text-center text-lg font-semibold text-[#8A5A22]">{title}</span>
+          <span className="px-4 text-center text-lg font-semibold text-[#1B332F]">{title}</span>
         )}
       </div>
       <div className="mt-3 flex items-center justify-between gap-3">
         <p className="line-clamp-2 text-sm font-semibold text-[#242414]">{title}</p>
-        <span className="shrink-0 rounded-full bg-[#FFF49C] px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-[#8A5A22]">
+        <span className="shrink-0 rounded-full bg-[#93C57287] px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-[#1B332F]">
           Shop
         </span>
       </div>
@@ -977,7 +1035,7 @@ function BrandCard({ brand, onClick }) {
     <button
       type="button"
       onClick={onClick}
-      className="group min-w-[74vw] snap-start rounded-2xl border border-gray-100 bg-[#93c57287] p-4 text-left shadow-sm transition duration-200 hover:border-[#C2863F] hover:bg-white hover:shadow-lg focus:outline-none focus:ring-2 focus:ring-[#C2863F]/25 sm:min-w-[260px] lg:min-w-[300px]"
+      className="group min-w-[74vw] snap-start rounded-2xl border border-gray-100 bg-[#93c57287] p-4 text-left shadow-sm transition duration-200 hover:border-[#1B332F] hover:bg-white hover:shadow-lg focus:outline-none focus:ring-2 focus:ring-[#1B332F]/25 sm:min-w-[260px] lg:min-w-[300px]"
     >
       <div className="flex h-24 items-center justify-center rounded-xl bg-white px-4 text-center shadow-sm ring-1 ring-gray-100 transition duration-200 group-hover:brightness-105">
         {brand.logo ? (
@@ -995,7 +1053,7 @@ function BrandCard({ brand, onClick }) {
             {Number(brand.product_count || brand.productCount || 0)} products
           </p>
         </div>
-        <span className="rounded-full bg-white px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-[#C2863F] transition group-hover:bg-[#FFF49C]">
+        <span className="rounded-full bg-white px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-[#1B332F] transition group-hover:bg-[#93C57287]">
           Shop
         </span>
       </div>

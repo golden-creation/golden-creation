@@ -2,9 +2,11 @@
 import bcrypt from "bcrypt";
 import crypto from "crypto";
 import jwt from "jsonwebtoken";
+import { configuredJwtSecret } from "../config/runtime-safety.js";
 import { sendEmailOtp } from "../services/email.service.js";
 import { sendOtpSms } from "../services/sms.service.js";
 import { confirmedOrderPredicate } from "../services/payment-policy.js";
+import { adminBearerToken, revokeAdminSession } from "../services/admin-session.js";
 
 function orderLifecycleWhere(value) {
   const lifecycle = String(value || "confirmed").trim().toLowerCase();
@@ -89,7 +91,7 @@ async function optionalDbQuery(
 }
 
 function createOtp() {
-  return Math.floor(100000 + Math.random() * 900000).toString();
+  return crypto.randomInt(100000, 1000000).toString();
 }
 
 function expiresAt(minutes = 10) {
@@ -104,6 +106,17 @@ function sha256(value) {
 }
 
 async function createAdminOtp(admin, purpose) {
+  const recent = await dbQuery(
+    `SELECT id FROM admin_auth_otps
+      WHERE admin_id = ? AND purpose = ? AND consumed_at IS NULL AND expires_at > ?
+      LIMIT 1`,
+    [admin.id, purpose, new Date(expiresAt().getTime() - 30 * 1000)]
+  );
+  if (recent.length) {
+    const error = new Error("Please wait 30 seconds before requesting another OTP.");
+    error.code = "OTP_RESEND_COOLDOWN";
+    throw error;
+  }
   const otp = createOtp();
   const challengeToken = crypto.randomBytes(32).toString("hex");
   const otpHash = await bcrypt.hash(otp, 10);
@@ -156,6 +169,7 @@ async function createAdminOtp(admin, purpose) {
     });
 
   if (!delivered) {
+    await dbQuery("UPDATE admin_auth_otps SET consumed_at = NOW() WHERE challenge_token_hash = ?", [sha256(challengeToken)]);
     throw new Error("Unable to deliver admin OTP by email or SMS");
   }
 
@@ -207,23 +221,28 @@ async function verifyAdminOtp({
     };
   }
 
+  const attempt = await dbQuery(
+    "UPDATE admin_auth_otps SET attempts = attempts + 1 WHERE id = ? AND attempts < 5 AND consumed_at IS NULL",
+    [record.id]
+  );
+  if (!attempt.affectedRows) {
+    return { ok: false, message: "Too many OTP attempts. Request a new OTP." };
+  }
+
   const matches = await bcrypt.compare(
     String(otp || ""),
     record.otp_hash
   );
 
   if (!matches) {
-    await dbQuery(
-      "UPDATE admin_auth_otps SET attempts = attempts + 1 WHERE id = ?",
-      [record.id]
-    );
     return { ok: false, message: "Invalid OTP" };
   }
 
-  await dbQuery(
-    "UPDATE admin_auth_otps SET consumed_at = NOW() WHERE id = ?",
+  const consumed = await dbQuery(
+    "UPDATE admin_auth_otps SET consumed_at = NOW() WHERE id = ? AND consumed_at IS NULL",
     [record.id]
   );
+  if (!consumed.affectedRows) return { ok: false, message: "Invalid or expired OTP" };
 
   return { ok: true };
 }
@@ -325,11 +344,11 @@ function createAdminToken(
       type: "admin",
     },
 
-    process.env.JWT_SECRET ||
-      "local_dev_secret_change_before_deploy",
+    configuredJwtSecret(process.env, "JWT_SECRET"),
 
     {
       expiresIn: "8h",
+      jwtid: crypto.randomUUID(),
     }
   );
 }
@@ -519,6 +538,9 @@ export async function loginAdmin(
       ),
     });
   } catch (error) {
+    if (error?.code === "OTP_RESEND_COOLDOWN") {
+      return res.status(429).json({ message: error.message, code: error.code });
+    }
     console.log(error);
 
     res.status(500).json({
@@ -621,7 +643,9 @@ export async function requestAdminPasswordReset(
       await createAdminOtp(
         admin,
         "password_reset"
-      );
+      ).catch((error) => {
+        if (error?.code !== "OTP_RESEND_COOLDOWN") throw error;
+      });
     }
 
     res.json({
@@ -1494,6 +1518,13 @@ export async function logoutAdmin(
   req,
   res
 ) {
+  try {
+    await revokeAdminSession(adminBearerToken(req), req.admin);
+  } catch (error) {
+    console.error("Admin session revocation failed:", error?.code || error?.message);
+    return res.status(500).json({ message: "Unable to revoke admin session" });
+  }
+
   await logAdminActivity(
     req,
     "Logged out",
@@ -1604,6 +1635,9 @@ export async function requestAdminSecurityOtp(
         "Security OTP sent to your registered email/mobile",
     });
   } catch (error) {
+    if (error?.code === "OTP_RESEND_COOLDOWN") {
+      return res.status(429).json({ message: error.message, code: error.code });
+    }
     console.log("Admin Security OTP Error:", error);
     res.status(500).json({
       message: "Unable to send security OTP",

@@ -108,14 +108,14 @@ function ConnectedCatalog() {
           </p>
           <button
             onClick={() => setShowFilters(!showFilters)}
-            className="mt-4 rounded bg-[#C2863F] px-4 py-2 text-white md:hidden"
+            className="mt-4 rounded bg-[#1B332F] px-4 py-2 text-white md:hidden"
           >
             {showFilters ? "Hide Filters" : "Show Filters"}
           </button>
         </div>
 
         {error && (
-          <div className="mx-4 mt-4 rounded-lg border border-[#C2863F] bg-[#FFF4CC] px-4 py-3 text-sm text-[#7a4d18] md:mx-6">
+          <div className="mx-4 mt-4 rounded-lg border border-[#1B332F] bg-[#93C57287] px-4 py-3 text-sm text-[#1B332F] md:mx-6">
             {error}
           </div>
         )}
@@ -130,7 +130,7 @@ function ConnectedCatalog() {
               <h2 className="text-sm font-semibold">Filters</h2>
               <button
                 onClick={() => setSelectedCategory(null)}
-                className="text-xs text-[#C2863F]"
+                className="text-xs text-[#1B332F]"
               >
                 Clear
               </button>
@@ -148,7 +148,7 @@ function ConnectedCatalog() {
                       setSelectedCategory(category.id);
                       setPage(1);
                     }}
-                    className="accent-[#C2863F]"
+                    className="accent-[#1B332F]"
                   />
                   {category.name}
                 </label>
@@ -162,7 +162,7 @@ function ConnectedCatalog() {
                     setSelectedCategory(null);
                     setPage(1);
                   }}
-                  className="accent-[#C2863F]"
+                  className="accent-[#1B332F]"
                 />
                 All categories
               </label>
@@ -184,7 +184,7 @@ function ConnectedCatalog() {
           </aside>
 
           <main className="flex-1 p-4 md:p-6">
-            <div className="flex flex-col gap-3 rounded bg-[#FFF49C] p-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-col gap-3 rounded bg-[#93C57287] p-3 sm:flex-row sm:items-center sm:justify-between">
               <p className="text-sm">
                 Showing {pagedProducts.length} of {filteredProducts.length} products
                 {searchTerm ? ` for "${searchTerm}"` : ""}
@@ -221,8 +221,8 @@ function ConnectedCatalog() {
                       <p className="mt-2 text-xs uppercase tracking-wide text-gray-400">
                         {product.categoryName}
                       </p>
-                      <p className="text-sm hover:text-[#C2863F]">{product.name}</p>
-                      <p className="font-bold text-[#C2863F]">
+                      <p className="text-sm hover:text-[#1B332F]">{product.name}</p>
+                      <p className="font-bold text-[#1B332F]">
                         <PriceOffer price={product.price} comparePrice={product.comparePrice} mrp={product.mrp} percent={product.discountPercent} />
                       </p>
                     </button>
@@ -245,7 +245,7 @@ function ConnectedCatalog() {
                           key={pageNumber}
                           onClick={() => setPage(pageNumber)}
                           className={`rounded px-3 py-1 text-sm ${
-                            currentPage === pageNumber ? "bg-[#C2863F] text-white" : "border"
+                            currentPage === pageNumber ? "bg-[#1B332F] text-white" : "border"
                           }`}
                         >
                           {pageNumber}

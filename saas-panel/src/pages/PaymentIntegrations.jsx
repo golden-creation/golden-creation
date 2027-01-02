@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from "react";
 import {
   getAdminPayments,
+  getUncertainPaymentHolds,
+  recheckUncertainPaymentHold,
   getPaymentSettings,
   updateGstReturnStatus,
   updatePaymentSettings,
@@ -16,6 +18,7 @@ function PaymentIntegrations() {
     paymentStats: [],
     taxCollection: [],
     gstReturn: null,
+    uncertainHolds: [],
   });
   const [message, setMessage] = useState("");
   const [shippingSettings, setShippingSettings] = useState({ enabled: true, minimumOrderValue: "1000.00", maximumContribution: "99.00", surfaceEnabled: true, expressEnabled: true });
@@ -47,6 +50,8 @@ function PaymentIntegrations() {
     try {
       setLoading(true);
       const response = await getAdminPayments();
+      const holds = await getUncertainPaymentHolds().catch(() => ({ holds: [] }));
+      response.uncertainHolds = holds.holds || [];
       setData(response);
       const config = await getPaymentSettings();
       setPaymentConfig(config.settings || paymentConfig);
@@ -79,6 +84,15 @@ function PaymentIntegrations() {
   };
 
   const gstReturn = data.gstReturn || {};
+  const recheckHold = async (orderNumber) => {
+    try {
+      const result = await recheckUncertainPaymentHold(orderNumber);
+      setMessage(`Hold ${orderNumber}: ${result.action} (${result.reason}). Stock was not released by this check.`);
+      await loadPayments();
+    } catch (error) {
+      setMessage(error.message || "Unable to recheck the payment hold");
+    }
+  };
 
   const savePaymentConfig = async () => {
     try {
@@ -147,7 +161,7 @@ function PaymentIntegrations() {
             </form>
             <div className="mt-4 grid gap-3 text-sm text-gray-600 sm:grid-cols-2">
               <p>Full Online stays available for every deliverable address.</p>
-              <p>The cart merchandise total after product discounts and coupons decides the option, before shipping and extra tax. Below ₹1,000: online only. ₹1,000 to ₹3,000: full COD or online. Above ₹3,000: 20% online and 80% COD, or full online. Shipping follows the courier charge. Orders of ₹1,000 and above receive up to ₹99 towards that charge. There is no extra prepaid discount.</p>
+              <p>The cart merchandise total after product discounts and coupons decides the option, before shipping and extra tax. Below ₹1,000: online only, and Standard delivery is ₹99. ₹1,000 to ₹3,000: full COD or online, with free Standard delivery. Above ₹3,000: 20% online and 80% COD, or full online, with free Standard delivery. The confirmed contribution rule stays inactive until checkout shipping is approved. There is no extra prepaid discount. Live checkout shipping remains off.</p>
               <p className="text-xs text-gray-500">Checkout always uses the approved Delhi-NCR PIN list below. The older 40 km road-distance check stays in the codebase and is not used for payment, Porter, or delivery eligibility.</p>
               <Field label="Stock hold minutes" type="number" value={paymentConfig.stock_hold_minutes} onChange={(value) => setPaymentConfig({ ...paymentConfig, stock_hold_minutes: value })} />
             </div>
@@ -201,6 +215,23 @@ function PaymentIntegrations() {
                   </button>
                 </div>
               </div>
+            </div>
+          </section>
+
+          <section className="mt-6 rounded-xl bg-white p-4 shadow">
+            <h2 className="text-lg font-semibold">Uncertain payment holds</h2>
+            <p className="text-sm text-gray-500">These online orders are past the stock hold and still reserved. A failed or missing Razorpay attempt can still be captured later, so this screen does not restore stock. Recheck asks Razorpay again. A matching capture finalizes the same order.</p>
+            <div className="mt-4 space-y-3">
+              {(data.uncertainHolds || []).map((hold) => (
+                <div key={hold.orderNumber} className="flex flex-col gap-2 rounded-lg border p-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <p className="font-medium">Order {hold.orderNumber}</p>
+                    <p className="text-xs text-gray-500">{hold.paymentMethod} · {money(hold.totalAmount)} · {hold.reason}</p>
+                  </div>
+                  <button onClick={() => recheckHold(hold.orderNumber)} className="rounded border px-3 py-2 text-sm">Recheck</button>
+                </div>
+              ))}
+              {!data.uncertainHolds?.length && <p className="text-sm text-gray-500">No uncertain payment holds.</p>}
             </div>
           </section>
 

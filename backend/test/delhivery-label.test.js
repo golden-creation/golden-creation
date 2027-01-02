@@ -34,6 +34,8 @@ test("a manifest totals mixed payments and rejects unsafe combinations", () => {
   assert.throws(() => buildInternalManifest([booked, { ...booked, id: 4, awbNumber: "AWB1" }]), /twice/);
   assert.throws(() => buildInternalManifest([booked, { ...second, pickupLocation: "Other" }]), /pickup/);
   assert.throws(() => buildInternalManifest([{ ...booked, activeManifest: true }]), /active handover/);
+  assert.throws(() => buildInternalManifest([{ ...booked, orderNumber: "106", awbNumber: "AWB106" }]), { code: "ORDER_106_BLOCKED" });
+  assert.throws(() => buildInternalManifest([{ ...booked, orderNumber: "108", awbNumber: "48351010003194" }]), { code: "PROTECTED_LIVE_SHIPMENT" });
 });
 
 test("provider label responses are validated without exposing a token", async () => {

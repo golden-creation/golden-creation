@@ -17,6 +17,11 @@ function cleanString(value) {
   return String(value || "").trim();
 }
 
+export function parseProductReviewRating(value) {
+  const rating = Number(value);
+  return Number.isInteger(rating) && rating >= 1 && rating <= 5 ? rating : null;
+}
+
 function parseJson(value, fallbackValue = []) {
   if (!value) return fallbackValue;
   if (Array.isArray(value)) return value;
@@ -77,7 +82,7 @@ export async function createProductReview(req, res) {
   const orderNumber = cleanString(req.body?.orderNumber);
   const email = cleanString(req.body?.email).toLowerCase();
   const phone = cleanString(req.body?.phone);
-  const rating = Math.max(1, Math.min(5, Number(req.body?.rating) || 0));
+  const rating = parseProductReviewRating(req.body?.rating);
   const reviewText = cleanString(req.body?.reviewText);
   const reviewImages = Array.isArray(req.body?.images)
     ? req.body.images
@@ -89,10 +94,13 @@ export async function createProductReview(req, res) {
         .slice(0, 4)
     : [];
 
-  if (!productId || !orderNumber || !rating || (!userId && !email && !phone)) {
+  if (!productId || !orderNumber || (!userId && !email && !phone)) {
     return res.status(400).json({
       message: "Delivered order, customer contact and rating are required",
     });
+  }
+  if (!rating) {
+    return res.status(400).json({ message: "Rating must be an integer from 1 to 5" });
   }
 
   try {

@@ -20,10 +20,10 @@ export default function AffiliateLanding() {
       <Navbar />
       <main className="bg-[#F7F3EA]">
         <section className="px-4 py-8 md:px-8 md:py-12">
-          <div className="mx-auto grid max-w-7xl gap-8 overflow-hidden rounded-[28px] bg-[#FFF49C] p-5 md:grid-cols-[1.05fr_0.95fr] md:p-8">
+          <div className="mx-auto grid max-w-7xl gap-8 overflow-hidden rounded-[28px] bg-[#93C57287] p-5 md:grid-cols-[1.05fr_0.95fr] md:p-8">
             <div className="flex flex-col justify-center">
               <img src={logo} alt="Golden Creation" className="mb-8 h-16 w-fit object-contain" />
-              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#8A541E]">
+              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#1B332F]">
                 Affiliate Program
               </p>
               <h1 className="mt-3 text-3xl font-bold leading-tight text-[#101820] md:text-5xl">
@@ -33,10 +33,10 @@ export default function AffiliateLanding() {
                 Share Golden Creation products, categories, or the website. Approved affiliates get a dashboard, referral links, weekly/monthly reports, and wallet-based manual payouts.
               </p>
               <div className="mt-6 flex flex-col gap-3 sm:flex-row">
-                <Link to="/affiliate/join" className="rounded-2xl bg-[#C2863F] px-6 py-3 text-center font-semibold text-white shadow-md">
+                <Link to="/affiliate/join" className="rounded-2xl bg-[#1B332F] px-6 py-3 text-center font-semibold text-white shadow-md">
                   Join Affiliate Program
                 </Link>
-                <Link to="/affiliate/login" className="rounded-2xl border border-[#C2863F] bg-white px-6 py-3 text-center font-semibold text-[#8A541E]">
+                <Link to="/affiliate/login" className="rounded-2xl border border-[#1B332F] bg-white px-6 py-3 text-center font-semibold text-[#1B332F]">
                   Affiliate Login
                 </Link>
               </div>

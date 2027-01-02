@@ -16,3 +16,28 @@ test("two genuine parcels count once for customer shipping and a duplicate does 
   assert.equal(result.gcContribution, 99);
   assert.equal(result.netBorne, 129);
 });
+
+test("NULL shipping columns read the stored snapshot without adding courier and customer charges together", () => {
+  const result = presentOrderShipping({
+    order_number: "138",
+    state: "Haryana",
+    zip_code: "122001",
+    shipping_fee: 42.01,
+    shipping_mode: null,
+    estimated_courier_charge: null,
+    shipping_contribution: null,
+    quote_snapshot: {
+      shippingSnapshot: {
+        mode: "surface",
+        courierTotal: "42.01",
+        gcContribution: "0.00",
+        customerShipping: "42.01",
+      },
+    },
+  }, []);
+  assert.equal(result.estimatedCourierCharge, 42.01);
+  assert.equal(result.customerShippingCollected, 42.01);
+  assert.equal(result.gcContribution, 0);
+  assert.equal(result.doubleCountedShipping, false);
+  assert.equal(result.unavailable, false);
+});

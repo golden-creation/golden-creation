@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
 import {
   createAdminBrand,
   getAdminBrandDetail,
@@ -8,6 +8,7 @@ import {
 } from "../lib/adminApi";
 import ConfirmDialog from "../components/ConfirmDialog";
 import { formatQuantity } from "../lib/formatQuantity";
+import { brandListReturnState } from "../lib/brandListState";
 
 const emptyForm = {
   name: "",
@@ -35,6 +36,7 @@ function slugify(value) {
 function BrandForm() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const isNew = id === "new" || !id;
   const [form, setForm] = useState(emptyForm);
   const [products, setProducts] = useState([]);
@@ -176,7 +178,12 @@ function BrandForm() {
           <p className="text-sm text-gray-500">Create and maintain brand identity, SEO, and storefront visuals.</p>
         </div>
         <div className="flex gap-2">
-          <button onClick={() => navigate("/brands")} className="rounded-lg border bg-white px-4 py-2 text-sm">Back</button>
+          <button
+            onClick={() => navigate("/brands", { state: brandListReturnState(location.state) })}
+            className="rounded-lg border bg-white px-4 py-2 text-sm"
+          >
+            Back
+          </button>
           <button disabled={saving} onClick={() => setConfirmSave(true)} className="rounded-lg bg-[#A68B5B] px-4 py-2 text-sm text-white disabled:opacity-60">
             {saving ? "Saving..." : "Save Brand"}
           </button>

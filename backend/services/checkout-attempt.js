@@ -29,6 +29,8 @@ export function checkoutPayloadHash(payload = {}) {
     discountCode: String(payload.discountCode || "").trim().toUpperCase(),
     phone: String(customer.phoneNumber || customer.phone || "").replace(/\D/g, ""),
     zip: String(customer.zipCode || customer.zip_code || "").trim(),
+    shipmentEmailUpdates: customer.shipmentEmailUpdates === true,
+    shipmentSmsUpdates: customer.shipmentSmsUpdates === true,
     items,
   };
   return crypto.createHash("sha256").update(JSON.stringify(canonical)).digest("hex");

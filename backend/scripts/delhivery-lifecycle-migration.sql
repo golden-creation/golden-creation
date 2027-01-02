@@ -6,7 +6,7 @@ CREATE TABLE IF NOT EXISTS delhivery_notification_outbox (
   event_type VARCHAR(40) NOT NULL,
   channel VARCHAR(20) NOT NULL,
   template_reference VARCHAR(80) NOT NULL,
-  delivery_status VARCHAR(20) NOT NULL DEFAULT 'pending',
+  delivery_status VARCHAR(40) NOT NULL DEFAULT 'pending',
   attempt_count INT UNSIGNED NOT NULL DEFAULT 0,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,

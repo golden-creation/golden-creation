@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import Footer from "../components/Footer";
 import Navbar from "../components/Navbar";
@@ -11,7 +11,12 @@ import undo from "../assets/undo.png";
 import { useAppStore } from "../context/AppContext";
 import PriceOffer from "../components/PriceOffer";
 import PaymentEligibility from "../components/PaymentEligibility";
-import { formatCurrency } from "../lib/api";
+import { formatCheckoutCurrency, getCheckoutWeightPreview } from "../lib/api";
+import {
+  checkoutWeightBlocked,
+  checkoutWeightMessage,
+  formatCheckoutChargeableWeight,
+} from "../lib/checkoutWeightLimit";
 
 function ConnectedCart() {
   const navigate = useNavigate();
@@ -29,6 +34,9 @@ function ConnectedCart() {
   const [couponCode, setCouponCode] = useState(discountState.code || "");
   const [couponMessage, setCouponMessage] = useState("");
   const [couponLoading, setCouponLoading] = useState(false);
+  const [weightLimit, setWeightLimit] = useState(null);
+  const [weightLoading, setWeightLoading] = useState(false);
+  const [weightError, setWeightError] = useState("");
   const outOfStockItems = cartItems.filter((item) => {
     if (item.isBundle) return false;
     if (item.stock === undefined || item.stock === null || item.stock === "") return false;
@@ -37,6 +45,42 @@ function ConnectedCart() {
   const stockWarning = outOfStockItems.length
     ? `${outOfStockItems[0].name} has only ${Math.max(0, Number(outOfStockItems[0].stock || 0))} unit(s) available`
     : "";
+  const weightBlocked = checkoutWeightBlocked(weightLimit);
+  const weightMessage = weightError || checkoutWeightMessage(weightLimit);
+  const chargeableWeightLabel = formatCheckoutChargeableWeight(weightLimit);
+
+  useEffect(() => {
+    if (!cartItems.length) {
+      setWeightLimit(null);
+      setWeightError("");
+      setWeightLoading(false);
+      return undefined;
+    }
+
+    let cancelled = false;
+    setWeightLoading(true);
+    const timer = window.setTimeout(async () => {
+      try {
+        const nextLimit = await getCheckoutWeightPreview({ items: cartItems });
+        if (!cancelled) {
+          setWeightLimit(nextLimit);
+          setWeightError("");
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setWeightLimit(null);
+          setWeightError(error.message || "Unable to check checkout weight");
+        }
+      } finally {
+        if (!cancelled) setWeightLoading(false);
+      }
+    }, 250);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [cartItems]);
 
   const handleApplyCoupon = async () => {
     setCouponLoading(true);
@@ -64,7 +108,7 @@ function ConnectedCart() {
             </p>
             <button
               onClick={() => navigate("/writing-essentials")}
-              className="mobile-touch-target mt-6 rounded-lg bg-[#C2863F] px-6 py-3 text-white"
+              className="mobile-touch-target mt-6 rounded-lg bg-[#1B332F] px-6 py-3 text-white"
             >
               Browse Products
             </button>
@@ -151,7 +195,7 @@ function ConnectedCart() {
                         </div>
                         <button
                           onClick={() => removeFromCart(item.cartKey || item.id)}
-                          className="mobile-touch-target flex items-center gap-1 text-sm text-gray-500 transition hover:text-[#C2863F]"
+                          className="mobile-touch-target flex items-center gap-1 text-sm text-gray-500 transition hover:text-[#1B332F]"
                         >
                           <img src={deleteIcon} className="w-4" />
                           Remove
@@ -161,7 +205,7 @@ function ConnectedCart() {
                   </div>
                   <div className="text-left sm:text-right">
                     <p className="text-sm font-semibold text-black">
-                      <PriceOffer price={item.price * item.quantity} comparePrice={item.comparePrice ? item.comparePrice * item.quantity : null} mrp={item.mrp ? item.mrp * item.quantity : null} percent={item.discountPercent} />
+                      <PriceOffer price={item.price * item.quantity} comparePrice={item.comparePrice ? item.comparePrice * item.quantity : null} mrp={item.mrp ? item.mrp * item.quantity : null} percent={item.discountPercent} fractionDigits={2} />
                     </p>
                   </div>
                 </div>
@@ -174,14 +218,14 @@ function ConnectedCart() {
             <div className="mb-4 space-y-3 text-sm">
               <div className="flex justify-between">
                 <span>Subtotal</span>
-                <span className="text-[#C2863F]">{formatCurrency(cartSubtotal)}</span>
+                <span className="text-[color:var(--gc-price,#1B332F)]">{formatCheckoutCurrency(cartSubtotal)}</span>
               </div>
               {discountAmount > 0 && (
                 <div className="flex justify-between text-green-700">
                   <span>
                     Discount{discountState.appliedDiscount?.code ? ` (${discountState.appliedDiscount.code})` : ""}
                   </span>
-                  <span>-{formatCurrency(discountAmount)}</span>
+                  <span>-{formatCheckoutCurrency(discountAmount)}</span>
                 </div>
               )}
               <div className="flex justify-between">
@@ -194,7 +238,7 @@ function ConnectedCart() {
               </div>
               <div className="flex justify-between border-t pt-3 text-base font-semibold">
                 <span>Merchandise total</span>
-                <span className="text-[#C2863F]">{formatCurrency(discountedSubtotal)}</span>
+                <span className="text-[color:var(--gc-price,#1B332F)]">{formatCheckoutCurrency(discountedSubtotal)}</span>
               </div>
               <PaymentEligibility items={cartItems.map((item) => ({ productId: item.productId || item.id, variantId: item.variantId || 0, quantity: item.quantity }))} />
             </div>
@@ -208,7 +252,7 @@ function ConnectedCart() {
                   value={couponCode}
                   onChange={(event) => setCouponCode(event.target.value.toUpperCase())}
                   placeholder="WELCOME10"
-                  className="min-w-0 flex-1 rounded-md border border-gray-200 px-3 py-2 text-sm outline-none focus:border-[#C2863F]"
+                  className="min-w-0 flex-1 rounded-md border border-gray-200 px-3 py-2 text-sm outline-none focus:border-[#1B332F]"
                 />
                 {discountAmount > 0 && discountState.code ? (
                   <button
@@ -226,7 +270,7 @@ function ConnectedCart() {
                     type="button"
                     disabled={couponLoading}
                     onClick={handleApplyCoupon}
-                    className="rounded-md bg-[#C2863F] px-3 py-2 text-sm text-white disabled:opacity-60"
+                    className="rounded-md bg-[#1B332F] px-3 py-2 text-sm text-white disabled:opacity-60"
                   >
                     {couponLoading ? "Checking" : "Apply"}
                   </button>
@@ -239,7 +283,7 @@ function ConnectedCart() {
               )}
               {discountAmount > 0 && (
                 <p className="mt-1 text-xs text-green-700">
-                  Savings applied on taxable subtotal: {formatCurrency(discountedSubtotal)}
+                  Savings applied on taxable subtotal: {formatCheckoutCurrency(discountedSubtotal)}
                 </p>
               )}
             </div>
@@ -250,10 +294,24 @@ function ConnectedCart() {
               </div>
             )}
 
+            <div className="mb-4 rounded-lg border border-gray-200 bg-white px-4 py-3 text-sm text-gray-700">
+              {weightLoading
+                ? "Checking checkout weight..."
+                : chargeableWeightLabel
+                  ? `Checkout chargeable weight: ${chargeableWeightLabel} of 20 kg`
+                  : "Checkout chargeable weight will be confirmed from stored measurements."}
+            </div>
+
+            {weightBlocked && !weightLoading && (
+              <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+                {weightMessage}
+              </div>
+            )}
+
             <button
               onClick={() => navigate("/checkout")}
-              disabled={outOfStockItems.length > 0}
-              className="mobile-touch-target flex w-full items-center justify-center gap-2 rounded-lg bg-[#C2863F] py-3 text-sm font-medium text-white hover:bg-[#a96d2f] disabled:cursor-not-allowed disabled:opacity-60"
+              disabled={outOfStockItems.length > 0 || weightLoading || weightBlocked}
+              className="mobile-touch-target flex w-full items-center justify-center gap-2 rounded-lg bg-[#1B332F] py-3 text-sm font-medium text-white hover:bg-[#142621] disabled:cursor-not-allowed disabled:opacity-60"
             >
               Proceed to Checkout
               <img src={arrow} className="w-4" />

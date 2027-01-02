@@ -67,7 +67,9 @@ export async function saveInternalManifest(ids, { preparedBy = "", adminId = nul
     return { status: 201, manifestId: inserted.insertId, ...manifest, providerManifest: false, marksDispatched: false };
   }).catch((error) => {
     if (error?.code === "ER_DUP_ENTRY" || error?.code === "MANIFEST_DUPLICATE") return { status: 409, message: "This shipment is already on an active handover manifest." };
-    if (error?.code?.startsWith("MANIFEST_") || error?.code === "MOCK_AWB_BLOCKED") return { status: 422, message: error.message, code: error.code };
+    if (error?.code?.startsWith("MANIFEST_") || error?.code === "MOCK_AWB_BLOCKED" || error?.code === "ORDER_106_BLOCKED" || error?.code === "PROTECTED_LIVE_SHIPMENT") {
+      return { status: 422, message: error.message, code: error.code };
+    }
     throw error;
   });
 }

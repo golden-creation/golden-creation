@@ -13,6 +13,13 @@ import {
   updateAdminOrderStatus,
 } from "../lib/adminApi";
 import { nextStatusOptions } from "../lib/orderCancellation";
+import {
+  bulkPrintState,
+  printPreviewPath,
+  selectVisibleOrders,
+  toggleSelectedOrder,
+  visibleSelectionState,
+} from "../lib/orderPrint";
 import CancelOrderDialog from "../components/CancelOrderDialog";
 
 const Orders = () => {
@@ -41,6 +48,7 @@ const Orders = () => {
     useState(null);
   const [cancelPrompt, setCancelPrompt] =
     useState(null);
+  const [selectedIds, setSelectedIds] = useState(() => new Set());
 
   useEffect(() => {
     fetchOrders();
@@ -153,6 +161,19 @@ const Orders = () => {
       });
     }, [orders, search]);
 
+  const visibleIds = filteredOrders.map((order) => order.id);
+  const selection = visibleSelectionState(visibleIds, selectedIds);
+  const bulkState = bulkPrintState(selectedIds);
+
+  const openPrint = (ids, documentType = "order-sheet") => {
+    const state = bulkPrintState(ids);
+    if (!state.ok) {
+      setMessage(state.message);
+      return;
+    }
+    navigate(printPreviewPath({ ids: state.ids, documentType }));
+  };
+
   return (
     <div className="p-6">
       {/* HEADER */}
@@ -181,7 +202,7 @@ const Orders = () => {
             Manage and track orders
           </p>
         </div>
-        <div className="flex flex-wrap gap-2"><button onClick={() => downloadAdminXlsx("orders")} className="rounded-lg bg-black px-4 py-2 text-sm font-medium text-white">Export XLSX</button><button onClick={() => navigate("/orders/new")} className="rounded-lg bg-[#A68B5B] px-4 py-2 text-sm font-medium text-white">Create New Order</button></div>
+        <div className="flex flex-wrap gap-2"><button onClick={() => downloadAdminXlsx("orders")} className="rounded-lg bg-black px-4 py-2 text-sm font-medium text-white">Export XLSX</button><button onClick={() => openPrint(selectedIds)} disabled={!bulkState.ok} className="rounded-lg bg-[#1B332F] px-4 py-2 text-sm font-medium text-white disabled:opacity-50">Bulk Print selected orders</button><button onClick={() => navigate("/orders/new")} className="rounded-lg bg-[#A68B5B] px-4 py-2 text-sm font-medium text-white">Create New Order</button></div>
       </div>
 
       {/* STATS */}
@@ -223,6 +244,19 @@ const Orders = () => {
         </div>
       )}
 
+      <div className="mt-4 flex flex-wrap items-center gap-3 text-sm text-slate-600">
+        <span>{selection.selectedCount} selected</span>
+        <button
+          type="button"
+          className="underline"
+          onClick={() => setSelectedIds(new Set())}
+          disabled={!selection.selectedCount}
+        >
+          Clear selection
+        </button>
+        {!bulkState.ok && selection.selectedCount > 0 ? <span>{bulkState.message}</span> : null}
+      </div>
+
       <div className="mt-8 rounded-3xl border bg-white p-6">
         <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <h2 className="text-2xl font-bold">
@@ -257,6 +291,21 @@ const Orders = () => {
             <table className="w-full min-w-[1000px]">
               <thead>
                 <tr className="border-b text-left text-gray-500">
+                  <th className="pb-4">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all visible orders"
+                      checked={selection.allVisibleSelected}
+                      ref={(element) => {
+                        if (element) element.indeterminate = selection.someVisibleSelected;
+                      }}
+                      onChange={(event) =>
+                        setSelectedIds((current) =>
+                          selectVisibleOrders(visibleIds, current, event.target.checked)
+                        )
+                      }
+                    />
+                  </th>
                   <th className="pb-4">
                     Order ID
                   </th>
@@ -302,6 +351,16 @@ const Orders = () => {
                       key={order.id}
                       className="border-b"
                     >
+                      <td className="py-4">
+                        <input
+                          type="checkbox"
+                          aria-label={`Select order ${order.orderNumber || order.orderId}`}
+                          checked={selectedIds.has(order.id)}
+                          onChange={() =>
+                            setSelectedIds((current) => toggleSelectedOrder(current, order.id))
+                          }
+                        />
+                      </td>
                       <td className="py-4 font-medium">
                         <div>{order.sequentialOrderNo || "—"}</div>
                         <div className="text-xs text-gray-500">{order.orderNumber || order.orderId}</div>
@@ -362,6 +421,13 @@ const Orders = () => {
                             className="rounded-lg bg-[#A68B5B] px-3 py-1.5 text-sm text-white"
                           >
                             View Details
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openPrint([order.id])}
+                            className="rounded-lg border border-[#1B332F] px-3 py-1.5 text-sm text-[#1B332F]"
+                          >
+                            Print
                           </button>
                           <select
                             value={order.status}

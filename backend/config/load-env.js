@@ -4,6 +4,7 @@ import dotenv from "dotenv";
 import {
   SENSITIVE_KEYS,
   isIsolatedTest,
+  isolatedLibraryFailures,
   isolatedTestFailures,
   productionDatabaseFailures,
 } from "./runtime-safety.js";
@@ -62,9 +63,13 @@ export function loadProcessEnvironment() {
     process.exit(1);
   }
   if (!isIsolatedTest(process.env)) return;
-  const failures = isolatedTestFailures(process.env);
+  const failures = process.env.NODE_TEST_CONTEXT
+    ? isolatedLibraryFailures(process.env)
+    : isolatedTestFailures(process.env);
   if (!failures.length) return;
-  console.error("Refusing to start isolated test server:");
+  console.error(process.env.NODE_TEST_CONTEXT
+    ? "Refusing isolated test database access:"
+    : "Refusing to start isolated test server:");
   for (const failure of failures) console.error(`- ${failure}`);
   process.exit(1);
 }

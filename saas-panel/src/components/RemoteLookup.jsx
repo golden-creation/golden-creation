@@ -9,11 +9,14 @@ export default function RemoteLookup({
   onChange,
   placeholder = "Search...",
   disabled = false,
+  categoryIds = null,
+  status = null,
 }) {
   const [query, setQuery] = useState("");
   const [options, setOptions] = useState([]);
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
+  const categoryIdsKey = Array.isArray(categoryIds) ? categoryIds.join(",") : categoryIds || "";
 
   useEffect(() => {
     if (!open || disabled) return undefined;
@@ -22,7 +25,13 @@ export default function RemoteLookup({
       try {
         const payload = type === "brands"
           ? await loadEveryBrandLookup(query, catalog)
-          : await getAdminLookup(type, { q: query, catalog, limit: 20 });
+          : await getAdminLookup(type, {
+              q: query,
+              catalog,
+              limit: 20,
+              ...(categoryIdsKey ? { categoryIds: categoryIdsKey } : {}),
+              ...(status ? { status } : {}),
+            });
         setOptions(payload.results || payload.options || []);
       } catch {
         setOptions([]);
@@ -31,7 +40,7 @@ export default function RemoteLookup({
       }
     }, 250);
     return () => clearTimeout(timer);
-  }, [catalog, disabled, open, query, type]);
+  }, [catalog, categoryIdsKey, disabled, open, query, status, type]);
 
   return (
     <div className="relative">
