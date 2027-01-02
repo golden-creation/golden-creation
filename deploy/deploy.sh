@@ -211,6 +211,19 @@ schema_count() {
   mariadb --batch --skip-column-names -e "$1" | grep -qx 1
 }
 
+# order-shipping-column-check:begin
+order_shipping_issue_for() {
+  local name="$1" expected_type="$2" present_count="$3" column_type="$4" nullable="$5" column_default="$6"
+  if [ "$present_count" != "1" ]; then
+    printf 'missing orders.%s\n' "$name"
+    return
+  fi
+  if [ "$column_type" != "$expected_type" ] || [ "$nullable" != "YES" ] || [ "$column_default" != "NULL" ]; then
+    printf 'incompatible orders.%s\n' "$name"
+  fi
+}
+# order-shipping-column-check:end
+
 preflight() {
   local command_name mode
   for command_name in git node npm mariadb mariadb-dump pm2 curl sha256sum; do
@@ -342,6 +355,32 @@ if ((env.DOTENV_CONFIG_PATH || "").includes(".env.test")) process.exit(1);
     exit 1
   fi
   echo "preflight_audit_outbox=ok"
+  # order-shipping-preflight:begin
+  local order_shipping_problems=""
+  local order_shipping_column
+  for order_shipping_column in \
+    "shipping_mode|enum('surface','express')" \
+    "estimated_courier_charge|decimal(12,2)" \
+    "shipping_contribution|decimal(12,2)" \
+    "shipping_coupon_discount|decimal(12,2)" \
+    "shipping_threshold|decimal(12,2)" \
+    "shipping_cap|decimal(12,2)"
+  do
+    local order_shipping_name="${order_shipping_column%%|*}"
+    local order_shipping_type="${order_shipping_column#*|}"
+    if ! schema_count "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='${SOURCE_DB}' AND TABLE_NAME='orders' AND COLUMN_NAME='${order_shipping_name}'"; then
+      order_shipping_problems="${order_shipping_problems}missing orders.${order_shipping_name}"$'\n'
+    elif ! schema_count "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='${SOURCE_DB}' AND TABLE_NAME='orders' AND COLUMN_NAME='${order_shipping_name}' AND COLUMN_TYPE=\"${order_shipping_type}\" AND IS_NULLABLE='YES' AND (COLUMN_DEFAULT IS NULL OR COLUMN_DEFAULT = 'NULL')"; then
+      order_shipping_problems="${order_shipping_problems}incompatible orders.${order_shipping_name}"$'\n'
+    fi
+  done
+  if [ -n "$order_shipping_problems" ]; then
+    echo "STOP: order shipping columns are missing or incompatible" >&2
+    printf '%s' "$order_shipping_problems" >&2
+    exit 1
+  fi
+  echo "preflight_order_shipping_columns=ok"
+  # order-shipping-preflight:end
   echo "preflight_schema=ok"
   rm -f "$CLIENT_DEFAULTS"
   unset CLIENT_DEFAULTS

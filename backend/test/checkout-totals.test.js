@@ -139,3 +139,22 @@ test("a stale quote is dropped and the gateway amount matches the quoted total",
   assert.equal(paymentAmountConsistent(840, 840), true);
   assert.equal(paymentAmountConsistent(840, 10), false);
 });
+
+test("a confirmed payable amount must match the rebuilt server quote", async () => {
+  const { assertConfirmedCheckoutPayable } = await import("../services/checkout-totals.js");
+  const quote = {
+    totalAmount: 49.01,
+    paymentOptions: { fullOnline: { amountOnline: 49.01 } },
+  };
+  assert.equal(assertConfirmedCheckoutPayable({
+    confirmedTotalAmount: 49.01,
+    confirmedAmountOnline: 49.01,
+  }, quote, "Full Online").ok, true);
+  assert.throws(
+    () => assertConfirmedCheckoutPayable({
+      confirmedTotalAmount: 49.01,
+      confirmedAmountOnline: 49.01,
+    }, { totalAmount: 106, paymentOptions: { fullOnline: { amountOnline: 106 } } }, "Full Online"),
+    (error) => error.code === "CHECKOUT_PAYABLE_CHANGED"
+  );
+});

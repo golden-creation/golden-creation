@@ -36,7 +36,7 @@ function Faqs() {
       <Navbar />
       <main className="mx-auto max-w-5xl px-4 py-10 md:px-8 md:py-14">
         <div className="rounded-3xl bg-white p-6 shadow-sm md:p-10">
-          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#C2863F]">
+          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#1B332F]">
             Help Center
           </p>
           <h1 className="mt-3 text-3xl font-bold text-[#242414] md:text-4xl">

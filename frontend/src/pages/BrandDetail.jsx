@@ -68,7 +68,7 @@ function BrandDetail() {
         <main className="mx-auto max-w-7xl px-4 py-12 text-sm text-gray-500">Loading brand...</main>
       ) : error || !brand ? (
         <main className="mx-auto max-w-7xl px-4 py-12">
-          <div className="rounded-xl border border-[#C2863F] bg-[#FFF4CC] p-5 text-sm text-[#7a4d18]">{error || "Brand not found"}</div>
+          <div className="rounded-xl border border-[#1B332F] bg-[#93C57287] p-5 text-sm text-[#1B332F]">{error || "Brand not found"}</div>
         </main>
       ) : (
         <main>
@@ -77,13 +77,13 @@ function BrandDetail() {
             <div className="relative mx-auto max-w-7xl px-4 py-12 md:px-8">
               <div className="flex flex-col gap-5 md:flex-row md:items-end">
                 <div className="flex h-28 w-28 items-center justify-center rounded-2xl border bg-white p-3 shadow-sm">
-                  {brand.logo ? <img src={brand.logo} alt={brand.name} className="h-full w-full object-contain" /> : <span className="text-4xl font-bold text-[#A68B5B]">{brand.name.charAt(0)}</span>}
+                  {brand.logo ? <img src={brand.logo} alt={brand.name} className="h-full w-full object-contain" /> : <span className="text-4xl font-bold text-[#1B332F]">{brand.name.charAt(0)}</span>}
                 </div>
                 <div>
-                  <p className="text-xs font-semibold uppercase tracking-wide text-[#C2863F]">Brand Store</p>
+                  <p className="text-xs font-semibold uppercase tracking-wide text-[#1B332F]">Brand Store</p>
                   <h1 className="mt-2 text-3xl font-bold text-gray-950">{brand.name}</h1>
                   <p className="mt-3 max-w-3xl text-sm leading-6 text-gray-600">{brand.description || `Shop ${brand.name} products on Golden Creation.`}</p>
-                  {brand.website_url && <a href={brand.website_url} target="_blank" rel="noreferrer" className="mt-3 inline-flex text-sm font-semibold text-[#8A541E]">Visit official website</a>}
+                  {brand.website_url && <a href={brand.website_url} target="_blank" rel="noreferrer" className="mt-3 inline-flex text-sm font-semibold text-[#1B332F]">Visit official website</a>}
                 </div>
               </div>
             </div>
@@ -108,7 +108,7 @@ function BrandDetail() {
             {visibleProducts.length ? (
               <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
                 {visibleProducts.map((product) => (
-                  <button key={product.id} onClick={() => navigate(productPath(product))} className="rounded-xl border bg-white p-3 text-left shadow-sm transition hover:border-[#C2863F] hover:shadow-md">
+                  <button key={product.id} onClick={() => navigate(productPath(product))} className="rounded-xl border bg-white p-3 text-left shadow-sm transition hover:border-[#1B332F] hover:shadow-md">
                     <div className="flex h-40 items-center justify-center rounded-lg bg-[#93c57287]">
                       {product.imageUrl ? <img src={product.imageUrl} alt={product.name} className="h-full w-full object-contain p-3" /> : <span className="text-xs text-gray-400">No image</span>}
                     </div>

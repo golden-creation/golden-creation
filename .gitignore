@@ -17,6 +17,7 @@ tmp-invoice-render/
 
 deploy-staging/
 _audit-backup/
+inputs/busy-original/
 backend/public/assets/
 backend/public/admin/
 backend/public/index.html

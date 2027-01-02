@@ -8,7 +8,7 @@ if (!allowedDatabases.has(process.env.DB_NAME)) {
   process.exit(1);
 }
 
-const db = await mysql.createConnection({
+const db = await mysql.createConnection({ allowPublicKeyRetrieval: true,
   host: process.env.DB_HOST || "127.0.0.1",
   user: process.env.DB_USER,
   password: process.env.DB_PASSWORD,

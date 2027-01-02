@@ -56,7 +56,7 @@ export default function AffiliateJoin() {
   };
 
   const inputClass =
-    "w-full rounded-2xl border border-[#E6D7BF] bg-white px-4 py-3 text-sm outline-none focus:border-[#C2863F] focus:ring-4 focus:ring-[#D8A14B]/20";
+    "w-full rounded-2xl border border-[#E6D7BF] bg-white px-4 py-3 text-sm outline-none focus:border-[#1B332F] focus:ring-4 focus:ring-[#1B332F]/20";
 
   return (
     <>
@@ -64,7 +64,7 @@ export default function AffiliateJoin() {
       <main className="bg-[#F7F3EA] px-4 py-8 md:px-8 md:py-12">
         <div className="mx-auto grid max-w-7xl gap-6 lg:grid-cols-[0.85fr_1.15fr]">
           <section className="rounded-3xl bg-[#404C31] p-6 text-white md:p-8">
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#FFF49C]">Join Affiliate Program</p>
+            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#93C572]">Join Affiliate Program</p>
             <h1 className="mt-4 text-3xl font-bold leading-tight md:text-4xl">Apply to become a Golden Creation affiliate.</h1>
             <p className="mt-4 text-sm leading-7 text-white/80">
               Share details about your audience and promotion channels. Approved accounts receive access to a focused affiliate dashboard with link generation, wallet, and reports.
@@ -119,7 +119,7 @@ export default function AffiliateJoin() {
             )}
             <button
               disabled={submitting}
-              className="mt-5 w-full rounded-2xl bg-[#C2863F] px-6 py-3 font-semibold text-white shadow-md disabled:opacity-60"
+              className="mt-5 w-full rounded-2xl bg-[#1B332F] px-6 py-3 font-semibold text-white shadow-md disabled:opacity-60"
             >
               {submitting ? "Submitting..." : "Submit Application"}
             </button>

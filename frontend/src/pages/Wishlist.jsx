@@ -21,7 +21,7 @@ const Wishlist = () => {
   const btnClass = (type) =>
     `px-4 py-2 rounded-lg text-xs md:text-sm flex items-center gap-2 ${
       activeBtn === type
-        ? "bg-[#C2863F] text-white"
+        ? "bg-[#1B332F] text-white"
         : "bg-gray-200 text-black"
     }`;
   const card = (img, category, title, price, old, tag, discount) => (
@@ -43,7 +43,7 @@ const Wishlist = () => {
           </span>)}
       </div>
       <button onClick={() => alert("Moved to cart")}
-        className="mt-3 w-full bg-[#C2863F] text-white py-2 rounded-lg flex items-center justify-center gap-2 text-xs">
+        className="mt-3 w-full bg-[#1B332F] text-white py-2 rounded-lg flex items-center justify-center gap-2 text-xs">
         <img src={cartIcon} className="w-4" />
         Move to Cart
       </button>
@@ -81,7 +81,7 @@ const Wishlist = () => {
         ${
           outOfStock
             ? "bg-gray-200 text-gray-600"
-            : "bg-[#C2863F] text-white" }`}>
+            : "bg-[#1B332F] text-white" }`}>
         <img src={cartIcon} className="w-4" />
         {outOfStock ? "Notify Me" : "Move to Cart"}
       </button>
@@ -129,7 +129,7 @@ const Wishlist = () => {
         <div className="flex justify-between items-center mb-4">
           <h2 className="text-lg font-semibold">Recommendations for You</h2>
           <button onClick={() => alert("View All Clicked")}
-            className="flex items-center gap-1 text-sm text-[#C2863F]">
+            className="flex items-center gap-1 text-sm text-[#1B332F]">
             View All
             <img src={rightArrow} className="w-3" />
           </button>

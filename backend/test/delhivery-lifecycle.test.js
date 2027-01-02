@@ -13,11 +13,12 @@ test("booking, pickup scheduling and AWB allocation do not deduct stock", () => 
   }
 });
 
-test("confirmed pickup proposes dispatch without applying it", () => {
+test("confirmed pickup proposes dispatch; preview itself does not apply", () => {
   const preview = lifecyclePreview({ event: "pickup_confirmed", order });
   assert.equal(preview.proposedStatus, "Dispatched");
   assert.equal(preview.stockDeducted, false);
-  assert.equal(preview.syncEnabled, false);
+  assert.equal(preview.applied, false);
+  assert.equal(preview.syncEnabled, true);
 });
 
 test("unknown, stale, cancelled and Porter events do not change the order", () => {

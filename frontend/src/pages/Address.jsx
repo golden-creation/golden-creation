@@ -20,7 +20,7 @@ const AddressCard = ({ type, name, address, phone, isDefault, onEdit, onDelete }
           {type}
         </div>
         {isDefault && (
-           <span className="text-xs bg-[#C2863FFF] text-white px-2 py-1 rounded">
+           <span className="text-xs bg-[#1B332F] text-white px-2 py-1 rounded">
           Default</span>
         )}</div>
       <h3 className="font-semibold">{name}</h3>
@@ -120,7 +120,7 @@ const AddressCard = ({ type, name, address, phone, isDefault, onEdit, onDelete }
           ))}
       </div>
       <div className="mt-6 p-4 rounded-xl flex gap-3 text-black"
-        style={{ backgroundColor: "#C2863FFF" }} >
+        style={{ backgroundColor: "#1B332F" }} >
         <img src={warrantyIcon} className="w-5 h-5 mt-1" />
         <p className="text-sm text-white">
           Standardized Shipping:
@@ -130,7 +130,7 @@ const AddressCard = ({ type, name, address, phone, isDefault, onEdit, onDelete }
         </p>
       </div>
       <div className="mt-6 p-6 rounded-xl text-center"
-        style={{ backgroundColor: "#FFF49CFF" }}>
+        style={{ backgroundColor: "#93C57287" }}>
         <img src={locationIcon} className="w-6 h-6 mx-auto mb-2" />
         <h3 className="font-semibold">Address not found?</h3>
         <p className="text-sm text-gray-600 mt-1">
@@ -138,7 +138,7 @@ const AddressCard = ({ type, name, address, phone, isDefault, onEdit, onDelete }
           contact our customer  support  for  manual  verification.
         </p>
         <button onClick={() => alert("Contact Support Clicked")}
-          className="mt-3 bg-[#C2863FFF] text-white px-4 py-2 rounded-full text-sm" >
+          className="mt-3 bg-[#1B332F] text-white px-4 py-2 rounded-full text-sm" >
           Contact Support Team
         </button>
       </div>

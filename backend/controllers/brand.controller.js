@@ -14,6 +14,12 @@ import {
   loadDevelopmentBrandCatalog,
   queryDevelopmentBrands,
 } from "../services/brand-fallback.js";
+import {
+  loadBrandCategoryTree,
+  loadBrandCategoryTrees,
+  MAX_BATCH_SLUGS,
+} from "../services/brand-category-tree.service.js";
+import { stripConfidentialCostFields } from "../services/variant.service.js";
 
 function moduleError(res, error, message) {
   console.log(`${message}:`, error);
@@ -115,14 +121,14 @@ async function listBrands(req, res, { publicOnly = false, featuredOnly = false }
       values
     );
 
-    res.json({
+    res.json(stripConfidentialCostFields({
       brands: rows.map(normalizeBrand),
       pagination: {
         page,
         limit,
         total: Number(countRows[0]?.total || 0),
       },
-    });
+    }));
   } catch (error) {
     if (canUseDevelopmentBrandFallback() && isDatabaseUnavailable(error)) {
       const payload = queryDevelopmentBrands(loadDevelopmentBrandCatalog(), query, {
@@ -130,7 +136,7 @@ async function listBrands(req, res, { publicOnly = false, featuredOnly = false }
         featuredOnly,
       });
       console.log("Brand list is using the local development catalog because MySQL is unavailable.");
-      return res.json(payload);
+      return res.json(stripConfidentialCostFields(payload));
     }
 
     moduleError(res, error, "Failed to load brands");
@@ -147,6 +153,54 @@ export async function getFeaturedBrands(req, res) {
 
 export async function searchBrands(req, res) {
   return listBrands(req, res, { publicOnly: true });
+}
+
+export async function getBrandCategoryTrees(req, res) {
+  const slugs = String(req.query.slugs || req.query.slug || "")
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .slice(0, MAX_BATCH_SLUGS);
+
+  try {
+    const payload = await loadBrandCategoryTrees(slugs);
+    res.set("Cache-Control", "no-store");
+    res.json(stripConfidentialCostFields(payload));
+  } catch (error) {
+    if (canUseDevelopmentBrandFallback() && isDatabaseUnavailable(error)) {
+      res.set("Cache-Control", "no-store");
+      return res.json(stripConfidentialCostFields({ trees: {}, requested: slugs, limit: MAX_BATCH_SLUGS }));
+    }
+    moduleError(res, error, "Failed to load brand category trees");
+  }
+}
+
+export async function getBrandCategoryTree(req, res) {
+  const slug = slugify(req.params.slug);
+
+  try {
+    const tree = await loadBrandCategoryTree(slug);
+    if (!tree) {
+      return res.status(404).json({ message: "Brand not found" });
+    }
+    res.set("Cache-Control", "no-store");
+    res.json(stripConfidentialCostFields(tree));
+  } catch (error) {
+    if (canUseDevelopmentBrandFallback() && isDatabaseUnavailable(error)) {
+      const brand = findDevelopmentBrand(loadDevelopmentBrandCatalog(), slug);
+      if (!brand) {
+        return res.status(404).json({ message: "Brand not found" });
+      }
+      res.set("Cache-Control", "no-store");
+      return res.json(stripConfidentialCostFields({
+        brand: { id: brand.id, name: brand.name, slug: brand.slug, product_count: 0 },
+        product_count: 0,
+        categories: [],
+        empty: true,
+      }));
+    }
+    moduleError(res, error, "Failed to load brand category tree");
+  }
 }
 
 export async function getBrandBySlug(req, res) {
@@ -196,10 +250,10 @@ export async function getBrandBySlug(req, res) {
       [brandRows[0].id]
     );
 
-    res.json({
+    res.json(stripConfidentialCostFields({
       brand: normalizeBrand(brandRows[0]),
       products,
-    });
+    }));
   } catch (error) {
     if (canUseDevelopmentBrandFallback() && isDatabaseUnavailable(error)) {
       const brand = findDevelopmentBrand(loadDevelopmentBrandCatalog(), slug);
@@ -208,10 +262,10 @@ export async function getBrandBySlug(req, res) {
       }
 
       console.log("Brand detail is using the local development catalog because MySQL is unavailable.");
-      return res.json({
+      return res.json(stripConfidentialCostFields({
         brand: normalizeBrand(brand),
         products: [],
-      });
+      }));
     }
 
     moduleError(res, error, "Failed to load brand");

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import Sidebar from "./components/Sidebar";
 import Navbar from "./components/Navbar";
 import Dashboard from "./pages/Dashboard";
@@ -27,6 +28,7 @@ import StaffForm from "./pages/StaffForm";
 import StaffProfile from "./pages/StaffProfile";
 import ManageCategories from "./pages/ManageCategories";
 import OrderDetail from "./pages/OrderDetail";
+import OrderPrint from "./pages/OrderPrint";
 import CustomerDetail from "./pages/CustomerDetail";
 import CreateOrder from "./pages/CreateOrder";
 import ActivityLog from "./pages/ActivityLog";
@@ -36,6 +38,7 @@ import BrandForm from "./pages/BrandForm";
 import TagManagement from "./pages/TagManagement";
 import CollectionManagement from "./pages/CollectionManagement";
 import CollectionForm from "./pages/CollectionForm";
+import HomepageManagement from "./pages/HomepageManagement";
 import MenuManagement from "./pages/MenuManagement";
 import CorporateEnquiries from "./pages/CorporateEnquiries";
 import CorporateEnquiryDetail from "./pages/CorporateEnquiryDetail";
@@ -59,6 +62,16 @@ import { Navigate } from "react-router-dom";
 import { apiRequest, clearAdminSession, getAdminToken, getStoredAdmin } from "./lib/api";
 import { expandPermissionKeys } from "./lib/permissions";
 function App() {
+  return (
+    <BrowserRouter basename={import.meta.env.BASE_URL.replace(/\/$/, "")}>
+      <AppShell />
+    </BrowserRouter>
+  );
+}
+
+function AppShell() {
+  const location = useLocation();
+  const navigate = useNavigate();
   const [admin, setAdmin] = useState(() => getStoredAdmin());
   const isLoggedIn = Boolean(getAdminToken() && admin);
   const role = String(admin?.role || "").trim().toLowerCase();
@@ -121,10 +134,13 @@ function App() {
 
     clearAdminSession();
     setAdmin(null);
+    navigate("/login", { replace: true });
   };
 
+  const printPreview = /^\/orders\/print$/.test(location.pathname) || /^\/orders\/[^/]+\/print$/.test(location.pathname);
+
   return (
-    <BrowserRouter basename={import.meta.env.BASE_URL.replace(/\/$/, "")}>
+    <>
       {isLoggedIn ? (
         isAffiliate ? (
           <div className="min-h-screen bg-[#F6F3ED]">
@@ -150,9 +166,14 @@ function App() {
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
           </div>
+        ) : printPreview && !isSalesman ? (
+          <Routes>
+            <Route path="/orders/print" element={guarded("orders", <OrderPrint />)} />
+            <Route path="/orders/:id/print" element={guarded("orders", <OrderPrint />)} />
+          </Routes>
         ) : (
         <>
-          <Sidebar admin={admin} />
+          <Sidebar admin={admin} onLogout={handleLogout} />
           <div className="min-h-screen min-w-0 overflow-x-hidden bg-gray-100 md:ml-64">
             <Navbar admin={admin} onLogout={handleLogout} />
             {isSalesman ? (
@@ -173,6 +194,8 @@ function App() {
               <Route path="/dashboard" element={guarded("dashboard", <Dashboard />)} />
               <Route path="/orders" element={guarded("orders", <Orders />)} />
               <Route path="/orders/new" element={guarded("orders", <CreateOrder />)} />
+              <Route path="/orders/print" element={guarded("orders", <OrderPrint />)} />
+              <Route path="/orders/:id/print" element={guarded("orders", <OrderPrint />)} />
               <Route path="/orders/:id" element={guarded("orders", <OrderDetail />)} />
               <Route path="/product" element={guarded("products", <ProductManagement />)} />
               <Route path="/products" element={guarded("products", <ProductManagement />)} />
@@ -183,6 +206,7 @@ function App() {
               <Route path="/collections" element={guarded("collections", <CollectionManagement />)} />
               <Route path="/collections/new" element={guarded("collections", <CollectionForm />)} />
               <Route path="/collections/:id" element={guarded("collections", <CollectionForm />)} />
+              <Route path="/homepage" element={guarded("collections", <HomepageManagement />)} />
               <Route path="/menus" element={guarded("menus", <MenuManagement />)} />
               <Route path="/corporate-enquiries" element={guarded("corporate_enquiries", <CorporateEnquiries />)} />
               <Route path="/corporate-enquiries/:id" element={guarded("corporate_enquiries", <CorporateEnquiryDetail />)} />
@@ -228,6 +252,7 @@ function App() {
               <Route path="/returns" element={guarded("returns", <ReturnsManagement />)} />
               <Route path="/shipping" element={guarded("shipping", <ShippingManagement />)} />
               <Route path="/delhivery" element={guarded("shipping", <DelhiveryManagement />)} />
+              <Route path="/packaging-master" element={<Navigate to="/shipping" replace />} />
               <Route path="/payments" element={guarded("payments", <PaymentIntegrations />)} />
               <Route path="/referrals" element={guarded("referral_affiliate", <ReferralAffiliate />)} />
               <Route path="/seo" element={guarded("seo_marketing", <SeoMarketing />)} />
@@ -250,7 +275,7 @@ function App() {
           <Route path="*" element={<Navigate to="/login" replace />} />
         </Routes>
       )}
-    </BrowserRouter>
+    </>
   );
 }
 

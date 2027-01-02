@@ -1,5 +1,10 @@
 import db from "../config/db.js";
 import { cleanString, slugify } from "./brand.service.js";
+import { appendCatalogAttributeFilters } from "../models/product.model.js";
+import {
+  isProductCategoryMembershipReady,
+  probeProductCategoryMembership,
+} from "./category-membership.service.js";
 
 export { cleanString, slugify };
 
@@ -185,9 +190,20 @@ function addProductFilters({ where, values, filters = {} }) {
   const sort = cleanString(filters.sort);
 
   if (q) {
-    where.push("(p.name LIKE ? OR p.description LIKE ? OR c.name LIKE ? OR b.name LIKE ?)");
-    values.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`);
+    if (isProductCategoryMembershipReady()) {
+      where.push(`(p.name LIKE ? OR p.sku LIKE ? OR p.barcode LIKE ? OR p.description LIKE ? OR c.name LIKE ? OR b.name LIKE ? OR EXISTS (
+        SELECT 1 FROM product_categories search_pc
+        INNER JOIN categories search_c ON search_c.id = search_pc.category_id
+        WHERE search_pc.product_id = p.id AND search_c.name LIKE ?
+      ))`);
+      values.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`);
+    } else {
+      where.push("(p.name LIKE ? OR p.sku LIKE ? OR p.barcode LIKE ? OR p.description LIKE ? OR c.name LIKE ? OR b.name LIKE ?)");
+      values.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`);
+    }
   }
+
+  appendCatalogAttributeFilters(where, values, filters);
 
   return {
     orderBy:
@@ -225,8 +241,13 @@ function automaticConditionSql(conditions = {}, values = []) {
 
   const categories = Array.isArray(conditions.categories) ? conditions.categories.filter(Boolean) : [];
   if (categories.length) {
-    groups.push(`(c.name IN (${categories.map(() => "?").join(", ")}) OR p.category_id IN (${categories.map(() => "?").join(", ")}))`);
-    values.push(...categories, ...categories);
+    if (isProductCategoryMembershipReady()) {
+      groups.push(`(c.name IN (${categories.map(() => "?").join(", ")}) OR p.category_id IN (${categories.map(() => "?").join(", ")}) OR EXISTS (SELECT 1 FROM product_categories pc_collection INNER JOIN categories pc_collection_c ON pc_collection_c.id = pc_collection.category_id WHERE pc_collection.product_id = p.id AND (pc_collection.category_id IN (${categories.map(() => "?").join(", ")}) OR pc_collection_c.name IN (${categories.map(() => "?").join(", ")}))))`);
+      values.push(...categories, ...categories, ...categories, ...categories);
+    } else {
+      groups.push(`(c.name IN (${categories.map(() => "?").join(", ")}) OR p.category_id IN (${categories.map(() => "?").join(", ")}))`);
+      values.push(...categories, ...categories);
+    }
   }
 
   if (conditions.priceMin !== undefined && conditions.priceMin !== "") {
@@ -253,6 +274,7 @@ function automaticConditionSql(conditions = {}, values = []) {
 }
 
 export async function getCollectionProducts(collection, filters = {}) {
+  await probeProductCategoryMembership().catch(() => false);
   const normalized = normalizeCollection(collection);
   const page = Math.max(1, Number(filters.page) || 1);
   const limit = Math.min(120, Math.max(1, Number(filters.limit) || 48));

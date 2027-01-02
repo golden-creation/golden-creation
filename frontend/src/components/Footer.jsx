@@ -90,7 +90,7 @@ const Footer = () => {
               />
             </Link>
 
-            <p className="text-sm leading-7 text-gray-600">
+            <p className="text-sm leading-7 text-[#7C3AED]">
               Premium stationery, office supplies,
               art essentials and gifting products
               delivered with care and quality.
@@ -144,7 +144,7 @@ const Footer = () => {
               FAQs
             </FooterLink>
 
-            <FooterLink to="/BundleKits">
+            <FooterLink to="/bundles">
               Bundles & Kits
             </FooterLink>
 
@@ -171,7 +171,7 @@ const Footer = () => {
       {/* COPYRIGHT */}
 
       <div className="border-t border-[#E8DDBF] bg-white">
-        <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-2 px-5 py-4 text-center text-sm text-gray-500 md:flex-row md:px-8">
+        <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-2 px-5 py-4 text-center text-sm text-[#7C3AED] md:flex-row md:px-8">
           <p>
             © 2026 Golden Creation. All Rights
             Reserved.
@@ -183,7 +183,7 @@ const Footer = () => {
               href="#"
               target="_blank"
               rel="noreferrer"
-              className="font-semibold text-[#C2863F] transition hover:text-[#8A5A22]"
+              className="font-semibold text-[#7C3AED] transition hover:text-[#5B21B6]"
             >
               Golden Radhika
             </a>
@@ -200,11 +200,11 @@ function FooterColumn({
 }) {
   return (
     <div>
-      <h2 className="mb-4 text-base font-bold text-[#242414]">
+      <h2 className="mb-4 text-base font-bold text-[#7C3AED]">
         {title}
       </h2>
 
-      <ul className="space-y-3 text-sm text-gray-500">
+      <ul className="space-y-3 text-sm text-[#7C3AED]">
         {children}
       </ul>
     </div>
@@ -216,7 +216,7 @@ function FooterLink({ to, children }) {
     <li>
       <Link
         to={to}
-        className="inline-flex transition hover:translate-x-1 hover:text-[#A06422]"
+        className="inline-flex text-[#7C3AED] transition hover:translate-x-1 hover:text-[#5B21B6]"
       >
         {children}
       </Link>
@@ -237,7 +237,7 @@ function SocialButton({
       target="_blank"
       rel="noreferrer"
       aria-label={label}
-      className="flex h-10 w-10 items-center justify-center rounded-full border border-[#E8DDBF] bg-white transition hover:-translate-y-0.5 hover:border-[#C2863F] hover:bg-[#FFF4D6]"
+      className="flex h-10 w-10 items-center justify-center rounded-full border border-[#E8DDBF] bg-white transition hover:-translate-y-0.5 hover:border-[#1B332F] hover:bg-[#93C57287]"
     >
       {youtube ? (
         <span

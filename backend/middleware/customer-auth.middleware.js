@@ -30,3 +30,27 @@ export async function requireCustomer(req, res, next) {
     res.status(401).json({ message: "Authentication is required" });
   }
 }
+
+export function bindCustomerCheckout(req) {
+  req.body = {
+    ...(req.body || {}),
+    userId: req.customer.id,
+    customer: {
+      ...(req.body?.customer || {}),
+      userId: req.customer.id,
+      email: req.customer.email || req.body?.customer?.email || "",
+      phone: req.customer.phone || req.body?.customer?.phone || "",
+      phoneNumber: req.customer.phone || req.body?.customer?.phoneNumber || "",
+    },
+  };
+}
+
+export function customerCheckout(handler) {
+  return [
+    requireCustomer,
+    (req, res) => {
+      bindCustomerCheckout(req);
+      return handler(req, res);
+    },
+  ];
+}

@@ -100,15 +100,15 @@ const BundleKits = () => {
         </div>
       )}
 
-      <section className="w-full bg-[#FFF49CFF] px-4 py-10">
+      <section className="w-full bg-[#93C57287] px-4 py-10">
         <div className="mx-auto grid max-w-7xl items-center gap-10 md:grid-cols-2">
           <div>
-            <span className="rounded-full bg-yellow-200 px-3 py-1 text-xs">
+            <span className="rounded-full bg-[#93C57287] px-3 py-1 text-xs">
               Custom Experience
             </span>
             <h1 className="mt-4 text-4xl font-bold leading-tight md:text-5xl">
               Build Your Own <br />
-              <span className="text-[#C2863F]">Dream Box</span>
+              <span className="text-[#1B332F]">Dream Box</span>
             </h1>
             <p className="mt-4 max-w-md text-gray-600">
               Choose the notebooks, pens, and accessories you love, then turn them into a kit that fits your routine.
@@ -117,7 +117,7 @@ const BundleKits = () => {
               <button
                 onClick={() => setActiveBtn("start")}
                 className={`flex items-center gap-2 rounded-md px-5 py-2 ${
-                  activeBtn === "start" ? "bg-[#C2863F] text-white" : "border bg-white"
+                  activeBtn === "start" ? "bg-[#1B332F] text-white" : "border bg-white"
                 }`}
               >
                 Start Building Now
@@ -126,7 +126,7 @@ const BundleKits = () => {
               <button
                 onClick={() => setActiveBtn("how")}
                 className={`rounded-md px-5 py-2 ${
-                  activeBtn === "how" ? "bg-[#C2863F] text-white" : "border bg-white"
+                  activeBtn === "how" ? "bg-[#1B332F] text-white" : "border bg-white"
                 }`}
               >
                 How It Works
@@ -180,7 +180,7 @@ const BundleKits = () => {
             </div>
             <button
               onClick={handleQuickAdd}
-              className="mt-4 w-full rounded bg-[#C2863FFF] py-2 text-white"
+              className="mt-4 w-full rounded bg-[#1B332F] py-2 text-white"
             >
               Checkout My Kit
             </button>
@@ -190,7 +190,7 @@ const BundleKits = () => {
 
       <section className="w-full bg-gray-100 px-4 py-14">
         <div className="mx-auto max-w-7xl">
-          <p className="text-sm font-semibold tracking-wide text-[#C2863FFF]">
+          <p className="text-sm font-semibold tracking-wide text-[#1B332F]">
             HANDPICKED VALUE
           </p>
           <div className="mt-2 flex flex-wrap items-center justify-between gap-4">
@@ -204,7 +204,7 @@ const BundleKits = () => {
                   onClick={() => setActiveFilter(item)}
                   className={`rounded-full px-4 py-1.5 text-sm transition ${
                     activeFilter === item
-                      ? "bg-[#C2863F] text-white shadow"
+                      ? "bg-[#1B332F] text-white shadow"
                       : "border bg-white hover:bg-gray-100"
                   }`}
                 >
@@ -223,7 +223,7 @@ const BundleKits = () => {
 
       <section
         className="w-full px-4 py-16"
-        style={{ background: "linear-gradient(180deg, #F9FAFBFF 0%, #C2863FFF 100%)" }}
+        style={{ background: "linear-gradient(180deg, #F9FAFBFF 0%, #1B332F 100%)" }}
       >
         <div className="mx-auto grid max-w-7xl gap-8 md:grid-cols-3">
           <InfoCard icon={boxIcon} title="Free Box Packaging">
@@ -299,7 +299,7 @@ function BundleGrid({ bundles, onQuickAdd }) {
               </div>
               <button
                 onClick={onQuickAdd}
-                className="rounded-full bg-[#C2863F] px-4 py-1.5 text-sm text-white hover:opacity-90"
+                className="rounded-full bg-[#1B332F] px-4 py-1.5 text-sm text-white hover:opacity-90"
               >
                 Quick Add
               </button>
@@ -313,7 +313,7 @@ function BundleGrid({ bundles, onQuickAdd }) {
 
 function InfoCard({ icon, title, children, dark = false }) {
   return (
-    <div className={`rounded-2xl p-6 text-center shadow-md ${dark ? "bg-[#A68B5BFF] text-white" : "bg-[#FFF49CFF]"}`}>
+    <div className={`rounded-2xl p-6 text-center shadow-md ${dark ? "bg-[#1B332F] text-white" : "bg-[#93C57287]"}`}>
       <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-white shadow">
         <img src={icon} className="h-6 w-6" />
       </div>

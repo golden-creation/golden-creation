@@ -1,8 +1,10 @@
 import db from "../config/db.js";
+import { parsePurchaseCost, readPurchaseCostInput } from "./purchase-cost.service.js";
 
-function dbQuery(sql, values = []) {
+function dbQuery(sql, values = [], connection = db) {
+  const client = connection && typeof connection.query === "function" ? connection : db;
   return new Promise((resolve, reject) => {
-    db.query(sql, values, (error, results) => {
+    client.query(sql, values, (error, results) => {
       if (error) {
         reject(error);
         return;
@@ -32,7 +34,32 @@ function parseJson(value, fallbackValue = null) {
   }
 }
 
-function normalizeVariantRow(row = {}) {
+const CONFIDENTIAL_COST_KEYS = [
+  "cost_price",
+  "costPrice",
+  "purchase_price",
+  "purchasePrice",
+  "purchase_cost",
+  "purchaseCost",
+];
+
+export function stripConfidentialCostFields(value) {
+  if (Array.isArray(value)) {
+    return value.map((item) => stripConfidentialCostFields(item));
+  }
+  if (!value || typeof value !== "object" || value instanceof Date) {
+    return value;
+  }
+
+  const next = {};
+  for (const [key, nested] of Object.entries(value)) {
+    if (CONFIDENTIAL_COST_KEYS.includes(key)) continue;
+    next[key] = stripConfidentialCostFields(nested);
+  }
+  return next;
+}
+
+function normalizeVariantRow(row = {}, { includeCost = false } = {}) {
   const optionRows = cleanString(row.options_text)
     ? cleanString(row.options_text)
         .split("||")
@@ -66,8 +93,12 @@ function normalizeVariantRow(row = {}) {
     price: Number(row.price || 0),
     compare_price: row.compare_price === null ? null : Number(row.compare_price || 0),
     comparePrice: row.compare_price === null ? null : Number(row.compare_price || 0),
-    cost_price: row.cost_price === null ? null : Number(row.cost_price || 0),
-    costPrice: row.cost_price === null ? null : Number(row.cost_price || 0),
+    ...(includeCost
+      ? {
+          cost_price: row.cost_price === null ? null : Number(row.cost_price || 0),
+          costPrice: row.cost_price === null ? null : Number(row.cost_price || 0),
+        }
+      : {}),
     stock: Number(row.stock || 0),
     weight: row.weight === null ? null : Number(row.weight || 0),
     weight_unit: row.weight_unit || "",
@@ -100,7 +131,7 @@ function normalizeOptionPayload(option = {}) {
   };
 }
 
-async function ensureOption(name) {
+async function ensureOption(name, connection = db) {
   const optionName = cleanString(name);
   if (!optionName) return null;
 
@@ -110,14 +141,15 @@ async function ensureOption(name) {
       VALUES (?)
       ON DUPLICATE KEY UPDATE name = VALUES(name)
     `,
-    [optionName]
+    [optionName],
+    connection
   );
 
-  const rows = await dbQuery("SELECT id, name FROM variant_options WHERE name = ? LIMIT 1", [optionName]);
+  const rows = await dbQuery("SELECT id, name FROM variant_options WHERE name = ? LIMIT 1", [optionName], connection);
   return rows[0] || null;
 }
 
-async function ensureOptionValue(optionId, value) {
+async function ensureOptionValue(optionId, value, connection = db) {
   const optionValue = cleanString(value);
   if (!optionId || !optionValue) return null;
 
@@ -127,17 +159,19 @@ async function ensureOptionValue(optionId, value) {
       VALUES (?, ?)
       ON DUPLICATE KEY UPDATE value = VALUES(value)
     `,
-    [optionId, optionValue]
+    [optionId, optionValue],
+    connection
   );
 
   const rows = await dbQuery(
     "SELECT id, option_id, value FROM variant_option_values WHERE option_id = ? AND value = ? LIMIT 1",
-    [optionId, optionValue]
+    [optionId, optionValue],
+    connection
   );
   return rows[0] || null;
 }
 
-export async function getProductVariants(productId) {
+export async function getProductVariants(productId, { includeCost = false, connection = db } = {}) {
   const rows = await dbQuery(
     `
       SELECT
@@ -159,10 +193,11 @@ export async function getProductVariants(productId) {
       GROUP BY pv.id
       ORDER BY pv.is_default DESC, pv.id
     `,
-    [productId]
+    [productId],
+    connection
   );
 
-  const variants = rows.map(normalizeVariantRow);
+  const variants = rows.map((row) => normalizeVariantRow(row, { includeCost }));
   const optionMap = new Map();
 
   variants.forEach((variant) => {
@@ -191,11 +226,11 @@ export async function getProductVariants(productId) {
   };
 }
 
-export async function attachVariantsToProduct(product) {
+export async function attachVariantsToProduct(product, { includeCost = false, connection = db } = {}) {
   if (!product?.id) return product;
 
   try {
-    const { variants, variantOptions } = await getProductVariants(product.id);
+    const { variants, variantOptions } = await getProductVariants(product.id, { includeCost, connection });
     const activeVariants = variants.filter(
       (variant) => variant.status === "Active" && variant.visibility !== "Hidden"
     );
@@ -207,8 +242,8 @@ export async function attachVariantsToProduct(product) {
 
     return {
       ...product,
-      hasVariants: variants.length > 0,
-      has_variants: variants.length > 0,
+      hasVariants: activeVariants.length > 0,
+      has_variants: activeVariants.length > 0,
       variants,
       variantOptions,
       defaultVariant,
@@ -225,7 +260,25 @@ export async function attachVariantsToProduct(product) {
   }
 }
 
-export async function replaceProductVariants(productId, variantOptionsPayload = [], variantsPayload = []) {
+function resolveVariantCost(rawVariant, existingCost, { allowCostWrite = true } = {}) {
+  const input = readPurchaseCostInput(rawVariant);
+  if (!input.provided) {
+    return existingCost === undefined ? null : existingCost;
+  }
+  if (!allowCostWrite) {
+    const error = new Error("Admin authorization is required to modify purchase cost");
+    error.statusCode = 403;
+    throw error;
+  }
+  return parsePurchaseCost(input.raw).value;
+}
+
+export async function replaceProductVariants(
+  productId,
+  variantOptionsPayload = [],
+  variantsPayload = [],
+  { connection = db, allowCostWrite = true } = {}
+) {
   const productIdNumber = Number(productId);
   if (!productIdNumber) {
     throw new Error("Product ID is required for variants");
@@ -237,19 +290,19 @@ export async function replaceProductVariants(productId, variantOptionsPayload = 
   const normalizedVariants = Array.isArray(variantsPayload) ? variantsPayload : [];
 
   if (!normalizedOptions.length || !normalizedVariants.length) {
-    await dbQuery("DELETE FROM product_variants WHERE product_id = ?", [productIdNumber]);
-    return getProductVariants(productIdNumber);
+    await dbQuery("DELETE FROM product_variants WHERE product_id = ?", [productIdNumber], connection);
+    return getProductVariants(productIdNumber, { includeCost: true, connection });
   }
 
   const optionLookup = new Map();
 
   for (const option of normalizedOptions) {
-    const optionRow = await ensureOption(option.name);
+    const optionRow = await ensureOption(option.name, connection);
     if (!optionRow) continue;
 
     const valueLookup = new Map();
     for (const value of option.values) {
-      const valueRow = await ensureOptionValue(optionRow.id, value);
+      const valueRow = await ensureOptionValue(optionRow.id, value, connection);
       if (valueRow) {
         valueLookup.set(cleanString(value).toLowerCase(), valueRow);
       }
@@ -263,8 +316,9 @@ export async function replaceProductVariants(productId, variantOptionsPayload = 
 
   let defaultAssigned = false;
   const existingVariants = await dbQuery(
-    "SELECT id, sku FROM product_variants WHERE product_id = ?",
-    [productIdNumber]
+    "SELECT id, sku, cost_price FROM product_variants WHERE product_id = ?",
+    [productIdNumber],
+    connection
   );
   const existingBySku = new Map(
     existingVariants.map((variant) => [cleanString(variant.sku).toLowerCase(), variant])
@@ -277,12 +331,16 @@ export async function replaceProductVariants(productId, variantOptionsPayload = 
       cleanString(rawVariant.sku) ||
       `LM-${productIdNumber}-VAR-${String(index + 1).padStart(2, "0")}`;
     const isDefault = Boolean(rawVariant.isDefault || rawVariant.is_default || (!defaultAssigned && index === 0));
+    const existingVariant = existingBySku.get(sku.toLowerCase());
+    const costPrice = resolveVariantCost(rawVariant, existingVariant ? existingVariant.cost_price : null, {
+      allowCostWrite,
+    });
 
     const variantValues = [
       cleanString(rawVariant.barcode) || null,
       toMoney(rawVariant.price),
       rawVariant.comparePrice || rawVariant.compare_price ? toMoney(rawVariant.comparePrice ?? rawVariant.compare_price) : null,
-      rawVariant.costPrice || rawVariant.cost_price ? toMoney(rawVariant.costPrice ?? rawVariant.cost_price) : null,
+      costPrice,
       Math.max(0, Number(rawVariant.stock) || 0),
       rawVariant.weight ? Number(rawVariant.weight) || null : null,
       cleanString(rawVariant.weightUnit || rawVariant.weight_unit) || null,
@@ -293,7 +351,6 @@ export async function replaceProductVariants(productId, variantOptionsPayload = 
       cleanString(rawVariant.visibility) || "Visible",
       isDefault,
     ];
-    const existingVariant = existingBySku.get(sku.toLowerCase());
     let variantId = existingVariant?.id || null;
 
     if (variantId) {
@@ -305,9 +362,10 @@ export async function replaceProductVariants(productId, variantOptionsPayload = 
               image = ?, status = ?, visibility = ?, is_default = ?
           WHERE id = ?
         `,
-        [...variantValues, variantId]
+        [...variantValues, variantId],
+        connection
       );
-      await dbQuery("DELETE FROM variant_attribute_map WHERE variant_id = ?", [variantId]);
+      await dbQuery("DELETE FROM variant_attribute_map WHERE variant_id = ?", [variantId], connection);
     } else {
       const insertResult = await dbQuery(
         `
@@ -316,7 +374,8 @@ export async function replaceProductVariants(productId, variantOptionsPayload = 
              weight, weight_unit, dimensions, specifications, image, status, visibility, is_default)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `,
-        [productIdNumber, sku, ...variantValues]
+        [productIdNumber, sku, ...variantValues],
+        connection
       );
       variantId = insertResult.insertId;
     }
@@ -341,7 +400,8 @@ export async function replaceProductVariants(productId, variantOptionsPayload = 
           VALUES (?, ?, ?)
           ON DUPLICATE KEY UPDATE value_id = VALUES(value_id)
         `,
-        [variantId, optionMatch.row.id, valueMatch.id]
+        [variantId, optionMatch.row.id, valueMatch.id],
+        connection
       );
     }
   }
@@ -353,11 +413,67 @@ export async function replaceProductVariants(productId, variantOptionsPayload = 
         WHERE product_id = ?
           AND id NOT IN (${keptVariantIds.map(() => "?").join(", ")})
       `,
-      [productIdNumber, ...keptVariantIds]
+      [productIdNumber, ...keptVariantIds],
+      connection
     );
   }
 
-  return getProductVariants(productIdNumber);
+  return getProductVariants(productIdNumber, { includeCost: true, connection });
+}
+
+export async function persistProductPurchaseCost(
+  productId,
+  costValue,
+  {
+    connection = db,
+    productSku = "",
+    productPrice = 0,
+    productStock = 0,
+    allowCostWrite = true,
+  } = {}
+) {
+  const productIdNumber = Number(productId);
+  if (!productIdNumber) {
+    throw new Error("Product ID is required for purchase cost");
+  }
+  if (!allowCostWrite) {
+    const error = new Error("Admin authorization is required to modify purchase cost");
+    error.statusCode = 403;
+    throw error;
+  }
+  const parsed = parsePurchaseCost(costValue);
+  const variants = await dbQuery(
+    "SELECT id, sku, is_default, cost_price FROM product_variants WHERE product_id = ? ORDER BY is_default DESC, id",
+    [productIdNumber],
+    connection
+  );
+
+  if (variants.length) {
+    const target = variants.find((variant) => Number(variant.is_default) === 1) || variants[0];
+    await dbQuery("UPDATE product_variants SET cost_price = ? WHERE id = ?", [parsed.value, target.id], connection);
+    return parsed.value;
+  }
+
+  const skuBase = cleanString(productSku) || `GC-COST-${productIdNumber}`;
+  let sku = skuBase;
+  let suffix = 1;
+  while (true) {
+    const clash = await dbQuery("SELECT id FROM product_variants WHERE sku = ? LIMIT 1", [sku], connection);
+    if (!clash.length) break;
+    suffix += 1;
+    sku = `${skuBase}-COST-${suffix}`;
+  }
+
+  await dbQuery(
+    `
+      INSERT INTO product_variants
+        (product_id, sku, price, cost_price, stock, status, visibility, is_default)
+      VALUES (?, ?, ?, ?, ?, 'Active', 'Hidden', 1)
+    `,
+    [productIdNumber, sku, toMoney(productPrice), parsed.value, Math.max(0, Number(productStock) || 0)],
+    connection
+  );
+  return parsed.value;
 }
 
 export async function findVariantForCart(productId, variantId) {
@@ -374,7 +490,7 @@ export async function findVariantForCart(productId, variantId) {
     [variantId, productId]
   );
 
-  return rows[0] ? normalizeVariantRow(rows[0]) : null;
+  return rows[0] ? normalizeVariantRow(rows[0], { includeCost: false }) : null;
 }
 
 export async function deductVariantStock(variantId, quantity) {

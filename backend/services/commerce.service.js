@@ -11,8 +11,47 @@ import {
   checkoutShippingDecision,
   rupeesToPaise,
 } from "./payment-policy.js";
-import { checkoutEnabled } from "./delhivery-shipping-policy.js";
 import { eligiblePinSet, pinIsEligible } from "./ncr-pins.js";
+import {
+  attachCheckoutShippingVerification,
+  checkoutShippingIntegrationEnabled,
+  checkoutShippingPilotRuntimeEnabled,
+  SHIPPING_CALCULATION_ERROR,
+  SHIPPING_VERIFICATION_MESSAGE,
+} from "./delhivery-shipping-policy.js";
+import { checkoutShippingLiveForCart } from "./delhivery-checkout-shipping-pilot-scope.js";
+import {
+  buildPersistedCheckoutSnapshot,
+  discardClientShippingClaims,
+  serverCheckoutSnapshotForOrder,
+  resolveCheckoutCommercialShipping,
+  resolveCheckoutQuoteTransport,
+  resolveCheckoutDeliveryDecision,
+  serverCheckoutSurfaceMode,
+} from "./delhivery-checkout-quote.js";
+import {
+  buildCheckoutParcelFromCatalog,
+  PACKAGING_TRUST_CUSTOMER,
+  PACKAGING_TRUST_STAFF,
+  PENDING_MEASUREMENT,
+} from "./checkout-parcel.js";
+import { readPackagingAllowanceSettings } from "./checkout-packaging-allowance.js";
+import { createMysqlPackagingRepository } from "./packaging-master-repository.js";
+import { assertCheckoutCustomerContact } from "./checkout-contact.js";
+import {
+  assertCheckoutWeightLimit,
+  checkoutWeightLimitPublic,
+  evaluateCheckoutCartWeight,
+  flattenCheckoutWeightItems,
+} from "./checkout-weight-limit.js";
+import {
+  ordersHaveShipmentUpdatePermissionColumns,
+  readCheckoutShipmentUpdatePermission,
+} from "./shipment-update-permission.js";
+import {
+  ordersHaveShippingSnapshotColumns,
+  shippingColumnsFromSnapshot,
+} from "./order-shipping-columns.js";
 
 export function dbQuery(sql, values = [], connection = db) {
   return new Promise((resolve, reject) => {
@@ -75,11 +114,20 @@ function parseJson(value, fallback = []) {
   }
 }
 
-async function loadProduct(productId, variantId, connection = db) {
+async function loadProduct(productId, variantId, connection = db, includeMeasurements = false) {
+  const measurementColumns = includeMeasurements
+    ? `p.weight AS product_weight,
+        p.weight_unit AS product_weight_unit,
+        p.dimensions AS product_dimensions,
+        pv.weight AS variant_weight,
+        pv.weight_unit AS variant_weight_unit,
+        pv.dimensions AS variant_dimensions,`
+    : "";
   const rows = await dbQuery(
     `
       SELECT
         p.id,
+        p.sku,
         p.name,
         p.price,
         p.gst_inclusive,
@@ -87,6 +135,7 @@ async function loadProduct(productId, variantId, connection = db) {
         p.category_id,
         p.status,
         p.deleted_at,
+        ${measurementColumns}
         b.name AS brand_name,
         c.name AS category_name,
         pv.id AS variant_id,
@@ -164,15 +213,17 @@ async function normalizeProductLine(item, connection = db) {
   const variantId = Number(item.variantId || item.variant_id) || null;
   if (!productId) throw new Error("A cart product is missing its product ID");
 
-  const product = await loadProduct(productId, variantId, connection);
+  const product = await loadProduct(productId, variantId, connection, true);
   const price = toMoney(variantId ? product.variant_price : product.price);
   const stock = Number(variantId ? product.variant_stock : product.stock_quantity);
   if (stock < quantity) {
     throw new Error(`${product.name} has only ${Math.max(0, stock)} unit(s) available`);
   }
 
+  const useVariantMeasurement = Boolean(variantId && product.variant_id);
   return {
     productId,
+    sku: product.sku || "",
     variantId,
     variantSku: product.variant_sku || cleanString(item.variantSku || item.variant_sku),
     variantTitle: checkoutVariantTitle(item.variantTitle || item.variant_title),
@@ -188,6 +239,16 @@ async function normalizeProductLine(item, connection = db) {
     price,
     lineTotal: toMoney(price * quantity),
     gstInclusive: Boolean(Number(product.gst_inclusive ?? 1)),
+    weight: useVariantMeasurement ? null : product.product_weight,
+    weightUnit: useVariantMeasurement ? null : product.product_weight_unit,
+    dimensions: useVariantMeasurement
+      ? null
+      : parseJson(product.product_dimensions, product.product_dimensions || null),
+    variantWeight: useVariantMeasurement ? product.variant_weight : null,
+    variantWeightUnit: useVariantMeasurement ? product.variant_weight_unit : null,
+    variantDimensions: useVariantMeasurement
+      ? parseJson(product.variant_dimensions, product.variant_dimensions || null)
+      : null,
     taxComponents: [{
       categoryId: Number(product.category_id) || null,
       amount: toMoney(price * quantity),
@@ -243,7 +304,8 @@ async function normalizeBundleLine(item, connection = db) {
     const product = await loadProduct(
       Number(bundleItem.productId || bundleItem.product_id),
       Number(bundleItem.variantId || bundleItem.variant_id) || null,
-      connection
+      connection,
+      true
     );
     const unitPrice = toMoney(product.variant_id ? product.variant_price : product.price);
     const requiredQuantity = unitQuantity * quantity;
@@ -257,6 +319,7 @@ async function normalizeBundleLine(item, connection = db) {
       variantId: Number(product.variant_id) || null,
       quantity: requiredQuantity,
     });
+    const useVariantMeasurement = Boolean(product.variant_id);
     resolvedItems.push({
       productId: Number(product.id),
       variantId: Number(product.variant_id) || null,
@@ -265,6 +328,16 @@ async function normalizeBundleLine(item, connection = db) {
       price: unitPrice,
       categoryId: Number(product.category_id) || null,
       gstInclusive: Boolean(Number(product.gst_inclusive ?? 1)),
+      weight: useVariantMeasurement ? null : product.product_weight,
+      weightUnit: useVariantMeasurement ? null : product.product_weight_unit,
+      dimensions: useVariantMeasurement
+        ? null
+        : parseJson(product.product_dimensions, product.product_dimensions || null),
+      variantWeight: useVariantMeasurement ? product.variant_weight : null,
+      variantWeightUnit: useVariantMeasurement ? product.variant_weight_unit : null,
+      variantDimensions: useVariantMeasurement
+        ? parseJson(product.variant_dimensions, product.variant_dimensions || null)
+        : null,
     });
   }
 
@@ -546,8 +619,40 @@ async function resolvePaymentOptions(items, connection = db, context = {}) {
   };
 }
 
-export async function buildCheckoutQuote(payload, connection = db) {
+export async function buildCheckoutQuote(payload, connection = db, options = {}) {
+  if (!connection) connection = db;
+  options = options || {};
+  payload = discardClientShippingClaims(payload || {});
+  const contactCustomer = payload.customer || payload;
+  assertCheckoutCustomerContact(contactCustomer);
+  const env = options.env || process.env;
+  // Live commercial checkout shipping requires activation + execution + env flag + clear kill-switch.
+  // Focused tests may opt in via options.checkoutShippingLive without opening durable source gates.
+  // After source gates open, live quotes stay restricted to product 4260 / SKU 17804.
   const items = await normalizeCartItems(payload.items, connection);
+  const packagingRepository =
+    options.packagingRepository ||
+    createMysqlPackagingRepository({
+      query: (sql, values = []) => dbQuery(sql, values, connection),
+    });
+  const [paymentSettings] = await dbQuery("SELECT * FROM payment_settings WHERE id = 1", [], connection);
+  const packagingAllowance = readPackagingAllowanceSettings(paymentSettings);
+  const weightLimit = await evaluateCheckoutCartWeight({
+    items,
+    repository: packagingRepository,
+    env,
+    divisor: options.volumetricDivisor,
+    packagingAllowance,
+  });
+  const delhiveryCheckoutOn = checkoutShippingLiveForCart({
+    env,
+    items,
+    checkoutShippingLive: options.checkoutShippingLive === true,
+    integrationEnabled: checkoutShippingIntegrationEnabled(env),
+    restrictedPilotEnabled: checkoutShippingPilotRuntimeEnabled(env),
+    customerId: options.customerId,
+    approvedCustomerId: options.approvedCustomerId,
+  });
   const subtotal = toMoney(items.reduce((sum, item) => sum + item.lineTotal, 0));
   const customer = payload.customer || payload;
   const deliveryMethod = cleanString(payload.deliveryMethod || customer.deliveryMethod) === "Porter" ? "Porter" : "Standard";
@@ -555,7 +660,6 @@ export async function buildCheckoutQuote(payload, connection = db) {
   let shippingRule = await resolveShippingRule(items, subtotal, customer, connection);
   const street = customer.streetAddress || customer.address || "";
   const address = [street, customer.city, customer.state, pin].filter(Boolean).join(", ");
-  const [paymentSettings] = await dbQuery("SELECT * FROM payment_settings WHERE id = 1", [], connection);
   const pinEligible = pinIsEligible(pin, eligiblePinSet(paymentSettings?.eligible_pins));
   const distance = { verified: false, meters: null, kilometers: null, inactive: true, reason: "" };
   if (deliveryMethod === "Porter") {
@@ -586,10 +690,11 @@ export async function buildCheckoutQuote(payload, connection = db) {
     deliveryMethod,
     subtotal,
     merchandiseAfterDiscount: subtotal,
-    delhiveryCheckoutEnabled: checkoutEnabled(),
+    delhiveryCheckoutEnabled: delhiveryCheckoutOn,
   });
   const policyShippingBeforeDiscount = legacyShipping.before;
   let shippingFee = policyShippingBeforeDiscount;
+  const discountQuery = (sql, values = []) => dbQuery(sql, values, connection);
   const discountResult = await validateDiscountCart({
     code: discountCode,
     items,
@@ -599,7 +704,7 @@ export async function buildCheckoutQuote(payload, connection = db) {
     customer: payload.customer || {},
     paymentMethod: payload.paymentMethod || payload.customer?.paymentMethod,
     state: payload.customer?.state || payload.state,
-  });
+  }, discountQuery);
   if (!discountResult.valid && discountCode) {
     const error = new Error(discountResult.message || "Coupon code is invalid");
     error.statusCode = 400;
@@ -613,19 +718,126 @@ export async function buildCheckoutQuote(payload, connection = db) {
     appliedDiscounts = discountResult.appliedDiscounts || [];
     discountCode = appliedDiscounts[0]?.code || discountCode || "";
   }
-  const returnedShipping = discountResult.valid
-    ? toMoney(discountResult.totals?.shippingFee ?? policyShippingBeforeDiscount)
-    : policyShippingBeforeDiscount;
-  const shippingReduction = Math.max(0, toMoney(policyShippingBeforeDiscount - returnedShipping));
   const merchandiseAfterDiscount = toMoney(Math.max(0, subtotal - productDiscountAmount));
   const shippingDecision = checkoutShippingDecision({
     deliveryMethod,
     subtotal,
     merchandiseAfterDiscount,
-    delhiveryCheckoutEnabled: checkoutEnabled(),
+    delhiveryCheckoutEnabled: delhiveryCheckoutOn,
   });
   const policyShipping = shippingDecision.fee;
-  shippingFee = toMoney(Math.max(0, policyShipping - shippingReduction));
+  // Merchandise discounts stay authoritative. Shipping coupons cannot bypass the contribution cap.
+  shippingFee = toMoney(Math.max(0, policyShipping));
+  const couponFreeShipping = false;
+  const shippingSettings = {
+    enabled: paymentSettings?.shipping_contribution_enabled == null
+      ? true
+      : Boolean(Number(paymentSettings.shipping_contribution_enabled)),
+    minimumOrderValue: paymentSettings?.shipping_contribution_minimum ?? "1000.00",
+    maximumContribution: paymentSettings?.shipping_contribution_maximum ?? "99.00",
+    surfaceEnabled: paymentSettings?.shipping_surface_enabled == null
+      ? true
+      : Boolean(Number(paymentSettings.shipping_surface_enabled)),
+    expressEnabled: paymentSettings?.shipping_express_enabled == null
+      ? true
+      : Boolean(Number(paymentSettings.shipping_express_enabled)),
+  };
+
+  let commercialShipping = null;
+  let checkoutParcel = null;
+  if (delhiveryCheckoutOn && deliveryMethod !== "Porter") {
+    const shippingMode = serverCheckoutSurfaceMode();
+    // Customer path: estimate parcel weight and dimensions from stored product
+    // measurements and quantities. Never trust client packagingId, packaging
+    // objects, dims, weight, status, measurementVersion, or chargeable weight.
+    // Common packaging is not required for checkout quotes.
+    const packagingTrustMode =
+      options.packagingTrustMode === PACKAGING_TRUST_STAFF ? PACKAGING_TRUST_STAFF : PACKAGING_TRUST_CUSTOMER;
+    const flattenedItems = flattenCheckoutWeightItems(items);
+
+    if (!flattenedItems.ok) {
+      checkoutParcel = {
+        ok: false,
+        status: PENDING_MEASUREMENT,
+        reason: flattenedItems.reason || PENDING_MEASUREMENT,
+        errors: [flattenedItems.reason || PENDING_MEASUREMENT],
+        shippingStatus: PENDING_MEASUREMENT,
+        packagingId: null,
+        measurementVersion: null,
+        parcel: null,
+        chargeableWeightGrams: null,
+      };
+    } else if (packagingTrustMode === PACKAGING_TRUST_STAFF && options.trustedPackaging) {
+      checkoutParcel = buildCheckoutParcelFromCatalog({
+        items: flattenedItems.items,
+        trustMode: PACKAGING_TRUST_STAFF,
+        trustedPackaging: options.trustedPackaging,
+        mode: shippingMode,
+        env,
+        divisor: options.volumetricDivisor,
+        packagingAllowance,
+      });
+    } else {
+      checkoutParcel = buildCheckoutParcelFromCatalog({
+        items: flattenedItems.items,
+        mode: shippingMode,
+        env,
+        divisor: options.volumetricDivisor,
+        packagingAllowance,
+      });
+    }
+
+    if (!checkoutParcel.ok) {
+      commercialShipping = {
+        ok: false,
+        shippingQuoteRequired: true,
+        shippingVerified: false,
+        shippingServiceable: true,
+        shippingStatus: PENDING_MEASUREMENT,
+        shippingVerificationMessage: SHIPPING_VERIFICATION_MESSAGE,
+        reason: checkoutParcel.reason || "pending_measurement",
+        courierCharge: null,
+        gcContribution: null,
+        customerShipping: null,
+        shippingFee: 0,
+        booksShipment: false,
+        measurementErrors: checkoutParcel.errors || [],
+      };
+    } else {
+      const transport = resolveCheckoutQuoteTransport(options);
+      commercialShipping = await resolveCheckoutCommercialShipping(
+        {
+          mode: shippingMode,
+          destinationPin: pin,
+          merchandiseAfterDiscount,
+          discountAmount,
+          couponFreeShipping,
+          shippingSettings,
+          paymentMode: payload.paymentMethod || payload.paymentMode || "prepaid",
+          cartItems: items,
+          items,
+          weightItems: checkoutParcel.weightItems,
+          parcel: checkoutParcel.parcel,
+          chargeableWeightGrams: checkoutParcel.chargeableWeightGrams,
+          actualWeightGrams: checkoutParcel.actualWeightGrams,
+          volumetricWeightGrams: checkoutParcel.volumetricWeightGrams,
+          packagingId: checkoutParcel.packagingId,
+          measurementVersion: checkoutParcel.measurementVersion,
+        },
+        {
+          quoteProvider: transport.quoteProvider,
+          fetchImpl: transport.fetchImpl,
+          env,
+          now: options.now,
+          ttlMs: options.quoteTtlMs,
+        }
+      );
+      if (commercialShipping.ok) {
+        shippingFee = toMoney(commercialShipping.shippingFee);
+      }
+    }
+  }
+
   let priced = composeCheckoutTotal({
     subtotal,
     productDiscountAmount,
@@ -636,7 +848,6 @@ export async function buildCheckoutQuote(payload, connection = db) {
   const discountedSubtotal = priced.discountedSubtotal;
   shippingFee = priced.shippingFee;
   const taxAmount = priced.taxAmount;
-  const totalAmount = priced.totalAmount;
   const paymentOptions = await resolvePaymentOptions(items, connection, {
     pin,
     street,
@@ -654,7 +865,7 @@ export async function buildCheckoutQuote(payload, connection = db) {
     priced = { ...priced, totalAmount: allocatedTotal };
   }
 
-  return {
+  const quote = {
     items,
     subtotal,
     discountAmount,
@@ -664,11 +875,73 @@ export async function buildCheckoutQuote(payload, connection = db) {
     appliedDiscounts,
     discountedSubtotal,
     shippingFee,
-    courierCharge: null,
-    gcContribution: null,
-    customerShipping: null,
-    shippingQuoteRequired: shippingDecision.shippingQuoteRequired,
+    courierCharge: commercialShipping?.ok ? commercialShipping.courierCharge : null,
+    gcContribution: commercialShipping?.ok ? commercialShipping.gcContribution : null,
+    customerShipping: commercialShipping?.ok ? commercialShipping.customerShipping : null,
+    providerTotal: commercialShipping?.ok ? commercialShipping.providerTotal : null,
+    chargeableWeightGrams: weightLimit.chargeableWeightGrams ?? commercialShipping?.chargeableWeightGrams ?? checkoutParcel?.chargeableWeightGrams ?? null,
+    actualWeightGrams: weightLimit.actualWeightGrams ?? commercialShipping?.actualWeightGrams ?? checkoutParcel?.actualWeightGrams ?? null,
+    volumetricWeightGrams: weightLimit.volumetricWeightGrams ?? commercialShipping?.volumetricWeightGrams ?? checkoutParcel?.volumetricWeightGrams ?? null,
+    weightLimit: checkoutWeightLimitPublic(weightLimit),
+    packagingWeight: commercialShipping?.packagingWeight ?? checkoutParcel?.parcel?.packagingWeight,
+    packedDimensions: commercialShipping?.packedDimensions ?? checkoutParcel?.parcel?.packedDimensions,
+    volumetricDivisor: commercialShipping?.volumetricDivisor ?? checkoutParcel?.volumetricDivisor ?? checkoutParcel?.parcel?.divisor ?? options.volumetricDivisor ?? null,
+    shippingMode: commercialShipping?.mode || payload.shippingMode || null,
+    destinationPin: pin,
+    measurementStatus: checkoutParcel?.status || null,
+    measurementErrors: checkoutParcel?.errors || commercialShipping?.measurementErrors || null,
+    packagingId: commercialShipping?.packagingId ?? checkoutParcel?.packagingId ?? null,
+    measurementVersion: commercialShipping?.measurementVersion ?? checkoutParcel?.measurementVersion ?? null,
+    shippingQuoteExpiresAt: commercialShipping?.shippingQuoteExpiresAt || null,
+    shippingFingerprint: commercialShipping?.shippingFingerprint || null,
+    storedShippingFingerprint: commercialShipping?.storedShippingFingerprint || null,
+    shippingFingerprintAccepted: commercialShipping?.shippingFingerprintAccepted,
+    shippingFingerprintCart: commercialShipping?.shippingFingerprintCart,
+    shippingFingerprintMerchandise: commercialShipping?.shippingFingerprintMerchandise,
+    shippingFingerprintDiscount: commercialShipping?.shippingFingerprintDiscount,
+    shippingFingerprintPin: commercialShipping?.shippingFingerprintPin,
+    shippingFingerprintParcels: commercialShipping?.shippingFingerprintParcels,
+    shippingFingerprintPaymentMode: commercialShipping?.shippingFingerprintPaymentMode,
+    shippingFingerprintMode: commercialShipping?.shippingFingerprintMode,
+    shippingFingerprintCustomerCharge: commercialShipping?.shippingFingerprintCustomerCharge,
+    shippingFingerprintProviderTotal: commercialShipping?.shippingFingerprintProviderTotal,
+    shippingFingerprintExpiresAt: commercialShipping?.shippingFingerprintExpiresAt,
+    shippingServiceable: commercialShipping ? commercialShipping.shippingServiceable !== false : undefined,
+    shippingQuoteRequired: commercialShipping?.ok
+      ? false
+      : shippingDecision.shippingQuoteRequired,
+    shippingVerified: commercialShipping?.ok
+      ? true
+      : !shippingDecision.shippingQuoteRequired,
+    shippingStatus: commercialShipping?.ok
+      ? "verified"
+      : commercialShipping?.shippingStatus
+        ? commercialShipping.shippingStatus
+        : shippingDecision.shippingQuoteRequired
+          ? "pending_verification"
+          : deliveryMethod === "Porter"
+            ? "porter_buyer_pays"
+            : "legacy_flat",
+    shippingVerificationMessage: commercialShipping?.ok
+      ? null
+      : shippingDecision.shippingQuoteRequired
+        ? (delhiveryCheckoutOn
+          ? SHIPPING_CALCULATION_ERROR
+          : commercialShipping?.shippingVerificationMessage || SHIPPING_VERIFICATION_MESSAGE)
+        : null,
     booksShipment: false,
+    commercialShippingRequired: Boolean(delhiveryCheckoutOn && deliveryMethod !== "Porter"),
+    liveCheckoutShipping: Boolean(delhiveryCheckoutOn && deliveryMethod !== "Porter"),
+    commercialShippingActive: Boolean(delhiveryCheckoutOn && deliveryMethod !== "Porter" && commercialShipping?.ok),
+    shippingChargeComponents: commercialShipping?.chargeComponents || null,
+    paymentMode: commercialShipping?.paymentMode || payload.paymentMethod || payload.paymentMode || null,
+    contributionIncludesCodHandlingAndGst: commercialShipping?.ok === true,
+    codHandlingIncludedInCourierTotal: commercialShipping?.ok === true,
+    providerQuotedAt: commercialShipping?.providerQuotedAt || null,
+    shippingServiceability: commercialShipping?.serviceability || null,
+    serviceabilityEvidence: commercialShipping?.serviceabilityEvidence || null,
+    surfaceCheckoutProvider: commercialShipping?.surfaceCheckoutProvider === true,
+    originPin: commercialShipping?.originPin || null,
     shippingRule,
     taxAmount,
     totalAmount: priced.totalAmount,
@@ -679,7 +952,81 @@ export async function buildCheckoutQuote(payload, connection = db) {
       porter: paymentOptions.porter,
       pickup: deliveryMethod === "Porter" ? PORTER_PICKUP : "",
       buyerPaysPorter: deliveryMethod === "Porter",
+      shippingMode: commercialShipping?.mode || null,
+      expressOffered: false,
+      surfaceOffered: Boolean(commercialShipping?.ok && commercialShipping.mode === "surface"),
     },
+  };
+  quote.orderQuoteSnapshot = buildPersistedCheckoutSnapshot(quote, {
+    paymentMethod: payload.paymentMethod || payload.paymentMode || null,
+    paymentOption: payload.paymentOption || payload.paymentMethod || payload.paymentMode || null,
+    env,
+  });
+  const verifiedQuote = attachCheckoutShippingVerification(
+    quote,
+    env,
+    typeof options.now === "function" ? options.now() : Date.now()
+  );
+  if (deliveryMethod === "Porter" || !delhiveryCheckoutOn) return verifiedQuote;
+  if (commercialShipping?.ok !== true) {
+    const blockedPaymentOptions = { ...verifiedQuote.paymentOptions };
+    if (blockedPaymentOptions.fullCod) {
+      blockedPaymentOptions.fullCod = { ...blockedPaymentOptions.fullCod, enabled: false, amountCod: 0 };
+    }
+    if (blockedPaymentOptions.partialCod) {
+      blockedPaymentOptions.partialCod = { ...blockedPaymentOptions.partialCod, enabled: false };
+    }
+    if (blockedPaymentOptions.fullOnline) {
+      blockedPaymentOptions.fullOnline = { ...blockedPaymentOptions.fullOnline, enabled: false };
+    }
+    return {
+      ...verifiedQuote,
+      paymentOptions: blockedPaymentOptions,
+      destinationPin: pin,
+      eligiblePins: paymentSettings?.eligible_pins ?? null,
+      deliveryEligible: false,
+      covidZoneUnrestricted: false,
+      surfaceOffered: false,
+      expressOffered: false,
+      shippingFee: verifiedQuote.shippingFee,
+      shippingVerificationMessage: SHIPPING_CALCULATION_ERROR,
+    };
+  }
+  const trustedEvidence = options.serviceabilityEvidence || options.destinationEvidence || verifiedQuote.serviceabilityEvidence || null;
+  const delivery = resolveCheckoutDeliveryDecision({
+    pin,
+    eligiblePins: paymentSettings?.eligible_pins ?? null,
+    evidence: trustedEvidence,
+    shippingQuoteAvailable: Boolean(shippingRule) && Number.isFinite(Number(verifiedQuote.shippingFee)),
+    shippingMode: verifiedQuote.shippingMode || serverCheckoutSurfaceMode(),
+    originPin: verifiedQuote.originPin || options.originPin || "122011",
+    nowMs: typeof options.now === "function" ? options.now() : Date.now(),
+  });
+  if (!delivery.ok) {
+    const error = new Error(delivery.message);
+    error.statusCode = 422;
+    error.code = delivery.code || "DELIVERY_UNAVAILABLE";
+    error.shippingStatus = delivery.reason || "unserviceable";
+    throw error;
+  }
+  const gatedPaymentOptions = { ...verifiedQuote.paymentOptions };
+  if (delivery.policy?.fullCodAllowed !== true && gatedPaymentOptions.fullCod) {
+    gatedPaymentOptions.fullCod = { ...gatedPaymentOptions.fullCod, enabled: false, amountCod: 0 };
+  }
+  if (delivery.policy?.partialCodAllowed !== true && gatedPaymentOptions.partialCod) {
+    gatedPaymentOptions.partialCod = { ...gatedPaymentOptions.partialCod, enabled: false };
+  }
+  return {
+    ...verifiedQuote,
+    paymentOptions: gatedPaymentOptions,
+    destinationPin: pin,
+    eligiblePins: paymentSettings?.eligible_pins ?? null,
+    serviceabilityEvidence: trustedEvidence,
+    deliveryPolicy: delivery.policy,
+    deliveryEligible: true,
+    covidZoneUnrestricted: false,
+    surfaceOffered: trustedEvidence?.surfaceAvailable === true,
+    expressOffered: false,
   };
 }
 
@@ -751,7 +1098,31 @@ export async function insertQuotedOrder(
     checkoutItemName(item?.productName, item?.itemType === "Bundle" ? "bundle" : "product");
     checkoutVariantTitle(item?.variantTitle);
   }
+  const contact = assertCheckoutCustomerContact(payload.customer || {});
+  if (
+    payload?.shippingSnapshot != null
+    || payload?.orderQuoteSnapshot != null
+    || payload?.quoteSnapshot != null
+    || payload?.clientSnapshot != null
+    || payload?.clientQuoteSnapshot != null
+  ) {
+    const error = new Error("A client shipping snapshot cannot be stored.");
+    error.code = "CLIENT_SNAPSHOT_REJECTED";
+    error.statusCode = 422;
+    throw error;
+  }
+  assertCheckoutWeightLimit(quote?.weightLimit);
   assertCapturedQuote({ quote, paymentMethod, codDue, amountPaid });
+  const persistedSnapshot = serverCheckoutSnapshotForOrder(quote, {
+    paymentMethod,
+    paymentOption: payload.paymentOption || paymentMethod,
+    amountOnline: paymentMethod === "Full Online"
+      ? quote.paymentOptions?.fullOnline?.amountOnline
+      : paymentMethod === "Partial COD"
+        ? quote.paymentOptions?.partialCod?.amountOnline
+        : 0,
+    amountCod: codDue,
+  });
   const customer = payload.customer || {};
   const customerName =
     cleanString(customer.name) ||
@@ -774,11 +1145,11 @@ export async function insertQuotedOrder(
       Number(payload.userId || customer.userId) || null,
       customerName,
       cleanString(customer.email) || null,
-      cleanString(customer.phoneNumber || customer.phone) || null,
+      contact.mobile,
       cleanString(customer.streetAddress) || null,
       cleanString(customer.city) || null,
       cleanString(customer.state) || null,
-      cleanString(customer.zipCode || customer.zip_code) || null,
+      contact.pin,
       paymentMethod,
       paymentStatus,
       quote.subtotal,
@@ -791,20 +1162,7 @@ export async function insertQuotedOrder(
       amountPaid,
       codDue,
       paymentExpiresAt,
-      JSON.stringify({
-        shippingRule: quote.shippingRule,
-        paymentOption: payload.paymentOption || paymentMethod,
-        deliveryMethod: quote.deliveryMethod || "Standard",
-        partialAdvancePercent: quote.paymentOptions?.partialCod?.percentage || null,
-        lines: quote.paymentOptions?.lines || [],
-        distance: quote.paymentOptions?.distance || null,
-        amountOnline: paymentMethod === "Full Online"
-          ? quote.paymentOptions?.fullOnline?.amountOnline
-          : paymentMethod === "Partial COD"
-            ? quote.paymentOptions?.partialCod?.amountOnline
-            : 0,
-        amountCod: codDue,
-      }),
+      JSON.stringify(persistedSnapshot),
       quote.deliveryMethod || "Standard",
       paymentMethod === "Partial COD" ? quote.paymentOptions?.partialCod?.percentage || null : null,
       orderStatus,
@@ -812,6 +1170,53 @@ export async function insertQuotedOrder(
     ]
   );
   const orderId = Number(orderResult.insertId);
+  const permissionQuery = (sql, values = []) => connectionQuery(connection, sql, values);
+  if (await ordersHaveShippingSnapshotColumns(permissionQuery)) {
+    const shippingColumns = shippingColumnsFromSnapshot(persistedSnapshot);
+    if (shippingColumns) {
+      await connectionQuery(
+        connection,
+        `UPDATE orders
+            SET shipping_mode = ?,
+                estimated_courier_charge = ?,
+                shipping_contribution = ?,
+                shipping_coupon_discount = ?,
+                shipping_threshold = ?,
+                shipping_cap = ?
+          WHERE id = ?
+            AND shipping_mode IS NULL
+            AND estimated_courier_charge IS NULL
+            AND shipping_contribution IS NULL`,
+        [
+          shippingColumns.shipping_mode,
+          shippingColumns.estimated_courier_charge,
+          shippingColumns.shipping_contribution,
+          shippingColumns.shipping_coupon_discount,
+          shippingColumns.shipping_threshold,
+          shippingColumns.shipping_cap,
+          orderId,
+        ]
+      );
+    }
+  }
+
+  if (await ordersHaveShipmentUpdatePermissionColumns(permissionQuery)) {
+    const permission = readCheckoutShipmentUpdatePermission(customer);
+    await connectionQuery(
+      connection,
+      `UPDATE orders
+          SET shipment_email_updates = ?,
+              shipment_sms_updates = ?,
+              shipment_updates_captured_at = IF(? = 1, CURRENT_TIMESTAMP, shipment_updates_captured_at)
+        WHERE id = ?`,
+      [
+        permission.shipmentEmailUpdates ? 1 : 0,
+        permission.shipmentSmsUpdates ? 1 : 0,
+        permission.asked ? 1 : 0,
+        orderId,
+      ]
+    );
+  }
 
   for (const item of quote.items) {
     await connectionQuery(

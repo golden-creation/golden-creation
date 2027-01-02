@@ -29,7 +29,7 @@ const Checkout = () => {
         <div className="flex items-center justify-between mb-10 max-w-3xl">
           <div onClick={() => handleStep("address")} className="flex flex-col items-center w-24 cursor-pointer">
             <div className={`w-9 h-9 rounded-full flex items-center justify-center shadow-sm 
-              ${step === "address" ? "bg-yellow-500" : "bg-gray-200"}`}>
+              ${step === "address" ? "bg-[#1B332F]" : "bg-gray-200"}`}>
               <img src={locationIcon} className={`w-4 ${step !== "address" && "opacity-40"}`} />
             </div>
             <p className={`text-sm mt-2 ${step === "address" ? "font-medium" : "text-gray-400"}`}>Address</p>
@@ -37,7 +37,7 @@ const Checkout = () => {
           <div className="flex-1 h-[1px] bg-gray-300 mx-2"></div>
           <div onClick={() => handleStep("shipping")} className="flex flex-col items-center w-24 cursor-pointer">
             <div className={`w-9 h-9 rounded-full flex items-center justify-center 
-              ${step === "shipping" ? "bg-yellow-500" : "bg-gray-200"}`}>
+              ${step === "shipping" ? "bg-[#1B332F]" : "bg-gray-200"}`}>
               <img src={deliveryIcon} className={`w-4 ${step !== "shipping" && "opacity-40"}`} />
             </div>
             <p className={`text-sm mt-2 ${step === "shipping" ? "font-medium" : "text-gray-400"}`}>Shipping</p>
@@ -45,7 +45,7 @@ const Checkout = () => {
           <div className="flex-1 h-[1px] bg-gray-300 mx-2"></div>
           <div onClick={() => handleStep("payment")} className="flex flex-col items-center w-24 cursor-pointer">
             <div className={`w-9 h-9 rounded-full flex items-center justify-center 
-              ${step === "payment" ? "bg-yellow-500" : "bg-gray-200"}`}>
+              ${step === "payment" ? "bg-[#1B332F]" : "bg-gray-200"}`}>
               <img src={walletIcon} className={`w-4 ${step !== "payment" && "opacity-40"}`} />
             </div>
             <p className={`text-sm mt-2 ${step === "payment" ? "font-medium" : "text-gray-400"}`}>Payment</p>
@@ -59,7 +59,7 @@ const Checkout = () => {
                 <img src={locationIcon} className="w-5" />
                 <h2 className="font-semibold text-lg">Shipping Address</h2>
               </div>
-              <span className="bg-[#C2863F] text-white text-xs px-3 py-1 rounded-md">
+              <span className="bg-[#1B332F] text-white text-xs px-3 py-1 rounded-md">
                 Step 1 of 3
               </span>
             </div>
@@ -79,7 +79,7 @@ const Checkout = () => {
               <span>Save this information for next time</span>
             </div>
             <button onClick={() => handleClick("Continue")}
-              className="mt-6 bg-[#C2863F] text-white px-6 py-2.5 rounded-md">
+              className="mt-6 bg-[#1B332F] text-white px-6 py-2.5 rounded-md">
               Continue to Shipping
             </button>
              {/* ICONS */}
@@ -149,7 +149,7 @@ const Checkout = () => {
               Safe & Secure Payments. 100% Authentic Stationery Guaranteed
             </div>
             <button onClick={() => handleClick("Placed")}
-              className="w-full mt-3 py-3 rounded-md bg-[#FFF49C] font-semibold">
+              className="w-full mt-3 py-3 rounded-md bg-[#93C57287] font-semibold">
               Place Order
             </button>
         <div className="mt-4 border border-gray-200 rounded-lg flex items-center justify-between px-3 py-2 bg-[#fafafa]">
@@ -160,14 +160,14 @@ const Checkout = () => {
       className="w-full bg-transparent outline-none text-sm"/>
       </div>
         <button onClick={() => handleClick("Apply Promo")}
-        className="text-[#C2863FFF] font-medium text-sm" >
+        className="text-[#1B332F] font-medium text-sm" >
            Apply
          </button>
             </div>
             <div className="flex items-start gap-2 mt-3 text-xs">
               <img src={infoIcon} className="w-4 mt-1" />
               <div>
-                <p className="text-[#C2863F] font-medium">Lekhamart Rewards</p>
+                <p className="text-[#1B332F] font-medium">Lekhamart Rewards</p>
                 <p className="text-gray-500">You will earn points</p>
               </div>
             </div>
