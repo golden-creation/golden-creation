@@ -24,15 +24,38 @@ import {
 import { DELHIVERY_PICKUP_EXECUTION_ENABLED, isPickupExecutionEnabled } from "../services/delhivery-pickup.js";
 import { DELHIVERY_BLOCKED_PRODUCTION_BOOKING_ORDER_NUMBERS } from "../services/delhivery-live-booking-adapter.js";
 import {
+  DELHIVERY_AUTHORIZED_RECONCILIATION_AWB,
+  DELHIVERY_AUTHORIZED_RECONCILIATION_MANIFEST_REFERENCE,
+  DELHIVERY_AUTHORIZED_RECONCILIATION_ORDER_NUMBER,
+  DELHIVERY_AUTHORIZED_RECONCILIATION_REQUEST_ID,
+  DELHIVERY_AUTHORIZED_RECONCILIATION_REQUEST_REFERENCE,
   DELHIVERY_PICKUP_RECONCILIATION_WRITE_ENABLED,
   PICKUP_RECONCILIATION_OUTCOMES,
+  assertAuthorizedPickupReconciliationScope,
   assertPickupReconciliationWriteAllowed,
+  describeAllowedPickupReconciliationActions,
   describeDelhiveryOnePortalReconciliationWorkflow,
+  evidenceRequiredToResolveAuthorizedPickupClaim,
   evidenceRequiredToResolvePickupRequestOne,
+  isAuthorizedPickupReconciliationTarget,
   persistPickupReconciliation,
   previewPickupReconciliation,
   validatePickupReconciliationEvidence,
 } from "../services/delhivery-pickup-reconciliation.js";
+
+const authorizedClaim = Object.freeze({
+  id: DELHIVERY_AUTHORIZED_RECONCILIATION_REQUEST_ID,
+  requestReference: DELHIVERY_AUTHORIZED_RECONCILIATION_REQUEST_REFERENCE,
+  requestStatus: "reconciliation_required",
+  manifestReference: DELHIVERY_AUTHORIZED_RECONCILIATION_MANIFEST_REFERENCE,
+  pickupDate: "2027-01-04",
+  pickupTime: "17:00:00",
+  shipments: [{
+    shipmentId: 13,
+    orderNumber: DELHIVERY_AUTHORIZED_RECONCILIATION_ORDER_NUMBER,
+    awbNumber: DELHIVERY_AUTHORIZED_RECONCILIATION_AWB,
+  }],
+});
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const migrationPath = path.join(root, "scripts/delhivery-pickup-reconciliation-f79-migration.sql");
@@ -60,6 +83,123 @@ test("F79 documents portal workflow and does not invent a provider lookup API", 
   assert.equal(evidence.requestReference, "PU-1797419946890-1");
   assert.equal(evidence.awb, "48351010003194");
   assert.match(evidence.requiredForConfirmedAbsent.effect, /Blocked while owner HOLD/i);
+  assert.ok(portal.steps.some((step) => /PU-1798875745887-1/.test(step)));
+  assert.ok(portal.forbidden.some((item) => /PU-1798875745887-1/.test(item)));
+});
+
+test("authorized write path is scoped to PU-1798875745887-1 and keeps persistence disabled", async () => {
+  assert.equal(DELHIVERY_PICKUP_RECONCILIATION_WRITE_ENABLED, false);
+  assert.equal(isAuthorizedPickupReconciliationTarget(authorizedClaim), true);
+  assert.equal(assertAuthorizedPickupReconciliationScope(authorizedClaim).ok, true);
+
+  const held = assertAuthorizedPickupReconciliationScope({
+    id: 1,
+    requestReference: "PU-1797419946890-1",
+    requestStatus: "reconciliation_required",
+    manifestReference: "GC-MF-20261216T09250",
+    shipments: [{ orderNumber: "108", awbNumber: "48351010003194" }],
+  });
+  assert.equal(held.ok, false);
+  assert.equal(held.code, "PICKUP_HISTORICAL_HOLD");
+
+  const other = assertAuthorizedPickupReconciliationScope({
+    id: 9,
+    requestReference: "PU-OTHER-9",
+    requestStatus: "reconciliation_required",
+    manifestReference: "GC-MF-OTHER",
+  });
+  assert.equal(other.ok, false);
+  assert.equal(other.code, "PICKUP_RECONCILIATION_NOT_AUTHORIZED");
+
+  const mismatched = isAuthorizedPickupReconciliationTarget({
+    ...authorizedClaim,
+    shipments: [{ orderNumber: "108", awbNumber: "48351010003194" }],
+  });
+  assert.equal(mismatched, false);
+
+  const actions = describeAllowedPickupReconciliationActions(authorizedClaim);
+  assert.equal(actions.authorizedReconciliationTarget, true);
+  assert.equal(actions.protectedHold, false);
+  assert.equal(actions.canPersistReconciliation, false);
+  assert.equal(actions.canRetryPickup, false);
+
+  const scopedPreview = previewPickupReconciliation(authorizedClaim, {
+    outcome: "unresolved_insufficient_evidence",
+    evidenceType: "operator_attestation",
+    reason: "Portal evidence for PU-1798875745887-1 is incomplete",
+  }, { enforceAuthorizedScope: true });
+  assert.equal(scopedPreview.ok, true);
+  assert.equal(scopedPreview.wouldWrite, false);
+  assert.equal(scopedPreview.releasesActiveLocation, false);
+
+  const holdPreview = previewPickupReconciliation({
+    id: 1,
+    requestReference: "PU-1797419946890-1",
+    requestStatus: "reconciliation_required",
+    manifestReference: "GC-MF-20261216T09250",
+  }, {
+    outcome: "provider_confirmed_absent",
+    evidenceType: "portal_screen_ref",
+    evidenceRef: "SCR-PU-1797419946890-1",
+    reason: "Attempt to preview historical hold for PU-1797419946890-1",
+    authorizedReviewConfirmed: true,
+  }, { enforceAuthorizedScope: true });
+  assert.equal(holdPreview.ok, false);
+  assert.equal(holdPreview.code, "PICKUP_HISTORICAL_HOLD");
+
+  const borrowedAwb = validatePickupReconciliationEvidence({
+    outcome: PICKUP_RECONCILIATION_OUTCOMES.PROVIDER_CONFIRMED_ABSENT,
+    evidenceType: "portal_screen_ref",
+    evidenceRef: "SCR-48351010003194-ABSENT",
+    reason: "Authorized review using historical AWB 48351010003194 only",
+    authorizedReviewConfirmed: true,
+  }, authorizedClaim);
+  assert.equal(borrowedAwb.ok, false);
+  assert.ok(borrowedAwb.errors.includes("ABSENCE_EVIDENCE_NOT_REQUEST_SPECIFIC"));
+
+  const claimAbsent = validatePickupReconciliationEvidence({
+    outcome: PICKUP_RECONCILIATION_OUTCOMES.PROVIDER_CONFIRMED_ABSENT,
+    evidenceType: "portal_screen_ref",
+    evidenceRef: "SCR-PU-1798875745887-1-ABSENT",
+    reason: "Authorized review: portal screen confirms no FM pickup for PU-1798875745887-1",
+    authorizedReviewConfirmed: true,
+  }, authorizedClaim);
+  assert.equal(claimAbsent.ok, true);
+
+  const required = evidenceRequiredToResolveAuthorizedPickupClaim();
+  assert.equal(required.requestReference, "PU-1798875745887-1");
+  assert.equal(required.awb, "48351010003231");
+  assert.match(required.requiredForConfirmedAbsent.writeGate, /disabled/i);
+
+  const closed = await persistPickupReconciliation(null, 2, {
+    outcome: "provider_confirmed_absent",
+    evidenceType: "portal_screen_ref",
+    evidenceRef: "SCR-PU-1798875745887-1-ABSENT",
+    reason: "Would persist only after verified absence and owner approval",
+    authorizedReviewConfirmed: true,
+  }, {
+    adminId: 9,
+    loadRequest: () => ({ ...authorizedClaim }),
+  });
+  assert.equal(closed.ok, false);
+  assert.equal(closed.code, "PICKUP_RECONCILIATION_WRITE_DISABLED");
+
+  const productionScope = await persistPickupReconciliation(null, 9, {
+    outcome: "unresolved_insufficient_evidence",
+    evidenceType: "operator_attestation",
+    reason: "Out of scope claim must not persist",
+  }, {
+    adminId: 9,
+    loadRequest: () => ({
+      id: 9,
+      requestReference: "PU-OTHER-9",
+      requestStatus: "reconciliation_required",
+      manifestReference: "GC-MF-OTHER",
+    }),
+    reconciliationWriteOverride: true,
+  });
+  assert.equal(productionScope.ok, false);
+  assert.equal(productionScope.code, "PICKUP_RECONCILIATION_WRITE_DISABLED");
 });
 
 test("F79 evidence validation requires provider ref for exists and portal evidence for absent", () => {

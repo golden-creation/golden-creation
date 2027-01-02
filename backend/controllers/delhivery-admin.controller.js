@@ -27,10 +27,13 @@ import {
 } from "../services/delhivery-admin-pickup-flow.js";
 import {
   DELHIVERY_PICKUP_RECONCILIATION_WRITE_ENABLED,
+  assertAuthorizedPickupReconciliationScope,
   describeDelhiveryOnePortalReconciliationWorkflow,
   describePickupReconciliationGates,
+  evidenceRequiredToResolveAuthorizedPickupClaim,
   evidenceRequiredToResolvePickupRequestOne,
   listPickupRequestsForReconciliation,
+  loadPickupRequestForReconciliation,
   persistPickupReconciliation,
   previewPickupReconciliation,
 } from "../services/delhivery-pickup-reconciliation.js";
@@ -323,6 +326,7 @@ function safeStatus(env = process.env) {
     pickupClaimUniqueness: "facility_ist_date",
     pickupClaimScopeMigrationRequired: true,
     heldPickupRequestReference: "PU-1797419946890-1",
+    authorizedPickupReconciliationRequestReference: "PU-1798875745887-1",
     historicalHoldOrderNumbers: ["108"],
     releaseCandidate: buildReleaseCandidateReport(env),
     releaseCandidateGates: describeReleaseCandidateGates(env),
@@ -2280,6 +2284,7 @@ export async function getDelhiveryPickupRequests(req, res) {
       gates: describePickupReconciliationGates(),
       portalWorkflow: describeDelhiveryOnePortalReconciliationWorkflow(),
       protectedRequestEvidence: evidenceRequiredToResolvePickupRequestOne(),
+      authorizedRequestEvidence: evidenceRequiredToResolveAuthorizedPickupClaim(),
       providerRequest: false,
       pickedUp: false,
       changesOrder: false,
@@ -2298,19 +2303,48 @@ export async function getDelhiveryPickupRequests(req, res) {
 
 export async function previewDelhiveryPickupReconciliation(req, res) {
   try {
-    const preview = previewPickupReconciliation({
-      requestStatus: req.body?.requestStatus || "reconciliation_required",
-      requestReference: req.body?.requestReference || "",
-      providerReference: req.body?.providerReference || null,
-    }, req.body || {});
+    const requestId = req.body?.pickupRequestId || req.body?.id;
+    const row = await loadPickupRequestForReconciliation(defaultQuery, requestId);
+    if (!row) {
+      return res.json({
+        ok: false,
+        code: requestId ? "PICKUP_REQUEST_NOT_FOUND" : "PICKUP_REQUEST_ID_REQUIRED",
+        message: "Preview loads the stored pickup request. Client status or AWB is not trusted.",
+        portalWorkflow: describeDelhiveryOnePortalReconciliationWorkflow(),
+        wouldWrite: false,
+        providerRequest: false,
+        pickedUp: false,
+        changesOrder: false,
+      });
+    }
+    const scoped = assertAuthorizedPickupReconciliationScope(row);
+    const preview = scoped.ok
+      ? previewPickupReconciliation(row, req.body || {}, { enforceAuthorizedScope: true })
+      : {
+        ok: false,
+        code: scoped.code,
+        message: scoped.message,
+        requestStatus: row.requestStatus,
+        requestReference: row.requestReference,
+        wouldWrite: false,
+      };
     res.json({
       ...preview,
+      pickupRequestId: row.id,
+      requestReference: row.requestReference,
       portalWorkflow: describeDelhiveryOnePortalReconciliationWorkflow(),
       providerRequest: false,
       pickedUp: false,
       changesOrder: false,
     });
   } catch (error) {
+    if (error?.code === "ER_NO_SUCH_TABLE" || error?.code === "ER_BAD_FIELD_ERROR") {
+      return res.status(503).json({
+        message: "Pickup reconciliation storage is not installed. Apply F79 migration.",
+        code: error.code,
+        providerRequest: false,
+      });
+    }
     res.status(422).json({ message: error.message, code: error.code, providerRequest: false });
   }
 }

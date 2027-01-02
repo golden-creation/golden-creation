@@ -215,6 +215,28 @@ test("F79 pickup reconciliation UI requires evidence and keeps write gate closed
     reason: "Confirmed in Delhivery One portal",
   });
   assert.equal(missingRef.code, "PROVIDER_REFERENCE_REQUIRED");
+
+  const held = evaluatePickupReconciliationUi({
+    pickupReconciliationWriteEnabled: true,
+    requestStatus: "reconciliation_required",
+    protectedHold: true,
+    outcome: "provider_confirmed_exists",
+    evidenceType: "portal_pickup_id",
+    evidenceRef: "PX-HELD",
+    reason: "Must not persist historical hold",
+  });
+  assert.equal(held.code, "PICKUP_HISTORICAL_HOLD");
+
+  const outOfScope = evaluatePickupReconciliationUi({
+    pickupReconciliationWriteEnabled: true,
+    requestStatus: "reconciliation_required",
+    authorizedReconciliationTarget: false,
+    outcome: "provider_confirmed_exists",
+    evidenceType: "portal_pickup_id",
+    evidenceRef: "PX-OTHER",
+    reason: "Must not persist an unauthorized claim",
+  });
+  assert.equal(outOfScope.code, "PICKUP_RECONCILIATION_NOT_AUTHORIZED");
 });
 
 test("F76 notification row presentation and filters", () => {

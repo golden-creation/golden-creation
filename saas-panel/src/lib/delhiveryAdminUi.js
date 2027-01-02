@@ -189,9 +189,20 @@ export function evaluatePickupReconciliationUi({
   evidenceType = "",
   evidenceRef = "",
   reason = "",
+  protectedHold = false,
+  authorizedReconciliationTarget = true,
 } = {}) {
   const blocked = (code, message) => ({ disabled: true, code, reason: message });
   if (pending) return blocked("PENDING", "A reconciliation action is already in progress.");
+  if (protectedHold === true) {
+    return blocked("PICKUP_HISTORICAL_HOLD", "Order 108 and pickup request 1 are on owner HOLD; reconciliation may be viewed only.");
+  }
+  if (authorizedReconciliationTarget === false) {
+    return blocked(
+      "PICKUP_RECONCILIATION_NOT_AUTHORIZED",
+      "Production pickup reconciliation is authorized only for failed claim PU-1798875745887-1.",
+    );
+  }
   if (String(requestStatus || "").trim() !== "reconciliation_required") {
     return blocked("PICKUP_NOT_AWAITING_RECONCILIATION", "Only reconciliation_required pickup requests can be reconciled.");
   }

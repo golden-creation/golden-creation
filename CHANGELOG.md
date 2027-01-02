@@ -1,5 +1,145 @@
 # Changelog
 
+## [Prepare] Authorized pickup reconciliation write path for PU-1798875745887-1
+
+2 January 2027. Prepared the authorized pickup reconciliation write path for failed claim `PU-1798875745887-1` only. Preview now loads the stored pickup request instead of trusting client status or AWB. Production persistence, when later approved, is scoped to request id 2, order 134, AWB `48351010003231`, manifest `GC-MF-20270102T07203` and date 2027-01-04. Absence evidence no longer defaults to historical AWB `48351010003194`. Historical pickup `PU-1797419946890-1` and order 108 remain on HOLD. `DELHIVERY_PICKUP_RECONCILIATION_WRITE_ENABLED` stays false until verified provider evidence and owner approval are available. The claim was not released. Pickup was not submitted. Pickup runtime stayed OFF. Checkout shipping stayed ON. PR #8 remains draft. Android remains HOLD.
+
+Files: `backend/services/delhivery-pickup-reconciliation.js`, `backend/controllers/delhivery-admin.controller.js`, `backend/test/delhivery-pickup-reconciliation-f79.test.js`, `saas-panel/src/lib/delhiveryAdminUi.js`, `saas-panel/src/lib/delhiveryAdminUi.test.js`, `saas-panel/src/pages/DelhiveryManagement.jsx`, `CHANGELOG.md`.
+
+Tests: focused F79 reconciliation tests, pickup safety-closure hold checks, F80/F81 write-gate assertions, and admin UI reconciliation tests. GitHub CI is required after the source commit. Full production deploy suites were not run.
+
+Prior behavior verified: reconciliation write gate remains closed. Request 1 stays on HOLD. Duplicate pickup protection is unchanged. Live checkout shipping remains the standing ON constraint. Android remains HOLD.
+
+Remaining risks: confirmed Delhivery One absence for 2027-01-04 is still unverified. The owner wallet screenshot is not pickup-absence evidence. Do not release the claim, open the write gate, re-enable pickup runtime, or submit another pickup until verified provider evidence and owner approval are available.
+
+Deployment status: live SHA remains `a2d3191416165c2721ee0b6781e6e1ffe3312ac9`. No production deploy, claim release, pickup retry, date change, or migration was performed. Android remains HOLD. PR #8 remains draft and unmerged. Verdict: write path prepared in source; persistence disabled.
+
+## [Blocked] Order 134 pickup retry not prepared
+
+2 January 2027. Rechecked the failed pickup for order 134 before any retry. The original HTTP 400 remains `Client wallet balance is 289.52 which is less than 500.0`. Current wallet balance could not be verified. Claim `PU-1798875745887-1` remains `reconciliation_required` with no provider pickup id. Confirmed absence was not established. Reconciliation write remains disabled in source. Duplicate protection still returns `PICKUP_SHIPMENT_ALREADY_CLAIMED` and `PICKUP_DUPLICATE`. The claim was not released. Pickup runtime stayed OFF. Pickup was not submitted. AWB `48351010003231`, shipment 13 and manifest `GC-MF-20270102T07203` were unchanged. Historical pickup `PU-1797419946890-1` and held order 108 were preserved. Checkout shipping stayed ON. PR #8 remains draft. Android remains HOLD.
+
+Files: `CHANGELOG.md`. Local report: `outputs/delhivery-pickup/ORDER-134-PICKUP-RETRY-BLOCKED-REPORT.md`.
+
+Tests: production health, live checkout policy, pickup claim and attempt inspection, sanitized HTTP 400 log recheck, duplicate-claim refusal, held-order refusal, and live Manifested tracking read. Full local backend suites were not rerun.
+
+Prior behavior verified: live checkout shipping stayed ON with `verified_courier` billing. Pickup runtime remained OFF. Order 134 remains booked with AWB `48351010003231`. Order 108 remains on HOLD.
+
+Remaining risks: current wallet balance and Delhivery One pickup absence remain unverified. Do not retry, force-release the claim, or re-enable pickup until confirmed absence is recorded through the authorized workflow and a wallet balance of at least ₹500 is verified.
+
+Deployment status: live SHA remains `a2d3191416165c2721ee0b6781e6e1ffe3312ac9`. Pickup runtime is OFF. Global checkout shipping is ON. No claim release, pickup retry, date change, migration, or deploy was performed. Android remains HOLD. PR #8 remains draft and unmerged. Verdict: blocked.
+
+## [Hold] Order 134 pickup claim remains unresolved
+
+2 January 2027. Reviewed the request to reconcile failed pickup `PU-1798875745887-1` after a reported wallet recharge and support confirmation. Production still shows the claim as `reconciliation_required` for order 134, AWB `48351010003231`, manifest `GC-MF-20270102T07203`, date 2027-01-04 and time 17:00:00 IST. No request-specific Delhivery support ticket, portal pickup list, or current wallet balance was available in this session. Generic support confirmation is not accepted as confirmed absence. The claim was not released. Pickup runtime stayed OFF. Pickup was not submitted. Historical pickup `PU-1797419946890-1` and held order 108 were preserved. Checkout shipping stayed ON. PR #8 remains draft. Android remains HOLD.
+
+Files: `CHANGELOG.md`. Local report: `outputs/delhivery-pickup/ORDER-134-PICKUP-RECONCILE-HOLD-REPORT.md`.
+
+Tests: production health, live checkout policy, pickup claim and attempt inspection, reconciliation evidence preview, duplicate-claim refusal, held-order refusal, and live Manifested tracking read. Full local backend suites were not rerun.
+
+Prior behavior verified: live checkout shipping stayed ON with `verified_courier` billing. Pickup runtime remained OFF. Order 134 remains booked with AWB `48351010003231`. Order 108 remains on HOLD.
+
+Remaining risks: wallet recharge and Delhivery One pickup absence are unverified. Reconciliation write remains disabled in source. Do not retry, release the claim, or re-enable pickup until request-specific absence evidence and a verified wallet balance of at least ₹500 are available, and the owner approves the write.
+
+Deployment status: live SHA remains `a2d3191416165c2721ee0b6781e6e1ffe3312ac9`. Pickup runtime is OFF. Global checkout shipping is ON. No claim release, pickup retry, date change, migration, or deploy was performed. Android remains HOLD. PR #8 remains draft and unmerged. Verdict: NO-GO for claim release and pickup re-enable.
+
+## [Close] Order 134 pickup runtime after HTTP 400
+
+2 January 2027. Closed `DELHIVERY_PICKUP_RUNTIME_ENABLED` and restarted the API after a live pickup attempt for order 134 returned HTTP 400. Pickup runtime is OFF. Automatic pickup remains OFF. Checkout shipping stayed ON. The submitted payload was facility `G-38, BAANI THE ADDRESS SHOPING ARCADE,`, date `2027-01-04`, time `17:00:00`, package count 1. Delhivery returned `Client wallet balance is 289.52 which is less than 500.0`. No provider pickup id was stored. Claim `PU-1798875745887-1` is held as `reconciliation_required` and was not retried or released. Historical pickup `PU-1797419946890-1` and held order 108 were preserved. Shipment 13, AWB `48351010003231` and manifest `GC-MF-20270102T07203` were unchanged. PR #8 remains draft. Android remains HOLD.
+
+Files: `CHANGELOG.md`. Local report: `outputs/delhivery-pickup/ORDER-134-PICKUP-HTTP400-INVESTIGATION-REPORT.md`.
+
+Tests: production env backup and runtime close, post-restart health, live checkout policy, pickup claim and attempt inspection, sanitized PM2 reconciliation log, reconstructed pickup payload, live Manifested tracking read, held-claim duplicate refusal, and operational fingerprint comparison. Full local backend suites were not rerun.
+
+Prior behavior verified: live checkout shipping stayed ON with `verified_courier` billing. Order 134 remains Processing with booked AWB `48351010003231`. Order 108 remains on HOLD. Pickup runtime is OFF.
+
+Remaining risks: Delhivery One pickup list was not visible from this session. The HTTP 400 wallet error and empty provider reference indicate that a pickup id was not confirmed. The 2027-01-04 claim stays held. Do not retry, release the claim, or change the date until wallet balance is restored and the owner approves the next step.
+
+Deployment status: live SHA remains `a2d3191416165c2721ee0b6781e6e1ffe3312ac9`. Pickup runtime is OFF. Global checkout shipping is ON. No pickup retry, claim release, date change, migration, or deploy was performed. Android remains HOLD. PR #8 remains draft and unmerged. Verdict: gate closed; pickup not confirmed.
+
+## [Enable] Order 134 controlled manual pickup runtime
+
+2 January 2027. Enabled controlled manual pickup runtime for order 134 only on live SHA `a2d3191416165c2721ee0b6781e6e1ffe3312ac9`. Stored Manifested / UD tracking for AWB `48351010003231` was verified. Manifest `GC-MF-20270102T07203`, package count 1, registered facility, pickup date 2027-01-04 and time 17:00:00 IST were checked. Production env backups were taken, then pickup runtime was set ON only with pilot order `134` and date `2027-01-04`. Automatic pickup stayed OFF. Pickup was not submitted. Checkout shipping stayed ON. Historical pickup `PU-1797419946890-1` and held order 108 were preserved. PR #8 remains draft. Android remains HOLD.
+
+Files: `CHANGELOG.md`. Local report: `outputs/delhivery-pickup/ORDER-134-PICKUP-RUNTIME-ENABLE-REPORT.md`.
+
+Tests: production health, live policy API, stored and live Manifested tracking, facility match, pickup date window, claim uniqueness, pickup preview for the authorized scope, held-order refusal, focused pickup runtime/pilot/safety tests 53 pass / 0 fail / 0 skip, and operational fingerprint comparison. Full local backend suites were not rerun.
+
+Prior behavior verified: live checkout shipping stayed ON with `verified_courier` billing. Order 108 remains on HOLD. Pickup `PU-1797419946890-1` remains `reconciliation_required` for 2026-12-17. Pickup requests remain 1.
+
+Remaining risks: pickup has not been submitted. Manual admin submission must use order 134, manifest `GC-MF-20270102T07203`, date 2027-01-04, time 17:00:00 IST and package count 1. Immediate rollback is to restore the pre-enable env backups and restart the API.
+
+Deployment status: live SHA remains `a2d3191416165c2721ee0b6781e6e1ffe3312ac9`. Pickup runtime is ON for the authorized scope only. Automatic pickup remains OFF. Global checkout shipping is ON. No pickup request, migration, deploy, or paid order was performed. Android remains HOLD. PR #8 remains draft and unmerged. Verdict: runtime enabled, pickup not submitted.
+
+## [Prepare] Order 134 controlled Delhivery pickup
+
+2 January 2027. Prepared controlled pickup for order 134 only on SHA `a2d3191416165c2721ee0b6781e6e1ffe3312ac9`. AWB `48351010003231`, manifest `GC-MF-20270102T07203`, package count 1, and the registered pickup facility were verified. Live tracking shows Manifested / UD. Stored tracking events for this AWB are still empty, so pickup eligibility remains unconfirmed until tracking is saved. Production already has the facility + IST date claim-scope schema, so no production migration was applied. The existing claim-scope migration was retested only on isolated MariaDB and MySQL. Historical pickup `PU-1797419946890-1` and held order 108 were preserved. Pickup was not requested. Checkout shipping stayed ON. PR #8 remains draft. Android remains HOLD.
+
+Files: `CHANGELOG.md`. Local report: `outputs/delhivery-pickup/ORDER-134-PICKUP-PREPARATION-REPORT.md`.
+
+Tests: production facility, manifest, AWB, claim-scope schema, live tracking read, and fingerprint comparison; isolated claim-scope tests 11 pass / 0 fail / 0 skip on MariaDB `127.0.0.1:3312` and MySQL `127.0.0.1:3308`; pickup safety and F61 tests 27 pass / 0 fail / 0 skip. Full local backend suites were not rerun.
+
+Prior behavior verified: live checkout shipping stayed ON. Order 108 remains on HOLD. Pickup `PU-1797419946890-1` remains `reconciliation_required` for 2026-12-17. Manifest `GC-MF-20261216T09250` remains held. Pickup runtime stayed OFF.
+
+Remaining risks: stored Manifested tracking is still required. Pickup pilot order and date are unset. Pickup runtime remains OFF. A later pickup date must not reuse 2026-12-17.
+
+Deployment status: live SHA remains `a2d3191416165c2721ee0b6781e6e1ffe3312ac9`. Global checkout shipping is ON. No production migration, pickup request, deploy, or paid order was performed. Android remains HOLD. PR #8 remains draft and unmerged. Verdict: prepared, not submitted.
+
+## [Book] Order 134 live Delhivery Surface prepaid shipment
+
+2 January 2027. Owner-authorized live Surface prepaid booking for order 134 only on SHA `a2d3191416165c2721ee0b6781e6e1ffe3312ac9`. Saved packing was verified as 265 g and 20 × 6 × 4 cm. A fresh courier quote of ₹59.14 matched the expected charge. Booking created shipment 13, reference `134-1`, AWB `48351010003231`. A second booking request was refused as `DUPLICATE_BOOKING` and did not call Delhivery. Other orders, payments, historical AWBs, checkout shipping, and pickup runtime were unchanged. Pickup was not requested. PR #8 remains draft. Android remains HOLD.
+
+Files: `CHANGELOG.md`. Local report: `outputs/delhivery-shipping/ORDER-134-LIVE-BOOKING-REPORT.md`.
+
+Tests: production health, live policy API, saved packing inspection, fresh Surface prepaid quote, live booking, duplicate booking refusal, packing freeze, label eligibility, live product 4260 quote, and operational fingerprint comparison. Full local backend suites were not rerun.
+
+Prior behavior verified: live checkout shipping stayed ON with `verified_courier` billing. Product 4260 still quotes ₹42.01 / payable ₹49.01. Order 138 remains sequential 35 with shipping ₹42.01. Historical AWBs for orders 108, 118, 119 and 121 were unchanged. Pickup request `PU-1797419946890-1` remains `reconciliation_required`.
+
+Remaining risks: pickup is not requested. Label generation, a new internal manifest, Manifested tracking, and pickup still need later owner approval. The held historical manifest and pickup remain on HOLD. Live source booking still allows other eligible orders; this action booked only order 134.
+
+Deployment status: live SHA remains `a2d3191416165c2721ee0b6781e6e1ffe3312ac9` at `/opt/goldencreation/releases/20270102T063914Z`. Global checkout shipping is ON. No deploy, migration, catalog change, paid order, or pickup was performed. Android remains HOLD. PR #8 remains draft and unmerged. Verdict: GO for order 134 booking.
+
+## [Verify] Delhivery dispatch and pickup readiness
+
+2 January 2027. Read-only final Delhivery dispatch and pickup readiness on live SHA `a2d3191416165c2721ee0b6781e6e1ffe3312ac9`. Order 138 remains the restricted paid checkout pilot and was not used for real dispatch. Order 134 was checked as the previously reviewed genuine paid Processing order. Order 134 has no saved packing, no shipment and no AWB. Destination PIN 711106 is prepaid serviceable. Booking stays blocked by `PACKED_MEASUREMENTS_MISSING`. Catalog 215 g and 14 × 1.5 × 1.5 cm were not treated as packed measurements. No packing was saved, no shipping cost was invented, and no booking, label, manifest or pickup was requested. Live checkout shipping remains operational. PR #8 remains draft. Android remains HOLD.
+
+Files: `CHANGELOG.md`. Local report: `outputs/delhivery-shipping/FINAL-DISPATCH-PICKUP-READINESS-REPORT.md`.
+
+Tests: production health, live policy API, live product 4260 quote, overweight weight preview, paid Processing order scan, saved packing inspection, fresh Delhivery serviceability, booking eligibility, packed quotes only where packing already existed, label/manifest/pickup gate inspection, and operational fingerprint comparison. Full local backend suites were not rerun.
+
+Prior behavior verified: live checkout shipping stayed ON with `verified_courier` billing. Restricted pilot runtime stayed OFF. Order 138 remains sequential 35 with shipping ₹42.01. Historical orders, payments, stock and shipments were unchanged. Pickup runtime stayed OFF. Held order 108, manifest `GC-MF-20261216T09250` and pickup `PU-1797419946890-1` were unchanged.
+
+Remaining risks: order 134 cannot be booked until staff save actual packed weight and dimensions. Dispatch and pickup still need separate owner approval. Order 135 has saved packing at 25000 g, which exceeds 20 kg, and was not selected. Order 106 remains independently blocked. The only active manifest remains the held historical manifest.
+
+Deployment status: live SHA remains `a2d3191416165c2721ee0b6781e6e1ffe3312ac9` at `/opt/goldencreation/releases/20270102T063914Z`. Global checkout shipping is ON. Restricted pilot runtime remains OFF. No deployment, migration, catalog change, paid order, booking or pickup was performed. Android remains HOLD. PR #8 remains draft and unmerged. Verdict: NO-GO for booking and pickup.
+
+## [Activate] Global checkout shipping on live SHA a2d3191
+
+2 January 2027. Owner-approved global checkout shipping activation on live SHA `a2d3191416165c2721ee0b6781e6e1ffe3312ac9`. Production environment files were backed up. Runtime flags were set to `DELHIVERY_CHECKOUT_ENABLED=true`, `DELHIVERY_CHECKOUT_ACTIVATE=true`, and `DELHIVERY_CHECKOUT_SHIPPING_GATE_CLOSED=false`. Restricted pilot runtime stayed false. The API was restarted with `pm2 restart goldencreation-api --update-env`. Live quotes and payment previews confirmed normal and mixed-product carts, Prepaid, Full COD, Partial COD, the ₹99 combined contribution, the 20 kg payment block, missing and known-incorrect measurement blocks, PIN eligibility, Porter, and the activated shipping policy. No paid test order was created. No migration, catalog change, or shipment booking was performed. Pickup, NDR, and official finance runtime were unchanged. PR #8 remains draft. Android remains HOLD.
+
+Files: `CHANGELOG.md`. Local report: `outputs/delhivery-shipping/GLOBAL-CHECKOUT-SHIPPING-ACTIVATION-A2D3191-REPORT.md`.
+
+Tests: production env backup checksums, post-restart health, live policy API, read-only checkout quotes, payment previews, weight preview, payment guards for missing measurements and overweight carts, storefront activated copy, and operational fingerprint comparison. Full local backend suites were not rerun. GitHub CI run `53258611806` SUCCESS was reused.
+
+Prior behavior verified: PIN 201103 remains on the NCR list and Porter, with Full COD and Partial COD disabled. PIN 122001 remains COD eligible. Partial COD 20/80 allocation remains in place. Historical orders, payments, stock, and shipments were unchanged. Order 138 remains sequential 35 with shipping ₹42.01.
+
+Remaining risks: carts with missing, invalid, known-incorrect, or overweight measurements stay fail-closed until staff correct catalog data. An overweight quote can still show a courier amount, while weight preview, storefront checkout, and payment creation refuse the cart. Immediate rollback remains available by closing the kill switch and setting both checkout runtime flags to false.
+
+Deployment status: live SHA remains `a2d3191416165c2721ee0b6781e6e1ffe3312ac9` at `/opt/goldencreation/releases/20270102T063914Z`. Global checkout shipping is ON. Restricted pilot runtime remains OFF. Android remains HOLD. PR #8 remains draft and unmerged. Verdict: GO.
+
+## [Deploy] Activation-ready source gates SHA a2d3191
+
+2 January 2027. Owner-approved code-only production deployment of `a2d3191416165c2721ee0b6781e6e1ffe3312ac9` using verified backup, dry-run, and rollback workflow. Source activation and execution constants are true on the live SHA. Production checkout runtime flags stayed `DELHIVERY_CHECKOUT_ENABLED=false`, `DELHIVERY_CHECKOUT_ACTIVATE=false`, and restricted pilot runtime false. Closed-gate checkout, COD, Porter, PIN 201103 COD exclusion, the ₹99 contribution cap, and the 20 kg limit remained in place. Historical orders, payments, and stock were unchanged. Production configuration is ready for a later global activation, and live startup stayed withheld because the runtime flags are still off. Diagnostic quotes were used for prepaid, Full COD, Partial COD, and fail-closed measurement checks. No payment, refund, shipment booking, migration, or catalog change was performed. PR #8 remains draft. Android remains HOLD.
+
+Files: `CHANGELOG.md`. Local report: `outputs/delhivery-shipping/ACTIVATION-READY-CODE-DEPLOY-A2D3191-REPORT.md`.
+
+Tests: production preflight, verified DB backup, `deploy.sh --dry-run`, isolated deploy tests 1754 total / 1673 pass / 0 fail / 81 skip, storefront deploy tests 39/39, GitHub CI run `53258611806` SUCCESS reused, post-deploy health, policy API closed-gate, PIN 201103 COD exclusion, Porter, ₹99 inclusive cap, 20 kg limit, known-incorrect and missing live-path blocks, configuration readiness, and operational fingerprint comparison. Full local backend suites were not rerun.
+
+Prior behavior verified: production checkout stays on closed-gate ₹99 Standard below ₹1,000 and free Standard from ₹1,000. Restricted runtime remains OFF. Order 138 sequential number 35 and snapshot presentation are unchanged. Serviceable NCR PIN 122001 still enables Full COD. Closed-gate known-incorrect product 425 remains on legacy billing.
+
+Remaining risks: global shipping is not activated. Live checkout shipping would open if `DELHIVERY_CHECKOUT_ENABLED` and `DELHIVERY_CHECKOUT_ACTIVATE` were later set true while the kill switch stays unset. Catalog measurement errors remain on SKUs 40457, 30004, 8646, 8568 and 21143. Missing, invalid, known-incorrect and overweight carts stay fail-closed on the prepared live path.
+
+Deployment status: live SHA is `a2d3191416165c2721ee0b6781e6e1ffe3312ac9` at `/opt/goldencreation/releases/20270102T063914Z`. Rollback release is `/opt/goldencreation/releases/20270102T054126Z` SHA `fdf13f47dbc4a3da059aab028f2770d7ecf52d05`. Global checkout shipping remains OFF. Restricted pilot runtime remains OFF. Android remains HOLD. PR #8 remains draft and unmerged.
+
 ## [Prepare] Activation-ready source gates SHA after 3042d23
 
 2 January 2027. Prepared the final global shipping activation-ready commit from `3042d236ebf066cbadf6ea33a9a3be78f491dcae`. Source `DELHIVERY_CHECKOUT_SHIPPING_ACTIVATION_ENABLED` and `DELHIVERY_CHECKOUT_SHIPPING_EXECUTION_ENABLED` are now true. Production checkout runtime flags stay off. Closed-gate checkout remains operational: ₹99 Standard below ₹1,000 and free Standard from ₹1,000. Emergency rollback combines `DELHIVERY_CHECKOUT_SHIPPING_GATE_CLOSED=true` with `DELHIVERY_CHECKOUT_ENABLED=false` and `DELHIVERY_CHECKOUT_ACTIVATE=false`. Catalog measurements were not changed. No production deploy, activation, migration, or paid order was performed. PR #8 remains draft. Android remains HOLD.

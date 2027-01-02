@@ -248,15 +248,20 @@ export default function DelhiveryManagement() {
   const financeAccess = canReconcileCourierAccounts(getStoredAdmin());
   const walletReportFeedback = describeWalletReportUploadFeedback(walletReportUpload);
   const selectedHold = selectedPickupShipments.map((item) => describeHistoricalHold(item)).find((item) => item.held);
+  const selectedPickupRequest = pickupRequests.find((row) => String(row.id) === String(pickupReconcileForm.pickupRequestId));
   const pickupReconcileUi = evaluatePickupReconciliationUi({
     pending: Boolean(pending),
     pickupReconciliationWriteEnabled: status?.pickupReconciliationWriteEnabled === true,
-    requestStatus: pickupRequests.find((row) => String(row.id) === String(pickupReconcileForm.pickupRequestId))?.requestStatus
+    requestStatus: selectedPickupRequest?.requestStatus
       || (pickupReconcileForm.pickupRequestId ? "reconciliation_required" : ""),
     outcome: pickupReconcileForm.outcome,
     evidenceType: pickupReconcileForm.evidenceType,
     evidenceRef: pickupReconcileForm.evidenceRef,
     reason: pickupReconcileForm.reason,
+    protectedHold: selectedPickupRequest?.actions?.protectedHold === true,
+    authorizedReconciliationTarget: selectedPickupRequest
+      ? selectedPickupRequest.actions?.authorizedReconciliationTarget === true
+      : true,
   });
   const packingSaveBlocked = isPackingSaveBlocked({
     pending,
@@ -721,7 +726,7 @@ export default function DelhiveryManagement() {
         {trackingPreview?.current ? <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm"><p className="font-medium">Mock tracking preview only</p><p>Mock status {trackingPreview.current.rawStatus || trackingPreview.current.statusType} at {formatIstTimestamp(trackingPreview.current.scannedAt) || trackingPreview.current.scannedAt}. Scheduler {trackingPreview.scheduler?.reason || "not running"}. This is not a provider scan.</p></div> : null}
         <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
           <h3 className="font-medium">Pickup reconciliation (manual Delhivery One portal)</h3>
-          <p className="text-sm text-gray-600">No verified provider pickup lookup API. Confirm existence or absence in Delhivery One, then record evidence. Persistence stays disabled until owner approval. Never duplicate pickup while request id 1 remains active.</p>
+          <p className="text-sm text-gray-600">No verified provider pickup lookup API. Confirm existence or absence in Delhivery One, then record evidence for failed claim PU-1798875745887-1 only. Persistence stays disabled until verified provider evidence and owner approval. Order 108 / pickup PU-1797419946890-1 remains on HOLD. Never duplicate a pickup while a claim remains active.</p>
           <ActionToolbar>
             <button className="rounded-lg border px-4 py-2" type="button" onClick={() => run(async () => {
               const listed = await listDelhiveryPickupRequests({ status: "reconciliation_required" });
@@ -733,8 +738,8 @@ export default function DelhiveryManagement() {
             })}>Load pickup requests</button>
             <button className="rounded-lg border px-4 py-2" type="button" onClick={() => run(async () => {
               const previewResult = await previewDelhiveryPickupReconciliation({
-                requestStatus: "reconciliation_required",
                 ...pickupReconcileForm,
+                pickupRequestId: pickupReconcileForm.pickupRequestId,
               });
               setPickupReconcilePreview(previewResult);
               setPickupPortalWorkflow(previewResult.portalWorkflow || pickupPortalWorkflow);

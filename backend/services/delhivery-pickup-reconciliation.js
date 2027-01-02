@@ -22,6 +22,19 @@ export const DELHIVERY_PICKUP_RECONCILIATION_WRITE_ENABLED = false;
 export const DELHIVERY_PROTECTED_PICKUP_REQUEST_ID = 1;
 export const DELHIVERY_PROTECTED_PICKUP_REQUEST_REFERENCE = "PU-1797419946890-1";
 
+/**
+ * Authorized production reconciliation target for the failed order 134 pickup.
+ * Persistence remains disabled until verified provider evidence and owner approval.
+ */
+export const DELHIVERY_AUTHORIZED_RECONCILIATION_REQUEST_ID = 2;
+export const DELHIVERY_AUTHORIZED_RECONCILIATION_REQUEST_REFERENCE = "PU-1798875745887-1";
+export const DELHIVERY_AUTHORIZED_RECONCILIATION_ORDER_NUMBER = "134";
+export const DELHIVERY_AUTHORIZED_RECONCILIATION_AWB = "48351010003231";
+export const DELHIVERY_AUTHORIZED_RECONCILIATION_MANIFEST_REFERENCE = "GC-MF-20270102T07203";
+export const DELHIVERY_AUTHORIZED_RECONCILIATION_SHIPMENT_ID = 13;
+export const DELHIVERY_AUTHORIZED_RECONCILIATION_DATE = "2027-01-04";
+export const DELHIVERY_AUTHORIZED_RECONCILIATION_TIME = "17:00:00";
+
 export const PICKUP_RECONCILIATION_OUTCOMES = Object.freeze({
   PROVIDER_CONFIRMED_EXISTS: "provider_confirmed_exists",
   PROVIDER_CONFIRMED_ABSENT: "provider_confirmed_absent",
@@ -54,6 +67,125 @@ function isProtectedPickupRequest(row = {}) {
     && manifest === DELHIVERY_AUTHORIZED_PICKUP_MANIFEST_REFERENCE;
 }
 
+function isoPickupDate(value) {
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    return new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Kolkata",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(value);
+  }
+  const match = clean(value).match(/^(\d{4}-\d{2}-\d{2})/);
+  return match ? match[1] : "";
+}
+
+function uniqueClean(values) {
+  return [...new Set(values.map((value) => clean(value)).filter(Boolean))];
+}
+
+/** Collect request-owned identity. Never defaults another claim onto order 108 AWB. */
+export function pickupReconciliationIdentityContext(row = {}) {
+  const shipments = Array.isArray(row.shipments) ? row.shipments : [];
+  const awbs = uniqueClean([
+    row.awb,
+    row.awbNumber,
+    row.awb_number,
+    ...shipments.map((shipment) => shipment?.awbNumber || shipment?.awb_number),
+  ]);
+  const orderNumbers = uniqueClean([
+    row.orderNumber,
+    row.order_number,
+    ...shipments.map((shipment) => shipment?.orderNumber || shipment?.order_number),
+  ]);
+  return {
+    ...row,
+    requestReference: clean(row.requestReference || row.request_reference),
+    manifestReference: clean(row.manifestReference || row.manifest_reference),
+    pickupDate: isoPickupDate(row.pickupDate || row.pickup_date) || clean(row.pickupDate || row.pickup_date),
+    awbs,
+    awb: awbs[0] || "",
+    orderNumbers,
+    orderNumber: orderNumbers[0] || "",
+  };
+}
+
+export function isAuthorizedPickupReconciliationTarget(row = {}) {
+  if (isProtectedPickupRequest(row)) return false;
+  const identity = pickupReconciliationIdentityContext(row);
+  if (identity.requestReference !== DELHIVERY_AUTHORIZED_RECONCILIATION_REQUEST_REFERENCE) return false;
+  const requestId = Number(identity.id || identity.requestId || identity.pickupRequestId);
+  if (Number.isInteger(requestId) && requestId > 0 && requestId !== DELHIVERY_AUTHORIZED_RECONCILIATION_REQUEST_ID) {
+    return false;
+  }
+  if (identity.manifestReference && identity.manifestReference !== DELHIVERY_AUTHORIZED_RECONCILIATION_MANIFEST_REFERENCE) {
+    return false;
+  }
+  const pickupDate = isoPickupDate(identity.pickupDate);
+  if (pickupDate && pickupDate !== DELHIVERY_AUTHORIZED_RECONCILIATION_DATE) return false;
+  if (identity.awbs.length && !identity.awbs.includes(DELHIVERY_AUTHORIZED_RECONCILIATION_AWB)) return false;
+  if (identity.orderNumbers.length && !identity.orderNumbers.includes(DELHIVERY_AUTHORIZED_RECONCILIATION_ORDER_NUMBER)) {
+    return false;
+  }
+  if (identity.orderNumbers.includes(DELHIVERY_AUTHORIZED_PICKUP_ORDER_NUMBER)) return false;
+  if (identity.awbs.includes(DELHIVERY_AUTHORIZED_PICKUP_AWB)) return false;
+  return true;
+}
+
+export function assertAuthorizedPickupReconciliationScope(row = {}) {
+  if (isProtectedPickupRequest(row)) {
+    return {
+      ok: false,
+      code: "PICKUP_HISTORICAL_HOLD",
+      message: "Order 108 and pickup request 1 are on owner HOLD; reconciliation may be viewed only.",
+    };
+  }
+  if (!isAuthorizedPickupReconciliationTarget(row)) {
+    return {
+      ok: false,
+      code: "PICKUP_RECONCILIATION_NOT_AUTHORIZED",
+      message: "Production pickup reconciliation is authorized only for failed claim PU-1798875745887-1.",
+    };
+  }
+  return { ok: true, code: "", message: "" };
+}
+
+async function loadPickupRequestShipments(query, requestId) {
+  if (typeof query !== "function") return [];
+  try {
+    const links = await query(
+      `SELECT ps.shipment_id AS shipmentId, s.order_number AS orderNumber, s.awb_number AS awbNumber
+         FROM delhivery_pickup_shipments ps
+         LEFT JOIN delhivery_shipments s ON s.id = ps.shipment_id
+        WHERE ps.pickup_request_id = ?`,
+      [requestId]
+    );
+    return Array.isArray(links) ? links : [];
+  } catch (error) {
+    if (error?.code === "ER_NO_SUCH_TABLE" || error?.code === "ER_BAD_FIELD_ERROR") return [];
+    throw error;
+  }
+}
+
+export async function loadPickupRequestForReconciliation(query, requestId, { forUpdate = false } = {}) {
+  const id = Number(requestId);
+  if (!Number.isInteger(id) || id <= 0 || typeof query !== "function") return null;
+  const rows = await query(
+    `SELECT id, request_reference AS requestReference, pickup_location AS pickupLocation,
+            pickup_date AS pickupDate, pickup_time AS pickupTime, expected_package_count AS expectedPackageCount,
+            manifest_reference AS manifestReference, provider_reference AS providerReference,
+            request_status AS requestStatus, created_by AS createdBy
+       FROM delhivery_pickup_requests
+      WHERE id = ?
+      LIMIT 1${forUpdate ? " FOR UPDATE" : ""}`,
+    [id]
+  );
+  const row = Array.isArray(rows) && rows[0] ? rows[0] : null;
+  if (!row) return null;
+  row.shipments = await loadPickupRequestShipments(query, id);
+  return pickupReconciliationIdentityContext(row);
+}
+
 /**
  * Manual Delhivery One portal workflow when no verified provider pickup lookup API exists.
  * Staff confirm existence/absence in the portal, then record evidence here.
@@ -64,10 +196,10 @@ export function describeDelhiveryOnePortalReconciliationWorkflow() {
     documentedCreateContract: DELHIVERY_PICKUP_CONTRACT,
     steps: Object.freeze([
       "Sign in to Delhivery One with warehouse credentials (never paste tokens into admin UI).",
-      "Open Pickup / FM requests for the registered facility and IST date 2026-12-17 12:00:00.",
-      "Search by facility, date, and AWB 48351010003194 / manifest GC-MF-20261216T09250.",
+      "Open Pickup / FM requests for the registered facility and the IST date of the selected request.",
+      "For authorized claim PU-1798875745887-1: search facility, IST date 2027-01-04, AWB 48351010003231 / manifest GC-MF-20270102T07203.",
       "If a provider pickup_id exists: record outcome provider_confirmed_exists with that reference.",
-      "If no matching pickup exists after exhaustive portal search: record provider_confirmed_absent with portal screen/ticket evidence.",
+      "If no matching pickup exists after exhaustive portal search: record provider_confirmed_absent with request-specific portal screen/ticket evidence.",
       "If evidence is incomplete or ambiguous: leave unresolved_insufficient_evidence; do not submit a duplicate pickup.",
       "Never release the active location claim or retry /fm/request/new/ without confirmed absence + owner-approved write gate.",
     ]),
@@ -76,6 +208,8 @@ export function describeDelhiveryOnePortalReconciliationWorkflow() {
       "Automatic retry of pickup request id 1",
       "Rebooking AWB 48351010003194",
       "Resolving or releasing pickup request id 1 while the owner HOLD remains active",
+      "Using order 108 AWB 48351010003194 as absence evidence for claim PU-1798875745887-1",
+      "Reconciling any production claim other than PU-1798875745887-1",
       "Marking the shipment picked up from reconciliation alone",
       "Deleting request or attempt history",
     ]),
@@ -86,6 +220,9 @@ export function describePickupReconciliationGates() {
   return Object.freeze({
     pickupExecutionEnabled: isPickupExecutionEnabled() === true,
     pickupReconciliationWriteEnabled: DELHIVERY_PICKUP_RECONCILIATION_WRITE_ENABLED === true,
+    authorizedReconciliationRequestReference: DELHIVERY_AUTHORIZED_RECONCILIATION_REQUEST_REFERENCE,
+    authorizedReconciliationRequestId: DELHIVERY_AUTHORIZED_RECONCILIATION_REQUEST_ID,
+    protectedPickupRequestReference: DELHIVERY_PROTECTED_PICKUP_REQUEST_REFERENCE,
     providerLookupApiAvailable: false,
     contract: DELHIVERY_PICKUP_CONTRACT,
   });
@@ -119,8 +256,9 @@ export function assertAuthoritativeAbsenceEvidence(input = {}, context = {}) {
   const reason = clean(input.reason || input.reconciliationReason);
   const requestReference = clean(context.requestReference || context.request_reference);
   const requestId = clean(context.id || context.requestId || context.pickupRequestId);
-  const awb = clean(context.awb || context.awbNumber || DELHIVERY_AUTHORIZED_PICKUP_AWB);
-  const manifest = clean(context.manifestReference || context.manifest_reference);
+  const identity = pickupReconciliationIdentityContext(context);
+  const awbs = identity.awbs;
+  const manifest = clean(identity.manifestReference);
   const errors = [];
 
   if (![
@@ -133,7 +271,14 @@ export function assertAuthoritativeAbsenceEvidence(input = {}, context = {}) {
     errors.push("ABSENCE_EVIDENCE_NOT_AUTHORITATIVE");
   }
   const haystack = `${evidenceRef} ${reason}`.toLowerCase();
-  const anchors = [requestReference, requestId && `pickup-${requestId}`, requestId && `#${requestId}`, awb, manifest]
+  const anchors = [
+    requestReference,
+    requestId && `pickup-${requestId}`,
+    requestId && `#${requestId}`,
+    ...awbs,
+    ...identity.orderNumbers,
+    manifest,
+  ]
     .map((value) => clean(value).toLowerCase())
     .filter(Boolean);
   const anchored = anchors.some((anchor) => anchor.length >= 3 && haystack.includes(anchor));
@@ -225,15 +370,17 @@ export function describeAllowedPickupReconciliationActions(row = {}) {
   const status = clean(row.requestStatus || row.request_status);
   const writeEnabled = DELHIVERY_PICKUP_RECONCILIATION_WRITE_ENABLED === true;
   const protectedHold = isProtectedPickupRequest(row);
+  const authorizedTarget = isAuthorizedPickupReconciliationTarget(row);
   const base = {
     canView: true,
-    canRecordEvidencePreview: true,
-    canPersistReconciliation: writeEnabled && status === "reconciliation_required" && !protectedHold,
+    canRecordEvidencePreview: !protectedHold,
+    canPersistReconciliation: writeEnabled && status === "reconciliation_required" && !protectedHold && authorizedTarget,
     canRetryPickup: false,
     canReleaseClaimBlindly: false,
     canDeleteHistory: false,
     canRebookProtectedAwb: false,
     protectedHold,
+    authorizedReconciliationTarget: authorizedTarget,
     portalWorkflowRequired: true,
     nextActions: [],
   };
@@ -245,12 +392,19 @@ export function describeAllowedPickupReconciliationActions(row = {}) {
     ];
     return base;
   }
+  if (!authorizedTarget) {
+    base.nextActions = [
+      "Production reconciliation write path is authorized only for failed claim PU-1798875745887-1.",
+      "Do not retry, release, or modify this pickup request from the authorized claim path.",
+    ];
+    return base;
+  }
   if (status === "reconciliation_required") {
     base.nextActions = [
-      "Open Delhivery One portal and verify pickup existence for facility + IST window + AWB",
+      "Open Delhivery One portal and verify pickup existence for facility + IST window + AWB 48351010003231",
       writeEnabled
-        ? "Persist provider_confirmed_exists / provider_confirmed_absent / unresolved with evidence"
-        : "Preview reconciliation only — persistence gate is closed",
+        ? "Persist provider_confirmed_exists / provider_confirmed_absent / unresolved with evidence for PU-1798875745887-1 only"
+        : "Preview reconciliation only — persistence gate is closed pending verified provider evidence and owner approval",
       "Do not submit a duplicate /fm/request/new/ while this request remains active",
     ];
   } else if (status === "requested") {
@@ -270,15 +424,38 @@ export function describeAllowedPickupReconciliationActions(row = {}) {
 /**
  * Preview-only decision surface. Never writes.
  */
-export function previewPickupReconciliation(requestRow = {}, input = {}) {
+export function previewPickupReconciliation(requestRow = {}, input = {}, deps = {}) {
+  const identity = pickupReconciliationIdentityContext(requestRow);
   const validated = validatePickupReconciliationEvidence(input, {
-    ...requestRow,
+    ...identity,
     authorizedReviewConfirmed: input.authorizedReviewConfirmed === true,
   });
-  const status = clean(requestRow.requestStatus || requestRow.request_status);
-  const actions = describeAllowedPickupReconciliationActions(requestRow);
+  const status = clean(identity.requestStatus || identity.request_status);
+  const actions = describeAllowedPickupReconciliationActions(identity);
   const gates = describePickupReconciliationGates();
   const portal = describeDelhiveryOnePortalReconciliationWorkflow();
+
+  if (deps.enforceAuthorizedScope === true) {
+    const scoped = assertAuthorizedPickupReconciliationScope(identity);
+    if (!scoped.ok) {
+      return {
+        ok: false,
+        code: scoped.code,
+        message: scoped.message,
+        requestStatus: status,
+        requestReference: identity.requestReference,
+        validated,
+        actions,
+        gates,
+        portalWorkflow: portal,
+        wouldWrite: false,
+        pickedUp: false,
+        changesOrder: false,
+        providerRequest: false,
+        releasesActiveLocation: false,
+      };
+    }
+  }
 
   if (actions.protectedHold) {
     return {
@@ -414,22 +591,16 @@ export async function persistPickupReconciliation(query, requestId, input = {}, 
   }
 
   return withPickupReconciliationTransaction(query, deps, async (txQuery) => {
-    const rows = typeof txQuery === "function"
-      ? await txQuery(
-        `SELECT id, request_reference AS requestReference, pickup_location AS pickupLocation,
-                pickup_date AS pickupDate, pickup_time AS pickupTime, expected_package_count AS expectedPackageCount,
-                manifest_reference AS manifestReference, provider_reference AS providerReference,
-                request_status AS requestStatus, created_by AS createdBy
-           FROM delhivery_pickup_requests
-          WHERE id = ?
-          LIMIT 1
-          FOR UPDATE`,
-        [id]
-      )
-      : [];
-    const row = Array.isArray(rows) && rows[0] ? rows[0] : deps.loadRequest?.(id) || null;
+    const loaded = typeof txQuery === "function"
+      ? await loadPickupRequestForReconciliation(txQuery, id, { forUpdate: true })
+      : null;
+    const fakeLoaded = !loaded && typeof deps.loadRequest === "function" ? deps.loadRequest(id) : null;
+    const row = loaded || (fakeLoaded ? pickupReconciliationIdentityContext(fakeLoaded) : null);
     if (!row) {
       return { ok: false, code: "PICKUP_REQUEST_NOT_FOUND", providerRequest: false, pickedUp: false };
+    }
+    if (typeof txQuery === "function" && (!Array.isArray(row.shipments) || row.shipments.length === 0)) {
+      row.shipments = await loadPickupRequestShipments(txQuery, id);
     }
 
     if (isProtectedPickupRequest(row)) {
@@ -446,7 +617,23 @@ export async function persistPickupReconciliation(query, requestId, input = {}, 
       };
     }
 
-    const preview = previewPickupReconciliation(row, input);
+    const enforceAuthorizedScope = deps.isolatedFake !== true;
+    if (enforceAuthorizedScope) {
+      const scoped = assertAuthorizedPickupReconciliationScope(row);
+      if (!scoped.ok) {
+        return {
+          ...scoped,
+          pickupRequestId: id,
+          requestReference: row.requestReference,
+          providerRequest: false,
+          pickedUp: false,
+          changesOrder: false,
+          releasesActiveLocation: false,
+        };
+      }
+    }
+
+    const preview = previewPickupReconciliation(row, input, { enforceAuthorizedScope });
     if (!preview.ok) {
       return { ...preview, pickupRequestId: id };
     }
@@ -638,6 +825,58 @@ export function evidenceRequiredToResolvePickupRequestOne() {
       "Rebooking AWB 48351010003194",
       "Marking shipment picked up",
       "Deleting attempt history",
+    ]),
+  });
+}
+
+export function evidenceRequiredToResolveAuthorizedPickupClaim() {
+  return Object.freeze({
+    pickupRequestId: DELHIVERY_AUTHORIZED_RECONCILIATION_REQUEST_ID,
+    requestReference: DELHIVERY_AUTHORIZED_RECONCILIATION_REQUEST_REFERENCE,
+    orderNumber: DELHIVERY_AUTHORIZED_RECONCILIATION_ORDER_NUMBER,
+    awb: DELHIVERY_AUTHORIZED_RECONCILIATION_AWB,
+    manifestReference: DELHIVERY_AUTHORIZED_RECONCILIATION_MANIFEST_REFERENCE,
+    shipmentId: DELHIVERY_AUTHORIZED_RECONCILIATION_SHIPMENT_ID,
+    pickupDate: DELHIVERY_AUTHORIZED_RECONCILIATION_DATE,
+    pickupTime: DELHIVERY_AUTHORIZED_RECONCILIATION_TIME,
+    currentStatus: "reconciliation_required",
+    previousErrorHint: "DELHIVERY_REQUEST_FAILED:HTTP_400 (provider transport invoked; pickup_id never confirmed)",
+    requiredForConfirmedExists: Object.freeze({
+      outcome: PICKUP_RECONCILIATION_OUTCOMES.PROVIDER_CONFIRMED_EXISTS,
+      evidenceType: PICKUP_RECONCILIATION_EVIDENCE_TYPES.PORTAL_PICKUP_ID,
+      evidenceRef: "Exact Delhivery One / provider pickup_id for PU-1798875745887-1 / AWB 48351010003231",
+      reason: "Authorized admin note citing portal confirmation",
+      adminIdentity: "Authenticated shipping admin id",
+      writeGate: "Persistence remains disabled until verified provider evidence and owner approval",
+    }),
+    requiredForConfirmedAbsent: Object.freeze({
+      outcome: PICKUP_RECONCILIATION_OUTCOMES.PROVIDER_CONFIRMED_ABSENT,
+      evidenceType: PICKUP_RECONCILIATION_EVIDENCE_TYPES.PORTAL_SCREEN_REF,
+      evidenceRef: "Must be request-specific (include PU-1798875745887-1, AWB 48351010003231, or manifest GC-MF-20270102T07203) — not empty/generic search or order 108 AWB",
+      reason: "Authorized admin note; empty portal search alone is insufficient",
+      authorizedReviewConfirmed: true,
+      effect: "Would release only this claim after verified absence evidence and owner-approved write gate",
+      writeGate: "Persistence remains disabled until verified provider evidence and owner approval",
+      rejects: Object.freeze([
+        "Empty portal search",
+        "Generic support response",
+        "Arbitrary evidence reference",
+        "Operator attestation alone",
+        "Order 108 AWB or request PU-1797419946890-1 used as absence evidence",
+        "Wallet balance screenshot alone",
+      ]),
+    }),
+    insufficientEvidenceKeepsActive: Object.freeze({
+      outcome: PICKUP_RECONCILIATION_OUTCOMES.UNRESOLVED_INSUFFICIENT_EVIDENCE,
+      effect: "Remains reconciliation_required; claim stays held",
+    }),
+    never: Object.freeze([
+      "Blind claim release without evidence",
+      "Automatic /fm/request/new/ retry",
+      "Rebooking AWB 48351010003231",
+      "Marking shipment picked up",
+      "Deleting attempt history",
+      "Resolving historical pickup PU-1797419946890-1 / order 108",
     ]),
   });
 }
