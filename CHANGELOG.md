@@ -1,5 +1,17 @@
 # Changelog
 
+2 January 2027. Homepage brand cards now share one size. Each logo sits in a centered 180×80px desktop display area, with a smaller matching frame on mobile. Logos use object-fit contain and keep their original proportions. Transparent padding and plain white canvas margins are trimmed for display only, so the visible artwork looks more even. Uploaded logo files, brand colours, brand links, product counts, and the brand carousel controls stay the same. Artwork is not stretched or cropped. Base SHA is live `cbcb1b9`. No production deploy.
+
+Files: `frontend/src/pages/ConnectedHome.jsx`, `frontend/src/lib/brandLogoDisplay.js`, `frontend/test/brand-logo-display.test.js`, `CHANGELOG.md`.
+
+Tests: brand logo display unit tests 4/4 PASS, frontend unit tests 46/46 PASS, frontend lint 0 errors with 1 pre-existing Profile warning, frontend production build PASS. Local browser checks at 1920px and 390px confirmed equal brand cards, a 180×80 desktop logo frame, a 144×64 mobile logo frame, contain alignment, unchanged product counts, working previous/next controls, and the Addgel card opening `/brand/addgel`.
+
+Prior behavior verified: brand names, product counts, Shop actions, View All Brands, and previous/next carousel controls remain on the homepage brand section.
+
+Remaining risks: logos that cannot be measured in the browser keep the contain fallback inside the same frame. Coloured badge backgrounds are left intact. Android remains HOLD.
+
+Deployment status: no production deploy or migration. Live SHA remains `cbcb1b9`. Android remains HOLD.
+
 2 January 2027. Updated Homepage Management for Our Bestsellers, Writing Essentials, Desk Supplies, and Art & Craft. The fixed five-product selection limit was removed. Admin can add, remove, search, and reorder any number of assigned products. Existing product assignments stay in place and load in the same order. A visible section now needs at least one unique active product. Hidden sections can still be saved with no products.
 
 The four storefront sections remain reusable carousels: 5 cards on desktop, 3 on tablet, and 2 on mobile. Assigned products beyond five are returned by the public homepage API and shown in those carousels. Browse All links, section visibility, and the existing card design were preserved. Production still does not auto-assign products to empty homepage sections. No production assignment, migration, or deploy was performed. Android remains HOLD.
