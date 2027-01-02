@@ -46,6 +46,7 @@ const AddProduct = () => {
   const [variants, setVariants] = useState([]);
   const [toast, setToast] = useState("");
   const [confirmSave, setConfirmSave] = useState(false);
+  const [availableOnRequest, setAvailableOnRequest] = useState(false);
   const [form, setForm] = useState({
     name: "",
     description: "",
@@ -199,6 +200,7 @@ const AddProduct = () => {
         stock_quantity: form.stock,
         reorder_level: 0,
         status: "Active",
+        available_on_request: availableOnRequest,
         gst_inclusive: form.gst_inclusive,
         tagIds: selectedTagIds,
         hasVariants,
@@ -466,6 +468,20 @@ const AddProduct = () => {
                 </div>
               </div>
               <img src={toggleIcon} className="h-6" />
+            </div>
+            <div className="flex items-center justify-between border rounded-xl p-4 mb-4">
+              <div>
+                <p className="text-sm font-medium">Available on Request</p>
+                <p className="text-xs text-gray-500">When website stock is zero, customers can request this product. Default off.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAvailableOnRequest((current) => !current)}
+                className={`h-6 w-12 rounded-full p-1 ${availableOnRequest ? "bg-[#C2863FFF]" : "bg-gray-300"}`}
+                aria-pressed={availableOnRequest}
+              >
+                <span className={`block h-4 w-4 rounded-full bg-white ${availableOnRequest ? "translate-x-6" : ""}`} />
+              </button>
             </div>
             <div className="flex flex-col sm:flex-row justify-between items-center mt-6 gap-4">
               <div className="flex items-center gap-2 text-xs text-gray-500">

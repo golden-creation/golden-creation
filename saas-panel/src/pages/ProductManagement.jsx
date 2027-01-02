@@ -26,6 +26,7 @@ import {
   importAdminProducts,
   runBulkAction,
   runMediaMigration,
+  bulkSetAvailableOnRequest,
 } from "../lib/adminApi";
 import {
   PRODUCT_IMPORT_HEADERS,
@@ -48,7 +49,21 @@ function visiblePageNumbers(activePage, totalPages) {
   return Array.from({ length: width }, (_, index) => start + index);
 }
 
+function websiteStockStatus(filter) {
+  if (filter === "In Stock") return "in_stock";
+  if (filter === "Out of Stock") return "out_of_stock";
+  if (filter === "Zero Website Stock") return "zero_website_stock";
+  return "";
+}
+
 function getProductStatus(product) {
+  const listing = product.listingWebsiteStock ?? product.listing_website_stock;
+  if (listing !== undefined && listing !== null && String(listing).trim() !== "") {
+    const formatted = formatQuantity(listing);
+    if (formatted !== "") return formatted;
+    return listing;
+  }
+
   const raw = product.stock;
   if (raw !== undefined && raw !== null && String(raw).trim() !== "") {
     const formatted = formatQuantity(raw);
@@ -151,7 +166,7 @@ const ProductManagement = () => {
           getCatalogInventory({
             catalog: "website",
             q: search,
-            stockStatus: activeFilter === "In Stock" ? "in_stock" : activeFilter === "Out of Stock" ? "out_of_stock" : "",
+            stockStatus: websiteStockStatus(activeFilter),
             uncategorized: activeFilter === "No Category Set" ? "true" : "",
             categoryId: categoryFilter,
             brandId: brandFilter,
@@ -334,7 +349,7 @@ const ProductManagement = () => {
       ? { ids: selectedIds.join(",") }
       : {
           q: search,
-          stockStatus: activeFilter === "In Stock" ? "in_stock" : activeFilter === "Out of Stock" ? "out_of_stock" : "",
+          stockStatus: websiteStockStatus(activeFilter),
           uncategorized: activeFilter === "No Category Set" ? "true" : "",
           categoryId: categoryFilter,
           brandId: brandFilter,
@@ -350,6 +365,17 @@ const ProductManagement = () => {
     setSelectedIds([]);
     showToast(`${response.result?.[action === "archive" ? "archived" : "deleted"]?.length || 0} product(s) updated`);
     await loadProducts();
+  };
+  const bulkAvailableOnRequest = async (enabled) => {
+    if (!selectedIds.length) return showToast("Select products first");
+    try {
+      const response = await bulkSetAvailableOnRequest(selectedIds, enabled);
+      setSelectedIds([]);
+      showToast(response.message || "Available on Request updated");
+      await loadProducts();
+    } catch (error) {
+      showToast(error.message || "Unable to update Available on Request");
+    }
   };
 
   const downloadSampleExcel = async () => {
@@ -675,7 +701,7 @@ const ProductManagement = () => {
 
       <div className="mt-8 space-y-3">
         <div className="inline-flex max-w-full flex-wrap rounded-full bg-gray-200 p-1 text-sm">
-          {["All", "In Stock", "Out of Stock", "No Category Set"].map((filter) => (
+          {["All", "In Stock", "Out of Stock", "Zero Website Stock", "No Category Set"].map((filter) => (
             <button
               key={filter}
               onClick={() => {
@@ -768,6 +794,8 @@ const ProductManagement = () => {
           </button>
           <button onClick={() => bulk("archive")} className="px-4 py-2 rounded-full bg-white shadow text-sm">Archive Selected</button>
           <button onClick={() => bulk("delete")} className="px-4 py-2 rounded-full bg-red-700 text-white shadow text-sm">Delete Selected</button>
+          <button onClick={() => bulkAvailableOnRequest(true)} className="px-4 py-2 rounded-full bg-white shadow text-sm">Enable Request Selected</button>
+          <button onClick={() => bulkAvailableOnRequest(false)} className="px-4 py-2 rounded-full bg-white shadow text-sm">Disable Request Selected</button>
           <button
             onClick={downloadSampleExcel}
             className="px-4 py-2 rounded-full bg-white shadow text-sm"
@@ -832,13 +860,14 @@ const ProductManagement = () => {
               <th className="whitespace-nowrap px-3">Price</th>
               <th className="whitespace-nowrap px-3">URL</th>
               <th className="whitespace-nowrap px-3">Stock</th>
+              <th className="whitespace-nowrap px-3">Request</th>
               <th className="whitespace-nowrap px-3">Manage</th>
             </tr>
           </thead>
           <tbody>
             {loading ? (
               <tr>
-                <td colSpan="8" className="p-8 text-center text-gray-500">
+                <td colSpan="9" className="p-8 text-center text-gray-500">
                   Loading products...
                 </td>
               </tr>
@@ -897,6 +926,9 @@ const ProductManagement = () => {
                       }`}>
                         {stock}
                       </span>
+                    </td>
+                    <td className="min-w-[90px] whitespace-nowrap px-3 text-center text-xs">
+                      {Number(item.available_on_request) === 1 || item.availableOnRequest === true ? "On" : "Off"}
                     </td>
                     <td className="min-w-[120px] px-3 py-4">
                       <div className="flex justify-center gap-3">

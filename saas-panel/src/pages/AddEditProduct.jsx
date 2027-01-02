@@ -82,6 +82,9 @@ const AddEditProduct = () => {
 
   const [lowStock, setLowStock] = useState(true);
   const [active, setActive] = useState((product.status || "Active") !== "Inactive");
+  const [availableOnRequest, setAvailableOnRequest] = useState(
+    product.available_on_request === true || product.availableOnRequest === true || Number(product.available_on_request) === 1
+  );
   const [category, setCategory] = useState(product.category_id ? { id: product.category_id, label: product.category_name || "Selected category" } : null);
   const [additionalCategories, setAdditionalCategories] = useState([]);
   const [categoryError, setCategoryError] = useState("");
@@ -385,6 +388,7 @@ const AddEditProduct = () => {
           stock_quantity: form.stock || form.stock_quantity,
           reorder_level: form.lowStockLimit,
           status: active ? "Active" : "Inactive",
+          available_on_request: availableOnRequest,
           barcode: form.barcode,
           weight: form.weight,
           weight_unit: form.weight_unit,
@@ -707,6 +711,15 @@ const AddEditProduct = () => {
               <div onClick={() => setActive(!active)} className={`w-12 h-6 flex items-center rounded-full p-1 cursor-pointer ${active ? "bg-[#C2863FFF]" : "bg-gray-300"}`}>
                 <div className={`bg-white w-4 h-4 rounded-full ${active ? "translate-x-6" : ""}`} />
               </div>
+            </div>
+          </div>
+          <div className="mt-4 bg-gray-100 border rounded-2xl p-4 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+            <div>
+              <p className="text-sm font-semibold">Available on Request</p>
+              <p className="text-xs text-gray-500">When website stock is zero, customers can request this product. This does not change stock.</p>
+            </div>
+            <div onClick={() => setAvailableOnRequest(!availableOnRequest)} className={`w-12 h-6 flex items-center rounded-full p-1 cursor-pointer ${availableOnRequest ? "bg-[#C2863FFF]" : "bg-gray-300"}`}>
+              <div className={`bg-white w-4 h-4 rounded-full ${availableOnRequest ? "translate-x-6" : ""}`} />
             </div>
           </div>
         </div>

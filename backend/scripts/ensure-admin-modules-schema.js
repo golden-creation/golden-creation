@@ -173,6 +173,7 @@ await addColumnIfMissing("products", "sku", "sku VARCHAR(80) NULL");
 await addColumnIfMissing("products", "stock_quantity", "stock_quantity DECIMAL(20,6) NOT NULL DEFAULT 0");
 await addColumnIfMissing("products", "reorder_level", "reorder_level INT NOT NULL DEFAULT 0");
 await addColumnIfMissing("products", "status", "status VARCHAR(40) NOT NULL DEFAULT 'Active'");
+await addColumnIfMissing("products", "available_on_request", "available_on_request TINYINT(1) NOT NULL DEFAULT 0");
 await addColumnIfMissing("products", "barcode", "barcode VARCHAR(120) NULL");
 await addColumnIfMissing("products", "weight", "weight DECIMAL(10, 3) NULL");
 await addColumnIfMissing("products", "weight_unit", "weight_unit VARCHAR(20) NULL");
@@ -665,6 +666,31 @@ await db.query(`
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     INDEX idx_contact_enquiries_status_created (status, created_at),
     INDEX idx_contact_enquiries_email (email)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+`);
+
+await db.query(`
+  CREATE TABLE IF NOT EXISTS product_requests (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    product_id INT NOT NULL,
+    variant_id INT NULL,
+    product_name VARCHAR(255) NOT NULL,
+    sku VARCHAR(80) NOT NULL,
+    variant_label VARCHAR(255) NULL,
+    customer_name VARCHAR(160) NOT NULL,
+    mobile VARCHAR(20) NOT NULL,
+    email VARCHAR(190) NOT NULL,
+    quantity INT NOT NULL,
+    remarks TEXT NULL,
+    status VARCHAR(40) NOT NULL DEFAULT 'New',
+    admin_notes TEXT NULL,
+    request_ip VARCHAR(64) NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_product_requests_status_created (status, created_at),
+    INDEX idx_product_requests_product (product_id, variant_id),
+    INDEX idx_product_requests_email (email),
+    INDEX idx_product_requests_mobile (mobile)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
 `);
 

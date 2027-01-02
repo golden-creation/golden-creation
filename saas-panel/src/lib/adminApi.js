@@ -35,6 +35,29 @@ export async function updateAdminContactEnquiry(id, payload) {
   });
 }
 
+export async function getAdminProductRequests({ q = "", status = "", page = 1, limit = 50 } = {}) {
+  const params = new URLSearchParams();
+  if (q) params.set("q", q);
+  if (status) params.set("status", status);
+  params.set("page", page);
+  params.set("limit", limit);
+  return apiRequest(`/admin/product-requests?${params.toString()}`);
+}
+
+export async function updateAdminProductRequest(id, payload) {
+  return apiRequest(`/admin/product-requests/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function bulkSetAvailableOnRequest(ids, enabled) {
+  return apiRequest("/admin/products/available-on-request", {
+    method: "POST",
+    body: JSON.stringify({ ids, enabled }),
+  });
+}
+
 export async function getAdminOrderDetail(
   id
 ) {

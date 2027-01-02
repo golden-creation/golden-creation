@@ -698,8 +698,8 @@ export const Product = {
          search_keywords, canonical_url, robots_directive, og_image, schema_override_json,
          description, price, image, category_id, brand_id, sku, stock_quantity,
          reorder_level, status, barcode, weight, weight_unit, dimensions, specifications,
-         gst_inclusive)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         gst_inclusive, available_on_request)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `;
     connection.query(
       sql,
@@ -738,6 +738,7 @@ export const Product = {
             : JSON.stringify(data.specifications)
           : null,
         data.gst_inclusive === false || Number(data.gst_inclusive) === 0 ? 0 : 1,
+        data.available_on_request === true || data.availableOnRequest === true || Number(data.available_on_request ?? data.availableOnRequest) === 1 ? 1 : 0,
       ],
       callback
     );
@@ -782,7 +783,8 @@ export const Product = {
           schema_override_json=COALESCE(?, schema_override_json),
           description=?, price=?, image=?, category_id=?, brand_id=?, sku=?,
           stock_quantity=?, reorder_level=?, status=?, barcode=?, weight=?,
-          weight_unit=?, dimensions=?, specifications=IF(? IS NULL, specifications, ?), gst_inclusive=?
+          weight_unit=?, dimensions=?, specifications=IF(? IS NULL, specifications, ?), gst_inclusive=?,
+          available_on_request=COALESCE(?, available_on_request)
       WHERE id=?
     `;
     connection.query(
@@ -826,6 +828,11 @@ export const Product = {
           return [specifications, specifications];
         })(),
         data.gst_inclusive === false || Number(data.gst_inclusive) === 0 ? 0 : 1,
+        data.available_on_request === undefined && data.availableOnRequest === undefined
+          ? null
+          : data.available_on_request === true || data.availableOnRequest === true || Number(data.available_on_request ?? data.availableOnRequest) === 1
+            ? 1
+            : 0,
         id,
       ],
       callback

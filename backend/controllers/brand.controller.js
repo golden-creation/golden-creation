@@ -234,6 +234,8 @@ export async function getBrandBySlug(req, res) {
           b.slug AS brand_slug,
           b.logo AS brand_logo,
           GROUP_CONCAT(DISTINCT pi.image_url) AS images,
+          (SELECT COUNT(*) FROM product_variants list_pv WHERE list_pv.product_id = p.id) AS variant_count,
+          (SELECT COALESCE(SUM(list_pv.stock), 0) FROM product_variants list_pv WHERE list_pv.product_id = p.id AND list_pv.status = 'Active' AND list_pv.visibility <> 'Hidden') AS variant_stock,
           COALESCE(AVG(CASE WHEN pr.status = 'Published' THEN pr.rating END), 0) AS average_rating,
           COUNT(DISTINCT CASE WHEN pr.status = 'Published' THEN pr.id END) AS review_count
         FROM products p

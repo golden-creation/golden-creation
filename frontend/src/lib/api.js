@@ -591,6 +591,8 @@ export function normaliseProduct(
 
     id: Number(product.id),
 
+    sku: product.sku || product.SKU || "",
+
     slug:
       product.slug ||
       product.product_slug ||
@@ -668,6 +670,18 @@ export function normaliseProduct(
 
     stock:
       Number(product.stock ?? product.stock_quantity ?? product.stockQuantity ?? 0) || 0,
+
+    variantCount: Number(product.variant_count ?? product.variantCount ?? 0) || 0,
+
+    variantStock:
+      product.variant_stock == null && product.variantStock == null
+        ? null
+        : Number(product.variant_stock ?? product.variantStock) || 0,
+
+    availableOnRequest:
+      product.availableOnRequest === true ||
+      product.available_on_request === true ||
+      Number(product.available_on_request ?? product.availableOnRequest) === 1,
 
     rating: inferRating(
       product
@@ -1224,6 +1238,22 @@ export async function getBundleBySlug(slug) {
         }))
       : [],
   };
+}
+
+export async function submitProductRequest(payload) {
+  let recaptchaToken = "";
+  try {
+    recaptchaToken = await getRecaptchaToken("product_request");
+  } catch {
+    recaptchaToken = "";
+  }
+  return request("/product-requests", {
+    method: "POST",
+    body: JSON.stringify({
+      ...payload,
+      recaptchaToken,
+    }),
+  });
 }
 
 export async function submitCorporateEnquiry(enquiry) {

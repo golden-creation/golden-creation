@@ -189,6 +189,7 @@ export async function createProductAtomically(body, { allowCostWrite = true } = 
           stock_quantity: body.stock_quantity ?? body.stock,
           reorder_level: body.reorder_level,
           status: body.status,
+          available_on_request: body.available_on_request ?? body.availableOnRequest,
         },
       ],
       connection

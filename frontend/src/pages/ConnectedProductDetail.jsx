@@ -28,6 +28,8 @@ import {
 } from "../lib/api";
 import { ProductDetailSkeleton } from "../components/Skeleton";
 import FreePenPopup, { dismissFreePen, freePenDismissed } from "../components/FreePenPopup";
+import ProductRequestModal from "../components/ProductRequestModal";
+import { isAvailableOnRequestFlag, productAvailability } from "../lib/availableOnRequest";
 
 function formatDimensionValue(dimensions) {
   if (!dimensions || typeof dimensions !== "object") return "";
@@ -100,6 +102,7 @@ function ConnectedProductDetail() {
   const [notice, setNotice] = useState("");
   const [zoomedImage, setZoomedImage] = useState("");
   const [selectedVariantId, setSelectedVariantId] = useState(null);
+  const [requestOpen, setRequestOpen] = useState(false);
   const [reviewData, setReviewData] = useState({
     averageRating: 0,
     reviewCount: 0,
@@ -174,8 +177,12 @@ function ConnectedProductDetail() {
     ? Number(selectedVariant?.stock || 0)
     : Number(product?.stock ?? product?.stock_quantity ?? 0);
   const isOutOfStock = Boolean(product && currentStock <= 0);
+  const availability = product ? productAvailability(product, currentStock) : "in_stock";
+  const canRequest = availability === "available_on_request";
   const hasInsufficientStock = Boolean(product && currentStock > 0 && qty > currentStock);
-  const stockMessage = isOutOfStock
+  const stockMessage = canRequest
+    ? "Available on Request. Staff will confirm availability."
+    : isOutOfStock
     ? "Product is out of stock."
     : hasInsufficientStock
     ? `Only ${currentStock} unit(s) available.`
@@ -334,7 +341,10 @@ function ConnectedProductDetail() {
         (option) => (option.optionName || option.name) === optionName && option.value === value
       );
 
-      if (!hasTarget || Number(variant.stock || 0) <= 0) return false;
+      if (!hasTarget) return false;
+      if (Number(variant.stock || 0) <= 0 && !isAvailableOnRequestFlag(product?.availableOnRequest ?? product?.available_on_request)) {
+        return false;
+      }
 
       return Object.entries(currentOptionSelection).every(([name, selectedValue]) => {
         if (name === optionName) return true;
@@ -722,6 +732,8 @@ function ConnectedProductDetail() {
                       <span>
                         {currentStock > 0
                           ? `${currentStock} in stock`
+                          : canRequest
+                          ? "Available on Request"
                           : "Out of stock"}
                       </span>
                     </div>
@@ -729,7 +741,7 @@ function ConnectedProductDetail() {
                 )}
                 {!hasVariants && (
                   <div className="mb-6 rounded-lg border border-gray-100 bg-[#93c57287] px-4 py-3 text-sm text-gray-700">
-                    {currentStock > 0 ? `${currentStock} in stock` : "Out of stock"}
+                    {currentStock > 0 ? `${currentStock} in stock` : canRequest ? "Available on Request" : "Out of stock"}
                   </div>
                 )}
                 <div className="mb-7 flex items-center gap-6">
@@ -767,55 +779,77 @@ function ConnectedProductDetail() {
                   >
                     {wishlistActive ? "Saved to Wishlist" : "Save to Wishlist"}
                   </button>
-                  <button
-                    onClick={handleAddToCart}
-                    className={`w-full rounded-md py-3 text-sm font-semibold text-white shadow transition hover:brightness-110 ${
-                      isOutOfStock || hasInsufficientStock
-                        ? "bg-gray-400"
-                        : "bg-[#1B332F] hover:bg-[#142621]"
-                    }`}
-                  >
-                    Add to Cart
-                  </button>
-                  <button
-                    onClick={handleBuyNow}
-                    className={`w-full rounded-md border-2 bg-white py-3 text-sm font-semibold transition ${
-                      isOutOfStock || hasInsufficientStock
-                        ? "border-gray-300 text-gray-400"
-                        : "border-[#1B332F] text-[#1B332F] hover:bg-[#93C57287]"
-                    }`}
-                  >
-                    Buy It Now
-                  </button>
+                  {canRequest ? (
+                    <button
+                      type="button"
+                      onClick={() => setRequestOpen(true)}
+                      className="w-full rounded-md bg-[#1B332F] py-3 text-sm font-semibold text-white shadow transition hover:brightness-110"
+                    >
+                      Request Product
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        onClick={handleAddToCart}
+                        className={`w-full rounded-md py-3 text-sm font-semibold text-white shadow transition hover:brightness-110 ${
+                          isOutOfStock || hasInsufficientStock
+                            ? "bg-gray-400"
+                            : "bg-[#1B332F] hover:bg-[#142621]"
+                        }`}
+                      >
+                        {isOutOfStock ? "Out of Stock" : "Add to Cart"}
+                      </button>
+                      <button
+                        onClick={handleBuyNow}
+                        className={`w-full rounded-md border-2 bg-white py-3 text-sm font-semibold transition ${
+                          isOutOfStock || hasInsufficientStock
+                            ? "border-gray-300 text-gray-400"
+                            : "border-[#1B332F] text-[#1B332F] hover:bg-[#93C57287]"
+                        }`}
+                      >
+                        Buy It Now
+                      </button>
+                    </>
+                  )}
                 </div>
                 <div className="fixed inset-x-0 bottom-[var(--announcement-offset)] z-[900] border-t border-gray-200 bg-white/95 px-4 py-3 shadow-[0_-8px_20px_rgba(0,0,0,0.08)] backdrop-blur md:hidden">
                   {stockMessage && (
-                    <p className="mb-2 text-center text-xs font-semibold text-red-600">{stockMessage}</p>
+                    <p className={`mb-2 text-center text-xs font-semibold ${canRequest ? "text-[#6B5B2A]" : "text-red-600"}`}>{stockMessage}</p>
                   )}
-                  <div className="grid grid-cols-2 gap-3">
+                  {canRequest ? (
                     <button
                       type="button"
-                      onClick={handleAddToCart}
-                      className={`mobile-touch-target rounded-full text-sm font-semibold text-white transition hover:brightness-110 ${
-                        isOutOfStock || hasInsufficientStock
-                          ? "bg-gray-400"
-                          : "bg-[#1B332F] hover:bg-[#142621]"
-                      }`}
+                      onClick={() => setRequestOpen(true)}
+                      className="mobile-touch-target w-full rounded-full bg-[#1B332F] text-sm font-semibold text-white"
                     >
-                      Add to Cart
+                      Request Product
                     </button>
-                    <button
-                      type="button"
-                      onClick={handleBuyNow}
-                      className={`mobile-touch-target rounded-full border text-sm font-semibold transition ${
-                        isOutOfStock || hasInsufficientStock
-                          ? "border-gray-300 text-gray-400"
-                          : "border-[#1B332F] text-[#1B332F] hover:bg-[#93C57287]"
-                      }`}
-                    >
-                      Buy Now
-                    </button>
-                  </div>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-3">
+                      <button
+                        type="button"
+                        onClick={handleAddToCart}
+                        className={`mobile-touch-target rounded-full text-sm font-semibold text-white transition hover:brightness-110 ${
+                          isOutOfStock || hasInsufficientStock
+                            ? "bg-gray-400"
+                            : "bg-[#1B332F] hover:bg-[#142621]"
+                        }`}
+                      >
+                        {isOutOfStock ? "Out of Stock" : "Add to Cart"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleBuyNow}
+                        className={`mobile-touch-target rounded-full border text-sm font-semibold transition ${
+                          isOutOfStock || hasInsufficientStock
+                            ? "border-gray-300 text-gray-400"
+                            : "border-[#1B332F] text-[#1B332F] hover:bg-[#93C57287]"
+                        }`}
+                      >
+                        Buy Now
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-2 gap-x-6 gap-y-4 border-t border-gray-100 pt-4">
@@ -943,6 +977,13 @@ function ConnectedProductDetail() {
             className="max-h-[calc(100vh-2rem)] max-w-[calc(100vw-1.5rem)] object-contain sm:max-h-[calc(100vh-4rem)] sm:max-w-[calc(100vw-4rem)]"
           />
         </div>
+      )}
+      {requestOpen && product && (
+        <ProductRequestModal
+          product={product}
+          variant={selectedVariant}
+          onClose={() => setRequestOpen(false)}
+        />
       )}
       <Footer />
     </div>
