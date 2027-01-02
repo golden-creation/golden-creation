@@ -19,6 +19,7 @@ import {
   writeBrowseCategoryMapping,
 } from "./homepage-browse-mapping.service.js";
 
+/** Local empty-section seed size only. Assigned homepage products are not capped. */
 export const HOMEPAGE_SECTION_SLOT_COUNT = 5;
 
 /** Stable section keys → reserved collection slugs (our-bestsellers preserved). */
@@ -28,7 +29,7 @@ export const HOMEPAGE_SECTIONS = Object.freeze({
     slug: "our-bestsellers",
     name: "Our Bestsellers",
     description:
-      "Homepage Our Bestsellers — five curated product slots managed from Homepage Management.",
+      "Homepage Our Bestsellers — curated products managed from Homepage Management.",
     seoTitle: "Our Bestsellers | Golden Creation",
     seoDescription: "Shop Golden Creation bestsellers curated for the homepage.",
     seedMode: "newest",
@@ -38,7 +39,7 @@ export const HOMEPAGE_SECTIONS = Object.freeze({
     slug: "homepage-writing-essentials",
     name: "Pens and pencils for everyday writing",
     description:
-      "Homepage writing essentials — five curated product slots managed from Homepage Management.",
+      "Homepage writing essentials — curated products managed from Homepage Management.",
     seoTitle: "Writing Essentials | Golden Creation",
     seoDescription: "Pens and pencils curated for the homepage writing section.",
     seedMode: "showcase",
@@ -50,7 +51,7 @@ export const HOMEPAGE_SECTIONS = Object.freeze({
     slug: "homepage-desk-supplies",
     name: "Desk supplies for productive work",
     description:
-      "Homepage desk supplies — five curated product slots managed from Homepage Management.",
+      "Homepage desk supplies — curated products managed from Homepage Management.",
     seoTitle: "Desk Supplies | Golden Creation",
     seoDescription: "Desk supplies curated for the homepage office section.",
     seedMode: "showcase",
@@ -62,7 +63,7 @@ export const HOMEPAGE_SECTIONS = Object.freeze({
     slug: "homepage-art-craft-picks",
     name: "Art and craft picks",
     description:
-      "Homepage art and craft picks — five curated product slots managed from Homepage Management.",
+      "Homepage art and craft picks — curated products managed from Homepage Management.",
     seoTitle: "Art and Craft | Golden Creation",
     seoDescription: "Art and craft picks curated for the homepage creative section.",
     seedMode: "showcase",
@@ -104,10 +105,7 @@ export function resolveHomepageSection(sectionKeyOrSlug) {
   );
 }
 
-export function normalizeHomepageSectionProductIds(
-  productIds = [],
-  slotCount = HOMEPAGE_SECTION_SLOT_COUNT
-) {
+export function normalizeHomepageAssignedProductIds(productIds = []) {
   const seen = new Set();
   const normalized = [];
   for (const raw of productIds) {
@@ -115,16 +113,18 @@ export function normalizeHomepageSectionProductIds(
     if (!Number.isInteger(id) || id <= 0 || seen.has(id)) continue;
     seen.add(id);
     normalized.push(id);
-    if (normalized.length >= slotCount) break;
   }
   return normalized;
+}
+
+export function normalizeHomepageSectionProductIds(productIds = []) {
+  return normalizeHomepageAssignedProductIds(productIds);
 }
 
 export function validateHomepageSectionPublish({
   visible,
   productIds,
   sectionName = "section",
-  slotCount = HOMEPAGE_SECTION_SLOT_COUNT,
 }) {
   const raw = Array.isArray(productIds)
     ? productIds.map(Number).filter((id) => Number.isInteger(id) && id > 0)
@@ -132,12 +132,9 @@ export function validateHomepageSectionPublish({
   if (raw.length !== new Set(raw).size) {
     return `Duplicate products are not allowed in ${sectionName}.`;
   }
-  const ids = normalizeHomepageSectionProductIds(productIds, slotCount);
-  if (ids.length > slotCount) {
-    return `${sectionName} supports at most ${slotCount} products.`;
-  }
-  if (visible && ids.length !== slotCount) {
-    return `Select exactly ${slotCount} products before publishing a visible ${sectionName} section.`;
+  const ids = normalizeHomepageSectionProductIds(productIds);
+  if (visible && ids.length < 1) {
+    return `Select at least one product before publishing a visible ${sectionName} section.`;
   }
   return null;
 }
@@ -215,7 +212,7 @@ async function loadOrderedMembership(collectionId) {
 }
 
 async function loadCatalogProductsByIds(productIds) {
-  const ids = normalizeHomepageSectionProductIds(productIds);
+  const ids = normalizeHomepageAssignedProductIds(productIds);
   if (!ids.length) return [];
 
   const rows = await dbQuery(
@@ -326,10 +323,9 @@ function showcaseSeedIds(products, terms = [], fallbackOffset = 0, slotCount = H
     .slice(fallbackOffset)
     .concat(products.slice(0, fallbackOffset))
     .filter((product) => !matchIds.has(Number(product.id)));
-  return normalizeHomepageSectionProductIds(
-    [...matches, ...fallback].map((product) => product.id),
-    slotCount
-  );
+  return normalizeHomepageAssignedProductIds(
+    [...matches, ...fallback].map((product) => product.id)
+  ).slice(0, slotCount);
 }
 
 async function defaultSeedProductIds(section) {
@@ -371,7 +367,7 @@ function allowLocalEmptyMembershipSeed() {
 export async function ensureHomepageSectionSeeded(section, collection) {
   const membership = await loadOrderedMembership(collection.id);
   if (membership.length) {
-    return normalizeHomepageSectionProductIds(membership.map((row) => row.product_id));
+    return normalizeHomepageAssignedProductIds(membership.map((row) => row.product_id));
   }
 
   if (!allowLocalEmptyMembershipSeed()) {
@@ -390,14 +386,11 @@ export async function ensureHomepageSectionSeeded(section, collection) {
 
 async function buildAdminConfig(section, collection, productIds, catalogRows) {
   const byId = new Map(catalogRows.map((row) => [Number(row.id), mapPreviewProduct(row)]));
-  const slots = Array.from({ length: HOMEPAGE_SECTION_SLOT_COUNT }, (_, index) => {
-    const productId = productIds[index] || null;
-    return {
-      position: index + 1,
-      productId,
-      product: productId ? byId.get(productId) || null : null,
-    };
-  });
+  const slots = productIds.map((productId, index) => ({
+    position: index + 1,
+    productId,
+    product: byId.get(productId) || null,
+  }));
 
   const browse = await enrichBrowseMappingForSection(section.key, slots);
 
@@ -407,7 +400,7 @@ async function buildAdminConfig(section, collection, productIds, catalogRows) {
     collectionId: Number(collection.id),
     slug: section.slug,
     name: section.name,
-    slotCount: HOMEPAGE_SECTION_SLOT_COUNT,
+    slotCount: productIds.length,
     productIds,
     slots,
     ...browse,
@@ -448,7 +441,7 @@ export async function saveHomepageSectionAdminConfig(
     throw error;
   }
 
-  const ids = normalizeHomepageSectionProductIds(productIds);
+  const ids = normalizeHomepageAssignedProductIds(productIds);
   const validation = validateHomepageSectionPublish({
     visible: Boolean(visible),
     productIds,
@@ -575,7 +568,9 @@ export async function getHomepageSectionPublicConfig(sectionKeyOrSlug) {
     };
   }
 
-  const productIds = await ensureHomepageSectionSeeded(section, collection);
+  await ensureHomepageSectionSeeded(section, collection);
+  const membership = await loadOrderedMembership(collection.id);
+  const productIds = normalizeHomepageAssignedProductIds(membership.map((row) => row.product_id));
   if (!productIds.length) {
     return {
       key: section.key,

@@ -10,14 +10,15 @@ import {
   uploadAdminHomepageImage,
 } from "../lib/adminApi";
 import {
-  BESTSELLERS_SLOT_COUNT,
   HOMEPAGE_SECTION_KEYS,
   HOMEPAGE_SECTION_META,
+  addHomepageSectionProduct,
   assignBestsellersSlot,
   buildBestsellersSavePayload,
   canPublishBestsellersVisible,
   emptyHomepageSectionDraft,
   moveBestsellersSlot,
+  removeHomepageSectionProduct,
 } from "../lib/homepageBestsellersUi";
 import {
   HOMEPAGE_IMAGE_ACCEPT,
@@ -180,12 +181,37 @@ export default function HomepageManagement() {
     });
   };
 
+  const onAddProduct = (option) => {
+    if (!option) return;
+    try {
+      const product = {
+        id: Number(option.id || String(option.value || "").split(":").pop()),
+        label: option.label,
+        name: option.label,
+        subtitle: option.subtitle,
+        sku: option.sku || "",
+        image: option.image || "",
+        price: option.price,
+        brandName: option.brandName || option.brand_name || "",
+        categoryName: option.categoryName || option.category_name || "",
+        categoryId: option.categoryId || option.category_id || null,
+      };
+      patchProductDraft((draft) => ({
+        ...draft,
+        slots: addHomepageSectionProduct(draft.slots, product, activeProductMeta.title),
+      }));
+      setError("");
+    } catch (assignError) {
+      showToast(assignError.message || "Unable to add product", true);
+    }
+  };
+
   const onAssign = (index, option) => {
     try {
       if (!option) {
         patchProductDraft((draft) => ({
           ...draft,
-          slots: assignBestsellersSlot(draft.slots, index, null, activeProductMeta.title),
+          slots: removeHomepageSectionProduct(draft.slots, index),
         }));
         return;
       }
@@ -230,7 +256,7 @@ export default function HomepageManagement() {
   const onSaveProduct = async () => {
     if (!canPublishBestsellersVisible(activeProductDraft.slots, activeProductDraft.visible)) {
       showToast(
-        `Select exactly ${BESTSELLERS_SLOT_COUNT} unique active products before publishing a visible section.`,
+        "Select at least one unique active product before publishing a visible section.",
         true
       );
       return;
@@ -812,6 +838,35 @@ export default function HomepageManagement() {
                     </div>
                   ) : null}
                 </div>
+                <div className="rounded-xl border border-dashed border-gray-200 bg-white p-4">
+                  <p className="mb-2 text-sm font-semibold text-[#242414]">Add product</p>
+                  <RemoteLookup
+                    type="products"
+                    catalog="website"
+                    status="Active"
+                    categoryIds={
+                      activeKey === "bestsellers"
+                        ? null
+                        : activeProductDraft.browseCategoryIds || []
+                    }
+                    value={null}
+                    onChange={onAddProduct}
+                    placeholder={
+                      activeKey === "bestsellers"
+                        ? "Search product name, SKU, or brand"
+                        : (activeProductDraft.browseCategoryIds || []).length
+                          ? "Search in mapped categories (name, SKU, brand)"
+                          : "Select category mapping first, then search"
+                    }
+                    disabled={
+                      activeKey !== "bestsellers" &&
+                      !(activeProductDraft.browseCategoryIds || []).length
+                    }
+                  />
+                </div>
+                {!activeProductDraft.slots.length ? (
+                  <p className="text-sm text-gray-500">No products selected for this section.</p>
+                ) : null}
                 {activeProductDraft.slots.map((slot, index) => (
                   <article
                     key={`${activeKey}-${slot.position}`}
@@ -923,8 +978,8 @@ export default function HomepageManagement() {
 
             <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-gray-100 pt-4">
               <p className="text-xs text-gray-500">
-                Publishing a visible section requires {BESTSELLERS_SLOT_COUNT} unique active products.
-                Hidden sections can be saved with fewer slots. Other sections keep their drafts.
+                Publishing a visible section requires at least one unique active product.
+                Hidden sections can be saved with no products. Other sections keep their drafts.
               </p>
               <button
                 type="button"
